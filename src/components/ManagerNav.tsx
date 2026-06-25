@@ -10,7 +10,7 @@ export function ManagerNav({ base }: { base: string }) {
     { label: "Portfolio", href: base },
     { label: "Deposit", href: `${base}/deposit` },
     { label: "Allocate", href: `${base}/allocate` },
-    { label: "Withdraw", href: `${base}/withdraw`, disabled: true },
+    { label: "Withdraw", href: `${base}/withdraw` },
     { label: "Operators", href: `${base}/operators`, disabled: true },
   ];
   return (
