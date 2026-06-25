@@ -1,0 +1,50 @@
+import { formatUnits, type Address } from "viem";
+
+export function shortAddr(addr: string, lead = 6, tail = 4): string {
+  return `${addr.slice(0, lead)}…${addr.slice(-tail)}`;
+}
+
+// Token amount -> human string with sensible precision. Stables get 2dp, others 4–6 sig.
+export function fmtAmount(raw: bigint, decimals: number, maxFrac = 4): string {
+  const s = formatUnits(raw, decimals);
+  const [int, frac = ""] = s.split(".");
+  if (!frac) return int;
+  const trimmed = frac.slice(0, maxFrac).replace(/0+$/, "");
+  return trimmed ? `${int}.${trimmed}` : int;
+}
+
+// Approximate USD for a stable (treat each managed stable as $1 at par).
+export function stableToUsd(raw: bigint, decimals: number): number {
+  return Number(formatUnits(raw, decimals));
+}
+
+export function fmtUsd(n: number): string {
+  if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `$${(n / 1_000).toFixed(2)}k`;
+  return `$${n.toFixed(2)}`;
+}
+
+export function fmtBps(bps: number): string {
+  return `${(bps / 100).toFixed(bps % 100 === 0 ? 0 : 2)}%`;
+}
+
+export function explorerAddrUrl(base: string | undefined, addr: Address): string | undefined {
+  return base ? `${base}/address/${addr}` : undefined;
+}
+
+// A position is "in range" when the live tick sits within [tickLower, tickUpper).
+// We derive the live tick from sqrtPriceX96 via the standard log_1.0001(price) identity,
+// avoiding a separate getSlot0 tick read (UniLens already gives us sqrtPriceX96).
+export function tickFromSqrtPriceX96(sqrtPriceX96: bigint): number {
+  if (sqrtPriceX96 === 0n) return 0;
+  // price = (sqrtPriceX96 / 2^96)^2 ; tick = log(price)/log(1.0001)
+  const ratio = Number(sqrtPriceX96) / 2 ** 96;
+  const price = ratio * ratio;
+  return Math.floor(Math.log(price) / Math.log(1.0001));
+}
+
+export function inRange(p: { sqrtPriceX96: bigint; tickLower: number; tickUpper: number }): boolean {
+  if (p.sqrtPriceX96 === 0n) return false;
+  const t = tickFromSqrtPriceX96(p.sqrtPriceX96);
+  return t >= p.tickLower && t < p.tickUpper;
+}

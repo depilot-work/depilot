@@ -16,6 +16,7 @@ type DeploymentEntry = {
   feeRedeemer?: string;
   descriptor?: string;
   poolManager?: string;
+  fromBlock?: number; // factory deploy block — start for getLogs discovery
 };
 
 const ZERO = "0x0000000000000000000000000000000000000000";
@@ -43,4 +44,9 @@ export function deploymentAddresses(chainId: number) {
 export function isChainDeployed(chainId: number): boolean {
   const a = deploymentAddresses(chainId);
   return !!a.factory && !!a.lens;
+}
+
+export function factoryFromBlock(chainId: number): bigint | undefined {
+  const fb = entry(chainId)?.fromBlock;
+  return fb !== undefined ? BigInt(fb) : undefined;
 }

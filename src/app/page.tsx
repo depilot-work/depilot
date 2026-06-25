@@ -1,19 +1,16 @@
 "use client";
 
 import { useAccount, useChainId } from "wagmi";
-import { useMode } from "@/mode/ModeProvider";
-import deployments from "@config/deployments.json";
+import { isChainDeployed } from "@/lib/contracts";
+import { useManagers } from "@/hooks/useManagers";
+import { ManagerCard } from "@/components/ManagerCard";
 
-// HUB (placeholder). Step 3 wires useManagers (Ponder / getLogs) to list the user's
-// managers with aggregates. For now it reflects connection + mode + per-chain deploy status.
+// HUB — the connected account's managers on the current chain, with aggregates.
 export default function HubPage() {
-  const { isConnected, address } = useAccount();
+  const { isConnected } = useAccount();
   const chainId = useChainId();
-  const { mode } = useMode();
-
-  const dep = (deployments as Record<string, { factory?: string }>)[String(chainId)];
-  const factory = dep?.factory;
-  const deployed = !!factory && factory !== "0x0000000000000000000000000000000000000000";
+  const deployed = isChainDeployed(chainId);
+  const { data: managers, isLoading, error } = useManagers();
 
   return (
     <div className="space-y-4">
@@ -30,20 +27,28 @@ export default function HubPage() {
 
       {isConnected && !deployed && (
         <div className="panel p-6 text-warn">
-          StableLP infrastructure is not deployed on this chain yet (no factory in
-          <span className="num"> deployments.json</span>). Switch chains or deploy the contracts.
+          StableLP is not deployed on this chain yet (no factory/lens in{" "}
+          <span className="num">deployments.json</span>). Switch chains or deploy the contracts.
         </div>
       )}
 
       {isConnected && deployed && (
-        <div className="panel p-6 text-muted">
-          <p>Connected as <span className="num text-fg">{address}</span></p>
-          <p className="mt-1">Mode: <span className="text-fg">{mode}</span> · Factory:{" "}
-            <span className="num text-fg">{factory}</span></p>
-          <p className="mt-3 text-sm">
-            Manager list (UniLens aggregates) lands in step 3. Scaffold is live.
-          </p>
-        </div>
+        <>
+          {isLoading && <div className="panel p-6 text-muted">Scanning factory logs…</div>}
+          {error && (
+            <div className="panel p-6 text-danger">Failed to load managers: {String(error)}</div>
+          )}
+          {!isLoading && !error && (managers?.length ?? 0) === 0 && (
+            <div className="panel p-6 text-muted">
+              No managers yet. Create one to start providing stable liquidity.
+            </div>
+          )}
+          <div className="grid gap-3 sm:grid-cols-2">
+            {managers?.map((m) => (
+              <ManagerCard key={m.manager} manager={m.manager} chainId={chainId} />
+            ))}
+          </div>
+        </>
       )}
     </div>
   );

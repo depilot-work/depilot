@@ -1,0 +1,183 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo } from "react";
+import type { Address } from "viem";
+import { useManagerInfo } from "@/hooks/useManagerInfo";
+import { usePortfolio } from "@/hooks/usePortfolio";
+import { useTokenMetas } from "@/hooks/useTokenMetas";
+import { useMode } from "@/mode/ModeProvider";
+import { isChainDeployed } from "@/lib/contracts";
+import { fmtAmount, fmtBps, fmtUsd, inRange, shortAddr, stableToUsd } from "@/lib/format";
+import type { PositionView } from "@/lib/types";
+
+export default function ManagerPage({
+  params,
+}: {
+  params: { chainId: string; address: string };
+}) {
+  const chainId = Number(params.chainId);
+  const manager = params.address as Address;
+  const { mode } = useMode();
+  const deployed = isChainDeployed(chainId);
+
+  const { data: info, isLoading: infoLoading } = useManagerInfo(manager, chainId);
+  const { data: positions, isLoading: posLoading } = usePortfolio(manager, chainId);
+
+  // One multicall for every currency we render (managed stables + position pairs).
+  const allCurrencies = useMemo(() => {
+    const set = new Set<string>();
+    info?.managedStables.forEach((c) => set.add(c.toLowerCase()));
+    positions?.forEach((p) => {
+      set.add(p.key.currency0.toLowerCase());
+      set.add(p.key.currency1.toLowerCase());
+    });
+    return [...set] as Address[];
+  }, [info, positions]);
+  const { get } = useTokenMetas(allCurrencies, chainId);
+
+  if (!deployed) {
+    return <div className="panel p-6 text-warn">StableLP is not deployed on this chain.</div>;
+  }
+
+  return (
+    <div className="space-y-5">
+      <Link href="/" className="text-xs text-muted hover:text-fg">
+        ← all managers
+      </Link>
+
+      {/* Header */}
+      <div className="panel p-4">
+        <div className="num text-fg">{manager}</div>
+        {infoLoading ? (
+          <div className="mt-2 text-muted">loading…</div>
+        ) : info ? (
+          <div className="mt-2 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+            <Field label="Owner" value={shortAddr(info.owner)} />
+            <Field label="Protocol fee" value={fmtBps(info.protocolFeeBps)} />
+            <Field label="Treasury" value={shortAddr(info.treasury)} />
+            <Field label="Pools" value={String(info.pools.length)} />
+          </div>
+        ) : null}
+      </div>
+
+      {/* Idle balances */}
+      <section>
+        <h2 className="mb-2 text-sm font-semibold text-muted">Idle balances</h2>
+        <div className="panel divide-y divide-border">
+          {info?.managedStables.length ? (
+            info.managedStables.map((c, i) => {
+              const m = get(c);
+              const bal = info.idleBalances[i];
+              return (
+                <Row key={c} cells={[
+                  m.symbol,
+                  <span key="b" className="num">{fmtAmount(bal, m.decimals, 2)}</span>,
+                  <span key="u" className="num text-muted">{fmtUsd(stableToUsd(bal, m.decimals))}</span>,
+                ]} />
+              );
+            })
+          ) : (
+            <div className="p-4 text-muted">{infoLoading ? "loading…" : "no managed stables"}</div>
+          )}
+        </div>
+      </section>
+
+      {/* Positions */}
+      <section>
+        <h2 className="mb-2 text-sm font-semibold text-muted">
+          Open positions {positions ? `(${positions.length})` : ""}
+        </h2>
+        <div className="panel overflow-x-auto">
+          {posLoading ? (
+            <div className="p-4 text-muted">loading…</div>
+          ) : positions?.length ? (
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs text-muted">
+                <tr className="border-b border-border">
+                  <th className="p-3">Pair</th>
+                  <th className="p-3">Range</th>
+                  <th className="p-3 text-right">Principal</th>
+                  <th className="p-3 text-right">Fees</th>
+                  {mode === "advanced" && <th className="p-3 text-right">Liquidity</th>}
+                  {mode === "advanced" && <th className="p-3">Ticks</th>}
+                  {mode === "advanced" && <th className="p-3">Salt / poolId</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {positions.map((p) => (
+                  <PositionRow key={p.salt} p={p} get={get} advanced={mode === "advanced"} />
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <div className="p-4 text-muted">no open positions</div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function PositionRow({
+  p,
+  get,
+  advanced,
+}: {
+  p: PositionView;
+  get: (a: Address) => { symbol: string; decimals: number };
+  advanced: boolean;
+}) {
+  const t0 = get(p.key.currency0);
+  const t1 = get(p.key.currency1);
+  const ok = inRange(p);
+  return (
+    <tr className="border-b border-border/50">
+      <td className="p-3">
+        {t0.symbol}/{t1.symbol}
+        <span className="ml-1 text-xs text-muted">{p.key.fee / 10000}%</span>
+      </td>
+      <td className="p-3">
+        <span className={ok ? "text-up" : "text-down"}>{ok ? "in range" : "out of range"}</span>
+      </td>
+      <td className="num p-3 text-right">
+        {fmtAmount(p.amount0, t0.decimals, 2)} {t0.symbol}
+        <br />
+        {fmtAmount(p.amount1, t1.decimals, 2)} {t1.symbol}
+      </td>
+      <td className="num p-3 text-right text-muted">
+        {fmtAmount(p.fees0, t0.decimals, 4)} {t0.symbol}
+        <br />
+        {fmtAmount(p.fees1, t1.decimals, 4)} {t1.symbol}
+      </td>
+      {advanced && <td className="num p-3 text-right">{p.liquidity.toString()}</td>}
+      {advanced && (
+        <td className="num p-3">
+          {p.tickLower} … {p.tickUpper}
+        </td>
+      )}
+      {advanced && <td className="num p-3 text-xs text-muted">{shortAddr(p.salt, 10, 6)}</td>}
+    </tr>
+  );
+}
+
+function Field({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <div className="text-xs text-muted">{label}</div>
+      <div className="num text-fg">{value}</div>
+    </div>
+  );
+}
+
+function Row({ cells }: { cells: React.ReactNode[] }) {
+  return (
+    <div className="grid grid-cols-3 gap-2 p-3">
+      {cells.map((c, i) => (
+        <div key={i} className={i === 0 ? "text-fg" : "text-right"}>
+          {c}
+        </div>
+      ))}
+    </div>
+  );
+}
