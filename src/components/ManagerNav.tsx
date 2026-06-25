@@ -11,7 +11,7 @@ export function ManagerNav({ base }: { base: string }) {
     { label: "Deposit", href: `${base}/deposit` },
     { label: "Allocate", href: `${base}/allocate` },
     { label: "Withdraw", href: `${base}/withdraw` },
-    { label: "Operators", href: `${base}/operators`, disabled: true },
+    { label: "Operators", href: `${base}/operators` },
   ];
   return (
     <nav className="flex gap-1 border-b border-border text-sm">

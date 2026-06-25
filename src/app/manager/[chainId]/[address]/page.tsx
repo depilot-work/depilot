@@ -1,15 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import type { Address } from "viem";
+import { useAccount } from "wagmi";
 import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
+import { useFeeActions } from "@/hooks/useFeeActions";
 import { ManagerNav } from "@/components/ManagerNav";
 import { useMode } from "@/mode/ModeProvider";
 import { isChainDeployed } from "@/lib/contracts";
 import { fmtAmount, fmtBps, fmtUsd, inRange, shortAddr, stableToUsd } from "@/lib/format";
+import type { AllocLeg } from "@/lib/planner/allocate";
 import type { PositionView } from "@/lib/types";
 
 export default function ManagerPage({
@@ -22,8 +25,15 @@ export default function ManagerPage({
   const { mode } = useMode();
   const deployed = isChainDeployed(chainId);
 
+  const { address } = useAccount();
   const { data: info, isLoading: infoLoading } = useManagerInfo(manager, chainId);
-  const { data: positions, isLoading: posLoading } = usePortfolio(manager, chainId);
+  const { data: positions, isLoading: posLoading, refetch } = usePortfolio(manager, chainId);
+  const fees = useFeeActions(manager, chainId);
+
+  // Refresh the portfolio once a claim/reinvest confirms.
+  useEffect(() => {
+    if (fees.isConfirmed) refetch();
+  }, [fees.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // One multicall for every currency we render (managed stables + position pairs).
   const allCurrencies = useMemo(() => {
@@ -104,11 +114,21 @@ export default function ManagerPage({
                   {mode === "advanced" && <th className="p-3 text-right">Liquidity</th>}
                   {mode === "advanced" && <th className="p-3">Ticks</th>}
                   {mode === "advanced" && <th className="p-3">Salt / poolId</th>}
+                  {!!address && <th className="p-3 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody>
                 {positions.map((p) => (
-                  <PositionRow key={p.salt} p={p} get={get} advanced={mode === "advanced"} />
+                  <PositionRow
+                    key={p.salt}
+                    p={p}
+                    get={get}
+                    advanced={mode === "advanced"}
+                    showActions={!!address}
+                    busy={fees.isPending || fees.isConfirming}
+                    onClaim={() => fees.claimFees(p.salt)}
+                    onReinvest={() => fees.reinvest(legFromFees(p))}
+                  />
                 ))}
               </tbody>
             </table>
@@ -121,14 +141,35 @@ export default function ManagerPage({
   );
 }
 
+// Reinvest the position's uncollected fees: amounts bound the add to what's realizable.
+function legFromFees(p: PositionView): AllocLeg {
+  return {
+    poolId: p.salt,
+    zeroForOne: false,
+    swapAmountIn: 0n,
+    swapPriceLimit: 0n,
+    amount0Desired: p.fees0,
+    amount1Desired: p.fees1,
+    minLiquidity: 0n,
+  };
+}
+
 function PositionRow({
   p,
   get,
   advanced,
+  showActions,
+  busy,
+  onClaim,
+  onReinvest,
 }: {
   p: PositionView;
   get: (a: Address) => { symbol: string; decimals: number };
   advanced: boolean;
+  showActions: boolean;
+  busy: boolean;
+  onClaim: () => void;
+  onReinvest: () => void;
 }) {
   const t0 = get(p.key.currency0);
   const t1 = get(p.key.currency1);
@@ -159,6 +200,23 @@ function PositionRow({
         </td>
       )}
       {advanced && <td className="num p-3 text-xs text-muted">{shortAddr(p.salt, 10, 6)}</td>}
+      {showActions && (
+        <td className="p-3 text-right">
+          <div className="flex justify-end gap-1">
+            <button className="btn text-xs" disabled={busy} onClick={onClaim} title="Harvest fees to idle">
+              Claim
+            </button>
+            <button
+              className="btn text-xs"
+              disabled={busy || (p.fees0 === 0n && p.fees1 === 0n)}
+              onClick={onReinvest}
+              title="Compound fees back into the position"
+            >
+              Reinvest
+            </button>
+          </div>
+        </td>
+      )}
     </tr>
   );
 }
