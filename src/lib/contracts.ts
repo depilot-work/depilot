@@ -16,6 +16,7 @@ type DeploymentEntry = {
   feeRedeemer?: string;
   descriptor?: string;
   poolManager?: string;
+  stateView?: string; // Uniswap v4-periphery StateView (for pool slot0 reads)
   fromBlock?: number; // factory deploy block — start for getLogs discovery
 };
 
@@ -37,6 +38,7 @@ export function deploymentAddresses(chainId: number) {
     feeRedeemer: addr(e?.feeRedeemer),
     descriptor: addr(e?.descriptor),
     poolManager: addr(e?.poolManager),
+    stateView: addr(e?.stateView),
   };
 }
 

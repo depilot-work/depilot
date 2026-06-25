@@ -1,0 +1,147 @@
+import { encodeAbiParameters, keccak256, type Address, type Hex } from "viem";
+import type { PoolKey } from "@/lib/types";
+
+// Client-side liquidity math, ported from Uniswap v4 TickMath + LiquidityAmounts, so the
+// allocate form can size `minLiquidity` (the on-chain slippage floor) from the user's desired
+// amounts and the live pool price. amount{0,1}Desired bound the spend; owed <= desired.
+
+const Q96 = 1n << 96n;
+const MAX_UINT256 = (1n << 256n) - 1n;
+
+// PoolId = keccak256(abi.encode(PoolKey)) — must match V4's `key.toId()`.
+const POOLKEY_ABI = [
+  {
+    type: "tuple",
+    components: [
+      { name: "currency0", type: "address" },
+      { name: "currency1", type: "address" },
+      { name: "fee", type: "uint24" },
+      { name: "tickSpacing", type: "int24" },
+      { name: "hooks", type: "address" },
+    ],
+  },
+] as const;
+
+export function poolIdOf(key: PoolKey): Hex {
+  return keccak256(
+    encodeAbiParameters(POOLKEY_ABI, [
+      {
+        currency0: key.currency0,
+        currency1: key.currency1,
+        fee: key.fee,
+        tickSpacing: key.tickSpacing,
+        hooks: key.hooks,
+      },
+    ]),
+  );
+}
+
+// TickMath.getSqrtRatioAtTick — exact bigint port.
+export function getSqrtRatioAtTick(tick: number): bigint {
+  const absTick = BigInt(tick < 0 ? -tick : tick);
+  let ratio =
+    (absTick & 0x1n) !== 0n
+      ? 0xfffcb933bd6fad37aa2d162d1a594001n
+      : 0x100000000000000000000000000000000n;
+  const m = (bit: bigint, c: bigint) => {
+    if ((absTick & bit) !== 0n) ratio = (ratio * c) >> 128n;
+  };
+  m(0x2n, 0xfff97272373d413259a46990580e213an);
+  m(0x4n, 0xfff2e50f5f656932ef12357cf3c7fdccn);
+  m(0x8n, 0xffe5caca7e10e4e61c3624eaa0941cd0n);
+  m(0x10n, 0xffcb9843d60f6159c9db58835c926644n);
+  m(0x20n, 0xff973b41fa98c081472e6896dfb254c0n);
+  m(0x40n, 0xff2ea16466c96a3843ec78b326b52861n);
+  m(0x80n, 0xfe5dee046a99a2a811c461f1969c3053n);
+  m(0x100n, 0xfcbe86c7900a88aedcffc83b479aa3a4n);
+  m(0x200n, 0xf987a7253ac413176f2b074cf7815e54n);
+  m(0x400n, 0xf3392b0822b70005940c7a398e4b70f3n);
+  m(0x800n, 0xe7159475a2c29b7443b29c7fa6e889d9n);
+  m(0x1000n, 0xd097f3bdfd2022b8845ad8f792aa5825n);
+  m(0x2000n, 0xa9f746462d870fdf8a65dc1f90e061e5n);
+  m(0x4000n, 0x70d869a156d2a1b890bb3df62baf32f7n);
+  m(0x8000n, 0x31be135f97d08fd981231505542fcfa6n);
+  m(0x10000n, 0x09aa508b5b7a84e1c677de54f3e99bc9n);
+  m(0x20000n, 0x005d6af8dedb81196699c329225ee604n);
+  m(0x40000n, 0x002216e584f5fa1ea926041bedfe98n);
+  m(0x80000n, 0x0048a170391f7dc42444e8fa2n);
+
+  if (tick > 0) ratio = MAX_UINT256 / ratio;
+  // sqrtPriceX96 = ratio >> 32, rounding up.
+  return (ratio >> 32n) + (ratio % (1n << 32n) === 0n ? 0n : 1n);
+}
+
+function getLiquidityForAmount0(sqrtA: bigint, sqrtB: bigint, amount0: bigint): bigint {
+  if (sqrtA > sqrtB) [sqrtA, sqrtB] = [sqrtB, sqrtA];
+  if (sqrtB === sqrtA) return 0n;
+  const intermediate = (sqrtA * sqrtB) / Q96;
+  return (amount0 * intermediate) / (sqrtB - sqrtA);
+}
+
+function getLiquidityForAmount1(sqrtA: bigint, sqrtB: bigint, amount1: bigint): bigint {
+  if (sqrtA > sqrtB) [sqrtA, sqrtB] = [sqrtB, sqrtA];
+  if (sqrtB === sqrtA) return 0n;
+  return (amount1 * Q96) / (sqrtB - sqrtA);
+}
+
+// LiquidityAmounts.getLiquidityForAmounts.
+export function getLiquidityForAmounts(
+  sqrtP: bigint,
+  sqrtA: bigint,
+  sqrtB: bigint,
+  amount0: bigint,
+  amount1: bigint,
+): bigint {
+  if (sqrtA > sqrtB) [sqrtA, sqrtB] = [sqrtB, sqrtA];
+  if (sqrtP <= sqrtA) return getLiquidityForAmount0(sqrtA, sqrtB, amount0);
+  if (sqrtP < sqrtB) {
+    const l0 = getLiquidityForAmount0(sqrtP, sqrtB, amount0);
+    const l1 = getLiquidityForAmount1(sqrtA, sqrtP, amount1);
+    return l0 < l1 ? l0 : l1;
+  }
+  return getLiquidityForAmount1(sqrtA, sqrtB, amount1);
+}
+
+export type AllocLeg = {
+  poolId: Hex;
+  zeroForOne: boolean;
+  swapAmountIn: bigint;
+  swapPriceLimit: bigint;
+  amount0Desired: bigint;
+  amount1Desired: bigint;
+  minLiquidity: bigint;
+};
+
+export type PlanInput = {
+  key: PoolKey;
+  tickLower: number;
+  tickUpper: number;
+  sqrtPriceX96: bigint; // live pool price (StateView.getSlot0)
+  amount0Desired: bigint;
+  amount1Desired: bigint;
+  slippageBps?: number; // floor = estimatedL * (1 - slippage); default 50 bps
+};
+
+// Estimated liquidity for the desired amounts at the live price.
+export function estimateLiquidity(p: PlanInput): bigint {
+  const sqrtA = getSqrtRatioAtTick(p.tickLower);
+  const sqrtB = getSqrtRatioAtTick(p.tickUpper);
+  return getLiquidityForAmounts(p.sqrtPriceX96, sqrtA, sqrtB, p.amount0Desired, p.amount1Desired);
+}
+
+// Build a no-pre-swap AllocLeg with minLiquidity sized from slippage. Pre-swap fields are left
+// zero; Advanced mode can set zeroForOne/swapAmountIn/swapPriceLimit on the returned leg.
+export function planAllocLeg(p: PlanInput): AllocLeg {
+  const est = estimateLiquidity(p);
+  const bps = BigInt(p.slippageBps ?? 50);
+  const minLiquidity = (est * (10_000n - bps)) / 10_000n;
+  return {
+    poolId: poolIdOf(p.key),
+    zeroForOne: false,
+    swapAmountIn: 0n,
+    swapPriceLimit: 0n,
+    amount0Desired: p.amount0Desired,
+    amount1Desired: p.amount1Desired,
+    minLiquidity,
+  };
+}

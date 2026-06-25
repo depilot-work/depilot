@@ -9,7 +9,7 @@ export function ManagerNav({ base }: { base: string }) {
   const tabs: { label: string; href: string; disabled?: boolean }[] = [
     { label: "Portfolio", href: base },
     { label: "Deposit", href: `${base}/deposit` },
-    { label: "Allocate", href: `${base}/allocate`, disabled: true },
+    { label: "Allocate", href: `${base}/allocate` },
     { label: "Withdraw", href: `${base}/withdraw`, disabled: true },
     { label: "Operators", href: `${base}/operators`, disabled: true },
   ];
