@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useAccount, useChainId } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
 import { useManagers } from "@/hooks/useManagers";
@@ -16,9 +17,15 @@ export default function HubPage() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-lg font-semibold">My Managers</h1>
-        <button className="btn btn-accent" disabled={!isConnected || !deployed}>
-          + Create
-        </button>
+        {isConnected && deployed ? (
+          <Link href="/create" className="btn btn-accent">
+            + Create
+          </Link>
+        ) : (
+          <button className="btn btn-accent" disabled>
+            + Create
+          </button>
+        )}
       </div>
 
       {!isConnected && (
