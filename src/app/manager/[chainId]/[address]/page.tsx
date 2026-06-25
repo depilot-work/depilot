@@ -6,6 +6,7 @@ import type { Address } from "viem";
 import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
+import { ManagerNav } from "@/components/ManagerNav";
 import { useMode } from "@/mode/ModeProvider";
 import { isChainDeployed } from "@/lib/contracts";
 import { fmtAmount, fmtBps, fmtUsd, inRange, shortAddr, stableToUsd } from "@/lib/format";
@@ -45,6 +46,7 @@ export default function ManagerPage({
       <Link href="/" className="text-xs text-muted hover:text-fg">
         ← all managers
       </Link>
+      <ManagerNav base={`/manager/${chainId}/${manager}`} />
 
       {/* Header */}
       <div className="panel p-4">
