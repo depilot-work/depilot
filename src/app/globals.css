@@ -1,0 +1,31 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background-color: theme("colors.bg");
+  color: theme("colors.fg");
+}
+
+/* Tabular, monospace numbers everywhere financial. */
+.num {
+  font-family: theme("fontFamily.mono");
+  font-variant-numeric: tabular-nums;
+}
+
+@layer components {
+  .panel {
+    @apply rounded-lg border border-border bg-panel;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center rounded-md border border-border bg-panel-2 px-3 py-1.5 text-sm font-medium text-fg transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-accent {
+    @apply border-accent/40 bg-accent/10 text-accent hover:bg-accent/20;
+  }
+}

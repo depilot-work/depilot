@@ -1,0 +1,11 @@
+{
+  "_comment": "Per-chainId infrastructure addresses. These are deploy OUTPUTS (broadcast/), NOT in the contracts' chain_params.json. A chain with no entry is gated in the UI as 'not deployed'. Fill after deploying StableLPFactory + impl + UniLens + FeeRedeemer + descriptor to each chain.",
+  "1301": {
+    "name": "Unichain Sepolia",
+    "factory": "0x0000000000000000000000000000000000000000",
+    "lens": "0x0000000000000000000000000000000000000000",
+    "feeRedeemer": "0x0000000000000000000000000000000000000000",
+    "descriptor": "0x0000000000000000000000000000000000000000",
+    "poolManager": "0x00B036B58a818B1BC34d502D3fE730Db729e62AC"
+  }
+}
