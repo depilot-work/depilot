@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
 const outDir =
-  process.argv[2] ?? resolve(root, "..", "uniswap-smart-wallet", "out");
+  process.argv[2] ?? resolve(root, "..", "uni-smart-wallet", "out");
 const abiDir = resolve(root, "abi");
 
 const CONTRACTS = [

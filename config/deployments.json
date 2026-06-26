@@ -1,12 +1,24 @@
 {
-  "_comment": "Per-chainId infrastructure addresses. These are deploy OUTPUTS (broadcast/), NOT in the contracts' chain_params.json. A chain with no entry is gated in the UI as 'not deployed'. Fill after deploying StableLPFactory + impl + UniLens + FeeRedeemer + descriptor to each chain.",
+  "130": {
+    "descriptor": "0xa950991F86eF1b79Db65c4F3893dA9408A1ce157",
+    "factory": "0xf58208676a7b5a604df41ca25b5310f3cc997bF3",
+    "feeRedeemer": "0x28466e3e92CB6FB292618D0faEbB49624f4d6f0C",
+    "fromBlock": 51717982,
+    "impl": "0x7A3c8F45b809078da58d17fb6Cd059334622838F",
+    "lens": "0x54B328Ef3A93b4a22896187588166fF361Ea0f1E",
+    "name": "unichain",
+    "poolManager": "0x1F98400000000000000000000000000000000004"
+  },
   "1301": {
-    "name": "Unichain Sepolia",
-    "factory": "0x0000000000000000000000000000000000000000",
-    "lens": "0x0000000000000000000000000000000000000000",
-    "feeRedeemer": "0x0000000000000000000000000000000000000000",
-    "descriptor": "0x0000000000000000000000000000000000000000",
+    "name": "unichain-sepolia",
+    "factory": "0x28FCfBfe685eFde342FA9eb99a6BDfBA5F93CC39",
+    "lens": "0x551a0CbD40E16535eeAFbbbC7581c0A820d7E2f3",
+    "feeRedeemer": "0x564C2c8B7510840EBeE929028f9800eA59DBd668",
+    "descriptor": "0x32f1075607fdC893Bbf1367Ca2ca38C02B66d5dF",
     "poolManager": "0x00B036B58a818B1BC34d502D3fE730Db729e62AC",
-    "stateView": "0x0000000000000000000000000000000000000000"
-  }
+    "stateView": "0x0000000000000000000000000000000000000000",
+    "fromBlock": 55613383,
+    "impl": "0x1d6A2421a5c10607cBBCb7FA1BBA73FF9a510523"
+  },
+  "_comment": "Per-chainId infrastructure addresses. These are deploy OUTPUTS (broadcast/), NOT in the contracts' chain_params.json. A chain with no entry is gated in the UI as 'not deployed'. Fill after deploying StableLPFactory + impl + UniLens + FeeRedeemer + descriptor to each chain."
 }

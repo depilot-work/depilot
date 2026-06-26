@@ -420,38 +420,6 @@ export const StableLPManagerAbi = [
   },
   {
     "type": "function",
-    "name": "lockAuthority",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "lockedLiquidity",
-    "inputs": [
-      {
-        "name": "",
-        "type": "bytes32",
-        "internalType": "bytes32"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint128",
-        "internalType": "uint128"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "managedStables",
     "inputs": [
       {
@@ -900,37 +868,6 @@ export const StableLPManagerAbi = [
         "name": "approved",
         "type": "bool",
         "internalType": "bool"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "setLock",
-    "inputs": [
-      {
-        "name": "salt",
-        "type": "bytes32",
-        "internalType": "bytes32"
-      },
-      {
-        "name": "amount",
-        "type": "uint128",
-        "internalType": "uint128"
-      }
-    ],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "setLockAuthority",
-    "inputs": [
-      {
-        "name": "a",
-        "type": "address",
-        "internalType": "address"
       }
     ],
     "outputs": [],
@@ -1784,16 +1721,6 @@ export const StableLPManagerAbi = [
   },
   {
     "type": "error",
-    "name": "LiquidityLocked",
-    "inputs": []
-  },
-  {
-    "type": "error",
-    "name": "LockAuthorityAlreadySet",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "MinLiquidityNotMet",
     "inputs": [
       {
@@ -1843,11 +1770,6 @@ export const StableLPManagerAbi = [
         "internalType": "uint256"
       }
     ]
-  },
-  {
-    "type": "error",
-    "name": "NotLockAuthority",
-    "inputs": []
   },
   {
     "type": "error",
