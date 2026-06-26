@@ -4,6 +4,7 @@ import type { Hex } from "viem";
 import { usePool } from "@/hooks/usePool";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { TokenIcon } from "@/components/TokenIcon";
+import { BackButton } from "@/components/BackButton";
 import { Copyable } from "@/components/CopyButton";
 import { SUPPORTED_CHAINS } from "@config/chains";
 import { fmtDate, fmtUsd, shortAddr } from "@/lib/format";
@@ -16,6 +17,7 @@ export default function PoolCardPage({ params }: { params: { chainId: string; po
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
+      <BackButton />
       <h1 className="text-lg font-semibold">Pool</h1>
       {!hasSource ? (
         <div className="panel p-6 text-warn">No pool index (subgraph) for this chain.</div>

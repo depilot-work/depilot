@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useAccount, useConnect, useDisconnect } from "wagmi";
 import { APP_NAME, APP_TAGLINE, APP_VERSION } from "@config/app";
 import { NetworkSelector } from "@/components/NetworkSelector";
@@ -17,7 +18,7 @@ export function Header() {
 
   return (
     <header className="flex items-center justify-between border-b border-border px-4 py-3">
-      <div className="flex items-center gap-2.5">
+      <Link href="/" className="flex items-center gap-2.5">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/envelop.svg" alt="" className="h-7 w-7" />
         <div className="leading-tight">
@@ -29,7 +30,7 @@ export function Header() {
           </div>
           <span className="hidden text-xs text-muted sm:block">{APP_TAGLINE}</span>
         </div>
-      </div>
+      </Link>
 
       <div className="flex items-center gap-2">
         <NetworkSelector />

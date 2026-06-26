@@ -7,6 +7,7 @@ import { usePosition } from "@/hooks/usePosition";
 import { usePool } from "@/hooks/usePool";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { TokenIcon } from "@/components/TokenIcon";
+import { BackButton } from "@/components/BackButton";
 import { Copyable } from "@/components/CopyButton";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { fmtAmount, fmtDate, fmtUsd, inRange, shortAddr, stableToUsd } from "@/lib/format";
@@ -31,6 +32,7 @@ export default function PositionCardPage({
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
+      <BackButton fallback={`/manager/${chainId}/${manager}`} />
       <h1 className="text-lg font-semibold">Position</h1>
       {isLoading ? (
         <div className="panel p-6 text-muted">Loading position…</div>
