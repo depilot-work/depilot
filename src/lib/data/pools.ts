@@ -1,5 +1,6 @@
 import type { Address, Hex } from "viem";
 import { v4SubgraphUrl } from "@config/subgraphs";
+import { stablecoinsFor } from "@config/stablecoins";
 import { NATIVE_ADDRESS } from "@/lib/types";
 
 // A hookless pool candidate the create-flow can turn into a PoolConfig.
@@ -46,15 +47,28 @@ type SubgraphPool = {
 // no subgraph/key is configured for the chain (e.g. Unichain Sepolia — use manual entry there).
 export async function fetchHooklessPools(
   chainId: number,
-  opts: { first?: number; stableOnly?: boolean } = {},
+  opts: { first?: number; stableOnly?: boolean; minTvlUsd?: number } = {},
 ): Promise<PoolCandidate[]> {
   const url = v4SubgraphUrl(chainId);
   if (!url) return [];
 
   const first = opts.first ?? 100;
+  const allowlist = opts.stableOnly ? stablecoinsFor(chainId) : null;
+
+  // Push the stable/stable filter into the query when an allowlist exists: the V4 subgraph stores
+  // token0/token1 address-sorted, so the same address set on both token0_in/token1_in selects
+  // exactly stable/stable pairs — already TVL-ordered, no need to fish them out of the global top-N.
+  const whereParts = [`hooks: "${ZERO_HOOKS}"`];
+  if (allowlist) {
+    const inList = JSON.stringify(allowlist.map((a) => a.toLowerCase()));
+    whereParts.push(`token0_in: ${inList}`, `token1_in: ${inList}`);
+  }
+  // Drop dust/spam pools at the source. V4 lets anyone open a pool at any fee tier, so a stable
+  // pair has dozens of near-empty ($0–$3 TVL) deployments; a TVL floor keeps the list meaningful.
+  if (opts.minTvlUsd) whereParts.push(`totalValueLockedUSD_gte: "${opts.minTvlUsd}"`);
   const query = `{
     pools(first: ${first}, orderBy: totalValueLockedUSD, orderDirection: desc,
-          where: { hooks: "${ZERO_HOOKS}" }) {
+          where: { ${whereParts.join(", ")} }) {
       id feeTier tickSpacing hooks totalValueLockedUSD
       token0 { id symbol decimals }
       token1 { id symbol decimals }
@@ -87,6 +101,9 @@ export async function fetchHooklessPools(
     }),
   );
 
+  // Allowlist path is already pure stable/stable. Otherwise fall back to the symbol regex
+  // (subgraph chains without an allowlist), or pass through for the advanced (non-stable) path.
+  if (allowlist) return mapped;
   return opts.stableOnly
     ? mapped.filter((p) => looksStable(p.symbol0) && looksStable(p.symbol1))
     : mapped;

@@ -175,25 +175,29 @@ function DiscoveryList({
   if (pools.length === 0) return <p className="text-muted">No hookless stable pools found.</p>;
 
   const k = (p: PoolCandidate) => `${p.currency0.toLowerCase()}-${p.currency1.toLowerCase()}-${p.fee}`;
+  const shown = pools.slice(0, 16); // already TVL-desc from the subgraph
   return (
-    <div className="grid gap-2 sm:grid-cols-2">
-      {pools.map((p) => {
-        const added = selectedKeys.includes(k(p));
-        return (
-          <button
-            key={p.poolId ?? k(p)}
-            disabled={added}
-            onClick={() => onAdd(p)}
-            className="panel flex items-center justify-between p-3 text-left transition-colors hover:border-accent disabled:opacity-40"
-          >
-            <span className="text-sm text-fg">
-              {p.symbol0}/{p.symbol1} <span className="text-xs text-muted">{p.fee / 10000}%</span>
-            </span>
-            <span className="num text-xs text-muted">{p.tvlUsd ? fmtUsd(p.tvlUsd) : ""}</span>
-          </button>
-        );
-      })}
-    </div>
+    <>
+      {!advanced && <p className="mb-2 text-xs text-muted">Most liquid stable pools on this chain.</p>}
+      <div className="grid gap-2 sm:grid-cols-2">
+        {shown.map((p) => {
+          const added = selectedKeys.includes(k(p));
+          return (
+            <button
+              key={p.poolId ?? k(p)}
+              disabled={added}
+              onClick={() => onAdd(p)}
+              className="panel flex items-center justify-between p-3 text-left transition-colors hover:border-accent disabled:opacity-40"
+            >
+              <span className="text-sm text-fg">
+                {p.symbol0}/{p.symbol1} <span className="text-xs text-muted">{p.fee / 10000}%</span>
+              </span>
+              <span className="num text-xs text-muted">{p.tvlUsd ? fmtUsd(p.tvlUsd) : ""}</span>
+            </button>
+          );
+        })}
+      </div>
+    </>
   );
 }
 

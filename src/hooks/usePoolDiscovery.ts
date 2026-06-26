@@ -9,10 +9,11 @@ import { v4SubgraphUrl } from "@config/subgraphs";
 // UI can fall back to manual pool entry.
 export function usePoolDiscovery(chainId: number, stableOnly = true) {
   const hasSource = !!v4SubgraphUrl(chainId);
+  const minTvlUsd = 1_000;
   const q = useQuery<PoolCandidate[]>({
-    queryKey: ["pools", chainId, stableOnly],
+    queryKey: ["pools", chainId, stableOnly, minTvlUsd],
     enabled: hasSource,
-    queryFn: () => fetchHooklessPools(chainId, { stableOnly, first: 100 }),
+    queryFn: () => fetchHooklessPools(chainId, { stableOnly, first: 50, minTvlUsd }),
     staleTime: 60_000,
   });
   return { ...q, hasSource };
