@@ -56,8 +56,10 @@ outputs**, not part of the contracts' `chain_params.json`. They live in
 (or zero factory/lens) is gated in the UI as "not deployed".
 
 After deploying the stack (contracts repo: `script/DeployStableLP.s.sol` writes
-`deployments/<chainId>.json`), copy `factory`, `lens`, `feeRedeemer`, `descriptor`,
-`poolManager`, and `fromBlock` into `config/deployments.json`.
+`deployments/<chainId>.json`), run `npm run sync-deployments` to pull the latest addresses per
+network into `config/deployments.json`. It merges field-by-field — refreshing the deploy outputs
+while preserving the manually-set `stateView` (a Uniswap deployment) and any untouched chains.
+Point it elsewhere with an arg: `node scripts/sync-deployments.mjs /path/to/contracts/deployments`.
 
 ## Develop
 

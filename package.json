@@ -9,7 +9,8 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "sync-abi": "node scripts/sync-abi.mjs"
+    "sync-abi": "node scripts/sync-abi.mjs",
+    "sync-deployments": "node scripts/sync-deployments.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.59.0",
