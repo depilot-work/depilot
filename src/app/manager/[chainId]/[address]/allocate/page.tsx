@@ -12,7 +12,7 @@ import { usePoolSlot0 } from "@/hooks/usePoolSlot0";
 import { useAllocate } from "@/hooks/useAllocate";
 import { ManagerNav } from "@/components/ManagerNav";
 import { useMode } from "@/mode/ModeProvider";
-import { poolIdOf, planAllocLeg, type AllocLeg } from "@/lib/planner/allocate";
+import { poolIdOf, planAllocLeg, swapPriceLimit, type AllocLeg } from "@/lib/planner/allocate";
 import { shortAddr } from "@/lib/format";
 
 export default function AllocatePage({ params }: { params: { chainId: string; address: string } }) {
@@ -47,6 +47,12 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
   const [fromStable, setFromStable] = useState<Address | undefined>();
   const [fromAmount, setFromAmount] = useState("");
   const [rawMinLiq, setRawMinLiq] = useState("");
+
+  // Advanced pre-swap: convert one side before adding (single-asset entry). swapAmountIn is
+  // denominated in the input token (currency0 when zeroForOne, else currency1).
+  const [zeroForOne, setZeroForOne] = useState(true);
+  const [swapInStr, setSwapInStr] = useState("");
+  const [rawPriceLimit, setRawPriceLimit] = useState("");
 
   const { allocate, allocateFrom, hash, isPending, isConfirming, isConfirmed, error } = useAllocate(manager, chainId);
 
@@ -94,6 +100,19 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
     }
   }
   if (leg && advanced && rawMinLiq) leg = { ...leg, minLiquidity: BigInt(rawMinLiq) };
+
+  // Merge an Advanced pre-swap into the leg: swapAmountIn is parsed in the input token's decimals;
+  // the price guard auto-derives from the live price + slippage (raw override when no StateView).
+  const inputDecimals = zeroForOne ? t0?.decimals : t1?.decimals;
+  const swapIn = advanced ? safeParse(swapInStr, inputDecimals) : undefined;
+  if (leg && advanced && swapIn !== undefined && swapIn > 0n) {
+    const limit = slot0.sqrtPriceX96
+      ? swapPriceLimit(slot0.sqrtPriceX96, zeroForOne, slippageBps)
+      : rawPriceLimit
+        ? BigInt(rawPriceLimit)
+        : 0n;
+    leg = { ...leg, zeroForOne, swapAmountIn: swapIn, swapPriceLimit: limit };
+  }
 
   const fromAmtParsed = useAllocateFrom && fromStable ? safeParse(fromAmount, meta(fromStable).decimals) : undefined;
   const submittable =
@@ -172,6 +191,32 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
               {!slot0.sqrtPriceX96 && (
                 <AmtInput label="minLiquidity (raw)" value={rawMinLiq} onChange={setRawMinLiq} />
               )}
+
+              {/* Pre-swap: convert one side before the add (single-asset entry). */}
+              <div className="space-y-2 rounded-md border border-border bg-panel-2 p-2">
+                <div className="text-xs text-muted">Pre-swap (optional — fund both sides from one asset)</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <select className="btn" value={zeroForOne ? "0to1" : "1to0"} onChange={(e) => setZeroForOne(e.target.value === "0to1")}>
+                    <option value="0to1">swap {t0?.symbol ?? "token0"} → {t1?.symbol ?? "token1"}</option>
+                    <option value="1to0">swap {t1?.symbol ?? "token1"} → {t0?.symbol ?? "token0"}</option>
+                  </select>
+                  <AmtInput
+                    label={`swapAmountIn (${(zeroForOne ? t0?.symbol : t1?.symbol) ?? "?"})`}
+                    value={swapInStr}
+                    onChange={setSwapInStr}
+                  />
+                </div>
+                {swapInStr &&
+                  (slot0.sqrtPriceX96 ? (
+                    <p className="num text-xs text-muted">
+                      swapPriceLimit (auto, {slippageBps} bps):{" "}
+                      <span className="text-fg">{swapPriceLimit(slot0.sqrtPriceX96, zeroForOne, slippageBps).toString()}</span>
+                    </p>
+                  ) : (
+                    <AmtInput label="swapPriceLimit (raw sqrtPriceX96)" value={rawPriceLimit} onChange={setRawPriceLimit} />
+                  ))}
+              </div>
+
               <label className="flex items-center gap-2 text-xs text-muted">
                 <input type="checkbox" checked={useAllocateFrom} onChange={(e) => setUseAllocateFrom(e.target.checked)} />
                 use allocateFrom (draw a specific just-deposited stable)

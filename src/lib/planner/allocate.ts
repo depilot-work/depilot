@@ -129,6 +129,17 @@ export function estimateLiquidity(p: PlanInput): bigint {
   return getLiquidityForAmounts(p.sqrtPriceX96, sqrtA, sqrtB, p.amount0Desired, p.amount1Desired);
 }
 
+// sqrtPriceLimitX96 guard for a pre-swap leg, derived from the live price ± slippage. Selling
+// token0 (zeroForOne) pushes price down, so the limit is a lower bound; buying token0 pushes it
+// up, so the limit is an upper bound. Matches the AllocLeg.swapPriceLimit field the manager passes
+// straight into the V4 swap.
+export function swapPriceLimit(sqrtPriceX96: bigint, zeroForOne: boolean, slippageBps: number): bigint {
+  const bps = BigInt(slippageBps);
+  return zeroForOne
+    ? (sqrtPriceX96 * (10_000n - bps)) / 10_000n
+    : (sqrtPriceX96 * (10_000n + bps)) / 10_000n;
+}
+
 // Build a no-pre-swap AllocLeg with minLiquidity sized from slippage. Pre-swap fields are left
 // zero; Advanced mode can set zeroForOne/swapAmountIn/swapPriceLimit on the returned leg.
 export function planAllocLeg(p: PlanInput): AllocLeg {

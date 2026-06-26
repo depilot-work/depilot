@@ -7,7 +7,8 @@
     "impl": "0x7A3c8F45b809078da58d17fb6Cd059334622838F",
     "lens": "0x54B328Ef3A93b4a22896187588166fF361Ea0f1E",
     "name": "unichain",
-    "poolManager": "0x1F98400000000000000000000000000000000004"
+    "poolManager": "0x1F98400000000000000000000000000000000004",
+    "stateView": "0x86e8631a016f9068c3f085faf484ee3f5fdee8f2"
   },
   "1301": {
     "name": "unichain-sepolia",
