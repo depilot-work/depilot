@@ -8,10 +8,13 @@ import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { useFeeActions } from "@/hooks/useFeeActions";
+import { useManagerNft } from "@/hooks/useManagerNft";
+import { useSetDescriptor } from "@/hooks/useSetDescriptor";
 import { ManagerNav } from "@/components/ManagerNav";
+import { ManagerNft } from "@/components/ManagerNft";
 import { Copyable, CopyButton } from "@/components/CopyButton";
 import { useMode } from "@/mode/ModeProvider";
-import { isChainDeployed } from "@/lib/contracts";
+import { deploymentAddresses, isChainDeployed } from "@/lib/contracts";
 import { fmtAmount, fmtUsd, inRange, shortAddr, stableToUsd } from "@/lib/format";
 import { poolIdOf, type AllocLeg } from "@/lib/planner/allocate";
 import type { PoolConfig, PositionView } from "@/lib/types";
@@ -30,6 +33,18 @@ export default function ManagerPage({
   const { data: info, isLoading: infoLoading } = useManagerInfo(manager, chainId);
   const { data: positions, isLoading: posLoading, refetch } = usePortfolio(manager, chainId);
   const fees = useFeeActions(manager, chainId);
+  const nft = useManagerNft(manager, chainId);
+  const setDesc = useSetDescriptor(manager, chainId);
+
+  const isOwner = !!address && !!info && address.toLowerCase() === info.owner.toLowerCase();
+  const descriptorAddr = deploymentAddresses(chainId).descriptor as Address | undefined;
+  const descriptorConnected =
+    !!descriptorAddr && !!nft.descriptor && nft.descriptor.toLowerCase() === descriptorAddr.toLowerCase();
+
+  // Refresh the artwork once a descriptor connection confirms.
+  useEffect(() => {
+    if (setDesc.isConfirmed) nft.refetch();
+  }, [setDesc.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Refresh the portfolio once a claim/reinvest confirms.
   useEffect(() => {
@@ -60,19 +75,44 @@ export default function ManagerPage({
       <ManagerNav base={`/manager/${chainId}/${manager}`} />
 
       {/* Header */}
-      <div className="panel p-4">
-        <div className="num flex items-center gap-1 text-fg">
-          <span className="truncate">{manager}</span>
-          <CopyButton value={manager} title="Copy manager address" />
-        </div>
-        {infoLoading ? (
-          <div className="mt-2 text-muted">loading…</div>
-        ) : info ? (
-          <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
-            <Field label="Owner" value={<Copyable value={info.owner}>{shortAddr(info.owner)}</Copyable>} />
-            <Field label="Pools" value={String(info.pools.length)} />
+      <div className="panel flex items-start gap-4 p-4">
+        {nft.image && <ManagerNft image={nft.image} name={nft.name} size={96} />}
+        <div className="min-w-0 flex-1">
+          <div className="num flex items-center gap-1 text-fg">
+            <span className="truncate">{manager}</span>
+            <CopyButton value={manager} title="Copy manager address" />
           </div>
-        ) : null}
+          {infoLoading ? (
+            <div className="mt-2 text-muted">loading…</div>
+          ) : info ? (
+            <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
+              <Field label="Owner" value={<Copyable value={info.owner}>{shortAddr(info.owner)}</Copyable>} />
+              <Field label="Pools" value={String(info.pools.length)} />
+            </div>
+          ) : null}
+
+          {/* NFT descriptor: owner can wire the on-chain artwork descriptor (address from deployments.json). */}
+          {descriptorAddr && (
+            <div className="mt-3 flex items-center gap-2 text-xs">
+              {descriptorConnected ? (
+                <span className="text-muted">✓ NFT descriptor connected</span>
+              ) : isOwner ? (
+                <>
+                  <button
+                    className="btn btn-accent text-xs"
+                    disabled={setDesc.isPending || setDesc.isConfirming}
+                    onClick={() => setDesc.setDescriptor(descriptorAddr)}
+                  >
+                    {setDesc.isPending ? "Confirm in wallet…" : setDesc.isConfirming ? "Connecting…" : "Connect NFT descriptor"}
+                  </button>
+                  {setDesc.error && <span className="text-danger">{(setDesc.error as Error).message}</span>}
+                </>
+              ) : (
+                <span className="text-muted">No NFT descriptor (owner can connect one)</span>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Configured pools (Advanced) */}

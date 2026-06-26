@@ -6,7 +6,9 @@ import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { useCreatedAt } from "@/hooks/useCreatedAt";
+import { useManagerNft } from "@/hooks/useManagerNft";
 import { TokenIcon } from "@/components/TokenIcon";
+import { ManagerNft } from "@/components/ManagerNft";
 import { fmtDate, fmtUsd, shortAddr, stableToUsd } from "@/lib/format";
 
 const MAX_ICONS = 5;
@@ -24,6 +26,7 @@ export function ManagerCard({
   const { data: positions } = usePortfolio(manager, chainId);
   const { get } = useTokenMetas(data?.managedStables, chainId);
   const { data: createdTs } = useCreatedAt(blockNumber, chainId);
+  const nft = useManagerNft(manager, chainId);
 
   const idleUsd =
     data?.idleBalances.reduce((sum, bal, i) => sum + stableToUsd(bal, get(data.managedStables[i]).decimals), 0) ?? 0;
@@ -42,7 +45,9 @@ export function ManagerCard({
       href={`/manager/${chainId}/${manager}`}
       className="panel flex items-start justify-between gap-3 p-4 transition-colors hover:border-accent"
     >
-      <div className="min-w-0">
+      <div className="flex min-w-0 items-start gap-3">
+        {nft.image && <ManagerNft image={nft.image} name={nft.name} size={52} />}
+        <div className="min-w-0">
         <div className="num text-fg">{shortAddr(manager)}</div>
 
         {/* stablecoin icons */}
@@ -58,6 +63,7 @@ export function ManagerCard({
         <div className="mt-2 text-xs text-muted">
           {isLoading ? "loading…" : `${data?.pools.length ?? 0} pools · ${stables.length} stables`}
           {createdTs ? <span> · created {fmtDate(createdTs)}</span> : null}
+        </div>
         </div>
       </div>
 
