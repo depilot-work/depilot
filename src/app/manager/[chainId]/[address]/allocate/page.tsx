@@ -54,6 +54,9 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
   const [swapInStr, setSwapInStr] = useState("");
   const [rawPriceLimit, setRawPriceLimit] = useState("");
 
+  // Batch: the on-chain allocate(AllocLeg[]) takes many legs in one tx. Queue legs across pools here.
+  const [batch, setBatch] = useState<{ leg: AllocLeg; label: string }[]>([]);
+
   const { allocate, allocateFrom, hash, isPending, isConfirming, isConfirmed, error } = useAllocate(manager, chainId);
 
   useEffect(() => {
@@ -115,18 +118,32 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
   }
 
   const fromAmtParsed = useAllocateFrom && fromStable ? safeParse(fromAmount, meta(fromStable).decimals) : undefined;
+
+  // Legs to submit: the queued batch, plus the current in-progress leg if one is configured.
+  const legs: AllocLeg[] = [...batch.map((b) => b.leg), ...(leg ? [leg] : [])];
   const submittable =
-    !!leg &&
+    legs.length > 0 &&
     !isPending &&
     !isConfirming &&
     (!useAllocateFrom || (!!fromStable && fromAmtParsed !== undefined && fromAmtParsed > 0n));
 
+  function addLeg() {
+    if (!leg || !t0 || !t1) return;
+    const label = `${t0.symbol}/${t1.symbol} ${pool!.key.fee / 10000}%`;
+    setBatch((b) => [...b, { leg, label }]);
+    // Clear the per-pool inputs so the next leg starts fresh.
+    setAmt0("");
+    setAmt1("");
+    setSwapInStr("");
+    setRawMinLiq("");
+  }
+
   function submit() {
-    if (!leg) return;
+    if (legs.length === 0) return;
     if (useAllocateFrom && fromStable && fromAmtParsed !== undefined) {
-      allocateFrom(fromStable, fromAmtParsed, [leg]);
+      allocateFrom(fromStable, fromAmtParsed, legs);
     } else {
-      allocate([leg]);
+      allocate(legs);
     }
   }
 
@@ -246,9 +263,36 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
             </div>
           )}
 
-          <button className="btn btn-accent w-full" disabled={!submittable} onClick={submit}>
-            {isPending ? "Confirm in wallet…" : isConfirming ? "Allocating…" : "Allocate"}
-          </button>
+          {/* Batch: queue multiple legs (across pools) into one allocate() tx. */}
+          {batch.length > 0 && (
+            <div className="space-y-1 border-t border-border pt-3">
+              <div className="text-xs font-semibold text-muted">Batch ({batch.length} legs)</div>
+              {batch.map((b, i) => (
+                <div key={i} className="flex items-center justify-between rounded-md bg-panel-2 px-3 py-2 text-sm">
+                  <span>
+                    {b.label}
+                    {b.leg.swapAmountIn > 0n && <span className="ml-2 text-xs text-muted">+ pre-swap</span>}
+                  </span>
+                  <button className="btn text-danger" onClick={() => setBatch((x) => x.filter((_, idx) => idx !== i))}>
+                    ✕
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex gap-2">
+            <button className="btn flex-1" disabled={!leg || isPending || isConfirming} onClick={addLeg} title="Queue this leg and configure another pool">
+              + Add leg
+            </button>
+            <button className="btn btn-accent flex-1" disabled={!submittable} onClick={submit}>
+              {isPending
+                ? "Confirm in wallet…"
+                : isConfirming
+                  ? "Allocating…"
+                  : `Allocate${legs.length > 1 ? ` (${legs.length})` : ""}`}
+            </button>
+          </div>
           {hash && <div className="num text-xs text-muted">tx: {hash}</div>}
           {error && <div className="text-xs text-danger">{(error as Error).message}</div>}
         </div>
