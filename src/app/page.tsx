@@ -56,7 +56,7 @@ export default function HubPage() {
           {!!managers?.length && <ProtocolInfo manager={managers[0].manager} chainId={chainId} />}
           <div className="grid gap-3 sm:grid-cols-2">
             {managers?.map((m) => (
-              <ManagerCard key={m.manager} manager={m.manager} chainId={chainId} />
+              <ManagerCard key={m.manager} manager={m.manager} chainId={chainId} blockNumber={m.blockNumber} />
             ))}
           </div>
         </>

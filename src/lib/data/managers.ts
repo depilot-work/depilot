@@ -19,7 +19,7 @@ export const STABLELP_CREATED_EVENT = parseAbiItem(
   "event StableLPManagerCreated(address indexed manager, address indexed owner, uint256 nonce)",
 );
 
-export type DiscoveredManager = { manager: Address; owner: Address; nonce: bigint };
+export type DiscoveredManager = { manager: Address; owner: Address; nonce: bigint; blockNumber: bigint };
 
 export async function fetchManagersByOwner(
   client: LogClient,
@@ -36,6 +36,7 @@ export async function fetchManagersByOwner(
         manager: (l as any).args.manager as Address,
         owner: (l as any).args.owner as Address,
         nonce: (l as any).args.nonce as bigint,
+        blockNumber: (l as any).blockNumber as bigint,
       }))
       .filter((m) => m.manager && m.owner);
 
