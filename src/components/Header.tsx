@@ -1,9 +1,8 @@
 "use client";
 
-import { useAccount, useChainId, useConnect, useDisconnect, useSwitchChain } from "wagmi";
-import { SUPPORTED_CHAINS, type SupportedChainId } from "@config/chains";
-import { useMode } from "@/mode/ModeProvider";
+import { useAccount, useConnect, useDisconnect } from "wagmi";
 import { APP_NAME, APP_TAGLINE, APP_VERSION } from "@config/app";
+import { NetworkSelector } from "@/components/NetworkSelector";
 
 function short(addr: string) {
   return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
@@ -13,9 +12,6 @@ export function Header() {
   const { address, isConnected } = useAccount();
   const { connect, connectors, isPending } = useConnect();
   const { disconnect } = useDisconnect();
-  const chainId = useChainId();
-  const { switchChain } = useSwitchChain();
-  const { mode, toggle } = useMode();
 
   const injected = connectors.find((c) => c.type === "injected") ?? connectors[0];
 
@@ -36,25 +32,7 @@ export function Header() {
       </div>
 
       <div className="flex items-center gap-2">
-        <button
-          onClick={toggle}
-          className="btn"
-          title="Toggle Retail / Advanced view"
-        >
-          {mode === "advanced" ? "Advanced" : "Retail"}
-        </button>
-
-        <select
-          className="btn num"
-          value={chainId}
-          onChange={(e) => switchChain({ chainId: Number(e.target.value) as SupportedChainId })}
-        >
-          {SUPPORTED_CHAINS.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
+        <NetworkSelector />
 
         {isConnected && address ? (
           <button className="btn num" onClick={() => disconnect()}>

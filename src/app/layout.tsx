@@ -3,6 +3,7 @@ import localFont from "next/font/local";
 import "./globals.css";
 import { Providers } from "./providers";
 import { Header } from "@/components/Header";
+import { Footer } from "@/components/Footer";
 import { APP_NAME, APP_TAGLINE } from "@config/app";
 
 // Envelop brand font (vendored from design/main-app-wrapper).
@@ -23,10 +24,11 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={acherus.variable}>
-      <body className="min-h-screen bg-bg font-sans text-fg antialiased">
+      <body className="flex min-h-screen flex-col bg-bg font-sans text-fg antialiased">
         <Providers>
           <Header />
-          <main className="mx-auto w-full max-w-6xl px-4 py-6">{children}</main>
+          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">{children}</main>
+          <Footer />
         </Providers>
       </body>
     </html>

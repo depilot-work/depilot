@@ -1,10 +1,13 @@
 "use client";
 
 import Link from "next/link";
+import type { Address } from "viem";
 import { useAccount, useChainId } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
 import { useManagers } from "@/hooks/useManagers";
+import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { ManagerCard } from "@/components/ManagerCard";
+import { fmtBps, shortAddr } from "@/lib/format";
 
 // HUB — the connected account's managers on the current chain, with aggregates.
 export default function HubPage() {
@@ -50,6 +53,7 @@ export default function HubPage() {
               No managers yet. Create one to start providing stable liquidity.
             </div>
           )}
+          {!!managers?.length && <ProtocolInfo manager={managers[0].manager} chainId={chainId} />}
           <div className="grid gap-3 sm:grid-cols-2">
             {managers?.map((m) => (
               <ManagerCard key={m.manager} manager={m.manager} chainId={chainId} />
@@ -57,6 +61,22 @@ export default function HubPage() {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+// Protocol-level info (fee + treasury), uniform across this chain's managers — read from the first.
+function ProtocolInfo({ manager, chainId }: { manager: Address; chainId: number }) {
+  const { data } = useManagerInfo(manager, chainId);
+  if (!data) return null;
+  return (
+    <div className="panel flex flex-wrap items-center gap-x-6 gap-y-1 p-3 text-xs text-muted">
+      <span>
+        Protocol fee <span className="num text-fg">{fmtBps(data.protocolFeeBps)}</span>
+      </span>
+      <span>
+        Treasury <span className="num text-fg" title={data.treasury}>{shortAddr(data.treasury)}</span>
+      </span>
     </div>
   );
 }

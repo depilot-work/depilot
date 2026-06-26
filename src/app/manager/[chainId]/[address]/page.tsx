@@ -11,7 +11,7 @@ import { useFeeActions } from "@/hooks/useFeeActions";
 import { ManagerNav } from "@/components/ManagerNav";
 import { useMode } from "@/mode/ModeProvider";
 import { isChainDeployed } from "@/lib/contracts";
-import { fmtAmount, fmtBps, fmtUsd, inRange, shortAddr, stableToUsd } from "@/lib/format";
+import { fmtAmount, fmtUsd, inRange, shortAddr, stableToUsd } from "@/lib/format";
 import type { AllocLeg } from "@/lib/planner/allocate";
 import type { PositionView } from "@/lib/types";
 
@@ -64,10 +64,8 @@ export default function ManagerPage({
         {infoLoading ? (
           <div className="mt-2 text-muted">loading…</div>
         ) : info ? (
-          <div className="mt-2 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+          <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
             <Field label="Owner" value={shortAddr(info.owner)} />
-            <Field label="Protocol fee" value={fmtBps(info.protocolFeeBps)} />
-            <Field label="Treasury" value={shortAddr(info.treasury)} />
             <Field label="Pools" value={String(info.pools.length)} />
           </div>
         ) : null}
