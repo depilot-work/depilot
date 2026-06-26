@@ -9,11 +9,12 @@ import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { useFeeActions } from "@/hooks/useFeeActions";
 import { ManagerNav } from "@/components/ManagerNav";
+import { Copyable, CopyButton } from "@/components/CopyButton";
 import { useMode } from "@/mode/ModeProvider";
 import { isChainDeployed } from "@/lib/contracts";
 import { fmtAmount, fmtUsd, inRange, shortAddr, stableToUsd } from "@/lib/format";
-import type { AllocLeg } from "@/lib/planner/allocate";
-import type { PositionView } from "@/lib/types";
+import { poolIdOf, type AllocLeg } from "@/lib/planner/allocate";
+import type { PoolConfig, PositionView } from "@/lib/types";
 
 export default function ManagerPage({
   params,
@@ -60,16 +61,31 @@ export default function ManagerPage({
 
       {/* Header */}
       <div className="panel p-4">
-        <div className="num text-fg">{manager}</div>
+        <div className="num flex items-center gap-1 text-fg">
+          <span className="truncate">{manager}</span>
+          <CopyButton value={manager} title="Copy manager address" />
+        </div>
         {infoLoading ? (
           <div className="mt-2 text-muted">loading…</div>
         ) : info ? (
           <div className="mt-2 grid grid-cols-2 gap-2 text-sm">
-            <Field label="Owner" value={shortAddr(info.owner)} />
+            <Field label="Owner" value={<Copyable value={info.owner}>{shortAddr(info.owner)}</Copyable>} />
             <Field label="Pools" value={String(info.pools.length)} />
           </div>
         ) : null}
       </div>
+
+      {/* Configured pools (Advanced) */}
+      {mode === "advanced" && !!info?.pools.length && (
+        <section>
+          <h2 className="mb-2 text-sm font-semibold text-muted">Configured pools ({info.pools.length})</h2>
+          <div className="panel divide-y divide-border">
+            {info.pools.map((pc, i) => (
+              <PoolRow key={i} pc={pc} chainId={chainId} get={get} />
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Idle balances */}
       <section>
@@ -120,6 +136,8 @@ export default function ManagerPage({
                   <PositionRow
                     key={p.salt}
                     p={p}
+                    chainId={chainId}
+                    manager={manager}
                     get={get}
                     advanced={mode === "advanced"}
                     showActions={!!address}
@@ -154,6 +172,8 @@ function legFromFees(p: PositionView): AllocLeg {
 
 function PositionRow({
   p,
+  chainId,
+  manager,
   get,
   advanced,
   showActions,
@@ -162,6 +182,8 @@ function PositionRow({
   onReinvest,
 }: {
   p: PositionView;
+  chainId: number;
+  manager: Address;
   get: (a: Address) => { symbol: string; decimals: number };
   advanced: boolean;
   showActions: boolean;
@@ -175,7 +197,13 @@ function PositionRow({
   return (
     <tr className="border-b border-border/50">
       <td className="p-3">
-        {t0.symbol}/{t1.symbol}
+        <Link
+          href={`/position/${chainId}/${manager}/${p.salt}`}
+          target="_blank"
+          className="text-fg hover:text-accent hover:underline"
+        >
+          {t0.symbol}/{t1.symbol}
+        </Link>
         <span className="ml-1 text-xs text-muted">{p.key.fee / 10000}%</span>
       </td>
       <td className="p-3">
@@ -197,7 +225,16 @@ function PositionRow({
           {p.tickLower} … {p.tickUpper}
         </td>
       )}
-      {advanced && <td className="num p-3 text-xs text-muted">{shortAddr(p.salt, 10, 6)}</td>}
+      {advanced && (
+        <td className="num p-3 text-xs text-muted">
+          <span className="inline-flex items-center gap-1">
+            <Link href={`/position/${chainId}/${manager}/${p.salt}`} target="_blank" className="hover:text-accent">
+              {shortAddr(p.salt, 10, 6)}
+            </Link>
+            <CopyButton value={p.salt} title="Copy salt" />
+          </span>
+        </td>
+      )}
       {showActions && (
         <td className="p-3 text-right">
           <div className="flex justify-end gap-1">
@@ -219,11 +256,40 @@ function PositionRow({
   );
 }
 
-function Field({ label, value }: { label: string; value: string }) {
+function Field({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div>
       <div className="text-xs text-muted">{label}</div>
       <div className="num text-fg">{value}</div>
+    </div>
+  );
+}
+
+// One configured pool → opens the standalone pool card in a new tab.
+function PoolRow({
+  pc,
+  chainId,
+  get,
+}: {
+  pc: PoolConfig;
+  chainId: number;
+  get: (a: Address) => { symbol: string; decimals: number };
+}) {
+  const poolId = poolIdOf(pc.key);
+  const t0 = get(pc.key.currency0);
+  const t1 = get(pc.key.currency1);
+  return (
+    <div className="flex items-center justify-between gap-3 p-3 text-sm">
+      <Link href={`/pool/${chainId}/${poolId}`} target="_blank" className="text-fg hover:text-accent hover:underline">
+        {t0.symbol}/{t1.symbol}
+        <span className="ml-2 text-xs text-muted">
+          {pc.key.fee / 10000}% · spacing {pc.key.tickSpacing} · ticks {pc.tickLower}…{pc.tickUpper}
+        </span>
+      </Link>
+      <span className="num inline-flex items-center gap-1 text-xs text-muted">
+        {shortAddr(poolId, 10, 6)}
+        <CopyButton value={poolId} title="Copy poolId" />
+      </span>
     </div>
   );
 }

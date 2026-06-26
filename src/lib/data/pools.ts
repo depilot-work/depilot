@@ -109,6 +109,91 @@ export async function fetchHooklessPools(
     : mapped;
 }
 
+// Rich single-pool stats for the pool card (revert.finance-style), straight from the V4 subgraph.
+export type PoolDay = { date: number; volumeUsd: number; feesUsd: number; tvlUsd: number };
+export type PoolStats = {
+  poolId: Hex;
+  currency0: Address;
+  currency1: Address;
+  symbol0: string;
+  symbol1: string;
+  decimals0: number;
+  decimals1: number;
+  fee: number;
+  tickSpacing: number;
+  hooks: Address;
+  liquidity: bigint;
+  tick: number;
+  token0Price: number; // token1 per token0
+  token1Price: number;
+  tvlUsd: number;
+  tvlToken0: number;
+  tvlToken1: number;
+  volumeUsd: number;
+  feesUsd: number;
+  txCount: number;
+  createdAt: number; // unix seconds
+  days: PoolDay[]; // most-recent first
+};
+
+// Fetch one pool's full stats by poolId. Returns null when no subgraph is configured for the chain.
+export async function fetchPool(chainId: number, poolId: string): Promise<PoolStats | null> {
+  const url = v4SubgraphUrl(chainId);
+  if (!url) return null;
+
+  const query = `{
+    pool(id: "${poolId.toLowerCase()}") {
+      id feeTier tickSpacing hooks liquidity tick token0Price token1Price
+      volumeUSD feesUSD txCount totalValueLockedUSD totalValueLockedToken0 totalValueLockedToken1
+      createdAtTimestamp
+      token0 { id symbol decimals }
+      token1 { id symbol decimals }
+      poolDayData(first: 14, orderBy: date, orderDirection: desc) { date volumeUSD feesUSD tvlUSD }
+    }
+  }`;
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ query }),
+  });
+  if (!res.ok) throw new Error(`subgraph ${res.status}`);
+  const json = await res.json();
+  if (json.errors) throw new Error(json.errors[0]?.message ?? "subgraph error");
+  const p = json.data?.pool;
+  if (!p) return null;
+
+  return {
+    poolId: p.id as Hex,
+    currency0: normalizeCurrency(p.token0.id),
+    currency1: normalizeCurrency(p.token1.id),
+    symbol0: p.token0.symbol,
+    symbol1: p.token1.symbol,
+    decimals0: Number(p.token0.decimals),
+    decimals1: Number(p.token1.decimals),
+    fee: Number(p.feeTier),
+    tickSpacing: Number(p.tickSpacing),
+    hooks: p.hooks as Address,
+    liquidity: BigInt(p.liquidity),
+    tick: Number(p.tick),
+    token0Price: Number(p.token0Price),
+    token1Price: Number(p.token1Price),
+    tvlUsd: Number(p.totalValueLockedUSD),
+    tvlToken0: Number(p.totalValueLockedToken0),
+    tvlToken1: Number(p.totalValueLockedToken1),
+    volumeUsd: Number(p.volumeUSD),
+    feesUsd: Number(p.feesUSD),
+    txCount: Number(p.txCount),
+    createdAt: Number(p.createdAtTimestamp),
+    days: (p.poolDayData ?? []).map((d: any) => ({
+      date: Number(d.date),
+      volumeUsd: Number(d.volumeUSD),
+      feesUsd: Number(d.feesUSD),
+      tvlUsd: Number(d.tvlUSD),
+    })),
+  };
+}
+
 // The subgraph represents native ETH as the zero address already; guard anyway.
 function normalizeCurrency(id: string): Address {
   return (id === "0x0000000000000000000000000000000000000000" ? NATIVE_ADDRESS : id) as Address;
