@@ -1,17 +1,29 @@
 import type { Metadata } from "next";
+import localFont from "next/font/local";
 import "./globals.css";
 import { Providers } from "./providers";
 import { Header } from "@/components/Header";
+import { APP_NAME, APP_TAGLINE } from "@config/app";
+
+// Envelop brand font (vendored from design/main-app-wrapper).
+const acherus = localFont({
+  src: [
+    { path: "./fonts/AcherusFeral-Light.woff2", weight: "300", style: "normal" },
+    { path: "./fonts/AcherusFeral-Bold.woff2", weight: "700", style: "normal" },
+  ],
+  variable: "--font-sans",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
-  title: "StableLP — manager console",
-  description: "Frontend for StableLPManager (Uniswap V4 stable-LP, NFT-owned).",
+  title: `${APP_NAME} — ${APP_TAGLINE}`,
+  description: APP_TAGLINE,
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body className="min-h-screen bg-bg text-fg antialiased">
+    <html lang="en" className={acherus.variable}>
+      <body className="min-h-screen bg-bg font-sans text-fg antialiased">
         <Providers>
           <Header />
           <main className="mx-auto w-full max-w-6xl px-4 py-6">{children}</main>
