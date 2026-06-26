@@ -1,0 +1,17 @@
+.git
+.gitignore
+node_modules
+.next
+out
+tasks
+docs
+*.md
+.env
+.env.*
+!.env.example
+Dockerfile
+.dockerignore
+docker-compose*.yaml
+.gitlab-ci.yml
+npm-debug.log*
+.DS_Store

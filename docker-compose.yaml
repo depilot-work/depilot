@@ -1,0 +1,38 @@
+# unisafe (stablelp-ui) — served behind the host Traefik on the shared hostenv_oracle network.
+# TLS is issued by Traefik via ACME DNS-01 (Cloudflare), so it works behind the Cloudflare proxy
+# (set Cloudflare SSL/TLS mode to "Full (strict)").
+
+networks:
+  hostenv_oracle:
+    external: true
+
+x-logging: &short-logging
+  driver: "json-file"
+  options:
+    max-file: "10"
+    max-size: "200k"
+
+services:
+  unisafe:
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_THEGRAPH_API_KEY: ${NEXT_PUBLIC_THEGRAPH_API_KEY}
+        NEXT_PUBLIC_DEFAULT_CHAIN_ID: ${NEXT_PUBLIC_DEFAULT_CHAIN_ID:-130}
+    image: unisafe:latest
+    container_name: unisafe_prod
+    restart: always
+    # Server-side RPC URLs (consumed by /api/rpc/<chainId>); written by CI from masked variables.
+    env_file:
+      - .env
+    networks:
+      - hostenv_oracle
+    logging: *short-logging
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=hostenv_oracle
+      - traefik.http.routers.unisafe.rule=Host(`unisafe.envelop.is`)
+      - traefik.http.routers.unisafe.entrypoints=websecure
+      - traefik.http.routers.unisafe.tls=true
+      - traefik.http.routers.unisafe.tls.certresolver=leresolver
+      - traefik.http.services.unisafe.loadbalancer.server.port=3000
