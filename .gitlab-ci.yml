@@ -21,7 +21,8 @@ deploy:
   script:
     # 1. Sync the repo to a stable host directory (stable compose project = no duplicate stacks).
     - mkdir -p "$APP_DIR"
-    - rsync -a --delete --exclude='.git' --exclude='node_modules' --exclude='.next' ./ "$APP_DIR/"
+    # --no-o --no-g: the runner user (gitlab-runner) can't chown/chgrp, so don't preserve owner/group.
+    - rsync -rlpt --delete --no-o --no-g --exclude='.git' --exclude='node_modules' --exclude='.next' --exclude='.env' ./ "$APP_DIR/"
     - cd "$APP_DIR"
     # 2. Materialize the env file from masked CI variables (build args + runtime RPC URLs).
     - |
