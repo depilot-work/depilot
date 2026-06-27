@@ -1,6 +1,6 @@
 {
   "130": {
-    "descriptor": "0xa950991F86eF1b79Db65c4F3893dA9408A1ce157",
+    "descriptor": "0x4A60eFEFE30b15f8630C3C5dEB30639A8E1e5e16",
     "factory": "0xf58208676a7b5a604df41ca25b5310f3cc997bF3",
     "feeRedeemer": "0x28466e3e92CB6FB292618D0faEbB49624f4d6f0C",
     "fromBlock": 51717982,
@@ -15,7 +15,7 @@
     "factory": "0x28FCfBfe685eFde342FA9eb99a6BDfBA5F93CC39",
     "lens": "0x551a0CbD40E16535eeAFbbbC7581c0A820d7E2f3",
     "feeRedeemer": "0x564C2c8B7510840EBeE929028f9800eA59DBd668",
-    "descriptor": "0x32f1075607fdC893Bbf1367Ca2ca38C02B66d5dF",
+    "descriptor": "0xd1C5c34aFe6f97D5F1323594bcfD3d0a9E99d4e7",
     "poolManager": "0x00B036B58a818B1BC34d502D3fE730Db729e62AC",
     "stateView": "0x0000000000000000000000000000000000000000",
     "fromBlock": 55613383,

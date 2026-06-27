@@ -16,7 +16,7 @@ import { PositionCard } from "@/components/manager/PositionCard";
 import { DescriptorNotice } from "@/components/manager/DescriptorNotice";
 import { AvailablePools } from "@/components/manager/AvailablePools";
 import { CopyButton } from "@/components/CopyButton";
-import { isChainDeployed } from "@/lib/contracts";
+import { deploymentAddresses, isChainDeployed } from "@/lib/contracts";
 import { chainShort } from "@config/chainMeta";
 import { fmtBps, fmtUsd, inRange, shortAddr, stableToUsd } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
@@ -37,6 +37,11 @@ export default function ManagerPage({ params }: { params: { chainId: string; add
   const fees = useFeeActions(manager, chainId);
 
   const isOwner = !!address && !!info && address.toLowerCase() === info.owner.toLowerCase();
+
+  // Descriptor health: missing, or pointing at an older descriptor than the app's current one.
+  const appDescriptor = deploymentAddresses(chainId).descriptor;
+  const descriptorStale =
+    nft.hasDescriptor && !!appDescriptor && nft.descriptor?.toLowerCase() !== appDescriptor.toLowerCase();
 
   const currencies = info?.managedStables ?? [];
   const { get } = useTokenMetas(currencies, chainId);
@@ -75,37 +80,51 @@ export default function ManagerPage({ params }: { params: { chainId: string; add
       {/* Hero */}
       <div className="relative overflow-hidden rounded-[20px] border border-line bg-gradient-to-b from-s1 to-[#0C0F14] px-7 py-6">
         <div className="pointer-events-none absolute -top-36 left-[6%] h-64 w-[520px] rounded-full bg-accent-soft blur-[8px]" />
-        <div className="relative flex flex-wrap items-start justify-between gap-7">
-          <div className="flex items-start gap-4">
-            {nft.image && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={nft.image} alt="" className="h-24 w-24 flex-none rounded-[16px] border border-line2" />
-            )}
-            <div className="min-w-0">
-              <div className="mb-3 flex items-center gap-2.5">
+        <div className="relative flex flex-wrap items-start gap-7">
+          {nft.image && (
+            // Large NFT artwork — the manager's on-chain SVG, given a prominent square.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={nft.image}
+              alt={nft.name ?? "Manager NFT"}
+              className="aspect-square w-full max-w-[280px] flex-none rounded-[18px] border border-line2 bg-bg sm:w-[260px]"
+            />
+          )}
+          <div className="min-w-[260px] flex-1 space-y-5">
+            <div>
+              <div className="mb-2 flex items-center gap-2.5">
                 <span className="font-display text-[15px] font-semibold">{nft.name ?? "Manager"}</span>
                 <span className="pill">{chainShort(chainId)}</span>
               </div>
-              <div className="num mb-5 flex items-center gap-2 text-[13px] text-tx2">
+              <div className="num flex items-center gap-2 text-[13px] text-tx2">
                 {advanced ? manager : shortAddr(manager, 6, 4)}
                 <CopyButton value={manager} />
               </div>
+            </div>
+
+            <div>
               <div className="text-[12.5px] text-tx3">Total value managed</div>
               <div className="num font-display text-[42px] font-semibold tabular-nums leading-none tracking-[-.025em]">{fmtUsd(tvl)}</div>
             </div>
-          </div>
 
-          <div className="grid min-w-[300px] grid-cols-2 gap-2.5">
-            <HeroStat label="Pools" value={String(info?.pools.length ?? 0)} />
-            <HeroStat label="In range" value={`${inRangeCount}/${positions?.length ?? 0}`} />
-            <HeroStat label="Avg APR" value="—" accent />
-            <HeroStat label="Owner" value={info ? shortAddr(info.owner) : "—"} mono />
+            <div className="grid max-w-[460px] grid-cols-2 gap-2.5 sm:grid-cols-4">
+              <HeroStat label="Pools" value={String(info?.pools.length ?? 0)} />
+              <HeroStat label="In range" value={`${inRangeCount}/${positions?.length ?? 0}`} />
+              <HeroStat label="Avg APR" value="—" accent />
+              <HeroStat label="Owner" value={info ? shortAddr(info.owner) : "—"} mono />
+            </div>
           </div>
         </div>
       </div>
 
-      {!nft.hasDescriptor && (
-        <DescriptorNotice manager={manager} chainId={chainId} isOwner={isOwner} onConnected={() => nft.refetch()} />
+      {(!nft.hasDescriptor || descriptorStale) && (
+        <DescriptorNotice
+          manager={manager}
+          chainId={chainId}
+          isOwner={isOwner}
+          current={nft.descriptor}
+          onConnected={() => nft.refetch()}
+        />
       )}
 
       <AvailablePools pools={info?.pools ?? []} chainId={chainId} get={get} />
