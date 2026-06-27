@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useAccount, useConnect, useDisconnect } from "wagmi";
 import { APP_NAME, APP_TAGLINE, APP_VERSION } from "@config/app";
 import { NetworkSelector } from "@/components/NetworkSelector";
-import { LogoMark } from "@/components/ui/Icon";
 
 function short(addr: string) {
   return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
@@ -20,9 +19,8 @@ export function Header() {
   return (
     <header className="sticky top-0 z-40 flex items-center justify-between gap-6 border-b border-line bg-[rgba(10,12,16,.78)] px-7 py-4 backdrop-blur-[14px]">
       <Link href="/" className="flex items-center gap-2.5">
-        <span className="text-accent">
-          <LogoMark size={34} />
-        </span>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/envelop.svg" alt="Envelop" className="h-[34px] w-[34px]" />
         <div className="leading-tight">
           <div className="flex items-center gap-2">
             <span className="font-display text-[17px] font-bold text-accent">{APP_NAME}</span>
