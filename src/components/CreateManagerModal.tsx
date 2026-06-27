@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAccount } from "wagmi";
 import type { Address } from "viem";
@@ -83,9 +83,25 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
       </div>
 
       {step < 4 && (
-        <div className="flex items-center justify-center gap-2 pt-4">
-          {[1, 2, 3].map((s) => (
-            <span key={s} className={`h-1.5 rounded-full transition-all ${s === step ? "w-6 bg-accent" : "w-1.5 bg-line2"}`} />
+        <div className="flex items-center gap-2.5 px-6 pt-4">
+          {[
+            { n: 1, label: "Setup" },
+            { n: 2, label: "Pools" },
+            { n: 3, label: "Review" },
+          ].map((st, i) => (
+            <Fragment key={st.n}>
+              <div className="flex items-center gap-2">
+                <span
+                  className={`flex h-6 w-6 items-center justify-center rounded-full text-[12px] font-bold ${
+                    step >= st.n ? "bg-accent text-[#03110C]" : "border border-line2 bg-s2 text-tx3"
+                  }`}
+                >
+                  {st.n}
+                </span>
+                <span className={`text-[12.5px] font-semibold ${step >= st.n ? "text-tx" : "text-tx3"}`}>{st.label}</span>
+              </div>
+              {i < 2 && <span className={`h-px flex-1 ${step > st.n ? "bg-accent" : "bg-line2"}`} />}
+            </Fragment>
           ))}
         </div>
       )}

@@ -108,7 +108,7 @@ export default function ManagerPage({ params }: { params: { chainId: string; add
         <DescriptorNotice manager={manager} chainId={chainId} isOwner={isOwner} onConnected={() => nft.refetch()} />
       )}
 
-      <AvailablePools chainId={chainId} />
+      <AvailablePools pools={info?.pools ?? []} chainId={chainId} get={get} />
 
       <section>
         <h2 className="mb-3 font-display text-[17px] font-semibold">
