@@ -46,17 +46,17 @@ export default function HubPage() {
         <>
           {error && <Notice tone="danger" title="Couldn't load managers">{friendlyError(error)}</Notice>}
 
-          <div className="grid grid-cols-1 gap-[18px] sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-4">
             {managers?.map((m) => (
               <ManagerCard key={m.manager} manager={m.manager} chainId={chainId} blockNumber={m.blockNumber} />
             ))}
             {/* dashed "new manager" tile */}
             <button
               onClick={() => setCreateOpen(true)}
-              className="flex min-h-[210px] flex-col items-center justify-center gap-2 rounded-[15px] border border-dashed border-line2 text-tx3 transition hover:border-accent-line hover:text-accent"
+              className="flex min-h-[160px] flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-line2 text-tx3 transition hover:border-accent-line hover:text-accent"
             >
               <span className="text-3xl leading-none">+</span>
-              <span className="text-[13px] font-semibold">New manager</span>
+              <span className="text-[12.5px] font-semibold">New manager</span>
             </button>
           </div>
 

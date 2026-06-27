@@ -57,38 +57,40 @@ export function ManagerCard({ manager, chainId }: { manager: Address; chainId: n
         ) : (
           <OrbFill seed={manager} />
         )}
-        <span className="badge-nft absolute left-3 top-3">NFT</span>
-        <span className="pill absolute right-3 top-3 backdrop-blur-sm">{chainShort(chainId)}</span>
+        <span className="pill absolute right-2.5 top-2.5 backdrop-blur-sm">{chainShort(chainId)}</span>
       </div>
 
-      <div className="flex flex-col gap-3.5 p-[17px]">
+      <div className="flex flex-col gap-2.5 p-3">
         <div className="min-w-0">
-          <div className="truncate font-display text-[16px] font-semibold">{nft.name ?? "Manager"}</div>
-          <div className="num mt-1 text-[11.5px] text-tx3">{shortAddr(manager)}</div>
+          <div className="flex items-center gap-1.5">
+            <span className="truncate font-display text-[13.5px] font-semibold">{nft.name ?? "Manager"}</span>
+            <span className="badge-nft flex-none">NFT</span>
+          </div>
+          <div className="num mt-0.5 text-[10.5px] text-tx3">{shortAddr(manager)}</div>
         </div>
 
         <div>
-          <div className="num font-display text-[27px] font-semibold tabular-nums leading-none">{fmtUsd(tvl)}</div>
-          <div className="mt-1 text-[12px] text-tx3">Total value managed</div>
+          <div className="num font-display text-[20px] font-semibold tabular-nums leading-none">{fmtUsd(tvl)}</div>
+          <div className="mt-0.5 text-[10.5px] text-tx3">Total value managed</div>
         </div>
 
-        <div className="border-t border-line pt-3">
-          <div className="mb-2 text-[11px] text-tx3">Stablecoins held</div>
+        <div className="border-t border-line pt-2.5">
+          <div className="mb-1.5 text-[10px] text-tx3">Stablecoins held</div>
           {glyphTokens.length ? (
-            <TokenGlyphStack tokens={glyphTokens} chainId={chainId} size={26} />
+            <TokenGlyphStack tokens={glyphTokens} chainId={chainId} size={18} />
           ) : (
-            <span className="text-[12px] text-tx3">—</span>
+            <span className="text-[11px] text-tx3">—</span>
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <div className="rounded-[11px] border border-line bg-white/[.025] px-3 py-2.5">
-            <div className="text-[11px] text-tx3">Pools</div>
-            <div className="num font-display text-[16px] font-semibold">{data?.pools.length ?? 0}</div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <div className="rounded-[10px] border border-line bg-white/[.025] px-2.5 py-1.5">
+            <div className="text-[10px] text-tx3">Pools</div>
+            <div className="num font-display text-[14px] font-semibold">{data?.pools.length ?? 0}</div>
           </div>
-          <div className="rounded-[11px] border border-line bg-white/[.025] px-3 py-2.5">
-            <div className="text-[11px] text-tx3">Avg APR</div>
-            <div className="num font-display text-[16px] font-semibold text-accent">—</div>
+          <div className="rounded-[10px] border border-line bg-white/[.025] px-2.5 py-1.5">
+            <div className="text-[10px] text-tx3">Avg APR</div>
+            <div className="num font-display text-[14px] font-semibold text-accent">—</div>
           </div>
         </div>
       </div>
