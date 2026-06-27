@@ -8,16 +8,19 @@ import { useToast } from "@/components/ui/Toast";
 import { WarnIcon } from "@/components/ui/Icon";
 import { friendlyError } from "@/lib/errors";
 
-// Calm, dismissible amber card that REPLACES the raw viem error when no descriptor is linked.
+// Calm, dismissible amber card shown when a manager's on-chain descriptor isn't the app's current one —
+// either not linked at all (connect) or pointing at an older descriptor (update). Replaces raw errors.
 export function DescriptorNotice({
   manager,
   chainId,
   isOwner,
+  current,
   onConnected,
 }: {
   manager: Address;
   chainId: number;
   isOwner: boolean;
+  current?: Address; // the manager's on-chain descriptor (undefined / zero ⇒ not connected)
   onConnected: () => void;
 }) {
   const [dismissed, setDismissed] = useState(false);
@@ -25,14 +28,23 @@ export function DescriptorNotice({
   const setDesc = useSetDescriptor(manager, chainId);
   const toast = useToast();
 
+  const outdated = !!current && !!descriptorAddr && current.toLowerCase() !== descriptorAddr.toLowerCase();
+
   useEffect(() => {
     if (setDesc.isConfirmed) {
-      toast("Descriptor connected");
+      toast(outdated ? "Descriptor updated" : "Descriptor connected");
       onConnected();
     }
   }, [setDesc.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (dismissed || !descriptorAddr) return null;
+
+  const title = outdated ? "Descriptor update available" : "Position descriptor not connected";
+  const body = outdated
+    ? "This manager points at an older descriptor. Update it to render the latest NFT artwork — this doesn't move funds."
+    : "Link a descriptor so your Uniswap positions render as NFTs. This doesn't move funds.";
+  const cta = outdated ? "Update descriptor" : "Connect descriptor";
+  const ctaBusy = outdated ? "Updating…" : "Connecting…";
 
   return (
     <div className="flex items-center gap-4 rounded-[14px] border border-[rgba(255,199,107,.28)] bg-gradient-to-r from-[rgba(255,199,107,.08)] to-transparent px-[18px] py-[15px]">
@@ -40,10 +52,8 @@ export function DescriptorNotice({
         <WarnIcon size={18} />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="text-[14px] font-semibold text-tx">Position descriptor not connected</div>
-        <div className="text-[12.5px] text-tx2">
-          Link a descriptor so your Uniswap positions render as NFTs. This doesn&apos;t move funds.
-        </div>
+        <div className="text-[14px] font-semibold text-tx">{title}</div>
+        <div className="text-[12.5px] text-tx2">{body}</div>
         {setDesc.error && <div className="mt-1 text-[12px] text-danger">{friendlyError(setDesc.error)}</div>}
       </div>
       {isOwner && (
@@ -52,7 +62,7 @@ export function DescriptorNotice({
           disabled={setDesc.isPending || setDesc.isConfirming}
           onClick={() => setDesc.setDescriptor(descriptorAddr)}
         >
-          {setDesc.isPending ? "Confirm…" : setDesc.isConfirming ? "Connecting…" : "Connect descriptor"}
+          {setDesc.isPending ? "Confirm…" : setDesc.isConfirming ? ctaBusy : cta}
         </button>
       )}
       <button className="text-[18px] text-tx3 hover:text-tx" onClick={() => setDismissed(true)} aria-label="Dismiss">
