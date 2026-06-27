@@ -1,0 +1,1040 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#0A0C10; --s1:#101319; --s2:#161A22; --s3:#1D222C;
+    --line:rgba(255,255,255,.07); --line2:rgba(255,255,255,.11);
+    --tx:#EAEEF4; --tx2:#9AA4B2; --tx3:#626C7A;
+    --accent:#34E3AC; --accent-soft:rgba(52,227,172,.12); --accent-line:rgba(52,227,172,.30);
+    --danger:#FF7A7A; --warn:#FFC76B;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{background:var(--bg);color:var(--tx);font-family:'Hanken Grotesk',system-ui,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+  ::selection{background:var(--accent-soft);color:#fff}
+  @keyframes uFade{from{opacity:0}to{opacity:1}}
+  @keyframes uRise{from{opacity:0;transform:translateY(14px) scale(.99)}to{opacity:1;transform:none}}
+  @keyframes uPulse{0%,100%{opacity:1}50%{opacity:.35}}
+  @keyframes uToast{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-thumb{background:#222833;border-radius:8px;border:2px solid var(--bg)}
+</style>
+</helmet>
+
+<div style="{{ rootStyle }}" data-screen-label="Unisafe App">
+  <!-- ===================== HEADER ===================== -->
+  <header style="position:sticky;top:0;z-index:40;display:flex;align-items:center;justify-content:space-between;gap:24px;padding:16px 28px;background:rgba(10,12,16,.78);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)">
+    <div style="display:flex;align-items:center;gap:14px;cursor:pointer" onClick="{{ goList }}">
+      <svg width="34" height="34" viewBox="0 0 40 40" fill="none" style="flex:none">
+        <circle cx="20" cy="20" r="18.5" stroke="var(--accent)" stroke-width="1.4" opacity="0.45"/>
+        <circle cx="20" cy="20" r="12.5" stroke="var(--accent)" stroke-width="1.6" opacity="0.8"/>
+        <circle cx="20" cy="20" r="4.4" fill="var(--accent)"/>
+      </svg>
+      <div style="display:flex;flex-direction:column;gap:2px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <span style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:19px;letter-spacing:-.01em;color:var(--accent)">unisafe</span>
+          <span style="font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:500;color:var(--tx3);border:1px solid var(--line2);border-radius:5px;padding:2px 6px">v0.1.0</span>
+        </div>
+        <span style="font-size:12.5px;color:var(--tx2);letter-spacing:.01em">Keep your stable safe &amp; earn with Uniswap</span>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:12px">
+      <button style="display:flex;align-items:center;gap:9px;background:var(--s2);border:1px solid var(--line2);color:var(--tx);border-radius:11px;padding:9px 13px;font-size:13.5px;font-weight:600;font-family:inherit;cursor:pointer" style-hover="border-color:var(--accent-line);background:var(--s3)">
+        <span style="width:18px;height:18px;border-radius:50%;background:linear-gradient(135deg,#FF4FD8,#FF8A3D);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff">U</span>
+        Unichain
+        <span style="color:var(--tx3);font-size:10px">▾</span>
+      </button>
+      <button style="display:flex;align-items:center;gap:9px;background:linear-gradient(180deg,var(--s2),var(--s1));border:1px solid var(--line2);color:var(--tx);border-radius:11px;padding:9px 13px;font-size:13px;font-weight:600;font-family:'JetBrains Mono',monospace;cursor:pointer" style-hover="border-color:var(--accent-line)">
+        <span style="width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent)"></span>
+        0xB729…93B2
+      </button>
+    </div>
+  </header>
+
+  <!-- ===================== LIST SCREEN ===================== -->
+  <sc-if value="{{ isList }}" hint-placeholder-val="{{ false }}">
+  <main style="max-width:1160px;margin:0 auto;padding:48px 28px 90px">
+    <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:30px">
+      <div>
+        <h1 style="font-family:'Space Grotesk',sans-serif;font-size:30px;font-weight:600;margin:0 0 6px;letter-spacing:-.02em">My Managers</h1>
+        <p style="margin:0;color:var(--tx2);font-size:14.5px">Non-custodial vaults that keep your stables safe and earning on Uniswap v4.</p>
+      </div>
+      <button onClick="{{ openCreate }}" style="display:flex;align-items:center;gap:8px;background:var(--accent);color:#03110C;border:none;border-radius:12px;padding:12px 18px;font-size:14px;font-weight:700;font-family:inherit;cursor:pointer;box-shadow:0 6px 20px -8px var(--accent-line)" style-hover="filter:brightness(1.08)">
+        <span style="font-size:17px;line-height:0;margin-top:-1px">+</span> Create manager
+      </button>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px">
+      <sc-for list="{{ managers }}" as="m" hint-placeholder-count="3">
+        <div onClick="{{ m.open }}" style="position:relative;display:flex;align-items:center;gap:14px;background:linear-gradient(180deg,var(--s1),#0D1015);border:1px solid var(--line);border-radius:15px;padding:15px 17px;cursor:pointer;transition:.15s" style-hover="border-color:var(--accent-line);transform:translateY(-2px)">
+          <div style="{{ m.nftSmall }}">
+            <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center"><div style="width:28px;height:28px;border-radius:50%;border:1.5px solid rgba(255,255,255,.5)"></div></div>
+            <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center"><div style="width:13px;height:13px;border-radius:50%;border:1.5px solid rgba(255,255,255,.8)"></div></div>
+            <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center"><div style="width:4px;height:4px;border-radius:50%;background:#fff"></div></div>
+          </div>
+          <div style="flex:1;min-width:0">
+            <div style="display:flex;align-items:center;gap:7px">
+              <span style="font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ m.name }}</span>
+              <span style="font-size:9px;font-weight:700;letter-spacing:.04em;color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent-line);border-radius:5px;padding:1px 5px">NFT</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;margin-top:5px">
+              <span style="font-family:'Space Grotesk',sans-serif;font-size:18px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums">{{ m.tvl }}</span>
+              <span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:var(--accent)">{{ m.apr }}</span>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:9px">
+              <div style="display:flex;align-items:center">
+                <sc-for list="{{ m.posSmall }}" as="ic" hint-placeholder-count="4">
+                  <div style="{{ ic.style }}">{{ ic.sym }}</div>
+                </sc-for>
+              </div>
+              <span style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:var(--tx3)">{{ m.pools }} pools</span>
+            </div>
+          </div>
+        </div>
+      </sc-for>
+      <div onClick="{{ openCreate }}" style="display:flex;align-items:center;justify-content:center;gap:9px;min-height:96px;border:1.5px dashed var(--line2);border-radius:15px;cursor:pointer;color:var(--tx3)" style-hover="border-color:var(--accent-line);color:var(--accent)">
+        <div style="width:30px;height:30px;border-radius:50%;border:1.5px solid currentColor;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:300">+</div>
+        <span style="font-size:13.5px;font-weight:600">New manager</span>
+      </div>
+    </div>
+
+    <!-- ===== FLOW INFOGRAPHIC ===== -->
+    <div style="margin-top:54px">
+      <div style="margin-bottom:20px">
+        <div style="font-size:11.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--accent);margin-bottom:7px">How it works</div>
+        <h2 style="font-family:'Space Grotesk',sans-serif;font-size:22px;font-weight:600;margin:0;letter-spacing:-.01em">From idle stablecoins to compounding yield</h2>
+      </div>
+      <div style="background:linear-gradient(180deg,var(--s1),#0C0F14);border:1px solid var(--line);border-radius:18px;padding:22px 10px 24px">
+        <div style="position:relative;display:grid;grid-template-columns:repeat(5,1fr);padding:30px 0 34px">
+          <svg viewBox="0 0 1000 106" preserveAspectRatio="none" style="position:absolute;left:0;top:0;width:100%;height:100%;z-index:0;overflow:visible">
+            <path d="M124 51 Q200 36 276 51" fill="none" stroke="var(--accent-line)" strokeWidth="1.5"></path>
+            <path d="M324 51 Q400 36 476 51" fill="none" stroke="var(--accent-line)" strokeWidth="1.5"></path>
+            <path d="M524 51 Q600 36 676 51" fill="none" stroke="var(--accent-line)" strokeWidth="1.5"></path>
+            <path d="M724 51 Q800 36 876 51" fill="none" stroke="var(--accent-line)" strokeWidth="1.5"></path>
+            <path d="M276 45 L289 51 L276 57 Z" fill="var(--accent)" stroke="none"></path>
+            <path d="M476 45 L489 51 L476 57 Z" fill="var(--accent)" stroke="none"></path>
+            <path d="M676 45 L689 51 L676 57 Z" fill="var(--accent)" stroke="none"></path>
+            <path d="M876 45 L889 51 L876 57 Z" fill="var(--accent)" stroke="none"></path>
+            <path d="M700 72 C662 99 538 99 500 72" fill="none" stroke="var(--accent)" strokeWidth="1.5"></path>
+            <path d="M489 64 L504 67 L497 77 Z" fill="var(--accent)" stroke="none"></path>
+          </svg>
+          </svg>
+          <sc-for list="{{ flowSteps }}" as="s" hint-placeholder-count="5">
+            <div style="display:flex;justify-content:center;position:relative;z-index:2">
+              <div style="width:42px;height:42px;border-radius:12px;background:var(--accent-soft);border:1px solid var(--accent-line);display:flex;align-items:center;justify-content:center;color:var(--accent)">{{ s.iconEl }}</div>
+            </div>
+          </sc-for>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(5,1fr);margin-top:16px">
+          <sc-for list="{{ flowSteps }}" as="s" hint-placeholder-count="5">
+            <div style="display:flex;flex-direction:column;align-items:center;text-align:center;padding:0 12px">
+              <div style="font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:13.5px;margin-bottom:6px;line-height:1.3">{{ s.title }}</div>
+              <div style="font-size:11.5px;color:var(--tx2);line-height:1.5;text-wrap:pretty">{{ s.desc }}</div>
+              <sc-if value="{{ s.hasChips }}" hint-placeholder-val="{{ false }}">
+                <div style="display:flex;align-items:center;margin-top:10px">
+                  <sc-for list="{{ s.chips }}" as="c" hint-placeholder-count="2">
+                    <div style="{{ c.style }}">{{ c.sym }}</div>
+                  </sc-for>
+                </div>
+              </sc-if>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:11px;margin-top:12px;background:var(--s1);border:1px solid var(--line);border-radius:13px;padding:13px 17px">
+        <div style="width:30px;height:30px;flex:none;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-line);display:flex;align-items:center;justify-content:center;font-size:14px;color:var(--accent)">⛁</div>
+        <div style="font-size:12.5px;color:var(--tx2);line-height:1.5"><span style="color:var(--tx);font-weight:600">Protocol fee.</span> On every fee claim, 10% is routed to the protocol Treasury — the rest stays in your Manager.</div>
+      </div>
+    </div>
+
+    <!-- ===== FOOTER: compact treasury + brand ===== -->
+    <div style="margin-top:48px;padding-top:22px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap">
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+        <div style="display:flex;flex-direction:column;gap:1px">
+          <span style="font-size:10.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--tx3)">Protocol Treasury</span>
+          <span style="font-family:'JetBrains Mono',monospace;font-size:13px;font-weight:600;color:var(--tx2)">{{ treasuryTotal }}</span>
+        </div>
+        <div style="width:1px;height:26px;background:var(--line)"></div>
+        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+          <sc-for list="{{ treasuryAssets }}" as="t" hint-placeholder-count="4">
+            <div style="display:flex;align-items:center;gap:6px;background:var(--s1);border:1px solid var(--line);border-radius:8px;padding:4px 9px 4px 5px">
+              <div style="{{ t.chipStyle }}">{{ t.sym }}</div>
+              <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--tx3)">{{ t.usd }}</span>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+      <div style="font-size:12.5px;color:var(--tx3);white-space:nowrap">Powered by <span style="color:var(--tx2);font-weight:600">Envelop</span></div>
+    </div>
+  </main>
+  </sc-if>
+
+  <!-- ===================== DETAIL SCREEN ===================== -->
+  <sc-if value="{{ isDetail }}" hint-placeholder-val="{{ true }}">
+  <main style="max-width:1160px;margin:0 auto;padding:26px 28px 90px">
+    <button onClick="{{ goList }}" style="display:flex;align-items:center;gap:7px;background:none;border:none;color:var(--tx2);font-family:inherit;font-size:13.5px;font-weight:600;cursor:pointer;padding:6px 0;margin-bottom:18px" style-hover="color:var(--accent)">
+      <span style="font-size:15px">←</span> all managers
+    </button>
+
+    <!-- tabs + advanced -->
+    <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);margin-bottom:26px">
+      <div style="display:flex;gap:4px">
+        <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="5">
+          <button onClick="{{ t.onClick }}" style="{{ t.style }}">{{ t.label }}</button>
+        </sc-for>
+      </div>
+      <button onClick="{{ toggleAdvanced }}" style="{{ advancedStyle }}">Advanced</button>
+    </div>
+
+    <!-- ---------- PORTFOLIO TAB ---------- -->
+    <sc-if value="{{ tabPortfolio }}" hint-placeholder-val="{{ true }}">
+    <div>
+      <!-- HERO -->
+      <div style="position:relative;overflow:hidden;background:linear-gradient(180deg,var(--s1),#0C0F14);border:1px solid var(--line);border-radius:20px;padding:26px 28px;margin-bottom:18px">
+        <div style="position:absolute;inset:0;pointer-events:none"><div style="position:absolute;top:-140px;left:6%;width:520px;height:260px;background:radial-gradient(closest-side,var(--accent-soft),transparent);filter:blur(8px)"></div></div>
+        <div style="position:relative;display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start;justify-content:space-between">
+          <div style="min-width:280px">
+            <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">
+              <span style="font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:15px">{{ mgr.name }}</span>
+              <span style="font-size:11px;font-weight:600;color:var(--tx2);border:1px solid var(--line2);border-radius:20px;padding:3px 9px">{{ mgr.chain }}</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:9px;margin-bottom:22px">
+              <span style="font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--tx2)">{{ mgr.addrShown }}</span>
+              <button onClick="{{ mgr.copy }}" title="Copy address" style="display:flex;background:none;border:none;cursor:pointer;color:var(--tx3);padding:2px" style-hover="color:var(--accent)">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><rect x="9" y="9" width="11" height="11" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M5 15V6a2 2 0 0 1 2-2h8" stroke="currentColor" stroke-width="1.7"/></svg>
+              </button>
+            </div>
+            <div style="font-size:12.5px;color:var(--tx3);margin-bottom:4px">Total value managed</div>
+            <div style="font-family:'Space Grotesk',sans-serif;font-size:42px;font-weight:600;letter-spacing:-.025em;line-height:1;font-variant-numeric:tabular-nums">{{ mgr.tvl }}</div>
+            <div style="display:flex;align-items:center;gap:7px;margin-top:10px">
+              <span style="display:inline-flex;align-items:center;gap:4px;font-size:13px;font-weight:600;color:var(--accent);background:var(--accent-soft);border-radius:7px;padding:3px 8px">▲ {{ mgr.change }}</span>
+              <span style="font-size:12.5px;color:var(--tx3)">past 24h</span>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;min-width:300px">
+            <sc-for list="{{ heroStats }}" as="s" hint-placeholder-count="4">
+              <div style="background:rgba(255,255,255,.025);border:1px solid var(--line);border-radius:13px;padding:14px 15px">
+                <div style="font-size:11.5px;color:var(--tx3);margin-bottom:6px">{{ s.label }}</div>
+                <div style="{{ s.valStyle }}">{{ s.value }}</div>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </div>
+
+      <!-- DESCRIPTOR NOTICE (redesigned error) -->
+      <sc-if value="{{ showNotice }}" hint-placeholder-val="{{ true }}">
+      <div style="display:flex;align-items:center;gap:15px;background:linear-gradient(90deg,rgba(255,199,107,.08),transparent);border:1px solid rgba(255,199,107,.28);border-radius:14px;padding:15px 18px;margin-bottom:24px">
+        <div style="width:34px;height:34px;flex:none;border-radius:9px;background:rgba(255,199,107,.14);display:flex;align-items:center;justify-content:center">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M12 8v5M12 16.5v.5" stroke="var(--warn)" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="9" stroke="var(--warn)" stroke-width="1.6"/></svg>
+        </div>
+        <div style="flex:1">
+          <div style="font-size:14px;font-weight:600;margin-bottom:2px">Position descriptor not connected</div>
+          <div style="font-size:12.5px;color:var(--tx2)">Link a descriptor so your Uniswap positions render as NFTs. This doesn't move funds.</div>
+        </div>
+        <button onClick="{{ dismissNotice }}" style="background:var(--warn);color:#1A1203;border:none;border-radius:9px;padding:9px 15px;font-size:13px;font-weight:700;font-family:inherit;cursor:pointer;white-space:nowrap" style-hover="filter:brightness(1.08)">Connect descriptor</button>
+        <button onClick="{{ dismissNotice }}" style="background:none;border:none;color:var(--tx3);font-size:18px;cursor:pointer;padding:0 4px" style-hover="color:var(--tx)">×</button>
+      </div>
+      </sc-if>
+
+      <!-- AVAILABLE POOLS (compact) -->
+      <div style="display:flex;align-items:center;gap:9px;margin:4px 2px 11px">
+        <h2 style="font-family:'Space Grotesk',sans-serif;font-size:12px;font-weight:600;margin:0;color:var(--tx2);text-transform:uppercase;letter-spacing:.07em">Available pools</h2>
+        <span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:var(--tx3)">{{ mgr.pools }}</span>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:32px">
+        <sc-for list="{{ pools }}" as="p" hint-placeholder-count="3">
+          <div style="display:flex;align-items:center;gap:9px;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:7px 12px 7px 9px">
+            <div style="display:flex;align-items:center"><div style="{{ p.m0Style }}">{{ p.m0 }}</div><div style="{{ p.m1Style }}">{{ p.m1 }}</div></div>
+            <span style="font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:13px">{{ p.pair }}</span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--tx3)">{{ p.fee }}</span>
+            <span style="{{ p.dotStyle }}"></span>
+          </div>
+        </sc-for>
+      </div>
+
+      <!-- OPEN POSITIONS -->
+      <div style="display:flex;align-items:baseline;gap:10px;margin:6px 2px 14px">
+        <h2 style="font-family:'Space Grotesk',sans-serif;font-size:17px;font-weight:600;margin:0">Open positions</h2>
+        <span style="font-family:'JetBrains Mono',monospace;font-size:13px;color:var(--tx3)">{{ positionCount }}</span>
+        <div style="flex:1"></div>
+        <span style="font-size:12px;color:var(--tx3)">Liquidity deployed across pools</span>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px;margin-bottom:34px">
+        <sc-for list="{{ positions }}" as="p" hint-placeholder-count="3">
+          <div style="background:var(--s1);border:1px solid var(--line);border-radius:16px;padding:20px;transition:.15s" style-hover="border-color:var(--line2)">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:18px">
+              <div style="display:flex;align-items:center;gap:13px">
+                <div style="display:flex;align-items:center"><div style="{{ p.pi0Style }}">{{ p.pi0 }}</div><div style="{{ p.pi1Style }}">{{ p.pi1 }}</div></div>
+                <div>
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <span style="font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:16px">{{ p.pair }}</span>
+                    <span style="font-family:'JetBrains Mono',monospace;font-size:11px;color:var(--tx3)">#{{ p.posId }}</span>
+                  </div>
+                  <div style="{{ p.badgeStyle }};margin-top:5px"><span style="{{ p.dotStyle }}"></span>{{ p.status }}</div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:26px">
+                <div style="text-align:right"><div style="font-size:11px;color:var(--tx3)">Position value</div><div style="font-family:'Space Grotesk',sans-serif;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums">{{ p.value }}</div></div>
+                <div style="text-align:right"><div style="font-size:11px;color:var(--tx3)">APR</div><div style="font-family:'JetBrains Mono',monospace;font-size:18px;font-weight:600;color:var(--accent)">{{ p.apr }}</div></div>
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+              <div style="background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px 16px">
+                <div style="font-size:11px;color:var(--tx3);margin-bottom:11px">Composition</div>
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:9px">
+                  <span style="font-family:'JetBrains Mono',monospace;font-size:13.5px;font-weight:500">{{ p.a0 }}</span>
+                  <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--tx3)">{{ p.a0u }}</span>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between">
+                  <span style="font-family:'JetBrains Mono',monospace;font-size:13.5px;font-weight:500">{{ p.a1 }}</span>
+                  <span style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--tx3)">{{ p.a1u }}</span>
+                </div>
+              </div>
+              <div style="background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px 16px">
+                <div style="font-size:11px;color:var(--tx3);margin-bottom:15px">Price range</div>
+                <div style="position:relative;height:6px;background:var(--s3);border-radius:5px;margin:0 2px">
+                  <div style="{{ p.fillStyle }}"></div>
+                  <div style="{{ p.markStyle }}"></div>
+                </div>
+                <div style="display:flex;justify-content:space-between;margin-top:11px">
+                  <div><div style="font-size:10px;color:var(--tx3)">Min</div><div style="font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:500">{{ p.pLow }}</div></div>
+                  <div style="text-align:center"><div style="font-size:10px;color:var(--accent)">Current</div><div style="font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:600;color:var(--accent)">{{ p.pCur }}</div></div>
+                  <div style="text-align:right"><div style="font-size:10px;color:var(--tx3)">Max</div><div style="font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:500">{{ p.pHi }}</div></div>
+                </div>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:14px;margin-top:14px;padding-top:15px;border-top:1px solid var(--line);flex-wrap:wrap">
+              <div>
+                <div style="font-size:11px;color:var(--tx3)">Unclaimed fees</div>
+                <div style="display:flex;align-items:baseline;gap:9px;margin-top:2px">
+                  <span style="font-family:'Space Grotesk',sans-serif;font-size:16px;font-weight:600;color:var(--accent)">{{ p.feesUsd }}</span>
+                  <span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:var(--tx3)">{{ p.f0 }} + {{ p.f1 }}</span>
+                </div>
+              </div>
+              <div style="flex:1"></div>
+              <button style="background:var(--accent-soft);color:var(--accent);border:1px solid var(--accent-line);border-radius:9px;padding:9px 15px;font-size:12.5px;font-weight:600;font-family:inherit;cursor:pointer" style-hover="background:var(--accent);color:#03110C">Collect fees</button>
+              <button style="background:var(--s2);color:var(--tx);border:1px solid var(--line2);border-radius:9px;padding:9px 15px;font-size:12.5px;font-weight:600;font-family:inherit;cursor:pointer" style-hover="border-color:var(--accent-line);color:var(--accent)">Manage</button>
+            </div>
+            <sc-if value="{{ advanced }}" hint-placeholder-val="{{ false }}">
+            <div style="margin-top:15px;padding-top:16px;border-top:1px dashed var(--line2);display:grid;grid-template-columns:repeat(3,1fr);gap:13px 18px">
+              <div><div style="font-size:10.5px;color:var(--tx3);margin-bottom:3px">Position NFT ID</div><div style="font-family:'JetBrains Mono',monospace;font-size:12.5px">#{{ p.posId }}</div></div>
+              <div style="grid-column:span 2"><div style="font-size:10.5px;color:var(--tx3);margin-bottom:3px">Pool ID</div><div style="display:flex;align-items:center;gap:6px"><span style="font-family:'JetBrains Mono',monospace;font-size:12.5px">{{ p.poolAddr }}</span><button onClick="{{ p.copyPool }}" style="display:flex;background:none;border:none;cursor:pointer;color:var(--tx3);padding:0" style-hover="color:var(--accent)"><svg width="12" height="12" viewBox="0 0 24 24" fill="none"><rect x="9" y="9" width="11" height="11" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M5 15V6a2 2 0 0 1 2-2h8" stroke="currentColor" stroke-width="1.7"/></svg></button></div></div>
+              <div><div style="font-size:10.5px;color:var(--tx3);margin-bottom:3px">Liquidity</div><div style="font-family:'JetBrains Mono',monospace;font-size:12.5px">{{ p.liq }}</div></div>
+              <div><div style="font-size:10.5px;color:var(--tx3);margin-bottom:3px">Tick range</div><div style="font-family:'JetBrains Mono',monospace;font-size:12.5px">{{ p.tickL }} … {{ p.tickU }}</div></div>
+              <div><div style="font-size:10.5px;color:var(--tx3);margin-bottom:3px">sqrtPriceX96</div><div style="font-family:'JetBrains Mono',monospace;font-size:12.5px">{{ p.sqrt }}</div></div>
+            </div>
+            </sc-if>
+          </div>
+        </sc-for>
+      </div>
+
+      <!-- IDLE BALANCES -->
+      <div style="display:flex;align-items:center;justify-content:space-between;margin:6px 2px 14px">
+        <h2 style="font-family:'Space Grotesk',sans-serif;font-size:17px;font-weight:600;margin:0">Idle balances</h2>
+        <span style="font-size:12.5px;color:var(--tx3)">Not yet allocated to a pool</span>
+      </div>
+      <div style="background:var(--s1);border:1px solid var(--line);border-radius:16px;overflow:hidden">
+        <sc-for list="{{ idle }}" as="b" hint-placeholder-count="3">
+          <div style="{{ b.rowStyle }}">
+            <div style="display:flex;align-items:center;gap:12px;flex:1">
+              <div style="{{ b.iconStyle }}">{{ b.sym }}</div>
+              <div>
+                <div style="font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:14.5px">{{ b.token }}</div>
+                <div style="font-size:11.5px;color:var(--tx3)">{{ b.name }}</div>
+              </div>
+            </div>
+            <div style="text-align:right;min-width:120px">
+              <div style="font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:500;font-variant-numeric:tabular-nums">{{ b.amount }}</div>
+              <div style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:var(--tx3)">{{ b.usd }}</div>
+            </div>
+            <button onClick="{{ onAllocate }}" style="margin-left:22px;background:var(--accent-soft);color:var(--accent);border:1px solid var(--accent-line);border-radius:9px;padding:8px 14px;font-size:12.5px;font-weight:600;font-family:inherit;cursor:pointer" style-hover="background:var(--accent);color:#03110C">Allocate</button>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+    </sc-if>
+
+    <!-- ---------- DEPOSIT TAB ---------- -->
+    <sc-if value="{{ tabDeposit }}" hint-placeholder-val="{{ false }}">
+    <div style="max-width:520px;">
+      <div style="background:var(--s1);border:1px solid var(--line);border-radius:18px;padding:24px">
+        <h2 style="font-family:'Space Grotesk',sans-serif;font-size:18px;font-weight:600;margin:0 0 4px">Deposit funds</h2>
+        <p style="margin:0 0 22px;color:var(--tx2);font-size:13.5px">Move stablecoins into the manager. Funds stay non-custodial and idle until you allocate.</p>
+        <div style="font-size:12px;color:var(--tx3);margin-bottom:8px;display:flex;justify-content:space-between"><span>Amount</span><span>Balance: <span style="font-family:'JetBrains Mono',monospace;color:var(--tx2)">2,480.00 USDC</span></span></div>
+        <div style="display:flex;align-items:center;gap:10px;background:var(--bg);border:1px solid var(--line2);border-radius:13px;padding:14px 16px;margin-bottom:14px">
+          <input value="1,000.00" style="flex:1;background:none;border:none;outline:none;color:var(--tx);font-family:'JetBrains Mono',monospace;font-size:22px;font-weight:500;width:100%"/>
+          <button style="background:var(--s3);border:1px solid var(--line2);color:var(--tx2);border-radius:7px;padding:5px 10px;font-size:11px;font-weight:700;font-family:inherit;cursor:pointer">MAX</button>
+          <div style="display:flex;align-items:center;gap:7px;background:var(--s2);border:1px solid var(--line2);border-radius:9px;padding:6px 11px 6px 7px">
+            <span style="width:22px;height:22px;border-radius:50%;background:#2775CA;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff">$</span>
+            <span style="font-weight:600;font-size:13.5px">USDC</span>
+            <span style="color:var(--tx3);font-size:9px">▾</span>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--tx2);padding:4px 2px 22px">
+          <span>Network fee</span><span style="font-family:'JetBrains Mono',monospace">~$0.02</span>
+        </div>
+        <button style="width:100%;background:var(--accent);color:#03110C;border:none;border-radius:13px;padding:15px;font-size:15px;font-weight:700;font-family:inherit;cursor:pointer" style-hover="filter:brightness(1.08)">Deposit 1,000.00 USDC</button>
+      </div>
+    </div>
+    </sc-if>
+
+    <!-- ---------- ALLOCATE TAB ---------- -->
+    <sc-if value="{{ tabAllocate }}" hint-placeholder-val="{{ false }}">
+    <div style="max-width:780px">
+      <div style="margin:0 2px 18px">
+        <h2 style="font-family:'Space Grotesk',sans-serif;font-size:18px;font-weight:600;margin:0 0 4px">Allocate liquidity</h2>
+        <p style="margin:0;color:var(--tx2);font-size:13.5px">Open or top up one position per pool from idle stablecoins. Selected pools deploy in a single transaction.</p>
+      </div>
+
+      <div style="background:var(--s1);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:20px">
+        <div style="font-size:11px;color:var(--tx3);margin-bottom:11px;text-transform:uppercase;letter-spacing:.06em">Idle on manager balance</div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <sc-for list="{{ idleChips }}" as="ic" hint-placeholder-count="4">
+            <div style="display:flex;align-items:center;gap:8px;background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:6px 11px 6px 7px">
+              <div style="{{ ic.style }}">{{ ic.sym }}</div>
+              <span style="font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:12.5px">{{ ic.token }}</span>
+              <span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:var(--tx3)">{{ ic.usd }}</span>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <sc-for list="{{ allocRows }}" as="p" hint-placeholder-count="3">
+          <div style="{{ p.rowStyle }}">
+            <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+              <div style="display:flex;align-items:center;gap:12px;flex:1;min-width:180px">
+                <div style="display:flex;align-items:center"><div style="{{ p.t0Style }}">{{ p.t0 }}</div><div style="{{ p.t1Style }}">{{ p.t1 }}</div></div>
+                <div>
+                  <div style="font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:14.5px">{{ p.pair }}</div>
+                  <div style="{{ p.actionStyle }}">{{ p.actionLabel }}</div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px">
+                <div style="display:flex;align-items:center;gap:6px;background:var(--bg);border:1px solid var(--line2);border-radius:10px;padding:9px 12px">
+                  <span style="color:var(--tx3);font-family:'JetBrains Mono',monospace;font-size:14px">$</span>
+                  <input value="{{ p.amount }}" onInput="{{ p.setAmount }}" placeholder="0.00" style="width:94px;background:none;border:none;outline:none;color:var(--tx);font-family:'JetBrains Mono',monospace;font-size:14px;text-align:right"/>
+                </div>
+                <button onClick="{{ p.setMax }}" style="background:var(--s2);border:1px solid var(--line2);color:var(--tx2);border-radius:8px;padding:9px 12px;font-size:11px;font-weight:700;font-family:inherit;cursor:pointer" style-hover="border-color:var(--accent-line);color:var(--accent)">MAX</button>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:12px;margin-top:13px;padding-top:13px;border-top:1px solid var(--line);flex-wrap:wrap">
+              <span style="font-size:11px;color:var(--tx3)">You deploy</span>
+              <span style="{{ p.previewStyle }}">{{ p.preview }}</span>
+              <div style="flex:1"></div>
+              <sc-if value="{{ p.hasSwap }}" hint-placeholder-val="{{ false }}">
+                <span style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;color:var(--warn);background:rgba(255,199,107,.1);border:1px solid rgba(255,199,107,.28);border-radius:8px;padding:4px 10px">⇄ {{ p.swapText }}</span>
+              </sc-if>
+            </div>
+          </div>
+        </sc-for>
+      </div>
+
+      <div style="margin-top:18px;display:flex;align-items:center;gap:20px;background:linear-gradient(180deg,var(--s2),var(--s1));border:1px solid var(--line2);border-radius:14px;padding:16px 20px;flex-wrap:wrap">
+        <div>
+          <div style="font-size:11px;color:var(--tx3);text-transform:uppercase;letter-spacing:.06em">Single transaction</div>
+          <div style="font-family:'Space Grotesk',sans-serif;font-size:16px;font-weight:600;margin-top:3px">{{ allocBatchTitle }}</div>
+        </div>
+        <div style="display:flex;gap:24px;margin-left:4px">
+          <div><div style="font-size:11px;color:var(--tx3)">Deploying</div><div style="font-family:'JetBrains Mono',monospace;font-size:15px;font-weight:600;margin-top:1px">{{ allocTotalDeploy }}</div></div>
+          <div><div style="font-size:11px;color:var(--tx3)">Swaps</div><div style="font-family:'JetBrains Mono',monospace;font-size:15px;font-weight:600;margin-top:1px">{{ allocTotalSwap }}</div></div>
+        </div>
+        <div style="flex:1;min-width:20px"></div>
+        <button onClick="{{ allocExec }}" style="{{ allocExecStyle }}">{{ allocExecLabel }}</button>
+      </div>
+    </div>
+    </sc-if>
+
+    <!-- ---------- WITHDRAW TAB ---------- -->
+    <sc-if value="{{ tabWithdraw }}" hint-placeholder-val="{{ false }}">
+    <div style="max-width:540px;">
+      <div style="background:var(--s1);border:1px solid var(--line);border-radius:18px;padding:24px">
+        <h2 style="font-family:'Space Grotesk',sans-serif;font-size:18px;font-weight:600;margin:0 0 4px">Withdraw</h2>
+        <p style="margin:0 0 22px;color:var(--tx2);font-size:13.5px">Send funds to any address. Allocated liquidity is unwound first.</p>
+
+        <label style="display:block;font-size:12.5px;color:var(--tx2);font-weight:600;margin-bottom:9px">Destination</label>
+        <div style="display:flex;gap:9px;flex-wrap:wrap;margin-bottom:12px">
+          <sc-for list="{{ wdOptions }}" as="o" hint-placeholder-count="3">
+            <div onClick="{{ o.select }}" style="{{ o.cardStyle }}">
+              <div style="{{ o.iconStyle }}">{{ o.glyph }}</div>
+              <div style="flex:1;min-width:0">
+                <div style="font-weight:600;font-size:13.5px">{{ o.label }}</div>
+                <div style="font-family:'JetBrains Mono',monospace;font-size:10.5px;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ o.sub }}</div>
+              </div>
+              <span style="{{ o.checkStyle }}">{{ o.check }}</span>
+            </div>
+          </sc-for>
+        </div>
+
+        <sc-if value="{{ wdIsCustom }}" hint-placeholder-val="{{ false }}">
+        <input value="{{ wdCustom }}" onInput="{{ setWdCustom }}" placeholder="0x… recipient address" style="width:100%;background:var(--bg);border:1px solid var(--line2);border-radius:11px;padding:12px 14px;color:var(--tx);font-family:'JetBrains Mono',monospace;font-size:13px;outline:none;margin-bottom:12px" style-focus="border-color:var(--accent-line)"/>
+        </sc-if>
+
+        <div style="display:flex;align-items:center;gap:8px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 13px;margin-bottom:22px">
+          <span style="font-size:11.5px;color:var(--tx3)">Funds go to</span>
+          <span style="flex:1"></span>
+          <span style="{{ wdResolvedStyle }}">{{ wdResolvedShown }}</span>
+        </div>
+
+        <div style="font-size:12px;color:var(--tx3);margin-bottom:8px;display:flex;justify-content:space-between"><span>Amount</span><span>Withdrawable: <span style="font-family:'JetBrains Mono',monospace;color:var(--tx2)">128,540.22 USD</span></span></div>
+        <div style="display:flex;align-items:center;gap:10px;background:var(--bg);border:1px solid var(--line2);border-radius:13px;padding:14px 16px;margin-bottom:22px">
+          <input value="500.00" style="flex:1;background:none;border:none;outline:none;color:var(--tx);font-family:'JetBrains Mono',monospace;font-size:22px;font-weight:500;width:100%"/>
+          <button style="background:var(--s3);border:1px solid var(--line2);color:var(--tx2);border-radius:7px;padding:5px 10px;font-size:11px;font-weight:700;font-family:inherit;cursor:pointer">MAX</button>
+          <div style="display:flex;align-items:center;gap:7px;background:var(--s2);border:1px solid var(--line2);border-radius:9px;padding:6px 11px 6px 7px"><span style="width:22px;height:22px;border-radius:50%;background:#2775CA;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff">$</span><span style="font-weight:600;font-size:13.5px">USDC</span></div>
+        </div>
+        <button onClick="{{ wdSubmit }}" style="{{ wdBtnStyle }}">Withdraw to {{ wdDestLabel }}</button>
+      </div>
+    </div>
+    </sc-if>
+
+    <!-- ---------- OPERATORS TAB ---------- -->
+    <sc-if value="{{ tabOperators }}" hint-placeholder-val="{{ false }}">
+    <div style="max-width:660px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin:0 2px 16px">
+        <div>
+          <h2 style="font-family:'Space Grotesk',sans-serif;font-size:18px;font-weight:600;margin:0 0 3px">Operators</h2>
+          <p style="margin:0;color:var(--tx2);font-size:13.5px">Addresses allowed to manage liquidity on your behalf.</p>
+        </div>
+        <button style="background:var(--accent-soft);color:var(--accent);border:1px solid var(--accent-line);border-radius:10px;padding:9px 15px;font-size:13px;font-weight:600;font-family:inherit;cursor:pointer" style-hover="background:var(--accent);color:#03110C">+ Add operator</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <sc-for list="{{ operators }}" as="o" hint-placeholder-count="2">
+          <div style="display:flex;align-items:center;gap:14px;background:var(--s1);border:1px solid var(--line);border-radius:13px;padding:15px 18px">
+            <span style="width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent)"></span>
+            <span style="font-family:'JetBrains Mono',monospace;font-size:13.5px;flex:1">{{ o.addr }}</span>
+            <span style="font-size:11.5px;font-weight:600;color:var(--tx2);background:var(--s2);border:1px solid var(--line2);border-radius:20px;padding:4px 11px">{{ o.role }}</span>
+            <span style="font-size:12px;color:var(--tx3);min-width:96px;text-align:right">{{ o.since }}</span>
+            <button style="background:none;border:none;color:var(--tx3);font-size:13px;font-weight:600;font-family:inherit;cursor:pointer" style-hover="color:var(--danger)">Revoke</button>
+          </div>
+        </sc-for>
+      </div>
+    </div>
+    </sc-if>
+  </main>
+  </sc-if>
+
+  <!-- ===================== CREATE MODAL ===================== -->
+  <sc-if value="{{ modalOpen }}" hint-placeholder-val="{{ false }}">
+  <div style="position:fixed;inset:0;z-index:80;background:rgba(5,7,10,.7);backdrop-filter:blur(6px);display:flex;align-items:center;justify-content:center;padding:24px" onClick="{{ closeCreate }}">
+    <div onClick="{{ stop }}" style="width:100%;max-width:560px;background:var(--s1);border:1px solid var(--line2);border-radius:22px;box-shadow:0 30px 80px -20px rgba(0,0,0,.7);overflow:hidden">
+      <!-- modal header + steps -->
+      <div style="padding:22px 26px 0">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px">
+          <h2 style="font-family:'Space Grotesk',sans-serif;font-size:19px;font-weight:600;margin:0">Create manager</h2>
+          <button onClick="{{ closeCreate }}" style="background:var(--s2);border:1px solid var(--line2);color:var(--tx2);width:30px;height:30px;border-radius:8px;cursor:pointer;font-size:16px" style-hover="color:var(--tx)">×</button>
+        </div>
+        <sc-if value="{{ showSteps }}" hint-placeholder-val="{{ true }}">
+        <div style="display:flex;align-items:center;gap:6px;margin-bottom:22px">
+          <sc-for list="{{ steps }}" as="st" hint-placeholder-count="3">
+            <div style="{{ st.dotStyle }}">{{ st.num }}</div>
+            <div style="{{ st.lblStyle }}">{{ st.label }}</div>
+            <div style="{{ st.barStyle }}"></div>
+          </sc-for>
+        </div>
+        </sc-if>
+      </div>
+
+      <!-- STEP 1 -->
+      <sc-if value="{{ step1 }}" hint-placeholder-val="{{ true }}">
+      <div style="padding:4px 26px 24px">
+        <label style="display:block;font-size:12.5px;color:var(--tx2);font-weight:600;margin-bottom:8px">Manager name</label>
+        <input value="{{ form.name }}" onInput="{{ onName }}" placeholder="e.g. Stable Vault" style="width:100%;background:var(--bg);border:1px solid var(--line2);border-radius:12px;padding:13px 15px;color:var(--tx);font-family:inherit;font-size:15px;outline:none;margin-bottom:20px" style-focus="border-color:var(--accent-line)"/>
+        <label style="display:block;font-size:12.5px;color:var(--tx2);font-weight:600;margin-bottom:8px">Network</label>
+        <div style="display:flex;align-items:center;gap:10px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:13px 15px;margin-bottom:22px">
+          <span style="width:24px;height:24px;border-radius:50%;background:linear-gradient(135deg,#FF4FD8,#FF8A3D);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#fff">U</span>
+          <span style="font-weight:600;font-size:14px">Unichain</span>
+          <span style="margin-left:auto;font-size:11px;color:var(--tx3)">Only network</span>
+        </div>
+        <button onClick="{{ next }}" style="width:100%;background:var(--accent);color:#03110C;border:none;border-radius:13px;padding:14px;font-size:15px;font-weight:700;font-family:inherit;cursor:pointer" style-hover="filter:brightness(1.08)">Continue</button>
+      </div>
+      </sc-if>
+
+      <!-- STEP 2 -->
+      <sc-if value="{{ step2 }}" hint-placeholder-val="{{ false }}">
+      <div style="padding:4px 26px 24px">
+        <div style="display:flex;gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:11px;padding:4px;margin-bottom:16px">
+          <sc-for list="{{ poolModes }}" as="pm" hint-placeholder-count="3">
+            <button onClick="{{ pm.onClick }}" style="{{ pm.style }}">{{ pm.label }}</button>
+          </sc-for>
+        </div>
+
+        <!-- mode: presets -->
+        <sc-if value="{{ modePreset }}" hint-placeholder-val="{{ true }}">
+        <div style="display:flex;flex-direction:column;gap:9px;margin-bottom:20px">
+          <sc-for list="{{ presets }}" as="pr" hint-placeholder-count="3">
+            <div onClick="{{ pr.select }}" style="{{ pr.rowStyle }}">
+              <div style="flex:1">
+                <div style="display:flex;align-items:center;gap:8px">
+                  <div style="font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:14.5px">{{ pr.name }}</div>
+                  <span style="{{ pr.tagStyle }}">{{ pr.count }}</span>
+                </div>
+                <div style="font-size:11.5px;color:var(--tx3);margin-top:4px">{{ pr.desc }}</div>
+              </div>
+              <div style="text-align:right;margin-right:4px">
+                <div style="font-size:10.5px;color:var(--tx3)">Est. APR</div>
+                <div style="font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:600;color:var(--accent)">{{ pr.apr }}</div>
+              </div>
+              <div style="{{ pr.radioStyle }}">{{ pr.radio }}</div>
+            </div>
+          </sc-for>
+        </div>
+        </sc-if>
+
+        <!-- mode: select from list -->
+        <sc-if value="{{ modeList }}" hint-placeholder-val="{{ false }}">
+        <div style="display:flex;flex-direction:column;gap:9px;margin-bottom:20px">
+          <sc-for list="{{ catalog }}" as="c" hint-placeholder-count="4">
+            <div onClick="{{ c.toggle }}" style="{{ c.rowStyle }}">
+              <div style="display:flex;align-items:center"><div style="{{ c.t0Style }}">{{ c.t0 }}</div><div style="{{ c.t1Style }}">{{ c.t1 }}</div></div>
+              <div style="flex:1">
+                <div style="font-family:'Space Grotesk',sans-serif;font-weight:600;font-size:14px">{{ c.pair }}</div>
+                <div style="font-size:11.5px;color:var(--tx3);font-family:'JetBrains Mono',monospace">{{ c.fee }} · spacing {{ c.spacing }}</div>
+              </div>
+              <div style="{{ c.checkStyle }}">{{ c.check }}</div>
+            </div>
+          </sc-for>
+        </div>
+        </sc-if>
+
+        <!-- mode: manual pool id -->
+        <sc-if value="{{ modeManual }}" hint-placeholder-val="{{ false }}">
+        <div style="margin-bottom:20px">
+          <p style="margin:0 0 12px;font-size:12.5px;color:var(--tx2)">Paste a Uniswap v4 pool ID to add it directly.</p>
+          <div style="display:flex;gap:8px;margin-bottom:12px">
+            <input value="{{ form.manualInput }}" onInput="{{ onManualInput }}" placeholder="0x… pool id" style="flex:1;min-width:0;background:var(--bg);border:1px solid var(--line2);border-radius:11px;padding:12px 14px;color:var(--tx);font-family:'JetBrains Mono',monospace;font-size:13px;outline:none" style-focus="border-color:var(--accent-line)"/>
+            <button onClick="{{ addManual }}" style="background:var(--accent-soft);color:var(--accent);border:1px solid var(--accent-line);border-radius:11px;padding:0 18px;font-size:13px;font-weight:700;font-family:inherit;cursor:pointer;white-space:nowrap" style-hover="background:var(--accent);color:#03110C">Add</button>
+          </div>
+          <sc-if value="{{ hasManual }}" hint-placeholder-val="{{ false }}">
+          <div style="display:flex;flex-direction:column;gap:8px">
+            <sc-for list="{{ manualList }}" as="mid" hint-placeholder-count="2">
+              <div style="display:flex;align-items:center;gap:10px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:11px 14px">
+                <span style="width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none"></span>
+                <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:'JetBrains Mono',monospace;font-size:12.5px">{{ mid.label }}</span>
+                <button onClick="{{ mid.remove }}" style="background:none;border:none;color:var(--tx3);font-size:17px;cursor:pointer;padding:0 4px;line-height:1" style-hover="color:var(--danger)">×</button>
+              </div>
+            </sc-for>
+          </div>
+          </sc-if>
+          <sc-if value="{{ noManual }}" hint-placeholder-val="{{ true }}">
+          <div style="text-align:center;padding:22px;border:1.5px dashed var(--line2);border-radius:12px;color:var(--tx3);font-size:12.5px">No pool IDs added yet.</div>
+          </sc-if>
+        </div>
+        </sc-if>
+
+        <div style="display:flex;gap:10px">
+          <button onClick="{{ prev }}" style="background:var(--s2);color:var(--tx);border:1px solid var(--line2);border-radius:13px;padding:14px 20px;font-size:14px;font-weight:600;font-family:inherit;cursor:pointer" style-hover="border-color:var(--line2)">Back</button>
+          <button onClick="{{ next }}" style="flex:1;background:var(--accent);color:#03110C;border:none;border-radius:13px;padding:14px;font-size:15px;font-weight:700;font-family:inherit;cursor:pointer" style-hover="filter:brightness(1.08)">Review ({{ effectiveCount }} selected)</button>
+        </div>
+      </div>
+      </sc-if>
+
+      <!-- STEP 3 -->
+      <sc-if value="{{ step3 }}" hint-placeholder-val="{{ false }}">
+      <div style="padding:4px 26px 24px">
+        <div style="background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:20px">
+          <div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)"><span style="font-size:13px;color:var(--tx2)">Name</span><span style="font-size:13.5px;font-weight:600">{{ reviewName }}</span></div>
+          <div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)"><span style="font-size:13px;color:var(--tx2)">Network</span><span style="font-size:13.5px;font-weight:600">Unichain</span></div>
+          <div style="display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)"><span style="font-size:13px;color:var(--tx2)">Pools</span><span style="font-size:13.5px;font-weight:600;font-family:'JetBrains Mono',monospace">{{ selectedCount }}</span></div>
+          <div style="display:flex;justify-content:space-between;padding:7px 0"><span style="font-size:13px;color:var(--tx2)">Deploy cost</span><span style="font-size:13.5px;font-weight:600;font-family:'JetBrains Mono',monospace">~$0.08</span></div>
+        </div>
+        <div style="display:flex;gap:10px">
+          <button onClick="{{ prev }}" style="background:var(--s2);color:var(--tx);border:1px solid var(--line2);border-radius:13px;padding:14px 20px;font-size:14px;font-weight:600;font-family:inherit;cursor:pointer">Back</button>
+          <button onClick="{{ deploy }}" style="flex:1;background:var(--accent);color:#03110C;border:none;border-radius:13px;padding:14px;font-size:15px;font-weight:700;font-family:inherit;cursor:pointer" style-hover="filter:brightness(1.08)">Deploy manager</button>
+        </div>
+      </div>
+      </sc-if>
+
+      <!-- STEP 4 success -->
+      <sc-if value="{{ step4 }}" hint-placeholder-val="{{ false }}">
+      <div style="padding:14px 26px 30px;text-align:center;">
+        <div style="width:64px;height:64px;margin:6px auto 18px;border-radius:50%;background:var(--accent-soft);border:1px solid var(--accent-line);display:flex;align-items:center;justify-content:center">
+          <svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M5 12.5l4.5 4.5L19 7" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <h3 style="font-family:'Space Grotesk',sans-serif;font-size:20px;font-weight:600;margin:0 0 6px">Manager deployed</h3>
+        <p style="margin:0 0 22px;color:var(--tx2);font-size:13.5px">{{ reviewName }} is live and ready to receive deposits.</p>
+        <button onClick="{{ viewNew }}" style="width:100%;background:var(--accent);color:#03110C;border:none;border-radius:13px;padding:14px;font-size:15px;font-weight:700;font-family:inherit;cursor:pointer" style-hover="filter:brightness(1.08)">Open manager</button>
+      </div>
+      </sc-if>
+    </div>
+  </div>
+  </sc-if>
+
+  <!-- TOAST -->
+  <sc-if value="{{ hasToast }}" hint-placeholder-val="{{ false }}">
+  <div style="position:fixed;bottom:24px;left:50%;transform:translateX(-50%);z-index:90;display:flex;align-items:center;gap:11px;background:var(--s3);border:1px solid var(--line2);border-radius:12px;padding:12px 18px;box-shadow:0 12px 40px -10px rgba(0,0,0,.6)">
+    <span style="width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent)"></span>
+    <span style="font-size:13.5px;font-weight:500">{{ toastMsg }}</span>
+  </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;$preview&quot;:{&quot;width&quot;:1200,&quot;height&quot;:860},&quot;accentColor&quot;:{&quot;editor&quot;:&quot;color&quot;,&quot;default&quot;:&quot;#34E3AC&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Theme&quot;,&quot;options&quot;:[&quot;#34E3AC&quot;,&quot;#5B9DFF&quot;,&quot;#B98BFF&quot;,&quot;#FFB454&quot;]},&quot;showDescriptorNotice&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Content&quot;}}">
+class Component extends DCLogic {
+  state = {
+    screen: 'detail', tab: 'portfolio', advanced: false, notice: true,
+    modalOpen: false, step: 1,
+    form: { name: '', pools: ['ETH/USDC','WBTC/USDC'], poolMode:'preset', preset:'balanced', manualIds:[], manualInput:'' },
+    toast: '', selId: 'stable', alloc: {}, wdDest: 'eoa', wdCustom: '',
+  };
+
+  hexToRgba(hex, a){
+    const h = hex.replace('#',''); const n = parseInt(h.length===3?h.split('').map(c=>c+c).join(''):h,16);
+    return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${a})`;
+  }
+
+  toast(msg){ this.setState({toast:msg}); clearTimeout(this._t); this._t=setTimeout(()=>this.setState({toast:''}),2200); }
+  copy(text,label){ try{navigator.clipboard&&navigator.clipboard.writeText(text);}catch(e){} this.toast((label||'Address')+' copied'); }
+
+  tokenStyle(sym, overlap){
+    const colors={ETH:'#627EEA',USDC:'#2775CA',WBTC:'#F7931A',USDT:'#26A17B',DAI:'#F5AC37'};
+    const labels={ETH:'Ξ',USDC:'$',WBTC:'฿',USDT:'₮',DAI:'◈'};
+    return {
+      bg: colors[sym]||'#555', label: labels[sym]||sym[0],
+    };
+  }
+  tokChip(sym, i, sz){
+    sz = sz || 30;
+    const t=this.tokenStyle(sym);
+    const fs=Math.round(sz*0.43), ov=Math.round(sz*0.3);
+    return { sym:t.label, bg:t.bg,
+      style:`width:${sz}px;height:${sz}px;border-radius:50%;background:${t.bg};display:flex;align-items:center;justify-content:center;font-size:${fs}px;font-weight:700;color:#fff;border:2px solid var(--s1);${i>0?'margin-left:-'+ov+'px;z-index:1':'z-index:2'}` };
+  }
+
+  renderVals(){
+    const S=this.state;
+    const accent = this.props.accentColor ?? '#34E3AC';
+    const rootStyle = {
+      '--accent': accent,
+      '--accent-soft': this.hexToRgba(accent,0.12),
+      '--accent-line': this.hexToRgba(accent,0.30),
+      minHeight:'100vh',
+    };
+
+    const managers=[
+      {id:'stable',name:'Stable Vault',short:'0xEB29…49aA3',addr:'0xEB29F6223DF325Da6DAA58fC0Ba0C1eAbf149aA3',tvl:'$128,540.22',pools:'3',apr:'14.2%',chain:'Unichain',hue:162,tokenId:'1024',tokens:['USDC','USDT','ETH','WBTC']},
+      {id:'yield',name:'Yield Reserve',short:'0x7C41…b820',addr:'0x7C41aa50991F86eF1b79Db65c4F3893dAb820',tvl:'$84,210.00',pools:'2',apr:'12.0%',chain:'Unichain',hue:262,tokenId:'0877',tokens:['USDC','DAI','USDT']},
+      {id:'ops',name:'Treasury Ops',short:'0x4f2b…77aE',addr:'0x4f2b991F86eF1b79Db65c4F3893dA940877aE',tvl:'$312,900.40',pools:'4',apr:'9.4%',chain:'Unichain',hue:24,tokenId:'0412',tokens:['USDC','USDT','WBTC','ETH','DAI']},
+    ].map(m=>{
+      const positions=m.tokens.map((t,i)=>{ const ts=this.tokenStyle(t); return {sym:ts.label, style:`width:26px;height:26px;border-radius:50%;background:${ts.bg};display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#fff;border:2px solid #0D1015;${i>0?'margin-left:-8px':''}`}; });
+      const posSmall=m.tokens.map((t,i)=>{ const ts=this.tokenStyle(t); return {sym:ts.label, style:`width:20px;height:20px;border-radius:50%;background:${ts.bg};display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:#fff;border:2px solid #0D1015;${i>0?'margin-left:-7px':''}`}; });
+      const nftStyle=`position:relative;width:56px;height:56px;flex:none;border-radius:14px;overflow:hidden;background:radial-gradient(circle at 30% 24%, hsl(${m.hue},80%,64%), hsl(${m.hue+34},70%,43%) 66%, hsl(${m.hue+60},58%,24%));box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)`;
+      const nftSmall=`position:relative;width:42px;height:42px;flex:none;border-radius:11px;overflow:hidden;background:radial-gradient(circle at 30% 24%, hsl(${m.hue},80%,64%), hsl(${m.hue+34},70%,43%) 66%, hsl(${m.hue+60},58%,24%));box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)`;
+      return {...m, positions, posSmall, nftStyle, nftSmall, open:()=>this.setState({selId:m.id,screen:'detail',tab:'portfolio'})};
+    });
+
+    const mgr={
+      name:'Stable Vault', chain:'Unichain', tvl:'$128,540.22', change:'$1,204.18 (0.94%)', pools:'3',
+      addr:'0xEB29F6223DF325Da6DAA58fC0Ba0C1eAbf149aA3', short:'0xEB29…49aA3',
+    };
+    mgr.addrShown = S.advanced ? mgr.addr : mgr.short;
+    mgr.copy=()=>this.copy(mgr.addr,'Manager address');
+
+    const heroStats=[
+      {label:'Pools',value:'3'},
+      {label:'In range',value:'2 / 3'},
+      {label:'Avg APR',value:'14.2%',accent:true},
+      {label:'Owner',value:'0xB729…93B2',mono:true},
+    ].map(s=>({...s, valStyle:`font-family:${s.mono?"'JetBrains Mono',monospace":"'Space Grotesk',sans-serif"};font-size:${s.mono?'15px':'19px'};font-weight:600;${s.accent?'color:var(--accent)':''}`}));
+
+    const poolData=[
+      {pair:'ETH/USDC',t0:'ETH',t1:'USDC',fee:'0.05%',spacing:'10',ticks:'−1000…1000',addr:'0x3258f413…cc39d9',full:'0x3258f4139cc39d9',tvl:'$62,140',apr:'12.4%',inRange:true,weight:'48%'},
+      {pair:'WBTC/USDC',t0:'WBTC',t1:'USDC',fee:'0.30%',spacing:'60',ticks:'−6000…6000',addr:'0xbd0f3a7c…aa8939',full:'0xbd0f3a7caa8939',tvl:'$48,920',apr:'16.8%',inRange:true,weight:'38%'},
+      {pair:'WBTC/USDT',t0:'WBTC',t1:'USDT',fee:'0.05%',spacing:'10',ticks:'−1000…1000',addr:'0x05dbb214…85f771',full:'0x05dbb21485f771',tvl:'$17,480',apr:'11.1%',inRange:false,weight:'14%'},
+    ];
+    const pools=poolData.map(p=>{
+      const c0=this.tokChip(p.t0,0), c1=this.tokChip(p.t1,1);
+      const mc0=this.tokChip(p.t0,0,22), mc1=this.tokChip(p.t1,1,22);
+      const col = p.inRange? 'var(--accent)':'var(--warn)';
+      return {...p,
+        t0Style:c0.style, t1Style:c1.style, t0:c0.sym, t1:c1.sym, pair:p.pair,
+        m0Style:mc0.style, m1Style:mc1.style, m0:mc0.sym, m1:mc1.sym,
+        status:p.inRange?'In range':'Out of range',
+        dotStyle:`width:7px;height:7px;border-radius:50%;background:${col}${p.inRange?';box-shadow:0 0 7px '+'var(--accent);animation:uPulse 2s infinite':''}`,
+        statusStyle:`font-size:12px;font-weight:600;color:${col}`,
+        addrShown: S.advanced?p.full:p.addr,
+        copy:()=>this.copy(p.full,'Pool address'),
+        barStyle:`height:100%;width:${p.weight};background:var(--accent);border-radius:6px`,
+      };
+    });
+
+    const positionData=[
+      {pair:'ETH/USDC',t0:'ETH',t1:'USDC',posId:'84021',value:'$61,900',apr:'12.4%',inRange:true,
+       a0:'12.84 ETH',a0u:'$32,210',a1:'29,690 USDC',a1u:'$29,690',
+       pLow:'$2,180',pCur:'$2,508',pHi:'$2,940',fLeft:16,fWidth:66,mark:46,
+       feesUsd:'$214.50',f0:'0.021 ETH',f1:'162.4 USDC',
+       poolAddr:'0x3258f4139c…cc39d9',liq:'184,203,938,475',tickL:'−1000',tickU:'1000',sqrt:'1.842e29'},
+      {pair:'WBTC/USDC',t0:'WBTC',t1:'USDC',posId:'84088',value:'$48,400',apr:'16.8%',inRange:true,
+       a0:'0.412 WBTC',a0u:'$26,980',a1:'21,420 USDC',a1u:'$21,420',
+       pLow:'$58,400',pCur:'$65,500',pHi:'$72,800',fLeft:14,fWidth:70,mark:52,
+       feesUsd:'$362.10',f0:'0.0031 WBTC',f1:'158.0 USDC',
+       poolAddr:'0xbd0f3a7caa…aa8939',liq:'92,847,113,002',tickL:'−6000',tickU:'6000',sqrt:'3.118e29'},
+      {pair:'WBTC/USDT',t0:'WBTC',t1:'USDT',posId:'84140',value:'$17,100',apr:'11.1%',inRange:false,
+       a0:'0.000 WBTC',a0u:'$0.00',a1:'17,100 USDT',a1u:'$17,100',
+       pLow:'$61,000',pCur:'$58,200',pHi:'$69,500',fLeft:30,fWidth:58,mark:6,
+       feesUsd:'$88.40',f0:'0.0008 WBTC',f1:'52.6 USDT',
+       poolAddr:'0x05dbb2148…85f771',liq:'18,440,290,771',tickL:'−1000',tickU:'1000',sqrt:'0.991e29'},
+    ];
+    const lpPositions=positionData.map(p=>{
+      const c0=this.tokChip(p.t0,0), c1=this.tokChip(p.t1,1);
+      const col=p.inRange?'var(--accent)':'var(--warn)';
+      const soft=p.inRange?'var(--accent-soft)':'rgba(255,199,107,.14)';
+      const line=p.inRange?'var(--accent-line)':'rgba(255,199,107,.34)';
+      return {...p,
+        pi0Style:c0.style, pi1Style:c1.style, pi0:c0.sym, pi1:c1.sym,
+        status:p.inRange?'In range':'Out of range',
+        badgeStyle:`display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:${col};background:${soft};border:1px solid ${line};border-radius:20px;padding:3px 9px`,
+        dotStyle:`width:6px;height:6px;border-radius:50%;background:${col};flex:none`,
+        fillStyle:`position:absolute;top:0;bottom:0;left:${p.fLeft}%;width:${p.fWidth}%;background:${soft};border:1px solid ${line};border-radius:5px`,
+        markStyle:`position:absolute;top:-4px;bottom:-4px;left:${p.mark}%;width:2px;background:${col};border-radius:2px;box-shadow:0 0 6px ${col}`,
+        copyPool:()=>this.copy(p.poolAddr,'Pool ID'),
+      };
+    });
+
+    const idle=[
+      {token:'ETH',name:'Ethereum',sym:'Ξ',bg:'#627EEA',amount:'0.842',usd:'$2,140.55'},
+      {token:'USDC',name:'USD Coin',sym:'$',bg:'#2775CA',amount:'1,250.00',usd:'$1,250.00'},
+      {token:'WBTC',name:'Wrapped BTC',sym:'฿',bg:'#F7931A',amount:'0.015',usd:'$980.20'},
+    ].map((b,i)=>({...b,
+      rowStyle:`display:flex;align-items:center;padding:15px 18px;${i<2?'border-bottom:1px solid var(--line)':''}`,
+      iconStyle:`width:34px;height:34px;border-radius:50%;background:${b.bg};display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;color:#fff;flex:none`,
+    }));
+
+    const allocPrices={ETH:2508,WBTC:65500,USDC:1,USDT:1};
+    const allocIdle={ETH:2140.55,USDC:1250.00,WBTC:980.20,USDT:0};
+    const allocDec={ETH:4,WBTC:5,USDC:2,USDT:2};
+    const fmtU=(n)=>'$'+(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+    const fmtT=(n,d)=>(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:d});
+    const idleChips=['USDC','USDT','ETH','WBTC'].map(t=>{const c=this.tokChip(t,0,22);return {sym:c.sym, style:c.style, token:t, usd:fmtU(allocIdle[t])};});
+    const allocDefs=[
+      {pair:'ETH/USDC',t0:'ETH',t1:'USDC',hasPos:true,posId:'84021'},
+      {pair:'WBTC/USDC',t0:'WBTC',t1:'USDC',hasPos:true,posId:'84088'},
+      {pair:'WBTC/USDT',t0:'WBTC',t1:'USDT',hasPos:false,posId:null},
+    ];
+    const alloc=S.alloc||{};
+    let aDeploy=0,aSwap=0,aOpen=0,aTop=0,aInc=0;
+    const allocRows=allocDefs.map(d=>{
+      const c0=this.tokChip(d.t0,0), c1=this.tokChip(d.t1,1);
+      const raw=parseFloat(String(alloc[d.pair]||'').replace(/[^0-9.]/g,''))||0;
+      const half=raw/2;
+      const have0=allocIdle[d.t0], have1=allocIdle[d.t1];
+      const swap0=Math.max(0,half-have0), swap1=Math.max(0,half-have1);
+      const swapUsd=swap0+swap1;
+      const included=raw>0;
+      if(included){aInc++;aDeploy+=raw;aSwap+=swapUsd;if(d.hasPos)aTop++;else aOpen++;}
+      const amt0=half/allocPrices[d.t0], amt1=half/allocPrices[d.t1];
+      const maxUsd=have0+have1;
+      const swapTok= swap1>0?d.t1:(swap0>0?d.t0:null);
+      const swapAmt= swap1>0?swap1:swap0;
+      const col=d.hasPos?'var(--accent)':'var(--tx2)';
+      return {
+        pair:d.pair, t0:c0.sym,t1:c1.sym,t0Style:c0.style,t1Style:c1.style,
+        actionLabel: d.hasPos? ('Top up · #'+d.posId) : 'Open new position',
+        actionStyle:`font-size:11.5px;font-weight:600;margin-top:3px;color:${col}`,
+        amount: alloc[d.pair]||'',
+        rowStyle:`background:var(--s1);border:1px solid ${included?'var(--accent-line)':'var(--line)'};border-radius:14px;padding:16px 18px;transition:.12s`,
+        preview: included? (fmtT(amt0,allocDec[d.t0])+' '+d.t0+'   +   '+fmtT(amt1,allocDec[d.t1])+' '+d.t1) : 'Enter an amount to deploy',
+        previewStyle:`font-family:'JetBrains Mono',monospace;font-size:12.5px;color:${included?'var(--tx)':'var(--tx3)'}`,
+        hasSwap: included && swapUsd>0.01,
+        swapText:`Swap ~${fmtU(swapAmt)} → ${swapTok} · short on ${swapTok}`,
+        setAmount:(e)=>{ this.setState({alloc:{...alloc,[d.pair]:e.target.value}}); },
+        setMax:()=>{ this.setState({alloc:{...alloc,[d.pair]:maxUsd.toFixed(2)}}); },
+      };
+    });
+    const allocParts=[]; if(aOpen)allocParts.push(aOpen+(aOpen>1?' positions':' position')+' to open'); if(aTop)allocParts.push(aTop+' to top up');
+    const allocBatchTitle= aInc? allocParts.join('   ·   ') : 'No pools selected';
+    const allocCanExec= aInc>0;
+    const allocExecLabel= aInc? ('Execute · '+aInc+' position'+(aInc>1?'s':'')) : 'Select pools above';
+    const allocExecStyle= allocCanExec
+      ? 'background:var(--accent);color:#03110C;border:none;border-radius:11px;padding:13px 22px;font-size:14px;font-weight:700;font-family:inherit;cursor:pointer'
+      : 'background:var(--s2);color:var(--tx3);border:1px solid var(--line2);border-radius:11px;padding:13px 22px;font-size:14px;font-weight:600;font-family:inherit;cursor:not-allowed';
+    const allocExec=()=>{ if(!aInc) return; this.setState({alloc:{}}); this.toast('Transaction submitted · '+aInc+' position'+(aInc>1?'s':'')); };
+
+    const fIcon=(children)=>React.createElement('svg',{width:19,height:19,viewBox:'0 0 24 24',fill:'none'},...children);
+    const fP=(d,extra)=>React.createElement('path',Object.assign({key:d,d,stroke:'currentColor',strokeWidth:1.7,strokeLinecap:'round',strokeLinejoin:'round'},extra||{}));
+    const fC=(cx,cy,r,extra)=>React.createElement('circle',Object.assign({key:cx+'-'+cy,cx,cy,r,stroke:'currentColor',strokeWidth:1.7},extra||{}));
+    const flowIcons=[
+      fIcon([fP('M3 8.5A2.5 2.5 0 0 1 5.5 6H18a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5.5A2.5 2.5 0 0 1 3 15.5z'), fC(16.5,12,1,{fill:'currentColor',stroke:'none'})]),
+      fIcon([fP('M12 3l7 3v5c0 4-3 7-7 8.5C8 18 5 15 5 11V6z'), fP('M12 9.2v4.6M9.7 11.5h4.6')]),
+      fIcon([fC(6,12,2.1), fC(18,6,2.1), fC(18,18,2.1), fP('M7.9 11l8.2-3.9M7.9 13l8.2 3.9')]),
+      fIcon([fP('M19.5 12a7.5 7.5 0 1 1-2.2-5.3'), fP('M19.7 4.4v4.2h-4.2')]),
+      fIcon([fP('M14 4h4.5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H14'), fP('M3.5 12h10.5M10 8l4 4-4 4')]),
+    ];
+    const flowSteps=[
+      {title:'Stables on your wallet',desc:'You hold a stablecoin on your EOA.',toks:['USDC']},
+      {title:'Create & Fund',desc:'Create a Manager (an NFT) and move your stablecoin onto its balance.',toks:['USDC']},
+      {title:'Deploy to Uniswap pools',desc:'The Manager allocates its balance across Uniswap v4 positions.',toks:['USDC','USDT','DAI','FRAX']},
+      {title:'Earn & compound fees',desc:'Collect fees to the Manager or reinvest them back into the position.',toks:['USDC','USDT','DAI','FRAX']},
+      {title:'Withdraw anytime',desc:'Exit to any stablecoin, sent to any address you choose.',toks:['USDC','USDT','DAI','FRAX']},
+    ].map((s,i)=>({...s,
+      iconEl:flowIcons[i],
+      chips:s.toks.map((t,j)=>{const c=this.tokChip(t,j,20);return {sym:c.sym,style:c.style};}),
+      hasChips:s.toks.length>0,
+      showArrow:i<4,
+    }));
+    const treasuryAssetsRaw=[
+      {token:'USDC',amount:'48,210.55',usd:48210.55},
+      {token:'USDT',amount:'31,884.20',usd:31884.20},
+      {token:'ETH',amount:'14.82',usd:37170.00},
+      {token:'WBTC',amount:'0.612',usd:40086.00},
+      {token:'DAI',amount:'9,540.00',usd:9540.00},
+    ];
+    const treasTotalNum=treasuryAssetsRaw.reduce((a,b)=>a+b.usd,0);
+    const treasuryTotal='$'+treasTotalNum.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+    const treasuryAssets=treasuryAssetsRaw.map(t=>{
+      const c=this.tokChip(t.token,0,30);
+      const sc=this.tokChip(t.token,0,22);
+      return {token:t.token, sym:c.sym, iconStyle:c.style, chipStyle:sc.style, amount:t.amount,
+        usd:'$'+t.usd.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}),
+        pct:((t.usd/treasTotalNum)*100).toFixed(1)+'%',
+        barStyle:`height:100%;width:${(t.usd/treasTotalNum)*100}%;background:var(--accent);border-radius:5px`};
+    });
+
+    const operators=[
+      {addr:'0x9A50991F86eF1b79Db65c4F3893dA9408A1ce157',role:'Allocator',since:'Apr 2026'},
+      {addr:'0x4f2b…77aE19c4F3893dA9408A1ce15788b3',role:'Withdrawer',since:'May 2026'},
+    ];
+
+    // tabs
+    const tabDefs=[['portfolio','Portfolio'],['deposit','Deposit'],['allocate','Allocate'],['withdraw','Withdraw'],['operators','Operators']];
+    const tabs=tabDefs.map(([k,label])=>{
+      const active=S.tab===k;
+      return {label, onClick:()=>this.setState({tab:k}),
+        style:`background:none;border:none;font-family:'Hanken Grotesk',sans-serif;font-size:14.5px;font-weight:600;cursor:pointer;padding:12px 16px;color:${active?'var(--tx)':'var(--tx3)'};border-bottom:2px solid ${active?'var(--accent)':'transparent'};margin-bottom:-1px`};
+    });
+    const advancedStyle=`background:${S.advanced?'var(--accent-soft)':'var(--s2)'};border:1px solid ${S.advanced?'var(--accent-line)':'var(--line2)'};color:${S.advanced?'var(--accent)':'var(--tx2)'};border-radius:9px;padding:7px 14px;font-size:13px;font-weight:600;font-family:inherit;cursor:pointer`;
+
+    // create modal
+    const catalogDefs=[
+      {pair:'ETH/USDC',t0:'ETH',t1:'USDC',fee:'0.05%',spacing:'10'},
+      {pair:'WBTC/USDC',t0:'WBTC',t1:'USDC',fee:'0.30%',spacing:'60'},
+      {pair:'WBTC/USDT',t0:'WBTC',t1:'USDT',fee:'0.05%',spacing:'10'},
+      {pair:'USDC/USDT',t0:'USDC',t1:'USDT',fee:'0.01%',spacing:'1'},
+      {pair:'ETH/USDT',t0:'ETH',t1:'USDT',fee:'0.30%',spacing:'60'},
+    ];
+    const sel=S.form.pools;
+    const catalog=catalogDefs.map(c=>{
+      const on=sel.includes(c.pair);
+      const c0=this.tokChip(c.t0,0), c1=this.tokChip(c.t1,1);
+      return {...c, t0:c0.sym,t1:c1.sym,t0Style:c0.style,t1Style:c1.style,
+        toggle:()=>{ const has=sel.includes(c.pair); this.setState({form:{...S.form,pools:has?sel.filter(x=>x!==c.pair):[...sel,c.pair]}}); },
+        rowStyle:`display:flex;align-items:center;gap:13px;background:${on?'var(--accent-soft)':'var(--bg)'};border:1px solid ${on?'var(--accent-line)':'var(--line)'};border-radius:12px;padding:12px 14px;cursor:pointer;transition:.12s`,
+        check:on?'✓':'', checkStyle:`width:22px;height:22px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:${on?'#03110C':'transparent'};background:${on?'var(--accent)':'transparent'};border:1px solid ${on?'var(--accent)':'var(--line2)'}`};
+    });
+
+    const presetDefs=[
+      {id:'conservative',name:'Conservative',desc:'Stable-to-stable only — minimal impermanent loss.',pools:['USDC/USDT'],apr:'6.4%'},
+      {id:'balanced',name:'Balanced',desc:'Blue-chip pairs anchored to stables.',pools:['ETH/USDC','WBTC/USDC','USDC/USDT'],apr:'12.8%'},
+      {id:'aggressive',name:'Aggressive',desc:'Wider exposure for higher yield.',pools:['ETH/USDC','WBTC/USDC','WBTC/USDT','ETH/USDT'],apr:'17.1%'},
+    ];
+    const curPreset=S.form.preset;
+    const presets=presetDefs.map(p=>{
+      const on=curPreset===p.id;
+      return {name:p.name, desc:p.desc, apr:p.apr, count:p.pools.length+(p.pools.length===1?' pool':' pools'),
+        select:()=>this.setState({form:{...S.form,preset:p.id}}),
+        rowStyle:`display:flex;align-items:center;gap:10px;background:${on?'var(--accent-soft)':'var(--bg)'};border:1px solid ${on?'var(--accent-line)':'var(--line)'};border-radius:12px;padding:14px 16px;cursor:pointer;transition:.12s`,
+        tagStyle:`font-size:10.5px;font-weight:600;color:var(--tx2);background:var(--s2);border:1px solid var(--line2);border-radius:20px;padding:1px 8px;white-space:nowrap`,
+        radio:on?'●':'', radioStyle:`width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--accent);border:1.5px solid ${on?'var(--accent)':'var(--line2)'};flex:none`};
+    });
+    const pmode=S.form.poolMode;
+    const poolModes=[['preset','Presets'],['list','Select pools'],['manual','Pool ID']].map(([k,label])=>{
+      const active=pmode===k;
+      return {label, onClick:()=>this.setState({form:{...S.form,poolMode:k}}),
+        style:`flex:1;background:${active?'var(--s3)':'transparent'};border:1px solid ${active?'var(--line2)':'transparent'};color:${active?'var(--tx)':'var(--tx3)'};border-radius:8px;padding:9px 6px;font-size:12.5px;font-weight:600;font-family:inherit;cursor:pointer;transition:.12s`};
+    });
+    const manualList=S.form.manualIds.map((id,i)=>({label:id, remove:()=>this.setState({form:{...S.form,manualIds:S.form.manualIds.filter((_,j)=>j!==i)}})}));
+    const selPreset=presetDefs.find(p=>p.id===S.form.preset);
+    const effCount = pmode==='preset' ? (selPreset?selPreset.pools.length:0) : pmode==='list' ? sel.length : S.form.manualIds.length;
+
+    const stepDefs=[[1,'Setup'],[2,'Pools'],[3,'Review']];
+    const steps=stepDefs.map(([num,label],i)=>{
+      const done=S.step>num, cur=S.step===num;
+      const activeC = done||cur;
+      return {num:done?'✓':String(num), label,
+        dotStyle:`width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex:none;background:${activeC?'var(--accent)':'var(--s3)'};color:${activeC?'#03110C':'var(--tx3)'}`,
+        lblStyle:`font-size:12.5px;font-weight:600;color:${cur?'var(--tx)':'var(--tx3)'};white-space:nowrap`,
+        barStyle:i<2?`flex:1;height:1.5px;background:${done?'var(--accent)':'var(--line2)'};margin:0 4px`:'display:none'};
+    });
+
+    const wdEoaFull='0xB72993EbB94dc20E4140AFc99A4BC5E42D3d93B2', wdEoaShort='0xB729…93B2';
+    const wdMgrFull=mgr.addr, wdMgrShort=mgr.short;
+    const wdDest=S.wdDest||'eoa';
+    const wdCustom=S.wdCustom||'';
+    const wdShorten=(a)=> a && a.length>14 ? a.slice(0,6)+'…'+a.slice(-4) : a;
+    const wdDefs=[
+      {key:'eoa',label:'My wallet',sub:'EOA · '+wdEoaShort,glyph:'◉'},
+      {key:'manager',label:'Manager',sub:wdMgrShort,glyph:'◈'},
+      {key:'custom',label:'Custom address',sub:'Any wallet',glyph:'＋'},
+    ];
+    const wdOptions=wdDefs.map(o=>{
+      const on=wdDest===o.key;
+      return {label:o.label, sub:o.sub, glyph:o.glyph,
+        select:()=>this.setState({wdDest:o.key}),
+        cardStyle:`flex:1;min-width:148px;display:flex;align-items:center;gap:10px;background:${on?'var(--accent-soft)':'var(--bg)'};border:1px solid ${on?'var(--accent-line)':'var(--line)'};border-radius:12px;padding:11px 12px;cursor:pointer`,
+        iconStyle:`width:30px;height:30px;border-radius:8px;background:var(--s2);display:flex;align-items:center;justify-content:center;font-size:14px;color:${on?'var(--accent)':'var(--tx2)'};flex:none`,
+        check:on?'✓':'', checkStyle:`width:18px;height:18px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:${on?'var(--accent)':'transparent'};flex:none`};
+    });
+    const wdIsCustom=wdDest==='custom';
+    const wdCustomValid = wdCustom.trim().toLowerCase().startsWith('0x') && wdCustom.trim().length>=8;
+    const wdResolvedAddr = wdDest==='eoa'?wdEoaFull : wdDest==='manager'?wdMgrFull : wdCustom;
+    const wdValid = !wdIsCustom || wdCustomValid;
+    const wdResolvedShown = wdIsCustom ? (wdCustom? wdShorten(wdCustom.trim()) : 'Enter an address') : wdShorten(wdResolvedAddr);
+    const wdResolvedStyle = `font-family:'JetBrains Mono',monospace;font-size:12.5px;font-weight:500;color:${wdValid&&(!wdIsCustom||wdCustom)?'var(--accent)':'var(--tx3)'}`;
+    const wdDestLabel = wdDest==='eoa'?'my wallet' : wdDest==='manager'?'Manager' : 'address';
+    const wdBtnStyle = wdValid
+      ? 'width:100%;background:var(--accent);color:#03110C;border:none;border-radius:13px;padding:15px;font-size:15px;font-weight:700;font-family:inherit;cursor:pointer'
+      : 'width:100%;background:var(--s2);color:var(--tx3);border:1px solid var(--line2);border-radius:13px;padding:15px;font-size:15px;font-weight:600;font-family:inherit;cursor:not-allowed';
+    const wdSubmit=()=>{ if(!wdValid) return; this.toast('Withdrawal submitted → '+wdResolvedShown); };
+
+    return {
+      rootStyle,
+      wdOptions, wdIsCustom, wdCustom, setWdCustom:(e)=>this.setState({wdCustom:e.target.value}),
+      wdResolvedShown, wdResolvedStyle, wdDestLabel, wdBtnStyle, wdSubmit,
+      isList:S.screen==='list', isDetail:S.screen==='detail',
+      goList:()=>this.setState({screen:'list'}),
+      managers, mgr, heroStats, pools, idle, operators,
+      flowSteps, treasuryAssets, treasuryTotal,
+      positions:lpPositions, positionCount:String(lpPositions.length), advanced:S.advanced,
+      idleChips, allocRows, allocBatchTitle, allocTotalDeploy:fmtU(aDeploy), allocTotalSwap:fmtU(aSwap),
+      allocExecLabel, allocExecStyle, allocExec,
+      tabs, advancedStyle, toggleAdvanced:()=>this.setState({advanced:!S.advanced}),
+      tabPortfolio:S.tab==='portfolio', tabDeposit:S.tab==='deposit', tabAllocate:S.tab==='allocate', tabWithdraw:S.tab==='withdraw', tabOperators:S.tab==='operators',
+      showNotice:(this.props.showDescriptorNotice ?? true) && S.notice,
+      dismissNotice:()=>{this.setState({notice:false}); this.toast('Descriptor connected');},
+      onAllocate:()=>this.setState({tab:'allocate'}),
+      // modal
+      modalOpen:S.modalOpen,
+      openCreate:()=>this.setState({modalOpen:true,step:1}),
+      closeCreate:()=>this.setState({modalOpen:false}),
+      stop:(e)=>{e&&e.stopPropagation&&e.stopPropagation();},
+      showSteps:S.step<4,
+      step1:S.step===1, step2:S.step===2, step3:S.step===3, step4:S.step===4,
+      steps, catalog, form:S.form,
+      onName:(e)=>this.setState({form:{...S.form,name:e.target.value}}),
+      next:()=>this.setState({step:S.step+1}), prev:()=>this.setState({step:S.step-1}),
+      selectedCount:String(effCount), effectiveCount:String(effCount),
+      modePreset:pmode==='preset', modeList:pmode==='list', modeManual:pmode==='manual',
+      presets, poolModes, manualList,
+      hasManual:S.form.manualIds.length>0, noManual:S.form.manualIds.length===0,
+      onManualInput:(e)=>this.setState({form:{...S.form,manualInput:e.target.value}}),
+      addManual:()=>{ const v=(S.form.manualInput||'').trim(); if(!v) return; this.setState({form:{...S.form,manualIds:[...S.form.manualIds,v],manualInput:''}}); },
+      reviewName:S.form.name||'Stable Vault',
+      deploy:()=>this.setState({step:4}),
+      viewNew:()=>this.setState({modalOpen:false,screen:'detail',tab:'portfolio'}),
+      hasToast:!!S.toast, toastMsg:S.toast,
+    };
+  }
+}
+</script>
+</body>
+</html>
