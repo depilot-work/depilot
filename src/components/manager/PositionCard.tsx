@@ -1,0 +1,165 @@
+"use client";
+
+import Link from "next/link";
+import { useMemo } from "react";
+import type { Address } from "viem";
+import { usePool } from "@/hooks/usePool";
+import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
+import { CopyButton } from "@/components/CopyButton";
+import { poolIdOf } from "@/lib/planner/allocate";
+import { fmtAmount, fmtUsd, inRange, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
+import type { PositionView } from "@/lib/types";
+
+const clamp = (n: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, n));
+
+export function PositionCard({
+  p,
+  chainId,
+  manager,
+  get,
+  advanced,
+  busy,
+  onCollect,
+}: {
+  p: PositionView;
+  chainId: number;
+  manager: Address;
+  get: (a: Address) => { symbol: string; decimals: number };
+  advanced: boolean;
+  busy: boolean;
+  onCollect: () => void;
+}) {
+  const t0 = get(p.key.currency0);
+  const t1 = get(p.key.currency1);
+  const ok = inRange(p);
+  const poolId = useMemo(() => poolIdOf(p.key), [p.key]);
+  const { data: pool } = usePool(chainId, poolId);
+
+  const valueUsd = stableToUsd(p.amount0, t0.decimals) + stableToUsd(p.amount1, t1.decimals);
+  const feesUsd = stableToUsd(p.fees0, t0.decimals) + stableToUsd(p.fees1, t1.decimals);
+
+  const avgDailyFees = pool?.days.length ? pool.days.reduce((s, d) => s + d.feesUsd, 0) / pool.days.length : 0;
+  const apr = pool && pool.tvlUsd > 0 ? (avgDailyFees / pool.tvlUsd) * 365 * 100 : undefined;
+
+  // Human price (token1 per token0) accounting for decimals; tick→price.
+  const dec = t0.decimals - t1.decimals;
+  const priceAt = (tick: number) => 1.0001 ** tick * 10 ** dec;
+  const curTick = tickFromSqrtPriceX96(p.sqrtPriceX96);
+  const span = p.tickUpper - p.tickLower || 1;
+  const markerPct = clamp(((curTick - p.tickLower) / span) * 100);
+  const glyphs = [
+    { address: p.key.currency0, symbol: t0.symbol },
+    { address: p.key.currency1, symbol: t1.symbol },
+  ];
+  const fmtP = (v: number) => (v >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 0 }) : v.toFixed(4));
+
+  return (
+    <div className="card p-5 transition hover:border-accent-line">
+      {/* header */}
+      <div className="flex flex-wrap items-center gap-3">
+        <TokenGlyphStack tokens={glyphs} chainId={chainId} size={28} />
+        <span className="font-display text-[15px] font-semibold">
+          {t0.symbol}/{t1.symbol}
+        </span>
+        <span className="num text-[11.5px] text-tx3">{p.key.fee / 10000}%</span>
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+            ok ? "border-accent-line bg-accent-soft text-accent" : "border-[rgba(255,199,107,.34)] bg-[rgba(255,199,107,.14)] text-warn"
+          }`}
+        >
+          <span className={ok ? "dot-live" : "h-[7px] w-[7px] rounded-full bg-warn"} />
+          {ok ? "in range" : "out of range"}
+        </span>
+        <div className="ml-auto text-right">
+          <div className="num font-display text-[20px] font-semibold">{fmtUsd(valueUsd)}</div>
+          <div className="num text-[13px] text-accent">{apr !== undefined ? `${apr.toFixed(2)}% APR` : "—"}</div>
+        </div>
+      </div>
+
+      {/* body: composition + range */}
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div className="rounded-[12px] border border-line bg-bg px-4 py-3.5">
+          <div className="mb-2.5 text-[11px] text-tx3">Composition</div>
+          {[
+            { amt: p.amount0, m: t0 },
+            { amt: p.amount1, m: t1 },
+          ].map((r, i) => (
+            <div key={i} className="mb-1.5 flex items-center justify-between last:mb-0">
+              <span className="num text-[13.5px]">
+                {fmtAmount(r.amt, r.m.decimals, 4)} {r.m.symbol}
+              </span>
+              <span className="num text-[12px] text-tx3">{fmtUsd(stableToUsd(r.amt, r.m.decimals))}</span>
+            </div>
+          ))}
+        </div>
+        <div className="rounded-[12px] border border-line bg-bg px-4 py-3.5">
+          <div className="mb-3.5 text-[11px] text-tx3">Price range</div>
+          <div className="relative mx-0.5 h-1.5 rounded-[5px] bg-s3">
+            <div
+              className={`absolute inset-y-0 rounded-[5px] border ${ok ? "border-accent-line bg-accent-soft" : "border-[rgba(255,199,107,.30)] bg-[rgba(255,199,107,.12)]"}`}
+              style={{ left: "8%", width: "84%" }}
+            />
+            <div
+              className="absolute -inset-y-1 w-0.5 rounded-[2px]"
+              style={{ left: `${markerPct}%`, background: ok ? "#34E3AC" : "#FFC76B", boxShadow: `0 0 6px ${ok ? "#34E3AC" : "#FFC76B"}` }}
+            />
+          </div>
+          <div className="mt-3 flex justify-between">
+            <div>
+              <div className="text-[10px] text-tx3">Min</div>
+              <div className="num text-[12px]">{fmtP(priceAt(p.tickLower))}</div>
+            </div>
+            <div className="text-center">
+              <div className="text-[10px] text-accent">Current</div>
+              <div className="num text-[12px] font-semibold text-accent">{fmtP(priceAt(curTick))}</div>
+            </div>
+            <div className="text-right">
+              <div className="text-[10px] text-tx3">Max</div>
+              <div className="num text-[12px]">{fmtP(priceAt(p.tickUpper))}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* footer: fees + actions */}
+      <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-4">
+        <div>
+          <div className="text-[11px] text-tx3">Unclaimed fees</div>
+          <div className="num text-[13px] text-accent">
+            {fmtUsd(feesUsd)}{" "}
+            <span className="text-[11.5px] text-tx3">
+              ({fmtAmount(p.fees0, t0.decimals, 4)} {t0.symbol} + {fmtAmount(p.fees1, t1.decimals, 4)} {t1.symbol})
+            </span>
+          </div>
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <button className="btn-soft" disabled={busy || (p.fees0 === 0n && p.fees1 === 0n)} onClick={onCollect}>
+            Collect fees
+          </button>
+          <Link href={`/position/${chainId}/${manager}/${p.salt}`} className="btn" target="_blank">
+            Manage
+          </Link>
+        </div>
+      </div>
+
+      {advanced && (
+        <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 border-t border-line pt-4 text-[11.5px] sm:grid-cols-3">
+          <Field label="Position salt" value={<span className="num">{shortAddr(p.salt, 8, 6)}</span>} />
+          <Field label="Pool ID" value={<span className="num inline-flex items-center gap-1">{shortAddr(poolId, 8, 6)}<CopyButton value={poolId} /></span>} />
+          <Field label="Liquidity" value={<span className="num">{p.liquidity.toString()}</span>} />
+          <Field label="Tick range" value={<span className="num">{p.tickLower} … {p.tickUpper}</span>} />
+          <Field label="sqrtPriceX96" value={<span className="num">{shortAddr(p.sqrtPriceX96.toString(), 8, 4)}</span>} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Field({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div>
+      <div className="text-tx3">{label}</div>
+      <div className="mt-0.5 text-tx">{value}</div>
+    </div>
+  );
+}
