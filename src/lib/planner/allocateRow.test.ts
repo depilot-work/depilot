@@ -95,4 +95,26 @@ describe("buildAllocLeg", () => {
       expect(r.used0).toBe(r.lp0);
     });
   });
+
+  describe("forceSwapFrom (single-source / allocateFrom mode)", () => {
+    it("forceSwapFrom=0 swaps token0→token1 even when both sides are funded", () => {
+      // idle1 is plentiful, so auto mode would NOT swap — but single-source must.
+      const r = buildAllocLeg(base({ forceSwapFrom: 0 }))!;
+      expect(r.leg.zeroForOne).toBe(true);
+      expect(r.leg.swapAmountIn).toBeGreaterThan(0n);
+      expect(r.swapShort).toBe("USDT");
+      // only the source (token0) is consumed: LP side + swap input
+      expect(r.used0).toBe(r.lp0 + r.leg.swapAmountIn);
+      // the other side's LP is covered by the swap output (≤ swap input at ~1:1)
+      expect(r.lp1).toBeLessThanOrEqual(r.leg.swapAmountIn);
+    });
+
+    it("forceSwapFrom=1 swaps token1→token0", () => {
+      const r = buildAllocLeg(base({ forceSwapFrom: 1 }))!;
+      expect(r.leg.zeroForOne).toBe(false);
+      expect(r.swapShort).toBe("USDC");
+      expect(r.used1).toBe(r.lp1 + r.leg.swapAmountIn);
+      expect(r.lp0).toBeLessThanOrEqual(r.leg.swapAmountIn);
+    });
+  });
 });
