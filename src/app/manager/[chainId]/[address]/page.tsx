@@ -128,7 +128,7 @@ export default function ManagerPage({ params }: { params: { chainId: string; add
         />
       )}
 
-      <IdleSummary stables={currencies} idleBalances={info?.idleBalances ?? []} chainId={chainId} get={get} />
+      <IdleSummary stables={currencies} idleBalances={info?.idleBalances ?? []} chainId={chainId} get={get} withdrawBase={base} />
 
       <AvailablePools pools={info?.pools ?? []} chainId={chainId} get={get} />
 

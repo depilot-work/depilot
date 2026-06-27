@@ -77,4 +77,22 @@ describe("buildAllocLeg", () => {
     expect(r.leg.swapAmountIn).toBe(0n);
     expect(r.swapUsd).toBe(0);
   });
+
+  describe("used0/used1 (per-token consumption for the idle guard)", () => {
+    it("no swap → used = LP amounts", () => {
+      const r = buildAllocLeg(base())!;
+      expect(r.used0).toBe(r.lp0);
+      expect(r.used1).toBe(r.lp1);
+    });
+    it("short token1 (zeroForOne) → used0 includes the swap input", () => {
+      const r = buildAllocLeg(base({ idle1: 0n, idle0: 200_000_000n }))!;
+      expect(r.used0).toBe(r.lp0 + r.leg.swapAmountIn);
+      expect(r.used1).toBe(r.lp1);
+    });
+    it("short token0 (oneForZero) → used1 includes the swap input", () => {
+      const r = buildAllocLeg(base({ idle0: 0n, idle1: 200_000_000n }))!;
+      expect(r.used1).toBe(r.lp1 + r.leg.swapAmountIn);
+      expect(r.used0).toBe(r.lp0);
+    });
+  });
 });

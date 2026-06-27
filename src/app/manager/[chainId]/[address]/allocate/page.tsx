@@ -21,7 +21,16 @@ import { fmtAmount, fmtUsd, shortAddr, stableToUsd } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
 import type { PoolConfig } from "@/lib/types";
 
-type RowState = { leg: AllocLeg; deployUsd: number; swapUsd: number; topup: boolean };
+type RowState = {
+  leg: AllocLeg;
+  deployUsd: number;
+  swapUsd: number;
+  topup: boolean;
+  c0: Address;
+  c1: Address;
+  used0: bigint;
+  used1: bigint;
+};
 
 export default function AllocatePage({ params }: { params: { chainId: string; address: string } }) {
   const router = useRouter();
@@ -72,7 +81,19 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
   const topups = active.filter((r) => r.topup).length;
   const totalDeploy = active.reduce((s, r) => s + r.deployUsd, 0);
   const totalSwap = active.reduce((s, r) => s + r.swapUsd, 0);
-  const submittable = legs.length > 0 && !isPending && !isConfirming;
+
+  // Per-token guard: aggregate each token's consumption across all rows and compare to idle.
+  // (Total-USD alone would miss "enough overall but short of token X" — which reverts on-chain.)
+  const consumed: Record<string, bigint> = {};
+  active.forEach((r) => {
+    const a0 = r.c0.toLowerCase();
+    const a1 = r.c1.toLowerCase();
+    consumed[a0] = (consumed[a0] ?? 0n) + r.used0;
+    consumed[a1] = (consumed[a1] ?? 0n) + r.used1;
+  });
+  const over = stables.filter((a) => (consumed[a.toLowerCase()] ?? 0n) > (idle[a.toLowerCase()] ?? 0n));
+
+  const submittable = legs.length > 0 && over.length === 0 && !isPending && !isConfirming;
 
   return (
     <div className="space-y-6">
@@ -86,7 +107,7 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
         </p>
       </div>
 
-      <IdleSummary stables={stables} idleBalances={info?.idleBalances ?? []} chainId={chainId} get={get} />
+      <IdleSummary stables={stables} idleBalances={info?.idleBalances ?? []} chainId={chainId} get={get} over={over} />
 
       {pools.length === 0 ? (
         <Notice>No configured pools on this manager.</Notice>
@@ -118,6 +139,12 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
         </div>
       )}
 
+      {over.length > 0 && (
+        <Notice tone="warn">
+          Planned amounts exceed idle for {over.map((a) => get(a).symbol).join(", ")}. Reduce the inputs or
+          deposit more.
+        </Notice>
+      )}
       {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
 
       {/* batch bar */}
@@ -190,7 +217,20 @@ function AllocRow({
   );
 
   useEffect(() => {
-    onChange(built ? { leg: built.leg, deployUsd: usd, swapUsd: built.swapUsd, topup } : null);
+    onChange(
+      built
+        ? {
+            leg: built.leg,
+            deployUsd: usd,
+            swapUsd: built.swapUsd,
+            topup,
+            c0: pc.key.currency0,
+            c1: pc.key.currency1,
+            used0: built.used0,
+            used1: built.used1,
+          }
+        : null,
+    );
   }, [built, usd, topup]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const maxUsd = stableToUsd(idle0, t0.decimals) + stableToUsd(idle1, t1.decimals);

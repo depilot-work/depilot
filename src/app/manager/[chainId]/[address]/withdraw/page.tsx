@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { formatUnits, isAddress, parseUnits, type Address } from "viem";
 import { useAccount } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
@@ -13,7 +13,7 @@ import { useWithdraw } from "@/hooks/useWithdraw";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { Notice } from "@/components/ui/Notice";
-import { planWithdrawSimple, type WithdrawToParams } from "@/lib/planner/withdraw";
+import { planWithdraw } from "@/lib/planner/withdraw";
 import { fmtAmount, shortAddr } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
 
@@ -26,6 +26,7 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
   const base = `/manager/${chainId}/${manager}`;
   const { address: owner } = useAccount();
   const toast = useToast();
+  const search = useSearchParams();
 
   const { data: info } = useManagerInfo(manager, chainId);
   const { data: positions } = usePortfolio(manager, chainId);
@@ -48,6 +49,14 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
   const [custom, setCustom] = useState("");
 
   const { withdraw, isPending, isConfirming, isConfirmed, error } = useWithdraw(manager, chainId);
+
+  // Prefill from the Idle-panel shortcut (?stable=&amount=) once on mount.
+  useEffect(() => {
+    const qsStable = search.get("stable");
+    const qsAmount = search.get("amount");
+    if (qsStable && isAddress(qsStable)) setRequested(qsStable as Address);
+    if (qsAmount) setAmount(qsAmount);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!requested && stables?.length) setRequested(stables[0]);
@@ -80,16 +89,23 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
       (p.key.currency0.toLowerCase() === requested.toLowerCase() || p.key.currency1.toLowerCase() === requested.toLowerCase()),
   );
   const position = candidates[0];
-  // Max withdrawable = the requested stable's principal on the chosen position.
+  // Position principal of the requested stable.
   const sideTotal = position
     ? position.key.currency0.toLowerCase() === requested?.toLowerCase()
       ? position.amount0
       : position.amount1
     : 0n;
+  // Idle balance of the requested stable on the manager.
+  const idleReq =
+    requested && stables
+      ? info?.idleBalances[stables.findIndex((s) => s.toLowerCase() === requested.toLowerCase())] ?? 0n
+      : 0n;
+  // Available = idle (paid first) + position principal (unwound for the remainder).
+  const available = idleReq + sideTotal;
 
   const plan =
-    position && requested && parsed && parsed > 0n && recipientValid
-      ? planWithdrawSimple({ position, requestedStable: requested, amount: parsed, recipient: recipient as Address })
+    requested && parsed && parsed > 0n && recipientValid
+      ? planWithdraw({ idle: idleReq, position, requestedStable: requested, amount: parsed, recipient: recipient as Address })
       : undefined;
   const submittable = !!plan?.params && !isPending && !isConfirming;
 
@@ -103,7 +119,10 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
       <div className="mx-auto max-w-[560px] space-y-4">
         <div>
           <h1 className="font-display text-[20px] font-semibold">Withdraw</h1>
-          <p className="mt-1 text-[13px] text-tx2">Send funds to any address. Allocated liquidity is unwound first.</p>
+          <p className="mt-1 text-[13px] text-tx2">
+            Send funds to any address — paid from the idle balance first, then by unwinding positions for any
+            remainder.
+          </p>
         </div>
 
         {!owner ? (
@@ -137,8 +156,8 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
             <div className="rounded-[12px] border border-line2 bg-bg p-3.5">
               <div className="mb-2 flex items-center justify-between text-[11.5px] text-tx3">
                 <span>Amount</span>
-                {position && m && (
-                  <span className="num">Withdrawable: {fmtAmount(sideTotal, m.decimals, 2)} {m.symbol}</span>
+                {available > 0n && m && (
+                  <span className="num">Available: {fmtAmount(available, m.decimals, 2)} {m.symbol}</span>
                 )}
               </div>
               <div className="flex items-center gap-2">
@@ -148,8 +167,8 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
                 />
-                {position && m && sideTotal > 0n && (
-                  <button className="btn px-2.5 py-1.5 text-[11px]" onClick={() => setAmount(formatUnits(sideTotal, m.decimals))}>
+                {m && available > 0n && (
+                  <button className="btn px-2.5 py-1.5 text-[11px]" onClick={() => setAmount(formatUnits(available, m.decimals))}>
                     MAX
                   </button>
                 )}
@@ -161,9 +180,16 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
                   ))}
                 </select>
               </div>
+              {m && available > 0n && (
+                <div className="num mt-2 px-1 text-[11px] text-tx3">
+                  idle {fmtAmount(idleReq, m.decimals, 2)} · in positions {fmtAmount(sideTotal, m.decimals, 2)}
+                </div>
+              )}
             </div>
 
-            {candidates.length === 0 && requested && <Notice tone="warn">No open position holds {m?.symbol}.</Notice>}
+            {requested && idleReq === 0n && candidates.length === 0 && m && (
+              <Notice tone="warn">No idle balance or open position holds {m.symbol}.</Notice>
+            )}
             {dest === "custom" && custom && !recipientValid && <Notice tone="danger">Enter a valid 0x address.</Notice>}
             {plan?.error && <Notice tone="danger">{plan.error}</Notice>}
             {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
