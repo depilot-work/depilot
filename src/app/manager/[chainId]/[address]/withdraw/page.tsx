@@ -10,30 +10,14 @@ import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { useWithdraw } from "@/hooks/useWithdraw";
+import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
-import { useMode } from "@/mode/ModeProvider";
+import { Notice } from "@/components/ui/Notice";
 import { planWithdrawSimple, type WithdrawToParams } from "@/lib/planner/withdraw";
 import { fmtAmount, shortAddr } from "@/lib/format";
+import { friendlyError } from "@/lib/errors";
 
-const stringifyParams = (p: WithdrawToParams) =>
-  JSON.stringify(p, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2);
-
-function parseParams(text: string): WithdrawToParams {
-  const o = JSON.parse(text);
-  return {
-    recipient: o.recipient,
-    requestedStable: o.requestedStable,
-    amount: BigInt(o.amount),
-    pulls: (o.pulls ?? []).map((s: any) => ({ poolId: s.poolId, liquidityToPull: BigInt(s.liquidityToPull) })),
-    swaps: (o.swaps ?? []).map((w: any) => ({
-      poolId: w.poolId,
-      zeroForOne: !!w.zeroForOne,
-      amountSpecified: BigInt(w.amountSpecified),
-      sqrtPriceLimitX96: BigInt(w.sqrtPriceLimitX96),
-    })),
-    reinvestRemainder: !!o.reinvestRemainder,
-  };
-}
+type Dest = "wallet" | "manager" | "custom";
 
 export default function WithdrawPage({ params }: { params: { chainId: string; address: string } }) {
   const router = useRouter();
@@ -41,8 +25,7 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
   const manager = params.address as Address;
   const base = `/manager/${chainId}/${manager}`;
   const { address: owner } = useAccount();
-  const { mode } = useMode();
-  const advanced = mode === "advanced";
+  const toast = useToast();
 
   const { data: info } = useManagerInfo(manager, chainId);
   const { data: positions } = usePortfolio(manager, chainId);
@@ -61,174 +44,159 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
 
   const [requested, setRequested] = useState<Address | undefined>();
   const [amount, setAmount] = useState("");
-  const [recipient, setRecipient] = useState("");
-  const [posIdx, setPosIdx] = useState(0);
-  const [rawText, setRawText] = useState("");
-  const [rawErr, setRawErr] = useState<string>();
+  const [dest, setDest] = useState<Dest>("wallet");
+  const [custom, setCustom] = useState("");
 
-  const { withdraw, hash, isPending, isConfirming, isConfirmed, error } = useWithdraw(manager, chainId);
+  const { withdraw, isPending, isConfirming, isConfirmed, error } = useWithdraw(manager, chainId);
 
   useEffect(() => {
     if (!requested && stables?.length) setRequested(stables[0]);
   }, [stables, requested]);
   useEffect(() => {
-    if (!recipient && owner) setRecipient(owner);
-  }, [owner, recipient]);
-  useEffect(() => {
-    if (isConfirmed) router.push(base);
-  }, [isConfirmed, base, router]);
+    if (isConfirmed) {
+      toast("Withdrawal submitted");
+      router.push(base);
+    }
+  }, [isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!isChainDeployed(chainId)) {
-    return <div className="panel p-6 text-warn">StableLP is not deployed on this chain.</div>;
+    return (
+      <div className="space-y-5">
+        <Back />
+        <Notice tone="warn" title="StableLP isn't on this network">Switch to a supported chain.</Notice>
+      </div>
+    );
   }
 
+  const recipient: string = dest === "wallet" ? owner ?? "" : dest === "manager" ? manager : custom;
+  const recipientValid = isAddress(recipient);
   const m = requested ? meta(requested) : undefined;
   const parsed = amount && m ? safe(() => parseUnits(amount, m.decimals)) : undefined;
 
-  // Retail: positions whose pair contains the requested stable.
   const candidates = (positions ?? []).filter(
     (p) =>
       p.liquidity > 0n &&
       requested &&
-      (p.key.currency0.toLowerCase() === requested.toLowerCase() ||
-        p.key.currency1.toLowerCase() === requested.toLowerCase()),
+      (p.key.currency0.toLowerCase() === requested.toLowerCase() || p.key.currency1.toLowerCase() === requested.toLowerCase()),
   );
-  const position = candidates[Math.min(posIdx, candidates.length - 1)];
+  const position = candidates[0];
 
   const plan =
-    !advanced && position && requested && parsed && parsed > 0n && isAddress(recipient)
+    position && requested && parsed && parsed > 0n && recipientValid
       ? planWithdrawSimple({ position, requestedStable: requested, amount: parsed, recipient: recipient as Address })
       : undefined;
+  const submittable = !!plan?.params && !isPending && !isConfirming;
 
-  const retailSubmittable = !!plan?.params && !isPending && !isConfirming;
-
-  function submitRetail() {
-    if (plan?.params) withdraw(plan.params);
-  }
-  function submitRaw() {
-    try {
-      setRawErr(undefined);
-      withdraw(parseParams(rawText));
-    } catch (e) {
-      setRawErr((e as Error).message);
-    }
-  }
-
-  // Seed the Advanced editor from the current retail plan (or a skeleton).
-  function seedRaw() {
-    const skeleton: WithdrawToParams = plan?.params ?? {
-      recipient: (isAddress(recipient) ? recipient : owner ?? "0x") as Address,
-      requestedStable: (requested ?? "0x") as Address,
-      amount: parsed ?? 0n,
-      pulls: position ? [{ poolId: position.salt, liquidityToPull: 0n }] : [],
-      swaps: [],
-      reinvestRemainder: false,
-    };
-    setRawText(stringifyParams(skeleton));
-  }
+  const destLabel = dest === "wallet" ? "my wallet" : dest === "manager" ? "Manager" : shortAddr(recipient || "0x", 6, 4);
 
   return (
-    <div className="space-y-5">
-      <Link href="/" className="text-xs text-muted hover:text-fg">
-        ← all managers
-      </Link>
+    <div className="space-y-6">
+      <Back />
       <ManagerNav base={base} />
-      <h1 className="text-lg font-semibold">Withdraw</h1>
-      <p className="text-sm text-muted">
-        Delivers the requested stable straight to a recipient (never lands on the manager/owner balance).
-        Owner-only.
-      </p>
 
-      {!owner && <div className="panel p-6 text-muted">Connect a wallet.</div>}
-
-      {owner && (
-        <div className="panel space-y-4 p-4">
-          <div>
-            <label className="mb-1 block text-xs text-muted">Requested stable</label>
-            <div className="flex flex-wrap gap-2">
-              {stables?.map((c) => (
-                <button
-                  key={c}
-                  className={`btn ${requested?.toLowerCase() === c.toLowerCase() ? "btn-accent" : ""}`}
-                  onClick={() => setRequested(c)}
-                >
-                  {meta(c).symbol}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <AmtInput label={`Amount (${m?.symbol ?? "?"})`} value={amount} onChange={setAmount} />
-
-          <div>
-            <label className="mb-1 block text-xs text-muted">Recipient</label>
-            <input
-              className="w-full rounded-md border border-border bg-panel-2 p-2 num text-sm"
-              value={recipient}
-              onChange={(e) => setRecipient(e.target.value)}
-            />
-            {recipient && !isAddress(recipient) && <p className="mt-1 text-xs text-danger">Invalid address.</p>}
-          </div>
-
-          {!advanced ? (
-            <>
-              {candidates.length === 0 ? (
-                <p className="text-xs text-warn">No open position holds the requested stable.</p>
-              ) : (
-                <div>
-                  <label className="mb-1 block text-xs text-muted">From position</label>
-                  <select className="btn w-full" value={posIdx} onChange={(e) => setPosIdx(Number(e.target.value))}>
-                    {candidates.map((p, i) => (
-                      <option key={p.salt} value={i}>
-                        {meta(p.key.currency0).symbol}/{meta(p.key.currency1).symbol} · principal{" "}
-                        {fmtAmount(
-                          p.key.currency0.toLowerCase() === requested?.toLowerCase() ? p.amount0 : p.amount1,
-                          m?.decimals ?? 18,
-                          2,
-                        )}{" "}
-                        {m?.symbol}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              {plan?.error && <p className="text-xs text-danger">{plan.error}</p>}
-              {plan?.params && (
-                <p className="num text-xs text-muted">
-                  pull <span className="text-fg">{plan.params.pulls[0].liquidityToPull.toString()}</span> liquidity from{" "}
-                  {shortAddr(plan.params.pulls[0].poolId, 10, 6)}
-                </p>
-              )}
-              <button className="btn btn-accent w-full" disabled={!retailSubmittable} onClick={submitRetail}>
-                {isPending ? "Confirm in wallet…" : isConfirming ? "Withdrawing…" : "Withdraw"}
-              </button>
-            </>
-          ) : (
-            <div className="space-y-2 border-t border-border pt-3">
-              <div className="flex items-center justify-between">
-                <div className="text-xs font-semibold text-muted">Advanced — raw WithdrawToParams</div>
-                <button className="btn text-xs" onClick={seedRaw}>
-                  seed from form
-                </button>
-              </div>
-              <textarea
-                className="h-64 w-full rounded-md border border-border bg-panel-2 p-2 num text-xs"
-                value={rawText}
-                onChange={(e) => setRawText(e.target.value)}
-                placeholder='{ "recipient": "0x…", "requestedStable": "0x…", "amount": "…", "pulls": [...], "swaps": [...], "reinvestRemainder": false }'
-              />
-              {rawErr && <p className="text-xs text-danger">{rawErr}</p>}
-              <button className="btn btn-accent w-full" disabled={!rawText || isPending || isConfirming} onClick={submitRaw}>
-                {isPending ? "Confirm in wallet…" : isConfirming ? "Withdrawing…" : "Withdraw (raw)"}
-              </button>
-            </div>
-          )}
-
-          {hash && <div className="num text-xs text-muted">tx: {hash}</div>}
-          {error && <div className="text-xs text-danger">{(error as Error).message}</div>}
+      <div className="mx-auto max-w-[560px] space-y-4">
+        <div>
+          <h1 className="font-display text-[20px] font-semibold">Withdraw</h1>
+          <p className="mt-1 text-[13px] text-tx2">Send funds to any address. Allocated liquidity is unwound first.</p>
         </div>
-      )}
+
+        {!owner ? (
+          <Notice title="Connect a wallet">Connect a wallet to withdraw.</Notice>
+        ) : (
+          <div className="card space-y-4 p-5">
+            {/* Destination */}
+            <div>
+              <label className="mb-2 block text-[12.5px] font-semibold text-tx2">Destination</label>
+              <div className="flex flex-wrap gap-2">
+                <DestCard label="My wallet" sub={shortAddr(owner)} active={dest === "wallet"} onClick={() => setDest("wallet")} />
+                <DestCard label="Manager" sub={shortAddr(manager)} active={dest === "manager"} onClick={() => setDest("manager")} />
+                <DestCard label="Custom address" sub="0x…" active={dest === "custom"} onClick={() => setDest("custom")} />
+              </div>
+              {dest === "custom" && (
+                <input
+                  className="num mt-2 w-full rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[13px] outline-none placeholder:text-tx3"
+                  placeholder="0x…"
+                  value={custom}
+                  onChange={(e) => setCustom(e.target.value)}
+                />
+              )}
+            </div>
+
+            {/* Resolved recipient strip */}
+            <div className={`rounded-[11px] border px-3.5 py-2.5 text-[12.5px] ${recipientValid ? "border-accent-line bg-accent-soft text-accent" : "border-line2 bg-bg text-tx3"}`}>
+              Funds go to <span className="num">{recipientValid ? shortAddr(recipient, 8, 6) : "—"}</span>
+            </div>
+
+            {/* Amount + token */}
+            <div className="rounded-[12px] border border-line2 bg-bg p-3.5">
+              <div className="mb-2 flex items-center justify-between text-[11.5px] text-tx3">
+                <span>Amount</span>
+                {position && m && (
+                  <span className="num">
+                    Withdrawable:{" "}
+                    {fmtAmount(
+                      position.key.currency0.toLowerCase() === requested?.toLowerCase() ? position.amount0 : position.amount1,
+                      m.decimals,
+                      2,
+                    )}{" "}
+                    {m.symbol}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  className="num min-w-0 flex-1 bg-transparent text-[22px] outline-none placeholder:text-tx3"
+                  placeholder="0.00"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                />
+                <select className="btn num cursor-pointer py-1.5" value={requested ?? ""} onChange={(e) => setRequested(e.target.value as Address)}>
+                  {stables?.map((c) => (
+                    <option key={c} value={c}>
+                      {meta(c).symbol}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {candidates.length === 0 && requested && <Notice tone="warn">No open position holds {m?.symbol}.</Notice>}
+            {dest === "custom" && custom && !recipientValid && <Notice tone="danger">Enter a valid 0x address.</Notice>}
+            {plan?.error && <Notice tone="danger">{plan.error}</Notice>}
+            {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+
+            <button className="btn-accent w-full" disabled={!submittable} onClick={() => plan?.params && withdraw(plan.params)}>
+              {isPending ? "Confirm in wallet…" : isConfirming ? "Withdrawing…" : `Withdraw to ${destLabel}`}
+            </button>
+          </div>
+        )}
+      </div>
     </div>
+  );
+}
+
+function DestCard({ label, sub, active, onClick }: { label: string; sub: string; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`flex min-w-[150px] flex-1 items-center gap-2.5 rounded-[12px] border px-3 py-2.5 text-left transition ${
+        active ? "border-accent-line bg-accent-soft" : "border-line bg-bg hover:border-line2"
+      }`}
+    >
+      <div className="min-w-0 flex-1">
+        <div className="text-[13.5px] font-semibold text-tx">{label}</div>
+        <div className="num truncate text-[10.5px] text-tx3">{sub}</div>
+      </div>
+      <span className={`text-[12px] font-bold ${active ? "text-accent" : "text-transparent"}`}>✓</span>
+    </button>
+  );
+}
+
+function Back() {
+  return (
+    <Link href="/" className="text-[12.5px] text-tx2 hover:text-tx">
+      ← all managers
+    </Link>
   );
 }
 
@@ -238,18 +206,4 @@ function safe<T>(fn: () => T): T | undefined {
   } catch {
     return undefined;
   }
-}
-
-function AmtInput({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
-  return (
-    <div>
-      <label className="mb-1 block text-xs text-muted">{label}</label>
-      <input
-        className="w-full rounded-md border border-border bg-panel-2 p-2 num text-sm"
-        placeholder="0.0"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
-    </div>
-  );
 }
