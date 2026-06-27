@@ -65,7 +65,8 @@ export function HowItWorks() {
             </svg>
           ))}
 
-          {/* compound return loop: Earn (70%) → Deploy (50%), dipping below the row */}
+          {/* compound return loop: Earn (70%) → Deploy (50%), dipping below the row. The left end lands
+              exactly on the up-arrowhead's bottom base (50%, 70px) so it reads as glued. */}
           <svg
             viewBox="0 0 100 34"
             preserveAspectRatio="none"
@@ -73,18 +74,18 @@ export function HowItWorks() {
             style={{ top: 62, height: 34, left: "50%", width: "20%" }}
           >
             <path
-              d="M100 4 C70 30 30 30 0 4"
+              d="M100 4 C70 32 30 32 0 8"
               fill="none"
               stroke="#34E3AC"
               strokeWidth="1.5"
               vectorEffect="non-scaling-stroke"
             />
           </svg>
-          {/* return arrowhead into Deploy — crisp CSS up-triangle */}
+          {/* return arrowhead into Deploy — crisp CSS up-triangle; bottom base at 70px = arc's left end */}
           <span
             className="absolute h-0 w-0"
             style={{
-              top: 58,
+              top: 60,
               left: "50%",
               transform: "translate(-50%, 0)",
               borderLeft: "6px solid transparent",
