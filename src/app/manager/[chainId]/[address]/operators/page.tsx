@@ -7,14 +7,22 @@ import { useAccount } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
 import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { useOperators } from "@/hooks/useOperators";
+import { useMode } from "@/mode/ModeProvider";
+import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
+import { CopyButton } from "@/components/CopyButton";
+import { Notice } from "@/components/ui/Notice";
 import { shortAddr } from "@/lib/format";
+import { friendlyError } from "@/lib/errors";
 
 export default function OperatorsPage({ params }: { params: { chainId: string; address: string } }) {
   const chainId = Number(params.chainId);
   const manager = params.address as Address;
   const base = `/manager/${chainId}/${manager}`;
   const { address } = useAccount();
+  const { mode } = useMode();
+  const advanced = mode === "advanced";
+  const toast = useToast();
 
   const { data: info } = useManagerInfo(manager, chainId);
   const { operators, isLoading, setOperator, isPending, isConfirming, error } = useOperators(manager, chainId);
@@ -24,71 +32,93 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
   const busy = isPending || isConfirming;
 
   if (!isChainDeployed(chainId)) {
-    return <div className="panel p-6 text-warn">StableLP is not deployed on this chain.</div>;
+    return (
+      <div className="space-y-5">
+        <Back />
+        <Notice tone="warn" title="StableLP isn't on this network">Switch to a supported chain.</Notice>
+      </div>
+    );
   }
 
   return (
-    <div className="space-y-5">
-      <Link href="/" className="text-xs text-muted hover:text-fg">
-        ← all managers
-      </Link>
+    <div className="space-y-6">
+      <Back />
       <ManagerNav base={base} />
-      <h1 className="text-lg font-semibold">Operators</h1>
-      <p className="text-sm text-muted">
-        Operators can run allocate / reinvest / claimFees (the bot ops) but cannot withdraw or move
-        capital out. Owner-only to change. Ownership transfer auto-clears all operators.
-      </p>
+
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="font-display text-[20px] font-semibold">Operators</h1>
+          <p className="mt-1 text-[13px] text-tx2">
+            Addresses allowed to manage liquidity (allocate / reinvest / collect) on your behalf. They can&apos;t
+            withdraw funds. Owner-only to change.
+          </p>
+        </div>
+      </div>
 
       {!isOwner && info && (
-        <div className="panel p-4 text-xs text-warn">
-          Connected wallet is not the owner ({shortAddr(info.owner)}). Changes will revert.
-        </div>
+        <Notice tone="warn">Connected wallet isn&apos;t the owner ({shortAddr(info.owner)}); changes will revert.</Notice>
       )}
 
-      <section className="panel divide-y divide-border">
+      <div className="card divide-y divide-line">
         {isLoading ? (
-          <div className="p-4 text-muted">loading…</div>
+          <div className="p-4 text-[13px] text-tx3">Loading…</div>
         ) : operators.length === 0 ? (
-          <div className="p-4 text-muted">No active operators.</div>
+          <div className="p-4 text-[13px] text-tx3">No operators yet.</div>
         ) : (
           operators.map((op) => (
-            <div key={op} className="flex items-center justify-between p-3">
-              <span className="num text-sm text-fg">{op}</span>
-              <button className="btn text-danger" disabled={busy || !isOwner} onClick={() => setOperator(op, false)}>
-                remove
+            <div key={op} className="group flex items-center gap-3 p-4">
+              <span className="dot-live" />
+              <span className="num text-[13px] text-tx">{advanced ? op : shortAddr(op, 8, 6)}</span>
+              <CopyButton value={op} />
+              <span className="pill">Operator</span>
+              <button
+                className="ml-auto text-[13px] font-semibold text-tx3 transition hover:text-danger disabled:opacity-50"
+                disabled={busy || !isOwner}
+                onClick={() => {
+                  setOperator(op, false);
+                  toast("Revoking operator…");
+                }}
+              >
+                Revoke
               </button>
             </div>
           ))
         )}
-      </section>
+      </div>
 
-      <section className="panel space-y-2 p-4">
-        <label className="block text-xs text-muted">Add operator</label>
+      <div className="card space-y-2.5 p-4">
+        <label className="text-[12.5px] font-semibold text-tx2">Add operator</label>
         <div className="flex gap-2">
           <input
-            className="flex-1 rounded-md border border-border bg-panel-2 p-2 num text-sm"
+            className="num flex-1 rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[13px] outline-none placeholder:text-tx3"
             placeholder="0x…"
             value={newOp}
             onChange={(e) => setNewOp(e.target.value)}
           />
           <button
-            className="btn btn-accent"
+            className="btn-accent"
             disabled={busy || !isOwner || !isAddress(newOp)}
             onClick={() => {
               setOperator(newOp as Address, true);
+              toast("Adding operator…");
               setNewOp("");
             }}
           >
             {busy ? "…" : "Add"}
           </button>
         </div>
-        {newOp && !isAddress(newOp) && <p className="text-xs text-danger">Invalid address.</p>}
-      </section>
+        {newOp && !isAddress(newOp) && <p className="text-[12px] text-danger">Invalid address.</p>}
+      </div>
 
-      <p className="text-xs text-muted">
-        List is derived from OperatorSet logs; it may lag a few seconds after a change.
-      </p>
-      {error && <div className="text-xs text-danger">{(error as Error).message}</div>}
+      {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
     </div>
+  );
+}
+
+function Back() {
+  return (
+    <Link href="/" className="text-[12.5px] text-tx2 hover:text-tx">
+      ← all managers
+    </Link>
   );
 }
