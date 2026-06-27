@@ -9,28 +9,102 @@
 html,
 body {
   background-color: theme("colors.bg");
-  color: theme("colors.fg");
+  color: theme("colors.tx");
+}
+body {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+::selection {
+  background: theme("colors.accent-soft");
+  color: #fff;
+}
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: #222833;
+  border-radius: 8px;
+  border: 2px solid theme("colors.bg");
 }
 
-/* Tabular, monospace numbers everywhere financial. */
+@keyframes uRise {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes uToast {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes uPulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* Tabular mono numbers for all financial readouts. */
 .num {
   font-family: theme("fontFamily.mono");
   font-variant-numeric: tabular-nums;
 }
 
 @layer components {
+  /* Surfaces */
+  .card {
+    @apply rounded-card border border-line bg-s1;
+  }
   .panel {
-    @apply rounded-[10px] border border-border bg-panel;
+    /* back-compat alias for existing code */
+    @apply rounded-card border border-line bg-s1;
   }
+
+  /* Buttons */
   .btn {
-    @apply inline-flex items-center justify-center rounded-[10px] border border-border bg-panel-2 px-3 py-1.5 text-sm font-medium text-fg transition-colors hover:border-accent disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded-[11px] border border-line2 bg-s2 px-3 py-2 text-sm font-semibold text-tx transition disabled:cursor-not-allowed disabled:opacity-50;
   }
-  /* Envelop primary CTA: mint→teal gradient, dark text (matches _buttons-and-links.scss). */
   .btn-accent {
-    @apply border-transparent bg-gradient-to-b from-accent to-accent-2 font-bold text-bg hover:opacity-90;
+    @apply inline-flex items-center justify-center gap-2 rounded-[12px] border-0 bg-accent px-4 py-3 text-sm font-bold text-[#03110C] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50;
+    box-shadow: 0 6px 20px -8px theme("colors.accent-line");
   }
-  /* Ghost button: borderless, used by the network selector. */
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-[13px] border border-line2 bg-s2 px-4 py-3 text-sm font-semibold text-tx transition hover:border-tx3 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-soft {
+    @apply inline-flex items-center justify-center gap-2 rounded-[9px] border border-accent-line bg-accent-soft px-3.5 py-2 text-[12.5px] font-semibold text-accent transition hover:bg-accent hover:text-[#03110C] disabled:cursor-not-allowed disabled:opacity-50;
+  }
   .btn-ghost {
-    @apply inline-flex items-center justify-center rounded-[10px] px-3 py-1.5 text-sm font-medium text-fg transition-colors hover:bg-panel-2 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 rounded-[11px] px-3 py-2 text-sm font-semibold text-tx transition hover:bg-s2 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  /* Pills / badges */
+  .pill {
+    @apply inline-flex items-center gap-1.5 rounded-full border border-line2 bg-s2 px-2.5 py-1 text-[11.5px] font-semibold text-tx2;
+  }
+  .badge-nft {
+    @apply inline-flex items-center rounded-[5px] border border-accent-line bg-accent-soft px-1.5 py-px text-[9px] font-bold tracking-wide text-accent;
+  }
+
+  /* In-range status dot with glow + pulse */
+  .dot-live {
+    @apply inline-block h-[7px] w-[7px] rounded-full bg-accent;
+    box-shadow: 0 0 7px theme("colors.accent");
+    animation: uPulse 2s ease-in-out infinite;
   }
 }
