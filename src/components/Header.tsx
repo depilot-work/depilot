@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useAccount, useConnect, useDisconnect } from "wagmi";
 import { APP_NAME, APP_TAGLINE, APP_VERSION } from "@config/app";
 import { NetworkSelector } from "@/components/NetworkSelector";
+import { LogoMark } from "@/components/ui/Icon";
 
 function short(addr: string) {
   return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
@@ -17,34 +18,32 @@ export function Header() {
   const injected = connectors.find((c) => c.type === "injected") ?? connectors[0];
 
   return (
-    <header className="flex items-center justify-between border-b border-border px-4 py-3">
+    <header className="sticky top-0 z-40 flex items-center justify-between gap-6 border-b border-line bg-[rgba(10,12,16,.78)] px-7 py-4 backdrop-blur-[14px]">
       <Link href="/" className="flex items-center gap-2.5">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/envelop.svg" alt="" className="h-7 w-7" />
+        <span className="text-accent">
+          <LogoMark size={34} />
+        </span>
         <div className="leading-tight">
-          <div className="flex items-center gap-1.5">
-            <span className="font-sans text-base font-bold text-accent">{APP_NAME}</span>
-            <span className="rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted">
+          <div className="flex items-center gap-2">
+            <span className="font-display text-[17px] font-bold text-accent">{APP_NAME}</span>
+            <span className="num rounded-full border border-line2 px-1.5 py-0.5 text-[10px] text-tx3">
               v{APP_VERSION}
             </span>
           </div>
-          <span className="hidden text-xs text-muted sm:block">{APP_TAGLINE}</span>
+          <span className="hidden text-[12.5px] text-tx2 sm:block">{APP_TAGLINE}</span>
         </div>
       </Link>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2.5">
         <NetworkSelector />
 
         {isConnected && address ? (
-          <button className="btn num" onClick={() => disconnect()}>
+          <button className="btn num inline-flex items-center gap-2" onClick={() => disconnect()} title="Disconnect">
+            <span className="dot-live" />
             {short(address)}
           </button>
         ) : (
-          <button
-            className="btn btn-accent"
-            disabled={isPending || !injected}
-            onClick={() => injected && connect({ connector: injected })}
-          >
+          <button className="btn-accent" disabled={isPending || !injected} onClick={() => injected && connect({ connector: injected })}>
             {isPending ? "Connecting…" : "Connect"}
           </button>
         )}

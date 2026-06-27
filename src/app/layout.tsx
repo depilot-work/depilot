@@ -3,7 +3,6 @@ import { Space_Grotesk, Hanken_Grotesk, JetBrains_Mono } from "next/font/google"
 import "./globals.css";
 import { Providers } from "./providers";
 import { Header } from "@/components/Header";
-import { Footer } from "@/components/Footer";
 import { APP_NAME, APP_TAGLINE } from "@config/app";
 
 // Redesign typography: Space Grotesk (display), Hanken Grotesk (body), JetBrains Mono (data).
@@ -23,7 +22,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Providers>
           <Header />
           <main className="mx-auto w-full max-w-[1160px] flex-1 px-7 py-12">{children}</main>
-          <Footer />
         </Providers>
       </body>
     </html>
