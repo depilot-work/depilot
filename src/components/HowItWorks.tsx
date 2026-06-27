@@ -43,23 +43,40 @@ export function HowItWorks() {
       <h2 className="mb-5 font-display text-[20px] font-semibold">From idle stablecoins to compounding yield</h2>
 
       <div className="relative rounded-[18px] border border-line bg-gradient-to-b from-s1 to-[#0C0F14] px-2.5 pb-6 pt-6">
-        {/* connector overlay (forward arcs + one return arc to Deploy = compound loop) */}
+        {/* Connector lines (grid-aligned: viewBox 0–1000 spans the badge row; centres at 100/300/500/700/900).
+            Thin lines only — arrowheads are crisp CSS triangles below. Only meaningful at the 5-wide lg layout. */}
         <svg
           viewBox="0 0 1000 106"
           preserveAspectRatio="none"
-          className="pointer-events-none absolute inset-x-0 top-0 z-0 h-[96px] w-full overflow-visible"
+          className="pointer-events-none absolute left-2.5 right-2.5 top-0 z-0 hidden h-[96px] overflow-visible lg:block"
         >
-          <path d="M124 51 Q200 36 276 51" fill="none" stroke="var(--tw-accent-line, rgba(52,227,172,.30))" strokeWidth="1.5" />
-          <path d="M324 51 Q400 36 476 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
-          <path d="M524 51 Q600 36 676 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
-          <path d="M724 51 Q800 36 876 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
-          <path d="M276 45 L289 51 L276 57 Z" fill="#34E3AC" />
-          <path d="M476 45 L489 51 L476 57 Z" fill="#34E3AC" />
-          <path d="M676 45 L689 51 L676 57 Z" fill="#34E3AC" />
-          <path d="M876 45 L889 51 L876 57 Z" fill="#34E3AC" />
+          <path d="M124 51 Q200 36 284 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
+          <path d="M324 51 Q400 36 484 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
+          <path d="M524 51 Q600 36 684 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
+          <path d="M724 51 Q800 36 884 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
+          {/* compound return loop: Earn → Deploy */}
           <path d="M700 72 C662 99 538 99 500 72" fill="none" stroke="#34E3AC" strokeWidth="1.5" />
           <path d="M489 64 L504 67 L497 77 Z" fill="#34E3AC" />
         </svg>
+
+        {/* Forward arrowheads — crisp CSS triangles, aligned to the next badge's centre (30/50/70/90%),
+            tip ~10px left of centre ≈ 26% into the 42px badge (≤30% overlap), vertically centred on the row. */}
+        <div className="pointer-events-none absolute left-2.5 right-2.5 top-0 z-[3] hidden h-[96px] lg:block">
+          {[30, 50, 70, 90].map((t) => (
+            <span
+              key={t}
+              className="absolute h-0 w-0"
+              style={{
+                top: 45,
+                left: `${t}%`,
+                transform: "translate(-18px, -50%)",
+                borderTop: "5px solid transparent",
+                borderBottom: "5px solid transparent",
+                borderLeft: "9px solid #34E3AC",
+              }}
+            />
+          ))}
+        </div>
 
         <div className="relative z-[2] grid grid-cols-2 gap-y-6 sm:grid-cols-3 lg:grid-cols-5">
           {STEPS.map((s) => (
