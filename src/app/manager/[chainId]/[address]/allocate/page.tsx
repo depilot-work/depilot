@@ -13,7 +13,7 @@ import { useAllocate } from "@/hooks/useAllocate";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
-import { TokenIcon } from "@/components/TokenIcon";
+import { IdleSummary } from "@/components/manager/IdleSummary";
 import { Notice } from "@/components/ui/Notice";
 import { poolIdOf, type AllocLeg } from "@/lib/planner/allocate";
 import { buildAllocLeg } from "@/lib/planner/allocateRow";
@@ -51,8 +51,6 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
     stables.forEach((a, i) => (m[a.toLowerCase()] = info?.idleBalances[i] ?? 0n));
     return m;
   }, [stables, info]);
-  const idleUsd = stables.reduce((s, a) => s + stableToUsd(idle[a.toLowerCase()] ?? 0n, get(a).decimals), 0);
-
   const existing = useMemo(() => {
     const set = new Set<string>();
     positions?.forEach((p) => p.liquidity > 0n && set.add(p.salt.toLowerCase()));
@@ -88,23 +86,7 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
         </p>
       </div>
 
-      {/* idle summary */}
-      <div className="card flex flex-wrap items-center gap-3 p-4">
-        <span className="text-[11px] uppercase tracking-[.06em] text-tx3">Idle on manager</span>
-        <span className="num text-[13px] font-semibold">{fmtUsd(idleUsd)}</span>
-        <div className="ml-1 flex flex-wrap items-center gap-2">
-          {stables.map((a) => {
-            const m = get(a);
-            const bal = idle[a.toLowerCase()] ?? 0n;
-            return (
-              <span key={a} className="flex items-center gap-1.5 rounded-[8px] border border-line bg-s2 py-1 pl-1.5 pr-2.5">
-                <TokenIcon address={a} symbol={m.symbol} chainId={chainId} size={18} />
-                <span className="num text-[11.5px] text-tx2">{fmtAmount(bal, m.decimals, 2)}</span>
-              </span>
-            );
-          })}
-        </div>
-      </div>
+      <IdleSummary stables={stables} idleBalances={info?.idleBalances ?? []} chainId={chainId} get={get} />
 
       {pools.length === 0 ? (
         <Notice>No configured pools on this manager.</Notice>

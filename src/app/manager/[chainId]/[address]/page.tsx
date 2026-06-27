@@ -14,6 +14,7 @@ import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { PositionCard } from "@/components/manager/PositionCard";
 import { DescriptorNotice } from "@/components/manager/DescriptorNotice";
+import { IdleSummary } from "@/components/manager/IdleSummary";
 import { AvailablePools } from "@/components/manager/AvailablePools";
 import { CopyButton } from "@/components/CopyButton";
 import { deploymentAddresses, isChainDeployed } from "@/lib/contracts";
@@ -126,6 +127,8 @@ export default function ManagerPage({ params }: { params: { chainId: string; add
           onConnected={() => nft.refetch()}
         />
       )}
+
+      <IdleSummary stables={currencies} idleBalances={info?.idleBalances ?? []} chainId={chainId} get={get} />
 
       <AvailablePools pools={info?.pools ?? []} chainId={chainId} get={get} />
 
