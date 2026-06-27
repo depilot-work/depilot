@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { isAddress, parseUnits, type Address } from "viem";
+import { formatUnits, isAddress, parseUnits, type Address } from "viem";
 import { useAccount } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
 import { useManagerInfo } from "@/hooks/useManagerInfo";
@@ -80,6 +80,12 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
       (p.key.currency0.toLowerCase() === requested.toLowerCase() || p.key.currency1.toLowerCase() === requested.toLowerCase()),
   );
   const position = candidates[0];
+  // Max withdrawable = the requested stable's principal on the chosen position.
+  const sideTotal = position
+    ? position.key.currency0.toLowerCase() === requested?.toLowerCase()
+      ? position.amount0
+      : position.amount1
+    : 0n;
 
   const plan =
     position && requested && parsed && parsed > 0n && recipientValid
@@ -132,15 +138,7 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
               <div className="mb-2 flex items-center justify-between text-[11.5px] text-tx3">
                 <span>Amount</span>
                 {position && m && (
-                  <span className="num">
-                    Withdrawable:{" "}
-                    {fmtAmount(
-                      position.key.currency0.toLowerCase() === requested?.toLowerCase() ? position.amount0 : position.amount1,
-                      m.decimals,
-                      2,
-                    )}{" "}
-                    {m.symbol}
-                  </span>
+                  <span className="num">Withdrawable: {fmtAmount(sideTotal, m.decimals, 2)} {m.symbol}</span>
                 )}
               </div>
               <div className="flex items-center gap-2">
@@ -150,6 +148,11 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
                 />
+                {position && m && sideTotal > 0n && (
+                  <button className="btn px-2.5 py-1.5 text-[11px]" onClick={() => setAmount(formatUnits(sideTotal, m.decimals))}>
+                    MAX
+                  </button>
+                )}
                 <select className="btn num cursor-pointer py-1.5" value={requested ?? ""} onChange={(e) => setRequested(e.target.value as Address)}>
                   {stables?.map((c) => (
                     <option key={c} value={c}>
