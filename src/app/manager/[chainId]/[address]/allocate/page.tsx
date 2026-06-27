@@ -44,9 +44,16 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
   const pools = info?.pools ?? [];
   const stables = info?.managedStables ?? [];
   const { get } = useTokenMetas(stables, chainId);
-  const { allocate, isPending, isConfirming, isConfirmed, error } = useAllocate(manager, chainId);
+  const { allocate, allocateFrom, isPending, isConfirming, isConfirmed, error } = useAllocate(manager, chainId);
 
   const [rows, setRows] = useState<Record<string, RowState>>({});
+  // "auto" = allocate from all idle (both pool sides). An address = single-source allocateFrom mode.
+  const [source, setSource] = useState<Address | "auto">("auto");
+
+  // Switching source changes leg sizing/eligible pools — clear any pending row amounts.
+  useEffect(() => {
+    setRows({});
+  }, [source]);
 
   useEffect(() => {
     if (isConfirmed) {
@@ -91,9 +98,22 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
     consumed[a0] = (consumed[a0] ?? 0n) + r.used0;
     consumed[a1] = (consumed[a1] ?? 0n) + r.used1;
   });
-  const over = stables.filter((a) => (consumed[a.toLowerCase()] ?? 0n) > (idle[a.toLowerCase()] ?? 0n));
+  // Auto mode: every pool token must fit its idle. Single-source mode: only the source is drawn from idle
+  // (the other side comes from the in-pool swap), so guard the source token alone.
+  const sourceUsed = source === "auto" ? 0n : consumed[source.toLowerCase()] ?? 0n;
+  const over =
+    source === "auto"
+      ? stables.filter((a) => (consumed[a.toLowerCase()] ?? 0n) > (idle[a.toLowerCase()] ?? 0n))
+      : sourceUsed > (idle[source.toLowerCase()] ?? 0n)
+        ? [source]
+        : [];
 
   const submittable = legs.length > 0 && over.length === 0 && !isPending && !isConfirming;
+
+  function execute() {
+    if (source === "auto") allocate(legs);
+    else allocateFrom(source, sourceUsed, legs);
+  }
 
   return (
     <div className="space-y-6">
@@ -103,8 +123,37 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
       <div>
         <h1 className="font-display text-[20px] font-semibold">Allocate</h1>
         <p className="mt-1 text-[13px] text-tx2">
-          Open or top up one position per pool from idle stablecoins. Selected pools deploy in a single transaction.
+          {source === "auto"
+            ? "Open or top up one position per pool from idle stablecoins. Selected pools deploy in a single transaction."
+            : `Deploy only ${get(source).symbol} — it's swapped into each pool's other side, so no other stablecoin is spent.`}
         </p>
+      </div>
+
+      {/* Source selector: all idle (auto) vs a single managed stable (allocateFrom). */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[12px] text-tx3">From</span>
+        <button
+          onClick={() => setSource("auto")}
+          className={`rounded-[9px] border px-3 py-1.5 text-[12.5px] font-semibold transition ${
+            source === "auto" ? "border-accent-line bg-accent-soft text-accent" : "border-line2 bg-s2 text-tx2 hover:text-tx"
+          }`}
+        >
+          All idle
+        </button>
+        {stables.map((a) => {
+          const on = source !== "auto" && source.toLowerCase() === a.toLowerCase();
+          return (
+            <button
+              key={a}
+              onClick={() => setSource(a)}
+              className={`rounded-[9px] border px-3 py-1.5 text-[12.5px] font-semibold transition ${
+                on ? "border-accent-line bg-accent-soft text-accent" : "border-line2 bg-s2 text-tx2 hover:text-tx"
+              }`}
+            >
+              {get(a).symbol}
+            </button>
+          );
+        })}
       </div>
 
       <IdleSummary stables={stables} idleBalances={info?.idleBalances ?? []} chainId={chainId} get={get} over={over} />
@@ -115,9 +164,21 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
         <div className="space-y-3">
           {pools.map((pc) => {
             const id = poolIdOf(pc.key);
+            // In single-source mode, the source must be one side of the pool (else it can't be funded).
+            const side: 0 | 1 | undefined | null =
+              source === "auto"
+                ? undefined
+                : pc.key.currency0.toLowerCase() === source.toLowerCase()
+                  ? 0
+                  : pc.key.currency1.toLowerCase() === source.toLowerCase()
+                    ? 1
+                    : null;
+            if (side === null) {
+              return <DisabledPoolRow key={id} pc={pc} chainId={chainId} get={get} sourceSym={get(source as Address).symbol} />;
+            }
             return (
               <AllocRow
-                key={id}
+                key={`${id}-${source}`}
                 pc={pc}
                 poolId={id}
                 chainId={chainId}
@@ -125,6 +186,10 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
                 idle1={idle[pc.key.currency1.toLowerCase()] ?? 0n}
                 topup={existing.has(id.toLowerCase())}
                 get={get}
+                forceSwapFrom={side}
+                maxUsd={
+                  source === "auto" ? undefined : stableToUsd(idle[source.toLowerCase()] ?? 0n, get(source as Address).decimals)
+                }
                 onChange={(state) =>
                   setRows((r) => {
                     const next = { ...r };
@@ -165,7 +230,7 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
             <div className="num text-[15px] font-semibold">{fmtUsd(totalSwap)}</div>
           </div>
         </div>
-        <button className="btn-accent ml-auto" disabled={!submittable} onClick={() => allocate(legs)}>
+        <button className="btn-accent ml-auto" disabled={!submittable} onClick={execute}>
           {isPending ? "Confirm in wallet…" : isConfirming ? "Allocating…" : `Execute · ${legs.length} position${legs.length === 1 ? "" : "s"}`}
         </button>
       </div>
@@ -182,6 +247,8 @@ function AllocRow({
   topup,
   get,
   onChange,
+  forceSwapFrom,
+  maxUsd: maxUsdOverride,
 }: {
   pc: PoolConfig;
   poolId: Hex;
@@ -191,6 +258,8 @@ function AllocRow({
   topup: boolean;
   get: (a: Address) => { symbol: string; decimals: number };
   onChange: (s: RowState | null) => void;
+  forceSwapFrom?: 0 | 1; // single-source mode: always swap from this side
+  maxUsd?: number; // override (single-source: capped by the source's idle)
 }) {
   const [amt, setAmt] = useState("");
   const slot0 = usePoolSlot0(poolId, chainId);
@@ -212,8 +281,9 @@ function AllocRow({
         sym1: t1.symbol,
         idle0,
         idle1,
+        forceSwapFrom,
       }),
-    [usd, idle0, idle1, slot0.sqrtPriceX96], // eslint-disable-line react-hooks/exhaustive-deps
+    [usd, idle0, idle1, slot0.sqrtPriceX96, forceSwapFrom], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   useEffect(() => {
@@ -233,7 +303,7 @@ function AllocRow({
     );
   }, [built, usd, topup]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const maxUsd = stableToUsd(idle0, t0.decimals) + stableToUsd(idle1, t1.decimals);
+  const maxUsd = maxUsdOverride ?? stableToUsd(idle0, t0.decimals) + stableToUsd(idle1, t1.decimals);
   const included = usd > 0;
 
   return (
@@ -284,6 +354,40 @@ function AllocRow({
             ⇄ Swap ~{fmtUsd(built.swapUsd)} → {built.swapShort}
           </span>
         )}
+      </div>
+    </div>
+  );
+}
+
+// Single-source mode: a pool that doesn't contain the chosen source token can't be funded from it.
+function DisabledPoolRow({
+  pc,
+  chainId,
+  get,
+  sourceSym,
+}: {
+  pc: PoolConfig;
+  chainId: number;
+  get: (a: Address) => { symbol: string; decimals: number };
+  sourceSym: string;
+}) {
+  const t0 = get(pc.key.currency0);
+  const t1 = get(pc.key.currency1);
+  return (
+    <div className="flex items-center gap-3.5 rounded-[14px] border border-line bg-s1 p-4 opacity-45">
+      <TokenGlyphStack
+        tokens={[
+          { address: pc.key.currency0, symbol: t0.symbol },
+          { address: pc.key.currency1, symbol: t1.symbol },
+        ]}
+        chainId={chainId}
+        size={26}
+      />
+      <div className="flex-1">
+        <div className="font-display text-[14.5px] font-semibold">
+          {t0.symbol}/{t1.symbol} <span className="num text-[11px] text-tx3">{pc.key.fee / 10000}%</span>
+        </div>
+        <div className="mt-0.5 text-[11.5px] text-tx3">doesn&apos;t include {sourceSym}</div>
       </div>
     </div>
   );

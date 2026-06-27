@@ -19,6 +19,9 @@ export type AllocRowInput = {
   idle0: bigint; // idle balance of currency0 on the manager
   idle1: bigint;
   slippageBps?: number; // default 50
+  // Single-source (allocateFrom) mode: force the pre-swap FROM this side regardless of idle, so the
+  // leg consumes only that token (the other side is produced by the swap). 0 = currency0, 1 = currency1.
+  forceSwapFrom?: 0 | 1;
 };
 
 export type AllocRowResult = {
@@ -49,7 +52,17 @@ export function buildAllocLeg(p: AllocRowInput): AllocRowResult | null {
   let zeroForOne = false;
   let swapAmountIn = 0n;
   let swapUsd = 0;
-  if (p.idle1 < need1 && p.idle0 >= need0 + need1) {
+  if (p.forceSwapFrom === 0) {
+    // single-source from currency0: swap token0 → token1 for the other half
+    zeroForOne = true;
+    swapAmountIn = need0;
+    swapUsd = p.usd / 2;
+  } else if (p.forceSwapFrom === 1) {
+    // single-source from currency1: swap token1 → token0 for the other half
+    zeroForOne = false;
+    swapAmountIn = need1;
+    swapUsd = p.usd / 2;
+  } else if (p.idle1 < need1 && p.idle0 >= need0 + need1) {
     // short token1 → swap token0 → token1
     zeroForOne = true;
     swapAmountIn = need0;
