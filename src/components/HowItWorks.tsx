@@ -50,17 +50,19 @@ export function HowItWorks() {
           preserveAspectRatio="none"
           className="pointer-events-none absolute left-2.5 right-2.5 top-0 z-0 hidden h-[96px] overflow-visible lg:block"
         >
-          <path d="M124 51 Q200 36 284 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
-          <path d="M324 51 Q400 36 484 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
-          <path d="M524 51 Q600 36 684 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
-          <path d="M724 51 Q800 36 884 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
+          {/* ends tuck UNDER the prev badge (left) and the triangle base (right) so they read as glued */}
+          <path d="M113 51 Q198 36 283 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
+          <path d="M313 51 Q398 36 483 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
+          <path d="M513 51 Q598 36 683 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
+          <path d="M713 51 Q798 36 883 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
           {/* compound return loop: Earn → Deploy */}
           <path d="M700 72 C662 99 538 99 500 72" fill="none" stroke="#34E3AC" strokeWidth="1.5" />
           <path d="M489 64 L504 67 L497 77 Z" fill="#34E3AC" />
         </svg>
 
-        {/* Forward arrowheads — crisp CSS triangles, aligned to the next badge's centre (30/50/70/90%),
-            tip ~10px left of centre ≈ 26% into the 42px badge (≤30% overlap), vertically centred on the row. */}
+        {/* Forward arrowheads — crisp CSS triangles aligned to the next badge's centre (30/50/70/90%).
+            Placed so the badge's LEFT edge (centre − 21px) bisects the triangle's width: half pokes out
+            into the connector, the tip sits just inside the badge. Vertically centred on the row. */}
         <div className="pointer-events-none absolute left-2.5 right-2.5 top-0 z-[3] hidden h-[96px] lg:block">
           {[30, 50, 70, 90].map((t) => (
             <span
@@ -69,10 +71,10 @@ export function HowItWorks() {
               style={{
                 top: 45,
                 left: `${t}%`,
-                transform: "translate(-18px, -50%)",
-                borderTop: "5px solid transparent",
-                borderBottom: "5px solid transparent",
-                borderLeft: "9px solid #34E3AC",
+                transform: "translate(-26px, -50%)", // badge half (21px) + triangle half-width (5px)
+                borderTop: "6px solid transparent",
+                borderBottom: "6px solid transparent",
+                borderLeft: "10px solid #34E3AC",
               }}
             />
           ))}
