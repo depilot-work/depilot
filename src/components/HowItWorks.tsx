@@ -43,22 +43,56 @@ export function HowItWorks() {
       <h2 className="mb-5 font-display text-[20px] font-semibold">From idle stablecoins to compounding yield</h2>
 
       <div className="relative rounded-[18px] border border-line bg-gradient-to-b from-s1 to-[#0C0F14] px-2.5 pb-6 pt-6">
-        {/* Connector lines (grid-aligned: viewBox 0–1000 spans the badge row; centres at 100/300/500/700/900).
-            Thin lines only — arrowheads are crisp CSS triangles below. Only meaningful at the 5-wide lg layout. */}
-        <svg
-          viewBox="0 0 1000 106"
-          preserveAspectRatio="none"
-          className="pointer-events-none absolute left-2.5 right-2.5 top-0 z-0 hidden h-[96px] overflow-visible lg:block"
-        >
-          {/* ends tuck UNDER the prev badge (left) and the triangle base (right) so they read as glued */}
-          <path d="M113 51 Q198 36 283 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
-          <path d="M313 51 Q398 36 483 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
-          <path d="M513 51 Q598 36 683 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
-          <path d="M713 51 Q798 36 883 51" fill="none" stroke="rgba(52,227,172,.30)" strokeWidth="1.5" />
-          {/* compound return loop: Earn → Deploy */}
-          <path d="M700 72 C662 99 538 99 500 72" fill="none" stroke="#34E3AC" strokeWidth="1.5" />
-          <path d="M489 64 L504 67 L497 77 Z" fill="#34E3AC" />
-        </svg>
+        {/* Connector arcs — one SVG per gap, anchored in the SAME responsive system as the badges/triangles
+            (calc(% ± px)). Left end sits on the previous square's right edge (X% + 21px), right end on the
+            next triangle's base (X% + 20% − 26px), so they stay glued at any width. lg only. */}
+        <div className="pointer-events-none absolute left-2.5 right-2.5 top-0 z-0 hidden h-[96px] lg:block">
+          {[10, 30, 50, 70].map((x) => (
+            <svg
+              key={x}
+              viewBox="0 0 100 24"
+              preserveAspectRatio="none"
+              className="absolute overflow-visible"
+              style={{ top: 33, height: 24, left: `calc(${x}% + 21px)`, width: "calc(20% - 47px)" }}
+            >
+              <path
+                d="M0 12 Q50 4 100 12"
+                fill="none"
+                stroke="rgba(52,227,172,.30)"
+                strokeWidth="1.5"
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+          ))}
+
+          {/* compound return loop: Earn (70%) → Deploy (50%), dipping below the row */}
+          <svg
+            viewBox="0 0 100 34"
+            preserveAspectRatio="none"
+            className="absolute overflow-visible"
+            style={{ top: 62, height: 34, left: "50%", width: "20%" }}
+          >
+            <path
+              d="M100 4 C70 30 30 30 0 4"
+              fill="none"
+              stroke="#34E3AC"
+              strokeWidth="1.5"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+          {/* return arrowhead into Deploy — crisp CSS up-triangle */}
+          <span
+            className="absolute h-0 w-0"
+            style={{
+              top: 58,
+              left: "50%",
+              transform: "translate(-50%, 0)",
+              borderLeft: "6px solid transparent",
+              borderRight: "6px solid transparent",
+              borderBottom: "10px solid #34E3AC",
+            }}
+          />
+        </div>
 
         {/* Forward arrowheads — crisp CSS triangles aligned to the next badge's centre (30/50/70/90%).
             Placed so the badge's LEFT edge (centre − 21px) bisects the triangle's width: half pokes out
