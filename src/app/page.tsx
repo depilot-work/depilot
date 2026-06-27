@@ -1,12 +1,13 @@
 "use client";
 
-import Link from "next/link";
+import { useState } from "react";
 import { useAccount, useChainId } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
 import { useManagers } from "@/hooks/useManagers";
 import { ManagerCard } from "@/components/ManagerCard";
 import { HowItWorks } from "@/components/HowItWorks";
 import { TreasuryFooter } from "@/components/TreasuryFooter";
+import { CreateManagerModal } from "@/components/CreateManagerModal";
 import { Notice } from "@/components/ui/Notice";
 import { friendlyError } from "@/lib/errors";
 
@@ -15,6 +16,7 @@ export default function HubPage() {
   const chainId = useChainId();
   const deployed = isChainDeployed(chainId);
   const { data: managers, isLoading, error } = useManagers();
+  const [createOpen, setCreateOpen] = useState(false);
 
   const canCreate = isConnected && deployed;
 
@@ -25,14 +27,12 @@ export default function HubPage() {
           <h1 className="font-display text-[30px] font-semibold leading-none">My Managers</h1>
           <p className="mt-2 text-[13.5px] text-tx2">NFT vaults that custody your stablecoins and earn on Uniswap v4.</p>
         </div>
-        <Link
-          href="/create"
-          aria-disabled={!canCreate}
-          className={`btn-accent ${canCreate ? "" : "pointer-events-none opacity-50"}`}
-        >
+        <button className="btn-accent" disabled={!canCreate} onClick={() => setCreateOpen(true)}>
           Create manager
-        </Link>
+        </button>
       </div>
+
+      <CreateManagerModal open={createOpen} chainId={chainId} onClose={() => setCreateOpen(false)} />
 
       {!isConnected && <Notice title="Connect a wallet">Connect a wallet to view and create managers.</Notice>}
 
@@ -51,13 +51,13 @@ export default function HubPage() {
               <ManagerCard key={m.manager} manager={m.manager} chainId={chainId} blockNumber={m.blockNumber} />
             ))}
             {/* dashed "new manager" tile */}
-            <Link
-              href="/create"
+            <button
+              onClick={() => setCreateOpen(true)}
               className="flex min-h-[210px] flex-col items-center justify-center gap-2 rounded-[15px] border border-dashed border-line2 text-tx3 transition hover:border-accent-line hover:text-accent"
             >
               <span className="text-3xl leading-none">+</span>
               <span className="text-[13px] font-semibold">New manager</span>
-            </Link>
+            </button>
           </div>
 
           {isLoading && <p className="text-[13px] text-tx3">Scanning factory logs…</p>}

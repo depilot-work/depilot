@@ -1,0 +1,236 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useAccount } from "wagmi";
+import type { Address } from "viem";
+import { usePoolDiscovery } from "@/hooks/usePoolDiscovery";
+import { useCreateManager } from "@/hooks/useCreateManager";
+import { defaultTickRange, type PoolCandidate } from "@/lib/data/pools";
+import { Modal } from "@/components/ui/Modal";
+import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
+import { CheckIcon } from "@/components/ui/Icon";
+import { Notice } from "@/components/ui/Notice";
+import { chainShort } from "@config/chainMeta";
+import { friendlyError } from "@/lib/errors";
+import type { PoolConfig } from "@/lib/types";
+
+const ZERO: Address = "0x0000000000000000000000000000000000000000";
+const PRESETS = [
+  { key: "conservative", label: "Conservative", n: 1, apr: "~3% APR" },
+  { key: "balanced", label: "Balanced", n: 2, apr: "~5% APR" },
+  { key: "aggressive", label: "Aggressive", n: 3, apr: "~8% APR" },
+] as const;
+type Mode = "presets" | "select" | "id";
+
+const poolKey = (p: PoolCandidate) => `${p.currency0}-${p.currency1}-${p.fee}`;
+
+export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; chainId: number; onClose: () => void }) {
+  const router = useRouter();
+  const { address } = useAccount();
+  const discovery = usePoolDiscovery(chainId, true);
+  const candidates = discovery.data ?? [];
+
+  const [step, setStep] = useState(1);
+  const [name, setName] = useState("");
+  const [mode, setMode] = useState<Mode>("presets");
+  const [preset, setPreset] = useState<(typeof PRESETS)[number]["key"]>("balanced");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+
+  const { create, isPending, isConfirming, isConfirmed, createdAddress, error, reset } = useCreateManager(address, chainId);
+
+  // reset when (re)opened
+  useEffect(() => {
+    if (open) {
+      setStep(1);
+      setName("");
+      setMode("presets");
+      setPreset("balanced");
+      setPicked(new Set());
+      reset();
+    }
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (isConfirmed && createdAddress) setStep(4);
+  }, [isConfirmed, createdAddress]);
+
+  const selected: PoolCandidate[] = useMemo(() => {
+    if (mode === "presets") {
+      const n = PRESETS.find((p) => p.key === preset)?.n ?? 1;
+      return candidates.slice(0, n);
+    }
+    return candidates.filter((c) => picked.has(poolKey(c)));
+  }, [mode, preset, picked, candidates]);
+
+  const count = selected.length;
+
+  function deploy() {
+    if (!address || count === 0) return;
+    const pools: PoolConfig[] = selected.map((c) => ({
+      key: { currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO },
+      ...defaultTickRange(c.tickSpacing),
+    }));
+    create({ owner: address, pools });
+  }
+
+  return (
+    <Modal open={open} onClose={onClose}>
+      {/* header */}
+      <div className="flex items-center justify-between border-b border-line px-6 py-4">
+        <h2 className="font-display text-[17px] font-semibold">Create manager</h2>
+        <button onClick={onClose} className="text-[20px] text-tx3 hover:text-tx" aria-label="Close">×</button>
+      </div>
+
+      {step < 4 && (
+        <div className="flex items-center justify-center gap-2 pt-4">
+          {[1, 2, 3].map((s) => (
+            <span key={s} className={`h-1.5 rounded-full transition-all ${s === step ? "w-6 bg-accent" : "w-1.5 bg-line2"}`} />
+          ))}
+        </div>
+      )}
+
+      <div className="space-y-4 p-6">
+        {step === 1 && (
+          <>
+            <Field label="Manager name">
+              <input
+                className="w-full rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[14px] outline-none placeholder:text-tx3"
+                placeholder="My stable vault"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </Field>
+            <Field label="Network">
+              <div className="flex items-center justify-between rounded-[11px] border border-line bg-s2 px-3 py-2.5 text-[13.5px]">
+                <span>{chainShort(chainId) === "UNs" ? "Unichain Sepolia" : "Unichain"}</span>
+                <span className="text-[11.5px] text-tx3">Only network</span>
+              </div>
+            </Field>
+            <div className="flex justify-end pt-1">
+              <button className="btn-accent" onClick={() => setStep(2)}>Continue</button>
+            </div>
+          </>
+        )}
+
+        {step === 2 && (
+          <>
+            <div className="flex rounded-[11px] border border-line2 bg-bg p-1 text-[12.5px] font-semibold">
+              {(["presets", "select", "id"] as Mode[]).map((md) => (
+                <button
+                  key={md}
+                  onClick={() => setMode(md)}
+                  className={`flex-1 rounded-[8px] px-3 py-1.5 transition ${mode === md ? "bg-s3 text-tx" : "text-tx3 hover:text-tx"}`}
+                >
+                  {md === "presets" ? "Presets" : md === "select" ? "Select pools" : "Pool ID"}
+                </button>
+              ))}
+            </div>
+
+            {!discovery.hasSource ? (
+              <Notice tone="warn">Pool discovery isn&apos;t available on this network. Switch to Unichain.</Notice>
+            ) : mode === "presets" ? (
+              <div className="space-y-2">
+                {PRESETS.map((p) => (
+                  <button
+                    key={p.key}
+                    onClick={() => setPreset(p.key)}
+                    className={`flex w-full items-center justify-between rounded-[12px] border px-4 py-3 text-left transition ${
+                      preset === p.key ? "border-accent-line bg-accent-soft" : "border-line bg-bg hover:border-line2"
+                    }`}
+                  >
+                    <div>
+                      <div className="text-[14px] font-semibold">{p.label}</div>
+                      <div className="text-[11.5px] text-tx3">{Math.min(p.n, candidates.length)} pools · {p.apr}</div>
+                    </div>
+                    <span className={`text-[13px] ${preset === p.key ? "text-accent" : "text-transparent"}`}>●</span>
+                  </button>
+                ))}
+              </div>
+            ) : mode === "select" ? (
+              <div className="max-h-[260px] space-y-1.5 overflow-y-auto">
+                {candidates.length === 0 && <Notice>No pools found.</Notice>}
+                {candidates.map((c) => {
+                  const k = poolKey(c);
+                  const on = picked.has(k);
+                  return (
+                    <button
+                      key={k}
+                      onClick={() => setPicked((s) => { const n = new Set(s); on ? n.delete(k) : n.add(k); return n; })}
+                      className={`flex w-full items-center gap-3 rounded-[11px] border px-3 py-2.5 text-left transition ${
+                        on ? "border-accent-line bg-accent-soft" : "border-line bg-bg hover:border-line2"
+                      }`}
+                    >
+                      <TokenGlyphStack tokens={[{ address: c.currency0, symbol: c.symbol0 ?? "?" }, { address: c.currency1, symbol: c.symbol1 ?? "?" }]} chainId={chainId} size={22} />
+                      <span className="font-display text-[13px] font-semibold">{c.symbol0}/{c.symbol1}</span>
+                      <span className="num text-[11px] text-tx3">{c.fee / 10000}%</span>
+                      <span className={`ml-auto text-[13px] ${on ? "text-accent" : "text-tx3"}`}>{on ? "✓" : "+"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <Notice>Pool-ID paste isn&apos;t wired yet — use Presets or Select pools.</Notice>
+            )}
+
+            {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+            <div className="flex justify-between pt-1">
+              <button className="btn-secondary" onClick={() => setStep(1)}>Back</button>
+              <button className="btn-accent" disabled={count === 0} onClick={() => setStep(3)}>Review ({count} selected)</button>
+            </div>
+          </>
+        )}
+
+        {step === 3 && (
+          <>
+            <div className="space-y-2.5 rounded-[12px] border border-line bg-bg p-4 text-[13.5px]">
+              <Row k="Name" v={name || "—"} />
+              <Row k="Network" v={chainShort(chainId) === "UNs" ? "Unichain Sepolia" : "Unichain"} />
+              <Row k="Pools" v={String(count)} />
+              <Row k="Deploy cost" v="~ gas only" />
+            </div>
+            {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+            <div className="flex justify-between pt-1">
+              <button className="btn-secondary" onClick={() => setStep(2)}>Back</button>
+              <button className="btn-accent" disabled={isPending || isConfirming || count === 0} onClick={deploy}>
+                {isPending ? "Confirm in wallet…" : isConfirming ? "Deploying…" : "Deploy manager"}
+              </button>
+            </div>
+          </>
+        )}
+
+        {step === 4 && (
+          <div className="flex flex-col items-center gap-3 py-4 text-center">
+            <div className="flex h-14 w-14 items-center justify-center rounded-full border border-accent-line bg-accent-soft text-accent">
+              <CheckIcon size={30} />
+            </div>
+            <div className="font-display text-[18px] font-semibold">Manager deployed</div>
+            <button
+              className="btn-accent mt-1"
+              onClick={() => { onClose(); router.push(`/manager/${chainId}/${createdAddress}`); }}
+            >
+              Open manager
+            </button>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <label className="text-[12.5px] font-semibold text-tx2">{label}</label>
+      {children}
+    </div>
+  );
+}
+function Row({ k, v }: { k: string; v: string }) {
+  return (
+    <div className="flex items-center justify-between">
+      <span className="text-tx3">{k}</span>
+      <span className="font-semibold text-tx">{v}</span>
+    </div>
+  );
+}
