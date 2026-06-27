@@ -21,6 +21,36 @@ function ceilDiv(a: bigint, b: bigint): bigint {
   return (a + b - 1n) / b;
 }
 
+// Idle-first withdrawal: pay from the manager's idle balance first (empty pulls — the contract delivers
+// straight from idle), and only unwind a position for any remainder. `withdrawTo` checks the manager's
+// currency delta (idle + freed liquidity) against `amount`, so empty pulls is a valid pure-idle drain.
+export function planWithdraw(args: {
+  idle: bigint; // manager idle balance of the requested stable
+  position?: PositionView; // a candidate position holding the stable (for the remainder)
+  requestedStable: Address;
+  amount: bigint;
+  recipient: Address;
+  bufferBps?: number;
+}): { params?: WithdrawToParams; error?: string } {
+  const { idle, position, requestedStable, amount, recipient } = args;
+  if (amount <= 0n) return { error: "Enter an amount." };
+
+  // Idle alone covers it → no liquidity pulls needed.
+  if (amount <= idle) {
+    return { params: { recipient, requestedStable, amount, pulls: [], swaps: [], reinvestRemainder: false } };
+  }
+
+  // Need to free the remainder from a position.
+  const remainder = amount - idle;
+  if (!position) {
+    return { error: "Amount exceeds the idle balance, and no open position holds this stable to cover the rest." };
+  }
+  const sub = planWithdrawSimple({ position, requestedStable, amount: remainder, recipient, bufferBps: args.bufferBps });
+  if (!sub.params) return { error: sub.error };
+  // Pulls free >= remainder; idle covers the rest. The on-chain delta check validates idle + freed >= amount.
+  return { params: { ...sub.params, amount } };
+}
+
 // Simplified v1 withdraw: pull from ONE position whose pair contains `requestedStable`, no swap.
 // Pulling frees both sides; the requested side pays the recipient, the rest nets back to idle.
 // liquidityToPull is sized so the freed requested side >= amount, with a small buffer for rounding.

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { planWithdrawSimple } from "./withdraw";
+import { planWithdraw, planWithdrawSimple } from "./withdraw";
 import type { PositionView, PoolKey } from "@/lib/types";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as const;
@@ -75,5 +75,56 @@ describe("planWithdrawSimple — sizing", () => {
     const { params } = planWithdrawSimple({ position: pos(), requestedStable: USDC, amount: 100_000_000n, recipient: RECIP, bufferBps: 0 });
     // ceil(100e6*1e6/1000e6)=100000 ; *10000/10000 = 100000 (no buffer)
     expect(params?.pulls[0].liquidityToPull).toBe(100_000n);
+  });
+});
+
+describe("planWithdraw — idle-first", () => {
+  it("amount <= idle → pure idle drain (empty pulls)", () => {
+    const { params, error } = planWithdraw({ idle: 500_000_000n, requestedStable: USDC, amount: 200_000_000n, recipient: RECIP });
+    expect(error).toBeUndefined();
+    expect(params?.pulls).toEqual([]);
+    expect(params?.swaps).toEqual([]);
+    expect(params?.amount).toBe(200_000_000n);
+    expect(params?.requestedStable).toBe(USDC);
+    expect(params?.recipient).toBe(RECIP);
+  });
+
+  it("amount == idle exactly → empty pulls", () => {
+    const { params } = planWithdraw({ idle: 200_000_000n, requestedStable: USDC, amount: 200_000_000n, recipient: RECIP });
+    expect(params?.pulls).toEqual([]);
+  });
+
+  it("no idle, no position → friendly error", () => {
+    const { params, error } = planWithdraw({ idle: 0n, requestedStable: USDC, amount: 10n, recipient: RECIP });
+    expect(params).toBeUndefined();
+    expect(error).toMatch(/exceeds the idle balance/i);
+  });
+
+  it("amount > idle with a covering position → pulls the remainder, amount stays full", () => {
+    // idle 100 USDC; want 300 → remainder 200 from the position (principal 1000 USDC)
+    const { params, error } = planWithdraw({
+      idle: 100_000_000n,
+      position: pos(),
+      requestedStable: USDC,
+      amount: 300_000_000n,
+      recipient: RECIP,
+    });
+    expect(error).toBeUndefined();
+    expect(params?.amount).toBe(300_000_000n);
+    expect(params?.pulls.length).toBe(1);
+    expect(params?.pulls[0].liquidityToPull).toBeGreaterThan(0n);
+  });
+
+  it("amount > idle and remainder exceeds the position principal → error", () => {
+    // idle 100; want 2000 → remainder 1900 > position USDC principal 1000
+    const { params, error } = planWithdraw({
+      idle: 100_000_000n,
+      position: pos(),
+      requestedStable: USDC,
+      amount: 2_000_000_000n,
+      recipient: RECIP,
+    });
+    expect(params).toBeUndefined();
+    expect(error).toMatch(/exceeds/i);
   });
 });

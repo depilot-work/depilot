@@ -26,6 +26,8 @@ export type AllocRowResult = {
   swapUsd: number;
   lp0: bigint;
   lp1: bigint;
+  used0: bigint; // total currency0 this leg consumes (LP side + pre-swap input if zeroForOne)
+  used1: bigint; // total currency1 this leg consumes (LP side + pre-swap input if oneForZero)
   swapShort: string; // symbol the pre-swap produces (empty when no swap)
 };
 
@@ -72,5 +74,7 @@ export function buildAllocLeg(p: AllocRowInput): AllocRowResult | null {
     const limit = p.sqrtPriceX96 ? swapPriceLimit(p.sqrtPriceX96, zeroForOne, bps) : 0n;
     leg = { ...leg, zeroForOne, swapAmountIn, swapPriceLimit: limit, minLiquidity: 0n };
   }
-  return { leg, swapUsd, lp0, lp1, swapShort: swapUsd > 0 ? (zeroForOne ? p.sym1 : p.sym0) : "" };
+  const used0 = lp0 + (zeroForOne ? swapAmountIn : 0n);
+  const used1 = lp1 + (!zeroForOne ? swapAmountIn : 0n);
+  return { leg, swapUsd, lp0, lp1, used0, used1, swapShort: swapUsd > 0 ? (zeroForOne ? p.sym1 : p.sym0) : "" };
 }
