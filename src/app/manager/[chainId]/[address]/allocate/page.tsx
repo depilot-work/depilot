@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { parseUnits, type Address, type Hex } from "viem";
+import type { Address, Hex } from "viem";
 import { isChainDeployed } from "@/lib/contracts";
 import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
@@ -15,7 +15,8 @@ import { ManagerNav } from "@/components/ManagerNav";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { TokenIcon } from "@/components/TokenIcon";
 import { Notice } from "@/components/ui/Notice";
-import { poolIdOf, planAllocLeg, swapPriceLimit, type AllocLeg } from "@/lib/planner/allocate";
+import { poolIdOf, type AllocLeg } from "@/lib/planner/allocate";
+import { buildAllocLeg } from "@/lib/planner/allocateRow";
 import { fmtAmount, fmtUsd, shortAddr, stableToUsd } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
 import type { PoolConfig } from "@/lib/types";
@@ -188,45 +189,23 @@ function AllocRow({
   const t1 = get(pc.key.currency1);
 
   const usd = Number(amt) || 0;
-  // $1-par sizing, half/half. LP at 97% to leave a settle buffer; swap the short side from the abundant one.
-  const built = useMemo(() => {
-    if (usd <= 0) return null;
-    const halfStr = (usd / 2).toString();
-    const need0 = parseUnits(trim(halfStr), t0.decimals);
-    const need1 = parseUnits(trim(halfStr), t1.decimals);
-    const lp0 = (need0 * 97n) / 100n;
-    const lp1 = (need1 * 97n) / 100n;
-
-    let zeroForOne = false;
-    let swapAmountIn = 0n;
-    let swapUsd = 0;
-    if (idle1 < need1 && idle0 >= need0 + need1) {
-      // short token1 → swap token0 → token1
-      zeroForOne = true;
-      swapAmountIn = need0; // ~half-value of token0 to produce token1
-      swapUsd = usd / 2;
-    } else if (idle0 < need0 && idle1 >= need0 + need1) {
-      // short token0 → swap token1 → token0
-      zeroForOne = false;
-      swapAmountIn = need1;
-      swapUsd = usd / 2;
-    }
-
-    let leg = planAllocLeg({
-      key: pc.key,
-      tickLower: pc.tickLower,
-      tickUpper: pc.tickUpper,
-      sqrtPriceX96: slot0.sqrtPriceX96 ?? 0n,
-      amount0Desired: lp0,
-      amount1Desired: lp1,
-      slippageBps: 50,
-    });
-    if (swapAmountIn > 0n) {
-      const limit = slot0.sqrtPriceX96 ? swapPriceLimit(slot0.sqrtPriceX96, zeroForOne, 50) : 0n;
-      leg = { ...leg, zeroForOne, swapAmountIn, swapPriceLimit: limit, minLiquidity: 0n };
-    }
-    return { leg, swapUsd, lp0, lp1, swapShort: swapUsd > 0 ? (zeroForOne ? t1.symbol : t0.symbol) : "" };
-  }, [usd, idle0, idle1, slot0.sqrtPriceX96]); // eslint-disable-line react-hooks/exhaustive-deps
+  const built = useMemo(
+    () =>
+      buildAllocLeg({
+        key: pc.key,
+        tickLower: pc.tickLower,
+        tickUpper: pc.tickUpper,
+        sqrtPriceX96: slot0.sqrtPriceX96 ?? 0n,
+        usd,
+        dec0: t0.decimals,
+        dec1: t1.decimals,
+        sym0: t0.symbol,
+        sym1: t1.symbol,
+        idle0,
+        idle1,
+      }),
+    [usd, idle0, idle1, slot0.sqrtPriceX96], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   useEffect(() => {
     onChange(built ? { leg: built.leg, deployUsd: usd, swapUsd: built.swapUsd, topup } : null);
@@ -286,12 +265,6 @@ function AllocRow({
       </div>
     </div>
   );
-}
-
-function trim(s: string): string {
-  // parseUnits needs a sane decimal string; cap fractional digits.
-  const [i, f = ""] = s.split(".");
-  return f ? `${i}.${f.slice(0, 6)}` : i;
 }
 
 function Back() {

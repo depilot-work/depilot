@@ -1,0 +1,72 @@
+import { describe, it, expect } from "vitest";
+import { fmtAmount, stableToUsd, fmtUsd, fmtBps, shortAddr, fmtDate, tickFromSqrtPriceX96, inRange } from "./format";
+
+const Q96 = 1n << 96n;
+
+describe("fmtUsd", () => {
+  it.each([
+    [5, "$5.00"],
+    [999, "$999.00"],
+    [1_000, "$1.00k"],
+    [1_500, "$1.50k"],
+    [2_500_000, "$2.50M"],
+    [0, "$0.00"],
+  ])("%d → %s", (n, out) => expect(fmtUsd(n)).toBe(out));
+});
+
+describe("fmtAmount — trailing-zero trim + dp clamp", () => {
+  it.each([
+    [1_500_000n, 6, 4, "1.5"],
+    [1_000_000n, 6, 4, "1"],
+    [1_234_567n, 6, 4, "1.2345"],
+    [0n, 6, 4, "0"],
+    [1_000_000_000_000_000_000n, 18, 4, "1"],
+  ])("(%s,%d) → %s", (raw, dec, frac, out) => expect(fmtAmount(raw, dec, frac)).toBe(out));
+});
+
+describe("stableToUsd ($1 par)", () => {
+  it.each([
+    [1_000_000n, 6, 1],
+    [1_500_000n, 6, 1.5],
+    [0n, 6, 0],
+    [1_000_000_000_000_000_000n, 18, 1],
+  ])("(%s,%d) → %d", (raw, dec, out) => expect(stableToUsd(raw, dec)).toBe(out));
+});
+
+describe("fmtBps", () => {
+  it.each([
+    [100, "1%"],
+    [50, "0.50%"],
+    [1_000, "10%"],
+    [25, "0.25%"],
+  ])("%d → %s", (bps, out) => expect(fmtBps(bps)).toBe(out));
+});
+
+describe("shortAddr", () => {
+  const a = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+  it("default 6/4", () => expect(shortAddr(a)).toBe("0xA0b8…eB48"));
+  it("custom lead/tail", () => expect(shortAddr(a, 4, 6)).toBe("0xA0…06eB48"));
+});
+
+describe("fmtDate (unix seconds → YYYY-MM-DD)", () => {
+  it.each([
+    [0, "1970-01-01"],
+    [1_700_000_000, "2023-11-14"],
+  ])("%d → %s", (ts, out) => expect(fmtDate(ts)).toBe(out));
+});
+
+describe("tickFromSqrtPriceX96", () => {
+  it("1:1 price (2^96) → tick 0", () => expect(tickFromSqrtPriceX96(Q96)).toBe(0));
+  it("zero sqrtPrice → 0 (guard)", () => expect(tickFromSqrtPriceX96(0n)).toBe(0));
+  it("higher sqrtPrice → higher tick", () => {
+    expect(tickFromSqrtPriceX96(Q96 * 2n)).toBeGreaterThan(0);
+    expect(tickFromSqrtPriceX96(Q96 / 2n)).toBeLessThan(0);
+  });
+});
+
+describe("inRange — [tickLower, tickUpper)", () => {
+  it("in range", () => expect(inRange({ sqrtPriceX96: Q96, tickLower: -10, tickUpper: 10 })).toBe(true));
+  it("below range", () => expect(inRange({ sqrtPriceX96: Q96, tickLower: 5, tickUpper: 10 })).toBe(false));
+  it("upper bound is exclusive", () => expect(inRange({ sqrtPriceX96: Q96, tickLower: -10, tickUpper: 0 })).toBe(false));
+  it("zero sqrtPrice → not in range", () => expect(inRange({ sqrtPriceX96: 0n, tickLower: -10, tickUpper: 10 })).toBe(false));
+});
