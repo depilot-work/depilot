@@ -1,0 +1,80 @@
+import { describe, it, expect } from "vitest";
+import { buildAllocLeg, type AllocRowInput } from "./allocateRow";
+import type { PoolKey } from "@/lib/types";
+
+const ZERO = "0x0000000000000000000000000000000000000000" as const;
+const USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" as const;
+const USDT = "0xdAC17F958D2ee523a2206206994597C13D831ec7" as const;
+const Q96 = 1n << 96n;
+
+const key: PoolKey = { currency0: USDC, currency1: USDT, fee: 100, tickSpacing: 1, hooks: ZERO };
+const base = (over: Partial<AllocRowInput> = {}): AllocRowInput => ({
+  key,
+  tickLower: -100,
+  tickUpper: 100,
+  sqrtPriceX96: Q96,
+  usd: 100,
+  dec0: 6,
+  dec1: 6,
+  sym0: "USDC",
+  sym1: "USDT",
+  idle0: 1_000_000_000n, // 1000 each, plenty
+  idle1: 1_000_000_000n,
+  ...over,
+});
+
+describe("buildAllocLeg", () => {
+  it("usd <= 0 → null", () => {
+    expect(buildAllocLeg(base({ usd: 0 }))).toBeNull();
+    expect(buildAllocLeg(base({ usd: -5 }))).toBeNull();
+  });
+
+  it("both sides funded → no swap, LP at 97% of the $1-par half", () => {
+    const r = buildAllocLeg(base())!;
+    expect(r.swapUsd).toBe(0);
+    expect(r.swapShort).toBe("");
+    expect(r.leg.swapAmountIn).toBe(0n);
+    // half = $50 → 50e6 ; 97% = 48.5e6
+    expect(r.lp0).toBe(48_500_000n);
+    expect(r.lp1).toBe(48_500_000n);
+    expect(r.leg.amount0Desired).toBe(48_500_000n);
+    expect(r.leg.minLiquidity).toBeGreaterThan(0n);
+  });
+
+  it("short token1 → swaps token0→token1 (zeroForOne), produces sym1", () => {
+    const r = buildAllocLeg(base({ idle1: 0n, idle0: 200_000_000n }))!;
+    expect(r.leg.zeroForOne).toBe(true);
+    expect(r.leg.swapAmountIn).toBe(50_000_000n); // need0
+    expect(r.swapUsd).toBe(50);
+    expect(r.swapShort).toBe("USDT");
+    expect(r.leg.swapPriceLimit).toBe((Q96 * 9_950n) / 10_000n); // 50bps lower bound
+    expect(r.leg.minLiquidity).toBe(0n); // swap legs drop the floor
+  });
+
+  it("short token0 → swaps token1→token0 (oneForZero), produces sym0", () => {
+    const r = buildAllocLeg(base({ idle0: 0n, idle1: 200_000_000n }))!;
+    expect(r.leg.zeroForOne).toBe(false);
+    expect(r.leg.swapAmountIn).toBe(50_000_000n); // need1
+    expect(r.swapShort).toBe("USDC");
+    expect(r.leg.swapPriceLimit).toBe((Q96 * 10_050n) / 10_000n); // 50bps upper bound
+  });
+
+  it("handles mixed decimals (DAI 18dp / USDC 6dp)", () => {
+    const r = buildAllocLeg(base({ dec0: 18, sym0: "DAI", idle0: 10n ** 21n }))!;
+    expect(r.lp0).toBe((50n * 10n ** 18n * 97n) / 100n); // 48.5 DAI
+    expect(r.lp1).toBe(48_500_000n); // 48.5 USDC
+  });
+
+  it("no price source (sqrtPriceX96=0) → swap price-limit left 0", () => {
+    const r = buildAllocLeg(base({ idle1: 0n, idle0: 200_000_000n, sqrtPriceX96: 0n }))!;
+    expect(r.leg.swapAmountIn).toBeGreaterThan(0n);
+    expect(r.leg.swapPriceLimit).toBe(0n);
+  });
+
+  it("does not swap when the abundant side can't cover need0+need1", () => {
+    // token1 short but token0 also can't fund the swap → fall back to plain (no swap)
+    const r = buildAllocLeg(base({ idle1: 0n, idle0: 60_000_000n }))!;
+    expect(r.leg.swapAmountIn).toBe(0n);
+    expect(r.swapUsd).toBe(0);
+  });
+});

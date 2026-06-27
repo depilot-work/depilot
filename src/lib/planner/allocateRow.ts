@@ -1,0 +1,76 @@
+import { parseUnits } from "viem";
+import type { PoolKey } from "@/lib/types";
+import { planAllocLeg, swapPriceLimit, type AllocLeg } from "./allocate";
+
+// Pure leg-sizing for a single Allocate row (extracted from the component for testability).
+// $1-par, half/half split; LP at 97% to leave a settle buffer; if one side's idle balance is
+// short, pre-swap that side in-pool from the abundant one. Returns null for usd <= 0.
+
+export type AllocRowInput = {
+  key: PoolKey;
+  tickLower: number;
+  tickUpper: number;
+  sqrtPriceX96: bigint; // 0n when no price source — swap price-limit then left 0
+  usd: number; // total USD to deploy into this pool
+  dec0: number;
+  dec1: number;
+  sym0: string;
+  sym1: string;
+  idle0: bigint; // idle balance of currency0 on the manager
+  idle1: bigint;
+  slippageBps?: number; // default 50
+};
+
+export type AllocRowResult = {
+  leg: AllocLeg;
+  swapUsd: number;
+  lp0: bigint;
+  lp1: bigint;
+  swapShort: string; // symbol the pre-swap produces (empty when no swap)
+};
+
+// parseUnits needs a sane decimal string; cap fractional digits.
+function trimDecimals(s: string): string {
+  const [i, f = ""] = s.split(".");
+  return f ? `${i}.${f.slice(0, 6)}` : i;
+}
+
+export function buildAllocLeg(p: AllocRowInput): AllocRowResult | null {
+  if (p.usd <= 0) return null;
+  const bps = p.slippageBps ?? 50;
+  const halfStr = trimDecimals((p.usd / 2).toString());
+  const need0 = parseUnits(halfStr, p.dec0);
+  const need1 = parseUnits(halfStr, p.dec1);
+  const lp0 = (need0 * 97n) / 100n;
+  const lp1 = (need1 * 97n) / 100n;
+
+  let zeroForOne = false;
+  let swapAmountIn = 0n;
+  let swapUsd = 0;
+  if (p.idle1 < need1 && p.idle0 >= need0 + need1) {
+    // short token1 → swap token0 → token1
+    zeroForOne = true;
+    swapAmountIn = need0;
+    swapUsd = p.usd / 2;
+  } else if (p.idle0 < need0 && p.idle1 >= need0 + need1) {
+    // short token0 → swap token1 → token0
+    zeroForOne = false;
+    swapAmountIn = need1;
+    swapUsd = p.usd / 2;
+  }
+
+  let leg = planAllocLeg({
+    key: p.key,
+    tickLower: p.tickLower,
+    tickUpper: p.tickUpper,
+    sqrtPriceX96: p.sqrtPriceX96,
+    amount0Desired: lp0,
+    amount1Desired: lp1,
+    slippageBps: bps,
+  });
+  if (swapAmountIn > 0n) {
+    const limit = p.sqrtPriceX96 ? swapPriceLimit(p.sqrtPriceX96, zeroForOne, bps) : 0n;
+    leg = { ...leg, zeroForOne, swapAmountIn, swapPriceLimit: limit, minLiquidity: 0n };
+  }
+  return { leg, swapUsd, lp0, lp1, swapShort: swapUsd > 0 ? (zeroForOne ? p.sym1 : p.sym0) : "" };
+}
