@@ -11,14 +11,20 @@ import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { useWithdraw } from "@/hooks/useWithdraw";
 import { useWithdrawIdle } from "@/hooks/useWithdrawIdle";
+import { useMode } from "@/mode/ModeProvider";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { Notice } from "@/components/ui/Notice";
-import { planWithdrawPositions, type WithdrawToParams } from "@/lib/planner/withdraw";
+import { planWithdrawPositions, planCloseAll, type WithdrawToParams } from "@/lib/planner/withdraw";
 import { fmtAmount, shortAddr } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
+import type { PositionView } from "@/lib/types";
 
 type Dest = "wallet" | "manager" | "custom";
+// A sequenced withdrawal step (mixed flows run idle via the escape hatch + positions via withdrawTo).
+type Step =
+  | { kind: "idle"; items: { stable: Address; amount: bigint }[]; recipient: Address }
+  | { kind: "positions"; params: WithdrawToParams };
 
 export default function WithdrawPage({ params }: { params: { chainId: string; address: string } }) {
   const router = useRouter();
@@ -26,36 +32,72 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
   const manager = params.address as Address;
   const base = `/manager/${chainId}/${manager}`;
   const { address: owner } = useAccount();
+  const { mode } = useMode();
+  const advanced = mode === "advanced";
   const toast = useToast();
   const search = useSearchParams();
 
   const { data: info } = useManagerInfo(manager, chainId);
   const { data: positions } = usePortfolio(manager, chainId);
   const stables = info?.managedStables;
+  const allPositions = useMemo(() => positions ?? [], [positions]);
 
   const currencies = useMemo(() => {
     const set = new Set<string>();
     stables?.forEach((c) => set.add(c.toLowerCase()));
-    positions?.forEach((p) => {
+    allPositions.forEach((p) => {
       set.add(p.key.currency0.toLowerCase());
       set.add(p.key.currency1.toLowerCase());
     });
     return [...set] as Address[];
-  }, [stables, positions]);
+  }, [stables, allPositions]);
   const { get: meta } = useTokenMetas(currencies, chainId);
+  const dec = (a: Address) => meta(a).decimals;
 
   const [requested, setRequested] = useState<Address | undefined>();
   const [amount, setAmount] = useState("");
   const [dest, setDest] = useState<Dest>("wallet");
   const [custom, setCustom] = useState("");
   const [idleFirst, setIdleFirst] = useState(true);
+  // Advanced source selection (default: idle + all positions).
+  const [idleSource, setIdleSource] = useState(true);
+  const [deselected, setDeselected] = useState<Set<string>>(new Set());
 
-  // idle → escape hatch (ERC20 transfer); positions → withdrawTo. A mixed withdrawal runs both in
-  // sequence; capture the plan at submit time so reactive balance refetches don't change it mid-flight.
   const idleHook = useWithdrawIdle(manager, chainId);
   const posHook = useWithdraw(manager, chainId);
-  const [phase, setPhase] = useState<"none" | "idle" | "positions">("none");
-  const [pendingPos, setPendingPos] = useState<WithdrawToParams | undefined>();
+
+  // Sequenced execution: run steps one tx at a time.
+  const [steps, setSteps] = useState<Step[] | null>(null);
+  const [stepIdx, setStepIdx] = useState(0);
+
+  function fireStep(s: Step) {
+    if (s.kind === "idle") idleHook.withdrawIdleBatch(s.items, s.recipient);
+    else if (s.params) posHook.withdraw(s.params);
+  }
+  function startSteps(s: Step[]) {
+    if (!s.length) return;
+    setSteps(s);
+    setStepIdx(0);
+    fireStep(s[0]);
+  }
+  function advance() {
+    if (!steps) return;
+    const next = stepIdx + 1;
+    if (next < steps.length) {
+      setStepIdx(next);
+      fireStep(steps[next]);
+    } else {
+      toast("Withdrawal complete");
+      setSteps(null);
+      router.push(base);
+    }
+  }
+  useEffect(() => {
+    if (idleHook.isConfirmed && steps && steps[stepIdx]?.kind === "idle") advance();
+  }, [idleHook.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (posHook.isConfirmed && steps && steps[stepIdx]?.kind === "positions") advance();
+  }, [posHook.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const qsStable = search.get("stable");
@@ -66,25 +108,6 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
   useEffect(() => {
     if (!requested && stables?.length) setRequested(stables[0]);
   }, [stables, requested]);
-
-  // sequence: after the idle transfer confirms, fire the positions tx (if any), else finish.
-  useEffect(() => {
-    if (idleHook.isConfirmed && phase === "idle") {
-      if (pendingPos) {
-        setPhase("positions");
-        posHook.withdraw(pendingPos);
-      } else {
-        toast("Withdrawal complete");
-        router.push(base);
-      }
-    }
-  }, [idleHook.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (posHook.isConfirmed && phase === "positions") {
-      toast("Withdrawal complete");
-      router.push(base);
-    }
-  }, [posHook.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!isChainDeployed(chainId)) {
     return (
@@ -100,75 +123,67 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
   const m = requested ? meta(requested) : undefined;
   const parsed = amount && m ? safe(() => parseUnits(amount, m.decimals)) : undefined;
 
-  const candidates = (positions ?? []).filter(
+  const candidates = allPositions.filter(
     (p) =>
       p.liquidity > 0n &&
       requested &&
       (p.key.currency0.toLowerCase() === requested.toLowerCase() || p.key.currency1.toLowerCase() === requested.toLowerCase()),
   );
+  // Effective sources: in Advanced the user toggles idle + which positions; Base uses idle-first + all.
+  const effPositions = advanced ? candidates.filter((p) => !deselected.has(p.salt.toLowerCase())) : candidates;
+  const useIdle = advanced ? idleSource : idleFirst;
 
   const idleReq =
     requested && stables
       ? info?.idleBalances[stables.findIndex((s) => s.toLowerCase() === requested.toLowerCase())] ?? 0n
       : 0n;
 
-  // Position value extractable as the requested stable ($1 par: S-side + other-side swapped in).
-  const positionsValueS = useMemo(() => {
-    if (!requested) return 0n;
-    const decS = meta(requested).decimals;
-    let v = 0n;
-    for (const p of candidates) {
-      const sIs0 = p.key.currency0.toLowerCase() === requested.toLowerCase();
-      const sAmt = sIs0 ? p.amount0 : p.amount1;
-      const other = sIs0 ? p.key.currency1 : p.key.currency0;
-      const otherAmt = sIs0 ? p.amount1 : p.amount0;
-      const dO = meta(other).decimals;
-      const otherInS = decS >= dO ? otherAmt * 10n ** BigInt(decS - dO) : otherAmt / 10n ** BigInt(dO - decS);
-      v += sAmt + otherInS;
-    }
-    return v;
-  }, [candidates, requested, meta]);
+  const positionsValueS = useMemo(() => valueInRequested(effPositions, requested, dec), [effPositions, requested, meta]); // eslint-disable-line react-hooks/exhaustive-deps
+  const available = (useIdle ? idleReq : 0n) + positionsValueS;
 
-  const available = idleReq + positionsValueS;
-
-  // Split the entered amount: idle first (toggle), remainder from positions.
-  const idleUse = parsed ? (idleFirst ? (parsed < idleReq ? parsed : idleReq) : 0n) : 0n;
+  const idleUse = parsed ? (useIdle ? (parsed < idleReq ? parsed : idleReq) : 0n) : 0n;
   const positionAmount = parsed ? parsed - idleUse : 0n;
   const planPos =
     positionAmount > 0n && requested && recipientValid
-      ? planWithdrawPositions({
-          positions: candidates,
-          requestedStable: requested,
-          amount: positionAmount,
-          recipient: recipient as Address,
-          dec: (a) => meta(a).decimals,
-        })
+      ? planWithdrawPositions({ positions: effPositions, requestedStable: requested, amount: positionAmount, recipient: recipient as Address, dec })
       : undefined;
 
-  const busy = phase !== "none" || idleHook.isPending || idleHook.isConfirming || posHook.isPending || posHook.isConfirming;
+  const busy = steps !== null || idleHook.isPending || idleHook.isConfirming || posHook.isPending || posHook.isConfirming;
   const planError = positionAmount > 0n ? planPos?.error : undefined;
   const submittable =
     !!parsed && parsed > 0n && recipientValid && !busy && !planError && (idleUse > 0n || !!planPos?.params) && parsed <= available;
 
   function execute() {
     if (!requested || !parsed) return;
-    const posParams = planPos?.params;
-    if (idleUse > 0n) {
-      setPendingPos(positionAmount > 0n ? posParams : undefined);
-      setPhase("idle");
-      idleHook.withdrawIdle(requested, recipient as Address, idleUse);
-    } else if (posParams) {
-      setPhase("positions");
-      posHook.withdraw(posParams);
-    }
+    const s: Step[] = [];
+    if (idleUse > 0n) s.push({ kind: "idle", items: [{ stable: requested, amount: idleUse }], recipient: recipient as Address });
+    if (positionAmount > 0n && planPos?.params) s.push({ kind: "positions", params: planPos.params });
+    startSteps(s);
+  }
+
+  // Withdraw all: close every position (deliver requested-side), then sweep all idle (incl. freed sides).
+  function executeAll() {
+    if (!requested || !recipientValid || allPositions.length === 0) return;
+    const close = planCloseAll({ positions: allPositions, requestedStable: requested, recipient: recipient as Address });
+    if (!close.params) return;
+    const sweep = (stables ?? []).map((s, i) => {
+      const sideSum = sumSide(allPositions, s);
+      const cur = info?.idleBalances[i] ?? 0n;
+      const delivered = s.toLowerCase() === requested.toLowerCase() ? close.params!.amount : 0n;
+      // current idle + freed position side − delivered (safe lower bound; fee dust stays behind)
+      const amt = cur + sideSum - delivered;
+      return { stable: s, amount: amt > 0n ? amt : 0n };
+    });
+    startSteps([{ kind: "positions", params: close.params }, { kind: "idle", items: sweep, recipient: recipient as Address }]);
   }
 
   const destLabel = dest === "wallet" ? "my wallet" : dest === "manager" ? "Manager" : shortAddr(recipient || "0x", 6, 4);
   const err = idleHook.error ?? posHook.error;
+  const phaseKind = steps?.[stepIdx]?.kind;
   const ctaLabel = busy
-    ? phase === "idle"
+    ? phaseKind === "idle"
       ? "Withdrawing idle…"
-      : phase === "positions"
+      : phaseKind === "positions"
         ? "Unwinding positions…"
         : "Confirm in wallet…"
     : `Withdraw to ${destLabel}`;
@@ -209,7 +224,6 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
               )}
             </div>
 
-            {/* Resolved recipient strip */}
             <div className={`rounded-[11px] border px-3.5 py-2.5 text-[12.5px] ${recipientValid ? "border-accent-line bg-accent-soft text-accent" : "border-line2 bg-bg text-tx3"}`}>
               Funds go to <span className="num">{recipientValid ? shortAddr(recipient, 8, 6) : "—"}</span>
             </div>
@@ -247,11 +261,43 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
               )}
             </div>
 
-            {/* Idle-first toggle */}
-            <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-tx2">
-              <input type="checkbox" checked={idleFirst} onChange={(e) => setIdleFirst(e.target.checked)} className="accent-accent" />
-              Use idle first (then unwind positions for the rest)
-            </label>
+            {/* Source selection: Base = idle-first toggle; Advanced = explicit idle + position picker. */}
+            {!advanced ? (
+              <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-tx2">
+                <input type="checkbox" checked={idleFirst} onChange={(e) => setIdleFirst(e.target.checked)} className="accent-accent" />
+                Use idle first (then unwind positions for the rest)
+              </label>
+            ) : (
+              <div className="space-y-2">
+                <label className="block text-[12.5px] font-semibold text-tx2">Source</label>
+                <SourceRow
+                  label={`Idle ${m ? fmtAmount(idleReq, m.decimals, 2) : ""} ${m?.symbol ?? ""}`}
+                  checked={idleSource}
+                  onToggle={() => setIdleSource((v) => !v)}
+                />
+                {candidates.map((p) => {
+                  const t0 = meta(p.key.currency0);
+                  const t1 = meta(p.key.currency1);
+                  const on = !deselected.has(p.salt.toLowerCase());
+                  const val = m ? fmtAmount(valueInRequested([p], requested, dec), m.decimals, 2) : "";
+                  return (
+                    <SourceRow
+                      key={p.salt}
+                      label={`${t0.symbol}/${t1.symbol} · #${shortAddr(p.salt, 5, 4)} · ${val} ${m?.symbol ?? ""}`}
+                      checked={on}
+                      onToggle={() =>
+                        setDeselected((s) => {
+                          const n = new Set(s);
+                          const k = p.salt.toLowerCase();
+                          on ? n.add(k) : n.delete(k);
+                          return n;
+                        })
+                      }
+                    />
+                  );
+                })}
+              </div>
+            )}
 
             {requested && available === 0n && m && <Notice tone="warn">No idle or open position holds {m.symbol}.</Notice>}
             {dest === "custom" && custom && !recipientValid && <Notice tone="danger">Enter a valid 0x address.</Notice>}
@@ -265,10 +311,68 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
             <button className="btn-accent w-full" disabled={!submittable} onClick={execute}>
               {ctaLabel}
             </button>
+
+            {/* Advanced: close everything and sweep both stables out. */}
+            {advanced && (
+              <div className="space-y-2 border-t border-line pt-4">
+                <button
+                  className="btn-secondary w-full"
+                  disabled={busy || !recipientValid || allPositions.length === 0}
+                  onClick={executeAll}
+                >
+                  Withdraw all to {destLabel}
+                </button>
+                <label className="flex items-center gap-2 text-[12px] text-tx3" title="Needs a swap router / contract support — coming soon">
+                  <input type="checkbox" disabled className="accent-accent" />
+                  Swap all to native (coming soon)
+                </label>
+                <p className="text-[11px] text-tx3">
+                  Closes every position and sends both stablecoins to the destination (2 transactions).
+                </p>
+              </div>
+            )}
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+// Value (in requested-stable raw units, $1 par) of the given positions: S-side + other-side.
+function valueInRequested(positions: readonly PositionView[], requested: Address | undefined, dec: (a: Address) => number): bigint {
+  if (!requested) return 0n;
+  const decS = dec(requested);
+  const req = requested.toLowerCase();
+  let v = 0n;
+  for (const p of positions) {
+    const sIs0 = p.key.currency0.toLowerCase() === req;
+    const sAmt = sIs0 ? p.amount0 : p.amount1;
+    const other = sIs0 ? p.key.currency1 : p.key.currency0;
+    const otherAmt = sIs0 ? p.amount1 : p.amount0;
+    const dO = dec(other);
+    const otherInS = decS >= dO ? otherAmt * 10n ** BigInt(decS - dO) : otherAmt / 10n ** BigInt(dO - decS);
+    v += sAmt + otherInS;
+  }
+  return v;
+}
+
+// Sum of a stable's raw amount across all positions (both sides).
+function sumSide(positions: readonly PositionView[], stable: Address): bigint {
+  const s = stable.toLowerCase();
+  let v = 0n;
+  for (const p of positions) {
+    if (p.key.currency0.toLowerCase() === s) v += p.amount0;
+    if (p.key.currency1.toLowerCase() === s) v += p.amount1;
+  }
+  return v;
+}
+
+function SourceRow({ label, checked, onToggle }: { label: string; checked: boolean; onToggle: () => void }) {
+  return (
+    <label className="num flex cursor-pointer items-center gap-2 rounded-[10px] border border-line bg-bg px-3 py-2 text-[12px] text-tx2">
+      <input type="checkbox" checked={checked} onChange={onToggle} className="accent-accent" />
+      {label}
+    </label>
   );
 }
 
