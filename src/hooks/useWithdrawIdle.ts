@@ -13,20 +13,31 @@ export function useWithdrawIdle(manager?: Address, chainId?: number) {
   const { writeContract, data: hash, isPending, error, reset } = useWriteContract();
   const receipt = useWaitForTransactionReceipt({ hash, chainId: cid });
 
+  // One ERC20 transfer of idle out of the manager.
   function withdrawIdle(stable: Address, recipient: Address, amount: bigint) {
-    if (!manager || amount <= 0n) return;
-    const data = encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [recipient, amount] });
+    if (amount > 0n) withdrawIdleBatch([{ stable, amount }], recipient);
+  }
+
+  // Several idle transfers in a single tx (e.g. sweep every managed stable to one recipient).
+  function withdrawIdleBatch(items: { stable: Address; amount: bigint }[], recipient: Address) {
+    if (!manager) return;
+    const live = items.filter((i) => i.amount > 0n);
+    if (live.length === 0) return;
+    const targets = live.map((i) => i.stable);
+    const values = live.map(() => 0n);
+    const datas = live.map((i) => encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [recipient, i.amount] }));
     writeContract({
       abi: StableLPManagerAbi,
       address: manager,
       functionName: "executeEncodedTxBatch",
-      args: [[stable], [0n], [data]],
+      args: [targets, values, datas],
       chainId: cid,
     });
   }
 
   return {
     withdrawIdle,
+    withdrawIdleBatch,
     hash,
     isPending,
     isConfirming: receipt.isLoading,

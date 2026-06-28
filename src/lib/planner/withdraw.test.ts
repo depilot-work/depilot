@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { planWithdrawPositions, planWithdrawSimple } from "./withdraw";
+import { planWithdrawPositions, planWithdrawSimple, planCloseAll } from "./withdraw";
 import type { PositionView, PoolKey } from "@/lib/types";
 
 const dec = (a: `0x${string}`) => (a.toLowerCase() === "0x6b175474e89094c44da98b954eedeac495271d0f" ? 18 : 6);
@@ -130,5 +130,28 @@ describe("planWithdrawPositions — balanced multi-position + swap", () => {
   it("no position holds the stable → error", () => {
     const { error } = planWithdrawPositions({ positions: [pos()], requestedStable: DAI, amount: 10n, recipient: RECIP, dec });
     expect(error).toMatch(/no open position/i);
+  });
+});
+
+describe("planCloseAll", () => {
+  it("pulls every position fully (no swaps) and delivers the requested side total", () => {
+    const small = pos({ salt: SALT2, amount0: 100_000_000n, amount1: 100_000_000n, liquidity: 500_000n });
+    const { params, error } = planCloseAll({ positions: [pos(), small], requestedStable: USDC, recipient: RECIP });
+    expect(error).toBeUndefined();
+    expect(params?.pulls.length).toBe(2);
+    expect(params?.pulls[0].liquidityToPull).toBe(1_000_000n); // full liquidity
+    expect(params?.pulls[1].liquidityToPull).toBe(500_000n);
+    expect(params?.swaps).toEqual([]);
+    expect(params?.amount).toBe(1_100_000_000n); // 1000e6 + 100e6 USDC side
+  });
+
+  it("errors when no position holds the requested stable", () => {
+    const { error } = planCloseAll({ positions: [pos()], requestedStable: DAI, recipient: RECIP });
+    expect(error).toMatch(/no position holds/i);
+  });
+
+  it("errors when there are no positions", () => {
+    const { error } = planCloseAll({ positions: [], requestedStable: USDC, recipient: RECIP });
+    expect(error).toMatch(/no open positions/i);
   });
 });

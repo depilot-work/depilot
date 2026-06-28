@@ -90,6 +90,28 @@ export function planWithdrawPositions(args: {
   return { params: { recipient, requestedStable, amount, pulls, swaps, reinvestRemainder: false } };
 }
 
+// Close ALL positions, delivering the `requestedStable`'s full position-side to `recipient` (no swaps);
+// every other freed side settles to idle (then swept separately). For the "Withdraw all" action.
+export function planCloseAll(args: {
+  positions: readonly PositionView[];
+  requestedStable: Address;
+  recipient: Address;
+}): { params?: WithdrawToParams; error?: string } {
+  const { positions, requestedStable, recipient } = args;
+  const req = requestedStable.toLowerCase();
+  const pulls: WithdrawStep[] = [];
+  let amount = 0n;
+  for (const p of positions) {
+    if (p.liquidity <= 0n) continue;
+    pulls.push({ poolId: p.salt, liquidityToPull: p.liquidity });
+    if (p.key.currency0.toLowerCase() === req) amount += p.amount0;
+    else if (p.key.currency1.toLowerCase() === req) amount += p.amount1;
+  }
+  if (pulls.length === 0) return { error: "No open positions to close." };
+  if (amount === 0n) return { error: "No position holds the requested stable." };
+  return { params: { recipient, requestedStable, amount, pulls, swaps: [], reinvestRemainder: false } };
+}
+
 // Simplified v1 withdraw: pull from ONE position whose pair contains `requestedStable`, no swap.
 // Pulling frees both sides; the requested side pays the recipient, the rest nets back to idle.
 // liquidityToPull is sized so the freed requested side >= amount, with a small buffer for rounding.
