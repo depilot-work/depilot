@@ -3,8 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { Address, Hex } from "viem";
-import { isChainDeployed } from "@/lib/contracts";
+import { decodeEventLog, erc20Abi, getAddress, type Address, type Hex } from "viem";
+import { usePublicClient } from "wagmi";
+import { deploymentAddresses, isChainDeployed } from "@/lib/contracts";
 import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
@@ -31,6 +32,7 @@ type RowState = {
   used0: bigint;
   used1: bigint;
 };
+type Flow = { token: Address; value: bigint };
 
 export default function AllocatePage({ params }: { params: { chainId: string; address: string } }) {
   const router = useRouter();
@@ -44,11 +46,14 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
   const pools = info?.pools ?? [];
   const stables = info?.managedStables ?? [];
   const { get } = useTokenMetas(stables, chainId);
-  const { allocate, allocateFrom, isPending, isConfirming, isConfirmed, error } = useAllocate(manager, chainId);
+  const { allocate, allocateFrom, hash, isPending, isConfirming, isConfirmed, error } = useAllocate(manager, chainId);
+  const client = usePublicClient();
 
   const [rows, setRows] = useState<Record<string, RowState>>({});
   // "auto" = allocate from all idle (both pool sides). An address = single-source allocateFrom mode.
   const [source, setSource] = useState<Address | "auto">("auto");
+  // Post-tx breakdown (decoded from the allocate transaction).
+  const [result, setResult] = useState<{ deployed: Flow[]; returned: Flow[] } | null>(null);
 
   // Switching source changes leg sizing/eligible pools — clear any pending row amounts.
   useEffect(() => {
@@ -56,11 +61,53 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
   }, [source]);
 
   useEffect(() => {
-    if (isConfirmed) {
+    if (isConfirmed && hash) {
       toast("Allocation submitted");
-      router.push(base);
+      void buildAllocResult(hash);
     }
   }, [isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Decode the allocate tx: net deployed (manager→PoolManager) minus residual returned (PoolManager→manager).
+  async function buildAllocResult(h: Hex) {
+    const pm = deploymentAddresses(chainId).poolManager;
+    if (!client || !pm) {
+      router.push(base);
+      return;
+    }
+    const PM = getAddress(pm);
+    const MGR = getAddress(manager);
+    const prov: Record<string, bigint> = {};
+    const ret: Record<string, bigint> = {};
+    try {
+      const r = await client.getTransactionReceipt({ hash: h });
+      for (const l of r.logs) {
+        try {
+          const ev = decodeEventLog({ abi: erc20Abi, data: l.data, topics: l.topics });
+          if (ev.eventName !== "Transfer") continue;
+          const from = getAddress(ev.args.from as Address);
+          const to = getAddress(ev.args.to as Address);
+          const tok = getAddress(l.address);
+          if (from === MGR && to === PM) prov[tok] = (prov[tok] ?? 0n) + (ev.args.value as bigint);
+          else if (from === PM && to === MGR) ret[tok] = (ret[tok] ?? 0n) + (ev.args.value as bigint);
+        } catch {
+          /* non-Transfer */
+        }
+      }
+    } catch {
+      router.push(base);
+      return;
+    }
+    const tokens = new Set([...Object.keys(prov), ...Object.keys(ret)]);
+    const deployed: Flow[] = [];
+    const returned: Flow[] = [];
+    tokens.forEach((t) => {
+      const net = (prov[t] ?? 0n) - (ret[t] ?? 0n);
+      if (net > 0n) deployed.push({ token: t as Address, value: net });
+      const rr = ret[t] ?? 0n;
+      if (rr > 0n) returned.push({ token: t as Address, value: rr });
+    });
+    setResult({ deployed, returned });
+  }
 
   const idle = useMemo(() => {
     const m: Record<string, bigint> = {};
@@ -115,11 +162,23 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
     else allocateFrom(source, sourceUsed, legs);
   }
 
+  // Per-token spend-from-idle for the preview (auto: every consumed token; single-source: only the source).
+  const spendList: Flow[] =
+    source === "auto"
+      ? stables.filter((a) => (consumed[a.toLowerCase()] ?? 0n) > 0n).map((a) => ({ token: a, value: consumed[a.toLowerCase()] }))
+      : sourceUsed > 0n
+        ? [{ token: source, value: sourceUsed }]
+        : [];
+
   return (
     <div className="space-y-6">
       <Back />
       <ManagerNav base={base} />
 
+      {result ? (
+        <AllocResult result={result} get={get} onDone={() => { setResult(null); router.push(base); }} />
+      ) : (
+      <>
       <div>
         <h1 className="font-display text-[20px] font-semibold">Allocate</h1>
         <p className="mt-1 text-[13px] text-tx2">
@@ -212,6 +271,19 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
       )}
       {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
 
+      {/* Pre-confirm preview (from the plan) */}
+      {active.length > 0 && over.length === 0 && (
+        <div className="space-y-1 rounded-[11px] border border-line bg-s1 px-3.5 py-3 text-[12px] text-tx2">
+          <div className="text-[11px] uppercase tracking-[.06em] text-tx3">Preview</div>
+          <PreviewRow k="Positions" v={`${opens} open · ${topups} top up`} />
+          {spendList.map((s) => (
+            <PreviewRow key={s.token} k={`Spends ${get(s.token).symbol}`} v={fmtAmount(s.value, get(s.token).decimals, 4)} />
+          ))}
+          {totalSwap > 0 && <PreviewRow k="Swaps" v={`~${fmtUsd(totalSwap)}`} />}
+          {source !== "auto" && <div className="pt-1 text-[11px] text-tx3">Only {get(source).symbol} is spent (other side from swap).</div>}
+        </div>
+      )}
+
       {/* batch bar */}
       <div className="flex flex-wrap items-center gap-5 rounded-[14px] border border-line2 bg-gradient-to-b from-s2 to-s1 px-5 py-4">
         <div>
@@ -234,6 +306,8 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
           {isPending ? "Confirm in wallet…" : isConfirming ? "Allocating…" : `Execute · ${legs.length} position${legs.length === 1 ? "" : "s"}`}
         </button>
       </div>
+      </>
+      )}
     </div>
   );
 }
@@ -389,6 +463,53 @@ function DisabledPoolRow({
         </div>
         <div className="mt-0.5 text-[11.5px] text-tx3">doesn&apos;t include {sourceSym}</div>
       </div>
+    </div>
+  );
+}
+
+function PreviewRow({ k, v }: { k: string; v: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-tx3">{k}</span>
+      <span className="num text-tx2">{v}</span>
+    </div>
+  );
+}
+
+// Post-tx breakdown: net deployed into positions vs residual returned to idle (decoded from Transfers).
+function AllocResult({
+  result,
+  get,
+  onDone,
+}: {
+  result: { deployed: Flow[]; returned: Flow[] };
+  get: (a: Address) => { symbol: string; decimals: number };
+  onDone: () => void;
+}) {
+  const line = (f: Flow) => `${fmtAmount(f.value, get(f.token).decimals, 4)} ${get(f.token).symbol}`;
+  return (
+    <div className="card space-y-4 p-5">
+      <div className="flex items-center gap-2">
+        <span className="dot-live" />
+        <h2 className="font-display text-[16px] font-semibold">Allocation complete</h2>
+      </div>
+      <div className="space-y-2 rounded-[12px] border border-line2 bg-bg p-3.5">
+        <div className="text-[11px] uppercase tracking-[.06em] text-tx3">Deployed into positions</div>
+        {result.deployed.length ? (
+          result.deployed.map((f) => <div key={f.token} className="num text-[13.5px] font-semibold text-accent">{line(f)}</div>)
+        ) : (
+          <div className="text-[12px] text-tx3">—</div>
+        )}
+        {result.returned.length > 0 && (
+          <>
+            <div className="mt-2 text-[11px] uppercase tracking-[.06em] text-tx3">Returned to idle</div>
+            {result.returned.map((f) => <div key={f.token} className="num text-[12px] text-tx2">{line(f)}</div>)}
+          </>
+        )}
+      </div>
+      <button className="btn-accent w-full" onClick={onDone}>
+        Back to manager
+      </button>
     </div>
   );
 }
