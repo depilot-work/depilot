@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { planWithdraw, planWithdrawSimple } from "./withdraw";
+import { planWithdrawPositions, planWithdrawSimple } from "./withdraw";
 import type { PositionView, PoolKey } from "@/lib/types";
+
+const dec = (a: `0x${string}`) => (a.toLowerCase() === "0x6b175474e89094c44da98b954eedeac495271d0f" ? 18 : 6);
+const SALT2 = "0xabc0000000000000000000000000000000000000000000000000000000000002" as const;
 
 const ZERO = "0x0000000000000000000000000000000000000000" as const;
 const USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" as const;
@@ -78,53 +81,54 @@ describe("planWithdrawSimple — sizing", () => {
   });
 });
 
-describe("planWithdraw — idle-first", () => {
-  it("amount <= idle → pure idle drain (empty pulls)", () => {
-    const { params, error } = planWithdraw({ idle: 500_000_000n, requestedStable: USDC, amount: 200_000_000n, recipient: RECIP });
-    expect(error).toBeUndefined();
-    expect(params?.pulls).toEqual([]);
-    expect(params?.swaps).toEqual([]);
-    expect(params?.amount).toBe(200_000_000n);
-    expect(params?.requestedStable).toBe(USDC);
-    expect(params?.recipient).toBe(RECIP);
-  });
-
-  it("amount == idle exactly → empty pulls", () => {
-    const { params } = planWithdraw({ idle: 200_000_000n, requestedStable: USDC, amount: 200_000_000n, recipient: RECIP });
-    expect(params?.pulls).toEqual([]);
-  });
-
-  it("no idle, no position → friendly error", () => {
-    const { params, error } = planWithdraw({ idle: 0n, requestedStable: USDC, amount: 10n, recipient: RECIP });
-    expect(params).toBeUndefined();
-    expect(error).toMatch(/exceeds the idle balance/i);
-  });
-
-  it("amount > idle with a covering position → pulls the remainder, amount stays full", () => {
-    // idle 100 USDC; want 300 → remainder 200 from the position (principal 1000 USDC)
-    const { params, error } = planWithdraw({
-      idle: 100_000_000n,
-      position: pos(),
+describe("planWithdrawPositions — balanced multi-position + swap", () => {
+  // pos() value as USDC = 1000 (USDC side) + 500 (USDT side @ $1) = 1500e6.
+  it("one position: pulls liquidity + swaps the other side into the requested stable", () => {
+    const { params, error } = planWithdrawPositions({
+      positions: [pos()],
       requestedStable: USDC,
       amount: 300_000_000n,
       recipient: RECIP,
+      dec,
     });
     expect(error).toBeUndefined();
-    expect(params?.amount).toBe(300_000_000n);
     expect(params?.pulls.length).toBe(1);
-    expect(params?.pulls[0].liquidityToPull).toBeGreaterThan(0n);
+    expect(params?.pulls[0].poolId).toBe(SALT);
+    expect(params?.swaps.length).toBe(1);
+    // other side is currency1 (USDT) → sell token1 for token0 → zeroForOne=false; exact-in (negative).
+    expect(params?.swaps[0].zeroForOne).toBe(false);
+    expect(params!.swaps[0].amountSpecified).toBeLessThan(0n);
+    expect(params?.amount).toBe(300_000_000n);
   });
 
-  it("amount > idle and remainder exceeds the position principal → error", () => {
-    // idle 100; want 2000 → remainder 1900 > position USDC principal 1000
-    const { params, error } = planWithdraw({
-      idle: 100_000_000n,
-      position: pos(),
+  it("requested = currency1 (USDT) → swaps token0→token1 (zeroForOne)", () => {
+    const { params } = planWithdrawPositions({ positions: [pos()], requestedStable: USDT, amount: 100_000_000n, recipient: RECIP, dec });
+    expect(params?.swaps[0].zeroForOne).toBe(true);
+  });
+
+  it("spans multiple positions, largest first", () => {
+    const small = pos({ salt: SALT2, amount0: 100_000_000n, amount1: 100_000_000n }); // value 200e6
+    // total USDC value = 1500e6 (large) + 200e6 (small) = 1700e6; ask 1600e6 → both pulled
+    const { params, error } = planWithdrawPositions({
+      positions: [small, pos()],
       requestedStable: USDC,
-      amount: 2_000_000_000n,
+      amount: 1_600_000_000n,
       recipient: RECIP,
+      dec,
     });
+    expect(error).toBeUndefined();
+    expect(params?.pulls.length).toBe(2);
+    expect(params?.pulls[0].poolId).toBe(SALT); // largest first
+  });
+
+  it("amount beyond total position value → error", () => {
+    const { params, error } = planWithdrawPositions({ positions: [pos()], requestedStable: USDC, amount: 2_000_000_000n, recipient: RECIP, dec });
     expect(params).toBeUndefined();
     expect(error).toMatch(/exceeds/i);
+  });
+
+  it("no position holds the stable → error", () => {
+    const { error } = planWithdrawPositions({ positions: [pos()], requestedStable: DAI, amount: 10n, recipient: RECIP, dec });
+    expect(error).toMatch(/no open position/i);
   });
 });
