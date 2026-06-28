@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { planWithdrawPositions, planWithdrawSimple, planCloseAll, WITHDRAW_HAIRCUT_BPS, type WithdrawToParams } from "./withdraw";
+import { planWithdrawPositions, planWithdrawSimple, planCloseAll, otherToStable, WITHDRAW_HAIRCUT_BPS, type WithdrawToParams } from "./withdraw";
 import type { PositionView, PoolKey } from "@/lib/types";
 
 const dec = (a: `0x${string}`) => (a.toLowerCase() === "0x6b175474e89094c44da98b954eedeac495271d0f" ? 18 : 6);
@@ -188,6 +188,24 @@ describe("planWithdrawPositions — haircut makes full drains deliverable (no Am
     const { params, error } = planWithdrawPositions({ positions: [small, big], requestedStable: USDT, amount: max, recipient: RECIP, dec });
     expect(error).toBeUndefined();
     expect(estimateDelivered(params!, [small, big], USDT, WITHDRAW_HAIRCUT_BPS)).toBeGreaterThanOrEqual(max);
+  });
+});
+
+describe("otherToStable (value the other side at the live price)", () => {
+  const Q96 = 1n << 96n;
+  it("price 1:1 → identity", () => {
+    expect(otherToStable(1_000_000n, Q96, true)).toBe(1_000_000n);
+    expect(otherToStable(1_000_000n, Q96, false)).toBe(1_000_000n);
+  });
+  it("S=currency0: divides by price (token1→token0)", () => {
+    // sqrtP = 2·Q96 ⇒ price = 4 ⇒ token0_out = other/4
+    expect(otherToStable(1_000_000n, 2n * Q96, true)).toBe(250_000n);
+  });
+  it("S=currency1: multiplies by price (token0→token1)", () => {
+    expect(otherToStable(1_000_000n, 2n * Q96, false)).toBe(4_000_000n);
+  });
+  it("zero price → 1:1 fallback", () => {
+    expect(otherToStable(123n, 0n, true)).toBe(123n);
   });
 });
 
