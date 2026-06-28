@@ -1,5 +1,6 @@
 import type { Address, Hex } from "viem";
 import type { PositionView } from "@/lib/types";
+import { swapPriceLimit } from "./allocate";
 
 export type WithdrawStep = { poolId: Hex; liquidityToPull: bigint };
 export type WithdrawSwap = {
@@ -21,34 +22,72 @@ function ceilDiv(a: bigint, b: bigint): bigint {
   return (a + b - 1n) / b;
 }
 
-// Idle-first withdrawal: pay from the manager's idle balance first (empty pulls — the contract delivers
-// straight from idle), and only unwind a position for any remainder. `withdrawTo` checks the manager's
-// currency delta (idle + freed liquidity) against `amount`, so empty pulls is a valid pure-idle drain.
-export function planWithdraw(args: {
-  idle: bigint; // manager idle balance of the requested stable
-  position?: PositionView; // a candidate position holding the stable (for the remainder)
+// Withdraw `amount` of `requestedStable` from POSITIONS via withdrawTo (idle is NOT a source for
+// withdrawTo — the contract's delta check counts only freed liquidity + swaps; idle is moved separately
+// via the escape hatch). Balanced multi-position: per position pull liquidity worth the target value and
+// swap the freed OTHER side into the requested stable (so no other-side dust is left in idle). Largest
+// positions first. Value is reckoned in requested-stable raw units at $1 par.
+export function planWithdrawPositions(args: {
+  positions: readonly PositionView[];
   requestedStable: Address;
   amount: bigint;
   recipient: Address;
-  bufferBps?: number;
+  dec: (a: Address) => number;
+  slippageBps?: number; // swap price-limit guard; default 50
+  bufferBps?: number; // over-pull to absorb swap fee/rounding; default 100 (1%)
 }): { params?: WithdrawToParams; error?: string } {
-  const { idle, position, requestedStable, amount, recipient } = args;
+  const { positions, requestedStable, amount, recipient, dec } = args;
   if (amount <= 0n) return { error: "Enter an amount." };
+  const slip = args.slippageBps ?? 50;
+  const buffer = BigInt(args.bufferBps ?? 100);
+  const req = requestedStable.toLowerCase();
+  const decS = dec(requestedStable);
 
-  // Idle alone covers it → no liquidity pulls needed.
-  if (amount <= idle) {
-    return { params: { recipient, requestedStable, amount, pulls: [], swaps: [], reinvestRemainder: false } };
+  type P = {
+    salt: Hex;
+    L: bigint;
+    sAmount: bigint;
+    otherAmount: bigint;
+    otherZeroForOne: boolean; // selling the OTHER side into the requested stable
+    sqrtP: bigint;
+    valueInS: bigint; // sAmount + otherAmount converted to S units ($1 par)
+  };
+  const ps: P[] = [];
+  for (const p of positions) {
+    if (p.liquidity <= 0n) continue;
+    const sIs0 = p.key.currency0.toLowerCase() === req;
+    const sIs1 = p.key.currency1.toLowerCase() === req;
+    if (!sIs0 && !sIs1) continue;
+    const sAmount = sIs0 ? p.amount0 : p.amount1;
+    const other = sIs0 ? p.key.currency1 : p.key.currency0;
+    const otherAmount = sIs0 ? p.amount1 : p.amount0;
+    const dO = dec(other);
+    const otherInS = decS >= dO ? otherAmount * 10n ** BigInt(decS - dO) : otherAmount / 10n ** BigInt(dO - decS);
+    ps.push({ salt: p.salt, L: p.liquidity, sAmount, otherAmount, otherZeroForOne: !sIs0, sqrtP: p.sqrtPriceX96, valueInS: sAmount + otherInS });
   }
+  if (ps.length === 0) return { error: "No open position holds this stable." };
+  ps.sort((a, b) => (a.valueInS < b.valueInS ? 1 : a.valueInS > b.valueInS ? -1 : 0));
 
-  // Need to free the remainder from a position.
-  const remainder = amount - idle;
-  if (!position) {
-    return { error: "Amount exceeds the idle balance, and no open position holds this stable to cover the rest." };
+  let remaining = amount;
+  const pulls: WithdrawStep[] = [];
+  const swaps: WithdrawSwap[] = [];
+  for (const p of ps) {
+    if (remaining <= 0n) break;
+    if (p.valueInS <= 0n) continue;
+    const take = remaining < p.valueInS ? remaining : p.valueInS;
+    let liq = (ceilDiv(take * p.L, p.valueInS) * (10_000n + buffer)) / 10_000n;
+    if (liq > p.L) liq = p.L;
+    if (liq === 0n) liq = 1n;
+    pulls.push({ poolId: p.salt, liquidityToPull: liq });
+    const freedOther = (p.otherAmount * liq) / p.L; // amounts are linear in L at fixed price
+    if (freedOther > 0n) {
+      const limit = p.sqrtP ? swapPriceLimit(p.sqrtP, p.otherZeroForOne, slip) : 0n;
+      swaps.push({ poolId: p.salt, zeroForOne: p.otherZeroForOne, amountSpecified: -freedOther, sqrtPriceLimitX96: limit });
+    }
+    remaining -= take;
   }
-  const sub = planWithdrawSimple({ position, requestedStable, amount: remainder, recipient, bufferBps: args.bufferBps });
-  if (!sub.params) return { error: sub.error };
-  // Pulls free >= remainder; idle covers the rest. The on-chain delta check validates idle + freed >= amount.
-  return { params: { ...sub.params, amount } };
+  if (remaining > 0n) return { error: "Amount exceeds the withdrawable position value." };
+  return { params: { recipient, requestedStable, amount, pulls, swaps, reinvestRemainder: false } };
 }
 
 // Simplified v1 withdraw: pull from ONE position whose pair contains `requestedStable`, no swap.
