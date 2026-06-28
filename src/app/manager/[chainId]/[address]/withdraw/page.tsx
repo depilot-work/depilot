@@ -15,7 +15,7 @@ import { useMode } from "@/mode/ModeProvider";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { Notice } from "@/components/ui/Notice";
-import { planWithdrawPositions, planCloseAll, type WithdrawToParams } from "@/lib/planner/withdraw";
+import { planWithdrawPositions, planCloseAll, otherToStable, type WithdrawToParams } from "@/lib/planner/withdraw";
 import { fmtAmount, shortAddr } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
 import type { PositionView } from "@/lib/types";
@@ -182,7 +182,7 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
       ? info?.idleBalances[stables.findIndex((s) => s.toLowerCase() === requested.toLowerCase())] ?? 0n
       : 0n;
 
-  const positionsValueS = useMemo(() => valueInRequested(effPositions, requested, dec), [effPositions, requested, meta]); // eslint-disable-line react-hooks/exhaustive-deps
+  const positionsValueS = useMemo(() => valueInRequested(effPositions, requested), [effPositions, requested]); // eslint-disable-line react-hooks/exhaustive-deps
   const available = (useIdle ? idleReq : 0n) + positionsValueS;
 
   const idleUse = parsed ? (useIdle ? (parsed < idleReq ? parsed : idleReq) : 0n) : 0n;
@@ -194,13 +194,16 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
 
   const busy = steps !== null || idleHook.isPending || idleHook.isConfirming || posHook.isPending || posHook.isConfirming;
   const planError = positionAmount > 0n ? planPos?.error : undefined;
+  // Recipient == the manager itself ⇒ idle is already there, so the idle transfer is a wasteful no-op; skip it.
+  const sameAsManager = recipientValid && recipient.toLowerCase() === manager.toLowerCase();
+  const idleStep = idleUse > 0n && !sameAsManager;
   const submittable =
-    !!parsed && parsed > 0n && recipientValid && !busy && !planError && (idleUse > 0n || !!planPos?.params) && parsed <= available;
+    !!parsed && parsed > 0n && recipientValid && !busy && !planError && (idleStep || !!planPos?.params) && parsed <= available;
 
   function execute() {
     if (!requested || !parsed) return;
     const s: Step[] = [];
-    if (idleUse > 0n) s.push({ kind: "idle", items: [{ stable: requested, amount: idleUse }], recipient: recipient as Address });
+    if (idleStep) s.push({ kind: "idle", items: [{ stable: requested, amount: idleUse }], recipient: recipient as Address });
     if (positionAmount > 0n && planPos?.params) s.push({ kind: "positions", params: planPos.params });
     startSteps(s);
   }
@@ -328,7 +331,7 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
                   const t0 = meta(p.key.currency0);
                   const t1 = meta(p.key.currency1);
                   const on = !deselected.has(p.salt.toLowerCase());
-                  const val = m ? fmtAmount(valueInRequested([p], requested, dec), m.decimals, 2) : "";
+                  const val = m ? fmtAmount(valueInRequested([p], requested), m.decimals, 2) : "";
                   return (
                     <SourceRow
                       key={p.salt}
@@ -353,13 +356,15 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
             {!!parsed && parsed > available && <Notice tone="danger">Amount exceeds the available balance.</Notice>}
             {planError && <Notice tone="danger">{planError}</Notice>}
             {err && <Notice tone="danger">{friendlyError(err)}</Notice>}
+            {sameAsManager && idleUse > 0n && (
+              <Notice>Destination is the manager itself — idle stays put; only positions are unwound to idle.</Notice>
+            )}
 
             {/* Pre-confirm preview (from the plan) */}
-            {showPreview && m && (
+            {showPreview && m && (idleStep || positionAmount > 0n) && (
               <div className="space-y-1 rounded-[11px] border border-line bg-s1 px-3.5 py-3 text-[12px] text-tx2">
                 <div className="text-[11px] uppercase tracking-[.06em] text-tx3">Preview</div>
-                <PreviewRow k="You receive" v={`${fmtAmount(parsed!, m.decimals, 4)} ${m.symbol} → ${shortAddr(recipient, 6, 4)}`} />
-                {idleUse > 0n && <PreviewRow k="From idle (direct)" v={`${fmtAmount(idleUse, m.decimals, 4)} ${m.symbol}`} />}
+                {idleStep && <PreviewRow k="From idle (direct)" v={`${fmtAmount(idleUse, m.decimals, 4)} ${m.symbol} → ${shortAddr(recipient, 6, 4)}`} />}
                 {positionAmount > 0n && (
                   <>
                     <PreviewRow k={`From positions (${positionsCount})`} v={`${fmtAmount(positionAmount, m.decimals, 4)} ${m.symbol}`} />
@@ -367,7 +372,7 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
                     <PreviewRow k="Dust → manager" v={`~${fmtAmount(previewDust, m.decimals, 4)} ${m.symbol}`} />
                   </>
                 )}
-                {idleUse > 0n && positionAmount > 0n && <div className="pt-1 text-[11px] text-tx3">Runs in 2 transactions.</div>}
+                {idleStep && positionAmount > 0n && <div className="pt-1 text-[11px] text-tx3">Runs in 2 transactions.</div>}
               </div>
             )}
 
@@ -401,20 +406,17 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
   );
 }
 
-// Value (in requested-stable raw units, $1 par) of the given positions: S-side + other-side.
-function valueInRequested(positions: readonly PositionView[], requested: Address | undefined, dec: (a: Address) => number): bigint {
+// Value (in requested-stable raw units) of the given positions at the live pool price: S-side + other-side
+// converted via the actual swap rate (matches what withdrawTo can deliver).
+function valueInRequested(positions: readonly PositionView[], requested: Address | undefined): bigint {
   if (!requested) return 0n;
-  const decS = dec(requested);
   const req = requested.toLowerCase();
   let v = 0n;
   for (const p of positions) {
     const sIs0 = p.key.currency0.toLowerCase() === req;
     const sAmt = sIs0 ? p.amount0 : p.amount1;
-    const other = sIs0 ? p.key.currency1 : p.key.currency0;
     const otherAmt = sIs0 ? p.amount1 : p.amount0;
-    const dO = dec(other);
-    const otherInS = decS >= dO ? otherAmt * 10n ** BigInt(decS - dO) : otherAmt / 10n ** BigInt(dO - decS);
-    v += sAmt + otherInS;
+    v += sAmt + otherToStable(otherAmt, p.sqrtPriceX96, sIs0);
   }
   return v;
 }
