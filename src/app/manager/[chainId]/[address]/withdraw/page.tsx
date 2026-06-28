@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { formatUnits, isAddress, parseUnits, type Address } from "viem";
-import { useAccount } from "wagmi";
+import { decodeEventLog, erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Hex } from "viem";
+import { useAccount, usePublicClient } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
 import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
@@ -21,6 +21,7 @@ import { friendlyError } from "@/lib/errors";
 import type { PositionView } from "@/lib/types";
 
 type Dest = "wallet" | "manager" | "custom";
+type Flow = { token: Address; value: bigint };
 // A sequenced withdrawal step (mixed flows run idle via the escape hatch + positions via withdrawTo).
 type Step =
   | { kind: "idle"; items: { stable: Address; amount: bigint }[]; recipient: Address }
@@ -65,10 +66,14 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
 
   const idleHook = useWithdrawIdle(manager, chainId);
   const posHook = useWithdraw(manager, chainId);
+  const client = usePublicClient();
 
   // Sequenced execution: run steps one tx at a time.
   const [steps, setSteps] = useState<Step[] | null>(null);
   const [stepIdx, setStepIdx] = useState(0);
+  const hashesRef = useRef<Hex[]>([]);
+  // Post-tx breakdown (decoded from the executed transactions' Transfer events).
+  const [result, setResult] = useState<{ toRecipient: Flow[]; toManager: Flow[] } | null>(null);
 
   function fireStep(s: Step) {
     if (s.kind === "idle") idleHook.withdrawIdleBatch(s.items, s.recipient);
@@ -89,15 +94,54 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
     } else {
       toast("Withdrawal complete");
       setSteps(null);
-      router.push(base);
+      const hs = hashesRef.current;
+      hashesRef.current = [];
+      void buildResult(hs); // decode the executed txs → post-tx breakdown
     }
   }
   useEffect(() => {
-    if (idleHook.isConfirmed && steps && steps[stepIdx]?.kind === "idle") advance();
+    if (idleHook.isConfirmed && steps && steps[stepIdx]?.kind === "idle") {
+      if (idleHook.hash) hashesRef.current.push(idleHook.hash);
+      advance();
+    }
   }, [idleHook.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (posHook.isConfirmed && steps && steps[stepIdx]?.kind === "positions") advance();
+    if (posHook.isConfirmed && steps && steps[stepIdx]?.kind === "positions") {
+      if (posHook.hash) hashesRef.current.push(posHook.hash);
+      advance();
+    }
   }, [posHook.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Decode the executed transactions' ERC20 Transfer events into recipient/manager flows.
+  async function buildResult(hashes: Hex[]) {
+    if (!client || hashes.length === 0) return;
+    const recip = recipient && isAddress(recipient) ? getAddress(recipient) : undefined;
+    const mgr = getAddress(manager);
+    const rcp: Record<string, bigint> = {};
+    const mng: Record<string, bigint> = {};
+    for (const h of hashes) {
+      try {
+        const r = await client.getTransactionReceipt({ hash: h });
+        for (const l of r.logs) {
+          try {
+            const ev = decodeEventLog({ abi: erc20Abi, data: l.data, topics: l.topics });
+            if (ev.eventName !== "Transfer") continue;
+            const to = getAddress(ev.args.to as Address);
+            const tok = getAddress(l.address);
+            if (recip && to === recip) rcp[tok] = (rcp[tok] ?? 0n) + (ev.args.value as bigint);
+            else if (to === mgr) mng[tok] = (mng[tok] ?? 0n) + (ev.args.value as bigint);
+          } catch {
+            /* non-Transfer log */
+          }
+        }
+      } catch {
+        /* receipt fetch failed */
+      }
+    }
+    const toFlows = (m: Record<string, bigint>): Flow[] =>
+      Object.entries(m).map(([token, value]) => ({ token: token as Address, value }));
+    setResult({ toRecipient: toFlows(rcp), toManager: toFlows(mng) });
+  }
 
   useEffect(() => {
     const qsStable = search.get("stable");
@@ -178,6 +222,9 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
   }
 
   const destLabel = dest === "wallet" ? "my wallet" : dest === "manager" ? "Manager" : shortAddr(recipient || "0x", 6, 4);
+  const positionsCount = planPos?.params?.pulls.length ?? 0;
+  const previewDust = (positionAmount * 25n) / 10000n; // ≈ the over-pull buffer that settles to the manager
+  const showPreview = !!parsed && parsed > 0n && parsed <= available && !planError && (idleUse > 0n || !!planPos?.params);
   const err = idleHook.error ?? posHook.error;
   const phaseKind = steps?.[stepIdx]?.kind;
   const ctaLabel = busy
@@ -204,6 +251,8 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
 
         {!owner ? (
           <Notice title="Connect a wallet">Connect a wallet to withdraw.</Notice>
+        ) : result ? (
+          <ResultPanel result={result} meta={meta} onDone={() => { setResult(null); router.push(base); }} />
         ) : (
           <div className="card space-y-4 p-5">
             {/* Destination */}
@@ -304,8 +353,22 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
             {!!parsed && parsed > available && <Notice tone="danger">Amount exceeds the available balance.</Notice>}
             {planError && <Notice tone="danger">{planError}</Notice>}
             {err && <Notice tone="danger">{friendlyError(err)}</Notice>}
-            {idleUse > 0n && positionAmount > 0n && (
-              <Notice>This withdrawal runs in two transactions: idle transfer, then unwinding positions.</Notice>
+
+            {/* Pre-confirm preview (from the plan) */}
+            {showPreview && m && (
+              <div className="space-y-1 rounded-[11px] border border-line bg-s1 px-3.5 py-3 text-[12px] text-tx2">
+                <div className="text-[11px] uppercase tracking-[.06em] text-tx3">Preview</div>
+                <PreviewRow k="You receive" v={`${fmtAmount(parsed!, m.decimals, 4)} ${m.symbol} → ${shortAddr(recipient, 6, 4)}`} />
+                {idleUse > 0n && <PreviewRow k="From idle (direct)" v={`${fmtAmount(idleUse, m.decimals, 4)} ${m.symbol}`} />}
+                {positionAmount > 0n && (
+                  <>
+                    <PreviewRow k={`From positions (${positionsCount})`} v={`${fmtAmount(positionAmount, m.decimals, 4)} ${m.symbol}`} />
+                    <PreviewRow k={`Swaps into ${m.symbol}`} v={`~${fmtAmount(positionAmount / 2n, m.decimals, 2)}`} />
+                    <PreviewRow k="Dust → manager" v={`~${fmtAmount(previewDust, m.decimals, 4)} ${m.symbol}`} />
+                  </>
+                )}
+                {idleUse > 0n && positionAmount > 0n && <div className="pt-1 text-[11px] text-tx3">Runs in 2 transactions.</div>}
+              </div>
             )}
 
             <button className="btn-accent w-full" disabled={!submittable} onClick={execute}>
@@ -365,6 +428,57 @@ function sumSide(positions: readonly PositionView[], stable: Address): bigint {
     if (p.key.currency1.toLowerCase() === s) v += p.amount1;
   }
   return v;
+}
+
+function PreviewRow({ k, v }: { k: string; v: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-tx3">{k}</span>
+      <span className="num text-tx2">{v}</span>
+    </div>
+  );
+}
+
+// Post-tx breakdown: actual ERC20 flows decoded from the executed transactions' Transfer events.
+function ResultPanel({
+  result,
+  meta,
+  onDone,
+}: {
+  result: { toRecipient: Flow[]; toManager: Flow[] };
+  meta: (a: Address) => { symbol: string; decimals: number };
+  onDone: () => void;
+}) {
+  const line = (f: Flow) => `${fmtAmount(f.value, meta(f.token).decimals, 4)} ${meta(f.token).symbol}`;
+  return (
+    <div className="card space-y-4 p-5">
+      <div className="flex items-center gap-2">
+        <span className="dot-live" />
+        <h2 className="font-display text-[16px] font-semibold">Withdrawal complete</h2>
+      </div>
+      <div className="space-y-2 rounded-[12px] border border-line2 bg-bg p-3.5">
+        <div className="text-[11px] uppercase tracking-[.06em] text-tx3">Sent to recipient</div>
+        {result.toRecipient.length ? (
+          result.toRecipient.map((f) => (
+            <div key={f.token} className="num text-[13.5px] font-semibold text-accent">{line(f)}</div>
+          ))
+        ) : (
+          <div className="text-[12px] text-tx3">—</div>
+        )}
+        {result.toManager.length > 0 && (
+          <>
+            <div className="mt-2 text-[11px] uppercase tracking-[.06em] text-tx3">Dust returned to manager</div>
+            {result.toManager.map((f) => (
+              <div key={f.token} className="num text-[12px] text-tx2">{line(f)}</div>
+            ))}
+          </>
+        )}
+      </div>
+      <button className="btn-accent w-full" onClick={onDone}>
+        Back to manager
+      </button>
+    </div>
+  );
 }
 
 function SourceRow({ label, checked, onToggle }: { label: string; checked: boolean; onToggle: () => void }) {

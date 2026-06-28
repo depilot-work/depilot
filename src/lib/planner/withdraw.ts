@@ -33,13 +33,16 @@ export function planWithdrawPositions(args: {
   amount: bigint;
   recipient: Address;
   dec: (a: Address) => number;
-  slippageBps?: number; // swap price-limit guard; default 50
-  bufferBps?: number; // over-pull to absorb swap fee/rounding; default 100 (1%)
+  slippageBps?: number; // swap price-limit guard; default 25
+  bufferBps?: number; // over-pull to absorb swap fee/rounding; default 25 (0.25%)
 }): { params?: WithdrawToParams; error?: string } {
   const { positions, requestedStable, amount, recipient, dec } = args;
   if (amount <= 0n) return { error: "Enter an amount." };
-  const slip = args.slippageBps ?? 50;
-  const buffer = BigInt(args.bufferBps ?? 100);
+  // Tight defaults for stable/stable pools: the over-pull excess settles back to the manager as dust,
+  // so keep it small; the buffer covers the (≤ slippage) swap loss + rounding to avoid an AmountNotDelivered
+  // revert. (For a full exit with zero dust, use "Withdraw all" — it sweeps residuals to the recipient.)
+  const slip = args.slippageBps ?? 25;
+  const buffer = BigInt(args.bufferBps ?? 25);
   const req = requestedStable.toLowerCase();
   const decS = dec(requestedStable);
 
