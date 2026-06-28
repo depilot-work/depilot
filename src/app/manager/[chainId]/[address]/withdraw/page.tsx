@@ -15,7 +15,7 @@ import { useMode } from "@/mode/ModeProvider";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { Notice } from "@/components/ui/Notice";
-import { planWithdrawPositions, planCloseAll, otherToStable, type WithdrawToParams } from "@/lib/planner/withdraw";
+import { planWithdrawPositions, planCloseAll, otherToStable, haircutOther, WITHDRAW_HAIRCUT_BPS, type WithdrawToParams } from "@/lib/planner/withdraw";
 import { fmtAmount, shortAddr } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
 import type { PositionView } from "@/lib/types";
@@ -234,7 +234,9 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
 
   const destLabel = dest === "wallet" ? "my wallet" : dest === "manager" ? "Manager" : shortAddr(recipient || "0x", 6, 4);
   const positionsCount = planPos?.params?.pulls.length ?? 0;
-  const previewDust = (positionAmount * 25n) / 10000n; // ≈ the over-pull buffer that settles to the manager
+  // Upper bound on the over-delivery that settles back to the manager: the haircut applied to the
+  // swapped (other-side ≈ half) portion. Most is consumed by the actual swap loss, so real dust is less.
+  const previewDust = ((positionAmount / 2n) * BigInt(WITHDRAW_HAIRCUT_BPS)) / 10000n;
   const showPreview = !!parsed && parsed > 0n && parsed <= available && !planError && (idleUse > 0n || !!planPos?.params);
   const err = idleHook.error ?? posHook.error;
   const phaseKind = steps?.[stepIdx]?.kind;
@@ -316,7 +318,7 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
               </div>
               {m && available > 0n && (
                 <div className="num mt-2 px-1 text-[11px] text-tx3">
-                  idle {fmtAmount(idleReq, m.decimals, 2)} · in positions {fmtAmount(positionsValueS, m.decimals, 2)}
+                  idle {fmtAmount(useIdle ? idleReq : 0n, m.decimals, 2)} · in positions {fmtAmount(positionsValueS, m.decimals, 2)}
                 </div>
               )}
             </div>
@@ -414,8 +416,10 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
   );
 }
 
-// Value (in requested-stable raw units) of the given positions at the live pool price: S-side + other-side
-// converted via the actual swap rate (matches what withdrawTo can deliver).
+// Deliverable value (in requested-stable raw units) of the given positions: the requested side at $1
+// par + the other side converted at the live pool price (otherToStable) then discounted by the withdraw
+// haircut. Mirrors planWithdrawPositions' valuation so Available / MAX reflect what can truly be
+// withdrawn (no "Available 4.42 but the tx reverts").
 function valueInRequested(positions: readonly PositionView[], requested: Address | undefined): bigint {
   if (!requested) return 0n;
   const req = requested.toLowerCase();
@@ -424,7 +428,7 @@ function valueInRequested(positions: readonly PositionView[], requested: Address
     const sIs0 = p.key.currency0.toLowerCase() === req;
     const sAmt = sIs0 ? p.amount0 : p.amount1;
     const otherAmt = sIs0 ? p.amount1 : p.amount0;
-    v += sAmt + otherToStable(otherAmt, p.sqrtPriceX96, sIs0);
+    v += sAmt + haircutOther(otherToStable(otherAmt, p.sqrtPriceX96, sIs0));
   }
   return v;
 }
