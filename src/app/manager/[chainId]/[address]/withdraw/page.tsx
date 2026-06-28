@@ -111,6 +111,14 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
       advance();
     }
   }, [posHook.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A rejected/failed write never confirms, so the step machine would stay "busy" and lock the button.
+  // Abort the sequence on error so the form re-enables (the friendly error is still shown).
+  useEffect(() => {
+    if ((idleHook.error || posHook.error) && steps) {
+      setSteps(null);
+      hashesRef.current = [];
+    }
+  }, [idleHook.error, posHook.error]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Decode the executed transactions' ERC20 Transfer events into recipient/manager flows.
   async function buildResult(hashes: Hex[]) {
