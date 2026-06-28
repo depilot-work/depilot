@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { planWithdrawPositions, planWithdrawSimple, planCloseAll } from "./withdraw";
+import { planWithdrawPositions, planWithdrawSimple, planCloseAll, WITHDRAW_HAIRCUT_BPS, type WithdrawToParams } from "./withdraw";
 import type { PositionView, PoolKey } from "@/lib/types";
 
 const dec = (a: `0x${string}`) => (a.toLowerCase() === "0x6b175474e89094c44da98b954eedeac495271d0f" ? 18 : 6);
@@ -130,6 +130,64 @@ describe("planWithdrawPositions — balanced multi-position + swap", () => {
   it("no position holds the stable → error", () => {
     const { error } = planWithdrawPositions({ positions: [pos()], requestedStable: DAI, amount: 10n, recipient: RECIP, dec });
     expect(error).toMatch(/no open position/i);
+  });
+});
+
+// Estimate the requested-stable actually delivered by a plan, given a worst-case per-swap loss (bps):
+// for each pull, the freed requested side is delivered 1:1 and the freed other side is swapped at
+// (1 − lossBps). Conservative lower bound on `got`. (All tokens here are 6dp, so $1-par == raw.)
+function estimateDelivered(
+  params: WithdrawToParams,
+  positions: readonly PositionView[],
+  requested: `0x${string}`,
+  lossBps: number,
+): bigint {
+  const req = requested.toLowerCase();
+  let got = 0n;
+  for (const pull of params.pulls) {
+    const p = positions.find((x) => x.salt === pull.poolId)!;
+    const sIs0 = p.key.currency0.toLowerCase() === req;
+    const sSide = sIs0 ? p.amount0 : p.amount1;
+    const other = sIs0 ? p.amount1 : p.amount0;
+    const liq = pull.liquidityToPull;
+    const freedS = (sSide * liq) / p.liquidity;
+    const freedOther = (other * liq) / p.liquidity;
+    const proceeds = (freedOther * BigInt(10_000 - lossBps)) / 10_000n;
+    got += freedS + proceeds;
+  }
+  return got;
+}
+
+describe("planWithdrawPositions — haircut makes full drains deliverable (no AmountNotDelivered)", () => {
+  // Mirrors the live revert: an amount that fully drains the largest position (liq caps at L, no
+  // over-pull room) then partially pulls the next. With the other side valued at a haircut, even at
+  // the worst-case swap loss the freed sides still clear the requested amount.
+  const big = pos({ salt: SALT, amount0: 1_500_000_000n, amount1: 1_500_000_000n, liquidity: 1_000_000n }); // value ≈ 2994
+  const small = pos({ salt: SALT2, amount0: 500_000_000n, amount1: 500_000_000n, liquidity: 500_000n }); // value ≈ 998
+  const AMOUNT = 3_500_000_000n; // drains `big` fully, then ~506 of `small`
+
+  it("plans both pulls, largest first, draining the largest fully", () => {
+    const { params, error } = planWithdrawPositions({ positions: [small, big], requestedStable: USDT, amount: AMOUNT, recipient: RECIP, dec });
+    expect(error).toBeUndefined();
+    expect(params?.pulls.length).toBe(2);
+    expect(params?.pulls[0].poolId).toBe(SALT); // largest first
+    expect(params?.pulls[0].liquidityToPull).toBe(1_000_000n); // fully drained (capped at L)
+    expect(params?.pulls[1].liquidityToPull).toBeLessThan(500_000n); // partial
+  });
+
+  it("delivers ≥ the requested amount even at the worst-case swap loss (haircut)", () => {
+    const { params } = planWithdrawPositions({ positions: [small, big], requestedStable: USDT, amount: AMOUNT, recipient: RECIP, dec });
+    // At a loss equal to the full haircut (the break-even bound), Σ got ≥ amount — so any realistic
+    // loss (slippage + fee < haircut) delivers strictly more. This is the anti-revert guarantee.
+    expect(estimateDelivered(params!, [small, big], USDT, WITHDRAW_HAIRCUT_BPS)).toBeGreaterThanOrEqual(AMOUNT);
+  });
+
+  it("MAX (total haircut-discounted value) is fully withdrawable", () => {
+    // Available shown to the user = Σ valueInS (with haircut). Withdrawing exactly that must not revert.
+    const max = 2_994_000_000n + 998_000_000n; // big.valueInS + small.valueInS at 40bps haircut
+    const { params, error } = planWithdrawPositions({ positions: [small, big], requestedStable: USDT, amount: max, recipient: RECIP, dec });
+    expect(error).toBeUndefined();
+    expect(estimateDelivered(params!, [small, big], USDT, WITHDRAW_HAIRCUT_BPS)).toBeGreaterThanOrEqual(max);
   });
 });
 
