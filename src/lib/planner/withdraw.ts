@@ -22,6 +22,18 @@ function ceilDiv(a: bigint, b: bigint): bigint {
   return (a + b - 1n) / b;
 }
 
+// Convert the OTHER side's raw amount into requested-stable raw units at the pool's LIVE price
+// (sqrtPriceX96), not $1 par — so the value reflects what the in-pool swap actually returns. Valuing at
+// $1 par over-states the deliverable when the pool isn't exactly 1:1, causing AmountNotDelivered reverts.
+export function otherToStable(otherAmount: bigint, sqrtPriceX96: bigint, sIsCurrency0: boolean): bigint {
+  if (sqrtPriceX96 <= 0n) return otherAmount; // no price source → 1:1 fallback
+  const Q192 = 1n << 192n;
+  const priceX192 = sqrtPriceX96 * sqrtPriceX96; // (raw token1 per raw token0) · 2^192
+  // S=currency0 (other=currency1): token0_out = token1_in / price
+  // S=currency1 (other=currency0): token1_out = token0_in · price
+  return sIsCurrency0 ? (otherAmount * Q192) / priceX192 : (otherAmount * priceX192) / Q192;
+}
+
 // Withdraw `amount` of `requestedStable` from POSITIONS via withdrawTo (idle is NOT a source for
 // withdrawTo — the contract's delta check counts only freed liquidity + swaps; idle is moved separately
 // via the escape hatch). Balanced multi-position: per position pull liquidity worth the target value and
@@ -44,7 +56,7 @@ export function planWithdrawPositions(args: {
   const slip = args.slippageBps ?? 25;
   const buffer = BigInt(args.bufferBps ?? 25);
   const req = requestedStable.toLowerCase();
-  const decS = dec(requestedStable);
+  void dec; // kept for API compatibility; valuation now uses the live pool price, not token decimals
 
   type P = {
     salt: Hex;
@@ -53,7 +65,7 @@ export function planWithdrawPositions(args: {
     otherAmount: bigint;
     otherZeroForOne: boolean; // selling the OTHER side into the requested stable
     sqrtP: bigint;
-    valueInS: bigint; // sAmount + otherAmount converted to S units ($1 par)
+    valueInS: bigint; // sAmount + other side converted to S at the live price
   };
   const ps: P[] = [];
   for (const p of positions) {
@@ -62,10 +74,8 @@ export function planWithdrawPositions(args: {
     const sIs1 = p.key.currency1.toLowerCase() === req;
     if (!sIs0 && !sIs1) continue;
     const sAmount = sIs0 ? p.amount0 : p.amount1;
-    const other = sIs0 ? p.key.currency1 : p.key.currency0;
     const otherAmount = sIs0 ? p.amount1 : p.amount0;
-    const dO = dec(other);
-    const otherInS = decS >= dO ? otherAmount * 10n ** BigInt(decS - dO) : otherAmount / 10n ** BigInt(dO - decS);
+    const otherInS = otherToStable(otherAmount, p.sqrtPriceX96, sIs0);
     ps.push({ salt: p.salt, L: p.liquidity, sAmount, otherAmount, otherZeroForOne: !sIs0, sqrtP: p.sqrtPriceX96, valueInS: sAmount + otherInS });
   }
   if (ps.length === 0) return { error: "No open position holds this stable." };
