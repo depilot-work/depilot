@@ -177,3 +177,27 @@ stablelp-ui/
 - The Graph free API-key (Subgraph Studio) и RPC-провайдеры (env) для каждой сети.
 - Хостинг Ponder-индексера (self-host) — где крутить для v1 (локально/в облаке).
 - Retail-пресеты пулов: ручной кураторский список hookless stable-пар на старте vs полностью динамический discovery.
+
+## Backlog (UX)
+
+### B1 — Переключатель режима: сегмент-контрол вместо одиночной пилюли ✅ в работе
+**Проблема:** контрол режима (`Retail ⇄ Advanced`) — одиночная пилюля справа в табах
+(`src/components/ManagerNav.tsx`). Стоит «в стороне», а одна надпись не передаёт on/off-состояние:
+непонятно, включён ли advanced.
+**Решение (выбрано):** двухсегментный контрол `Lite | Advanced` на том же месте в навбаре; активный
+сегмент залит `accent` → состояние очевидно. Надпись «Retail» → **«Lite»** (понятнее криптоюзеру);
+внутренний ключ режима остаётся `retail|advanced` (localStorage `stablelp.uiMode`, `?mode=` —
+без изменений). Реализация: `src/components/ModeSwitch.tsx` (переиспользуемый), клик по сегменту →
+`setMode(...)` напрямую. Токены: активный `bg-accent-soft/text-accent/border-accent-line`,
+неактивный `text-tx2`; контейнер `rounded-[9px] border-line2 bg-s2` (метрики как у старой пилюли).
+
+### B2 — AI-планировщik пути allocate/withdraw (стаб «coming soon»)
+**Проблема:** Allocate/Withdraw очень вариативны — отчёт `tasks/ui-mode-test-report.ru.md` фиксирует
+5 режимов allocate (A1–A5) и 10 withdraw (W1–W10). Оптимальный путь зависит от размера и состава
+idle и от открытых позиций; пользователь не всегда выберет оптимально.
+**Решение (выбрано, пока без логики):** компактный чип `✨ Optimize · Soon` в зоне действий —
+на Allocate в ряду «From» (справа, напротив `All idle / USDC / USDT0`), на Withdraw — рядом с
+получателем/суммой. Клик → поповер-тизер (читает idle размер+состав+позиции → советует пулы,
+swap/без, open/top-up, одна/несколько TX), заканчивается «Coming soon». Переиспользуемый
+`src/components/ai/OptimizeChip.tsx` с `context: "allocate" | "withdraw"`. Это будущий якорь для
+реального планировщика поверх `lib/planner/{allocate,withdraw}.ts`. Статус: **в бэклоге, не сделано.**

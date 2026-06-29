@@ -2,8 +2,9 @@
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
-// App-level Retail <-> Advanced toggle. Same contract calls, different UI depth.
-// Persisted in localStorage; ?mode=advanced in the URL overrides on load (for sharing).
+// App-level mode: same contract calls, different UI depth. Internal keys stay "retail"/"advanced"
+// (persisted in localStorage; ?mode=advanced in the URL overrides on load) — the "retail" mode is
+// shown to users as "Lite" (see ModeSwitch).
 export type UiMode = "retail" | "advanced";
 
 const ModeContext = createContext<{
