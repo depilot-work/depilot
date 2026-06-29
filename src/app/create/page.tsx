@@ -11,6 +11,7 @@ import { usePoolDiscovery } from "@/hooks/usePoolDiscovery";
 import { useCreateManager } from "@/hooks/useCreateManager";
 import { defaultTickRange, type PoolCandidate } from "@/lib/data/pools";
 import { fmtUsd, shortAddr } from "@/lib/format";
+import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import type { PoolConfig } from "@/lib/types";
 
 const MAX_POOLS = 8;
@@ -28,6 +29,9 @@ export default function CreatePage() {
 
   const [ownerOverride, setOwnerOverride] = useState<string>("");
   const owner = (advanced && isAddress(ownerOverride) ? ownerOverride : address) as Address | undefined;
+
+  const [name, setName] = useState<string>("");
+  const nameTooLong = nameByteLength(name) > MAX_NAME_BYTES;
 
   const [selected, setSelected] = useState<SelectedPool[]>([]);
   const discovery = usePoolDiscovery(chainId, !advanced);
@@ -72,7 +76,7 @@ export default function CreatePage() {
     [selected],
   );
 
-  const canSubmit = !!owner && pools.length > 0 && !isPending && !isConfirming;
+  const canSubmit = !!owner && pools.length > 0 && !nameTooLong && !isPending && !isConfirming;
 
   if (!isConnected) return <Notice>Connect a wallet to create a manager.</Notice>;
   if (!deployed) return <Notice warn>StableLP is not deployed on this chain.</Notice>;
@@ -83,6 +87,20 @@ export default function CreatePage() {
         ← all managers
       </Link>
       <h1 className="text-lg font-semibold">Create manager</h1>
+
+      <Section title="Name">
+        <input
+          className={`w-full rounded-md border bg-panel-2 p-2 text-sm ${nameTooLong ? "border-danger" : "border-border"}`}
+          placeholder="My stable vault"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <p className={`mt-1 text-xs ${nameTooLong ? "text-danger" : "text-muted"}`}>
+          {nameTooLong
+            ? `Too long — max ${MAX_NAME_BYTES} bytes (${nameByteLength(name)}).`
+            : "Optional · stored on-chain · leave blank for the default name."}
+        </p>
+      </Section>
 
       {advanced && (
         <Section title="Owner (advanced)">
@@ -140,7 +158,7 @@ export default function CreatePage() {
           Predicted address:{" "}
           <span className="num text-fg">{predictedAddress ? predictedAddress : "…"}</span>
         </div>
-        <button className="btn btn-accent" disabled={!canSubmit} onClick={() => create({ owner: owner!, pools })}>
+        <button className="btn btn-accent" disabled={!canSubmit} onClick={() => create({ owner: owner!, name: encodeManagerName(name), pools })}>
           {isPending ? "Confirm in wallet…" : isConfirming ? "Creating…" : "Create manager"}
         </button>
         {hash && <div className="num text-xs text-muted">tx: {hash}</div>}

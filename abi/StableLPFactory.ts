@@ -26,6 +26,11 @@ export const StableLPFactoryAbi = [
             "internalType": "address"
           },
           {
+            "name": "name",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
             "name": "pools",
             "type": "tuple[]",
             "internalType": "struct StableLPManager.PoolConfig[]",
