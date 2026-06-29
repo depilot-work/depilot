@@ -191,7 +191,7 @@ stablelp-ui/
 `setMode(...)` напрямую. Токены: активный `bg-accent-soft/text-accent/border-accent-line`,
 неактивный `text-tx2`; контейнер `rounded-[9px] border-line2 bg-s2` (метрики как у старой пилюли).
 
-### B2 — AI-планировщik пути allocate/withdraw (стаб «coming soon»)
+### B2 — AI-планировщik пути allocate/withdraw (стаб «coming soon») ✅ стаб сделан
 **Проблема:** Allocate/Withdraw очень вариативны — отчёт `tasks/ui-mode-test-report.ru.md` фиксирует
 5 режимов allocate (A1–A5) и 10 withdraw (W1–W10). Оптимальный путь зависит от размера и состава
 idle и от открытых позиций; пользователь не всегда выберет оптимально.
@@ -200,4 +200,6 @@ idle и от открытых позиций; пользователь не вс
 получателем/суммой. Клик → поповер-тизер (читает idle размер+состав+позиции → советует пулы,
 swap/без, open/top-up, одна/несколько TX), заканчивается «Coming soon». Переиспользуемый
 `src/components/ai/OptimizeChip.tsx` с `context: "allocate" | "withdraw"`. Это будущий якорь для
-реального планировщика поверх `lib/planner/{allocate,withdraw}.ts`. Статус: **в бэклоге, не сделано.**
+реального планировщика поверх `lib/planner/{allocate,withdraw}.ts`. Статус: **UI-стаб реализован**
+(чип + поповер-тизер «Coming soon»; логики нет). На Allocate — в ряду «From» (`ml-auto`), на
+Withdraw — в шапке формы справа.

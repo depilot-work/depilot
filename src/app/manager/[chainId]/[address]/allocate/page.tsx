@@ -15,6 +15,7 @@ import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { IdleSummary } from "@/components/manager/IdleSummary";
+import { OptimizeChip } from "@/components/ai/OptimizeChip";
 import { Notice } from "@/components/ui/Notice";
 import { poolIdOf, type AllocLeg } from "@/lib/planner/allocate";
 import { buildAllocLeg } from "@/lib/planner/allocateRow";
@@ -213,6 +214,7 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
             </button>
           );
         })}
+        <OptimizeChip context="allocate" className="ml-auto" />
       </div>
 
       <IdleSummary stables={stables} idleBalances={info?.idleBalances ?? []} chainId={chainId} get={get} over={over} />
