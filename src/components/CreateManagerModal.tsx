@@ -12,6 +12,7 @@ import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { CheckIcon } from "@/components/ui/Icon";
 import { Notice } from "@/components/ui/Notice";
 import { chainShort } from "@config/chainMeta";
+import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
 import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import type { PoolConfig } from "@/lib/types";
@@ -130,8 +131,8 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
             </Field>
             <Field label="Network">
               <div className="flex items-center justify-between rounded-[11px] border border-line bg-s2 px-3 py-2.5 text-[13.5px]">
-                <span>{chainShort(chainId) === "UNs" ? "Unichain Sepolia" : "Unichain"}</span>
-                <span className="text-[11.5px] text-tx3">Only network</span>
+                <span>{CHAIN_BY_ID[chainId]?.name ?? chainShort(chainId)}</span>
+                <span className="text-[11.5px] text-tx3">From your wallet</span>
               </div>
             </Field>
             <div className="flex justify-end pt-1">
@@ -212,7 +213,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
           <>
             <div className="space-y-2.5 rounded-[12px] border border-line bg-bg p-4 text-[13.5px]">
               <Row k="Name" v={name || "—"} />
-              <Row k="Network" v={chainShort(chainId) === "UNs" ? "Unichain Sepolia" : "Unichain"} />
+              <Row k="Network" v={CHAIN_BY_ID[chainId]?.name ?? chainShort(chainId)} />
               <Row k="Pools" v={String(count)} />
               <Row k="Deploy cost" v="~ gas only" />
             </div>
