@@ -1,25 +1,58 @@
 {
+  "1": {
+    "descriptor": "0x3218aa613C3545cf5Bf1698155e7BBb924A9b791",
+    "factory": "0x17b2B071821E1c3DF2C325E7c53B9D907a8436bE",
+    "feeRedeemer": "0x3352dbb1507182140225B9aFbeb40e604208F9Fe",
+    "fromBlock": 25421992,
+    "impl": "0xe4c62017a9044CE0Bf6519A02626224d9D3aB471",
+    "lens": "0xb309F1f386AaaBe8f1Dc81Fc2226DCe2B23de214",
+    "name": "mainnet",
+    "poolManager": "0x000000000004444c5dc75cB358380D2e3dE08A90",
+    "stateView": "0x7ffe42c4a5deea5b0fec41c94c136cf115597227"
+  },
   "130": {
-    "descriptor": "0x4A60eFEFE30b15f8630C3C5dEB30639A8E1e5e16",
-    "factory": "0xf58208676a7b5a604df41ca25b5310f3cc997bF3",
-    "feeRedeemer": "0x28466e3e92CB6FB292618D0faEbB49624f4d6f0C",
-    "fromBlock": 51717982,
-    "impl": "0x7A3c8F45b809078da58d17fb6Cd059334622838F",
-    "lens": "0x54B328Ef3A93b4a22896187588166fF361Ea0f1E",
+    "descriptor": "0xDAf75f915e648FBdE1017733B3E8998bBD29f0ba",
+    "factory": "0xC425A68df03764F648883b961eb982f087fe22ca",
+    "feeRedeemer": "0xc73724c684225DB5B1736a510825C0E76E8c9766",
+    "fromBlock": 51971210,
+    "impl": "0x886D60f9218A53546A4046BDf66c28881e67aD96",
+    "lens": "0x4765B0E28cdC0a9fd715B3520e94870473D3e7e4",
     "name": "unichain",
     "poolManager": "0x1F98400000000000000000000000000000000004",
     "stateView": "0x86e8631a016f9068c3f085faf484ee3f5fdee8f2"
   },
   "1301": {
     "name": "unichain-sepolia",
-    "factory": "0x28FCfBfe685eFde342FA9eb99a6BDfBA5F93CC39",
-    "lens": "0x551a0CbD40E16535eeAFbbbC7581c0A820d7E2f3",
-    "feeRedeemer": "0x564C2c8B7510840EBeE929028f9800eA59DBd668",
-    "descriptor": "0xd1C5c34aFe6f97D5F1323594bcfD3d0a9E99d4e7",
+    "factory": "0x63c6c2D5cC5E987e59D321a4e4e9560c346fb8e8",
+    "lens": "0xFaF8815D478cf2d8dbCE81440551e99Ce9fB1D52",
+    "feeRedeemer": "0xA6014AAAd7C786b6c502b1F4B017392ac68Fd951",
+    "descriptor": "0xDfEEB1e46C110Bea6d299136556003054c5C8363",
     "poolManager": "0x00B036B58a818B1BC34d502D3fE730Db729e62AC",
     "stateView": "0x0000000000000000000000000000000000000000",
-    "fromBlock": 55613383,
-    "impl": "0x1d6A2421a5c10607cBBCb7FA1BBA73FF9a510523"
+    "fromBlock": 55865503,
+    "impl": "0x746D334045E3F755984d111340cC158e7D89864e"
+  },
+  "8453": {
+    "descriptor": "0x22bBBE241464AB67c9B4F0881fA45F7f2d26870F",
+    "factory": "0x653bce4d7A6CF5C4FdbBD5fc6B2bB41c8eAFC56A",
+    "feeRedeemer": "0x21c23bA0ec49c9440CD259cCB48ff9D06CD16522",
+    "fromBlock": 47965265,
+    "impl": "0xa98F88B8Fb494651a7F5cAff67E86E94AD7b424a",
+    "lens": "0x4F85fFB544c0DE49a231408157c5b8dAB4A55a1C",
+    "name": "base",
+    "poolManager": "0x498581fF718922c3f8e6A244956aF099B2652b2b",
+    "stateView": "0xa3c0c9b65bad0b08107aa264b0f3db444b867a71"
+  },
+  "42161": {
+    "descriptor": "0x7D85544213E61595f8757EBE0D0bF903bafb789d",
+    "factory": "0xAE46573C559d2ef665102E86289685C2602D96e3",
+    "feeRedeemer": "0x430D09A7969A5c6eF2fb5DcE40972d6e66eF5E33",
+    "fromBlock": 25421963,
+    "impl": "0x6Cd8a96c9A6E441Bfeea521F1B8E4b757debbD04",
+    "lens": "0x498E0Bb7F7413272D1cFa3B1219e13598498d428",
+    "name": "arbitrum-one",
+    "poolManager": "0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32",
+    "stateView": "0x76fd297e2d437cd7f76d50f01afe6160f86e9990"
   },
   "_comment": "Per-chainId infrastructure addresses. These are deploy OUTPUTS (broadcast/), NOT in the contracts' chain_params.json. A chain with no entry is gated in the UI as 'not deployed'. Fill after deploying StableLPFactory + impl + UniLens + FeeRedeemer + descriptor to each chain."
 }

@@ -13,6 +13,7 @@ import { CheckIcon } from "@/components/ui/Icon";
 import { Notice } from "@/components/ui/Notice";
 import { chainShort } from "@config/chainMeta";
 import { friendlyError } from "@/lib/errors";
+import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import type { PoolConfig } from "@/lib/types";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
@@ -65,13 +66,16 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
 
   const count = selected.length;
 
+  // Name is optional (blank ⇒ contract default) but, if given, must fit bytes32.
+  const nameTooLong = nameByteLength(name) > MAX_NAME_BYTES;
+
   function deploy() {
-    if (!address || count === 0) return;
+    if (!address || count === 0 || nameTooLong) return;
     const pools: PoolConfig[] = selected.map((c) => ({
       key: { currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO },
       ...defaultTickRange(c.tickSpacing),
     }));
-    create({ owner: address, pools });
+    create({ owner: address, name: encodeManagerName(name), pools });
   }
 
   return (
@@ -111,11 +115,18 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
           <>
             <Field label="Manager name">
               <input
-                className="w-full rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[14px] outline-none placeholder:text-tx3"
+                className={`w-full rounded-[11px] border bg-bg px-3 py-2.5 text-[14px] outline-none placeholder:text-tx3 ${
+                  nameTooLong ? "border-danger" : "border-line2"
+                }`}
                 placeholder="My stable vault"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
+              <div className={`text-[11.5px] ${nameTooLong ? "text-danger" : "text-tx3"}`}>
+                {nameTooLong
+                  ? `Too long — max ${MAX_NAME_BYTES} bytes (${nameByteLength(name)}).`
+                  : "Optional · stored on-chain · leave blank for the default name."}
+              </div>
             </Field>
             <Field label="Network">
               <div className="flex items-center justify-between rounded-[11px] border border-line bg-s2 px-3 py-2.5 text-[13.5px]">
@@ -124,7 +135,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
               </div>
             </Field>
             <div className="flex justify-end pt-1">
-              <button className="btn-accent" onClick={() => setStep(2)}>Continue</button>
+              <button className="btn-accent" disabled={nameTooLong} onClick={() => setStep(2)}>Continue</button>
             </div>
           </>
         )}
@@ -208,7 +219,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
             {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
             <div className="flex justify-between pt-1">
               <button className="btn-secondary" onClick={() => setStep(2)}>Back</button>
-              <button className="btn-accent" disabled={isPending || isConfirming || count === 0} onClick={deploy}>
+              <button className="btn-accent" disabled={isPending || isConfirming || count === 0 || nameTooLong} onClick={deploy}>
                 {isPending ? "Confirm in wallet…" : isConfirming ? "Deploying…" : "Deploy manager"}
               </button>
             </div>

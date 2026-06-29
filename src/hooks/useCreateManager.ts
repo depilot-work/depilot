@@ -1,13 +1,14 @@
 "use client";
 
 import { useReadContract, useWriteContract, useWaitForTransactionReceipt } from "wagmi";
-import type { Address } from "viem";
+import type { Address, Hex } from "viem";
 import { StableLPFactoryAbi } from "@abi/index";
 import { deploymentAddresses } from "@/lib/contracts";
 import type { SupportedChainId } from "@config/chains";
 import type { PoolConfig } from "@/lib/types";
 
-export type InitParams = { owner: Address; pools: PoolConfig[] };
+// `name` is bytes32 (see @/lib/name); bytes32(0) ⇒ the contract's default name.
+export type InitParams = { owner: Address; name: Hex; pools: PoolConfig[] };
 
 // predict -> createManager. The clone address is deterministic on (owner, currentNonce), and
 // createManager consumes that same pre-increment nonce, so the predicted address IS the address

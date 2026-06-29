@@ -321,6 +321,11 @@ export const StableLPManagerAbi = [
             "internalType": "address"
           },
           {
+            "name": "name",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
             "name": "pools",
             "type": "tuple[]",
             "internalType": "struct StableLPManager.PoolConfig[]",
@@ -461,7 +466,7 @@ export const StableLPManagerAbi = [
         "internalType": "string"
       }
     ],
-    "stateMutability": "pure"
+    "stateMutability": "view"
   },
   {
     "type": "function",
