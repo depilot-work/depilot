@@ -26,7 +26,7 @@ export function Footer() {
         <div className="flex items-center gap-2">
           <span>
             {APP_NAME} — powered by{" "}
-            <a href={ENVELOP_URL} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
+            <a href={ENVELOP_URL} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">
               Envelop
             </a>
           </span>

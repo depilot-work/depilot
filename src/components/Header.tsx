@@ -24,7 +24,7 @@ export function Header() {
         <div className="leading-tight">
           <div className="flex items-center gap-2">
             <span className="font-display text-[17px] font-bold text-accent">{APP_NAME}</span>
-            <span className="num rounded-full border border-line2 px-1.5 py-0.5 text-[10px] text-tx3">
+            <span className="num rounded-full border border-line2 px-1.5 py-0.5 text-[10px] text-tx2">
               v{APP_VERSION}
             </span>
           </div>
