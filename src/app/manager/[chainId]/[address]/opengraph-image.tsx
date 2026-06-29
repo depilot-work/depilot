@@ -1,0 +1,67 @@
+import { ImageResponse } from "next/og";
+import { getManagerMeta, shortAddress } from "@/lib/server/managerMeta";
+import { APP_NAME } from "@config/app";
+
+export const runtime = "nodejs";
+export const size = { width: 1200, height: 630 };
+export const contentType = "image/png";
+export const alt = "unisafe stablecoin manager";
+
+// Per-manager social card built from the Manager's on-chain metadata (its NFT name, chain, address).
+export default async function Image({ params }: { params: { chainId: string; address: string } }) {
+  const chainId = Number(params.chainId);
+  const meta = await getManagerMeta(chainId, params.address);
+  const title = meta.name || "Stablecoin LP Manager";
+  const sub = `${meta.chainName ?? `chain ${chainId}`} · ${shortAddress(params.address)}`;
+
+  return new ImageResponse(
+    (
+      <div
+        style={{
+          width: "100%",
+          height: "100%",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "space-between",
+          padding: "72px 80px",
+          background: "linear-gradient(135deg, #0A0C10 0%, #0C0F14 55%, #08140F 100%)",
+          color: "#E8EEF2",
+          fontFamily: "sans-serif",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+          <div
+            style={{
+              width: 48,
+              height: 48,
+              borderRadius: 14,
+              background: "linear-gradient(135deg, #4AFEBF, #34E3AC)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "#03110C",
+              fontSize: 32,
+              fontWeight: 800,
+            }}
+          >
+            u
+          </div>
+          <div style={{ fontSize: 32, fontWeight: 800, color: "#34E3AC" }}>{APP_NAME}</div>
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column" }}>
+          <div style={{ fontSize: 26, color: "#34E3AC", fontWeight: 700 }}>Stablecoin LP Manager</div>
+          <div style={{ marginTop: 14, fontSize: 68, fontWeight: 800, lineHeight: 1.05, letterSpacing: -2, maxWidth: 1040 }}>
+            {title}
+          </div>
+          <div style={{ marginTop: 22, fontSize: 30, color: "#9AA7B0" }}>{sub}</div>
+        </div>
+
+        <div style={{ fontSize: 24, color: "#9AA7B0" }}>
+          NFT-owned vault earning auto-compounding fees on Uniswap v4.
+        </div>
+      </div>
+    ),
+    { ...size },
+  );
+}
