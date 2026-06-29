@@ -21,13 +21,21 @@ import type { PoolConfig } from "@/lib/types";
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 const MAX_POOLS = 8; // StableLPManager caps a manager at 8 pools
 const PRESETS = [
-  { key: "conservative", label: "Conservative", n: 1, apr: "~3% APR" },
-  { key: "balanced", label: "Balanced", n: 2, apr: "~5% APR" },
-  { key: "aggressive", label: "Aggressive", n: 3, apr: "~8% APR" },
+  { key: "conservative", label: "Conservative", n: 1 },
+  { key: "balanced", label: "Balanced", n: 2 },
+  { key: "aggressive", label: "Aggressive", n: 3 },
 ] as const;
 type Mode = "presets" | "select" | "manual";
 
 const poolKey = (p: PoolCandidate) => `${p.currency0}-${p.currency1}-${p.fee}`;
+
+// TVL-weighted average fee APR (%) across a preset's pools; undefined if none carry APR data.
+function presetAprPct(pools: PoolCandidate[]): number | undefined {
+  const withApr = pools.filter((p) => p.aprPct != null && (p.tvlUsd ?? 0) > 0);
+  const totTvl = withApr.reduce((s, p) => s + (p.tvlUsd ?? 0), 0);
+  if (totTvl <= 0) return undefined;
+  return withApr.reduce((s, p) => s + p.aprPct! * (p.tvlUsd ?? 0), 0) / totTvl;
+}
 
 export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; chainId: number; onClose: () => void }) {
   const router = useRouter();
@@ -190,21 +198,26 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
               </Notice>
             ) : mode === "presets" ? (
               <div className="space-y-2">
-                {PRESETS.map((p) => (
-                  <button
-                    key={p.key}
-                    onClick={() => setPreset(p.key)}
-                    className={`flex w-full items-center justify-between rounded-[12px] border px-4 py-3 text-left transition ${
-                      preset === p.key ? "border-accent-line bg-accent-soft" : "border-line bg-bg hover:border-line2"
-                    }`}
-                  >
-                    <div>
-                      <div className="text-[14px] font-semibold">{p.label}</div>
-                      <div className="text-[11.5px] text-tx3">{Math.min(p.n, candidates.length)} pools · {p.apr}</div>
-                    </div>
-                    <span className={`text-[13px] ${preset === p.key ? "text-accent" : "text-transparent"}`}>●</span>
-                  </button>
-                ))}
+                {PRESETS.map((p) => {
+                  const apr = presetAprPct(candidates.slice(0, p.n));
+                  return (
+                    <button
+                      key={p.key}
+                      onClick={() => setPreset(p.key)}
+                      className={`flex w-full items-center justify-between rounded-[12px] border px-4 py-3 text-left transition ${
+                        preset === p.key ? "border-accent-line bg-accent-soft" : "border-line bg-bg hover:border-line2"
+                      }`}
+                    >
+                      <div>
+                        <div className="text-[14px] font-semibold">{p.label}</div>
+                        <div className="text-[11.5px] text-tx3">
+                          {Math.min(p.n, candidates.length)} pools · {apr != null ? `${apr.toFixed(2)}% APR` : "— APR"}
+                        </div>
+                      </div>
+                      <span className={`text-[13px] ${preset === p.key ? "text-accent" : "text-transparent"}`}>●</span>
+                    </button>
+                  );
+                })}
               </div>
             ) : (
               <div className="max-h-[260px] space-y-1.5 overflow-y-auto">
@@ -223,6 +236,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
                       <TokenGlyphStack tokens={[{ address: c.currency0, symbol: c.symbol0 ?? "?" }, { address: c.currency1, symbol: c.symbol1 ?? "?" }]} chainId={chainId} size={22} />
                       <span className="font-display text-[13px] font-semibold">{c.symbol0}/{c.symbol1}</span>
                       <span className="num text-[11px] text-tx3">{c.fee / 10000}%</span>
+                      <span className="num text-[11px] text-accent">{c.aprPct != null ? `${c.aprPct.toFixed(2)}% APR` : "— APR"}</span>
                       <span className={`ml-auto text-[13px] ${on ? "text-accent" : "text-tx3"}`}>{on ? "✓" : "+"}</span>
                     </button>
                   );

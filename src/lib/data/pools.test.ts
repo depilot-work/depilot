@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { looksStable, defaultTickRange, fetchHooklessPools, fetchPool } from "./pools";
+import { looksStable, defaultTickRange, feeAprPct, fetchHooklessPools, fetchPool } from "./pools";
 import { NATIVE_ADDRESS } from "@/lib/types";
 
 const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
@@ -26,6 +26,18 @@ describe("looksStable", () => {
   it.each(["WETH", "ETH", "WBTC", "PEPE", undefined])("%s → false", (s) =>
     expect(looksStable(s as string | undefined)).toBe(false),
   );
+});
+
+describe("feeAprPct — annualized fee APR", () => {
+  it("dailyFees/tvl * 365 * 100", () => {
+    expect(feeAprPct(100, 365000)).toBe(10); // 100/365000 * 365 * 100
+    expect(feeAprPct(0, 1000)).toBe(0);
+  });
+  it("undefined when TVL is non-positive or missing", () => {
+    expect(feeAprPct(50, 0)).toBeUndefined();
+    expect(feeAprPct(50, undefined)).toBeUndefined();
+    expect(feeAprPct(50, -1)).toBeUndefined();
+  });
 });
 
 describe("defaultTickRange — symmetric, spacing*100", () => {
@@ -57,6 +69,7 @@ describe("fetchHooklessPools", () => {
             totalValueLockedUSD: "1234567",
             token0: { id: USDC, symbol: "USDC", decimals: "6" },
             token1: { id: USDT, symbol: "USDT", decimals: "6" },
+            poolDayData: [{ feesUSD: "1234.567" }], // avg daily fees / tvl * 365 * 100 = 36.5%
           },
         ],
       },
@@ -66,6 +79,7 @@ describe("fetchHooklessPools", () => {
     expect(q).toContain("token0_in");
     expect(q).toContain("token1_in");
     expect(q).toContain('totalValueLockedUSD_gte: "1000"');
+    expect(q).toContain("poolDayData");
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({
       currency0: USDC,
@@ -78,6 +92,7 @@ describe("fetchHooklessPools", () => {
       decimals1: 6,
       tvlUsd: 1234567,
     });
+    expect(out[0].aprPct).toBeCloseTo(36.5, 6);
   });
 
   it("omits the token_in filter on the non-stable path", async () => {

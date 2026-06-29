@@ -16,12 +16,21 @@ export type PoolCandidate = {
   decimals0?: number;
   decimals1?: number;
   tvlUsd?: number;
+  // Annualized fee APR (%), from trailing fees / TVL. Undefined when the source has no fee/volume
+  // data or TVL is zero. Same methodology as PositionCard: avgDailyFees / TVL * 365 * 100.
+  aprPct?: number;
   // Which discovery source produced this candidate. "gateway" pools have tickSpacing recovered from
   // the poolId (0 if it could not be resolved) and no decimals (resolve on-chain when needed).
   source?: "subgraph" | "gateway";
 };
 
 const ZERO_HOOKS: Address = "0x0000000000000000000000000000000000000000";
+
+// Annualized fee APR (%) from average daily fees and TVL. Undefined when TVL is non-positive.
+export function feeAprPct(dailyFeesUsd: number, tvlUsd?: number): number | undefined {
+  if (!tvlUsd || tvlUsd <= 0 || !Number.isFinite(dailyFeesUsd)) return undefined;
+  return (dailyFeesUsd / tvlUsd) * 365 * 100;
+}
 
 // Symmetric, tickSpacing-aligned default range around the 1:1 tick. Always valid; the
 // operator narrows it later. Advanced mode lets the user override before submit.
@@ -44,6 +53,7 @@ type SubgraphPool = {
   totalValueLockedUSD: string;
   token0: { id: string; symbol: string; decimals: string };
   token1: { id: string; symbol: string; decimals: string };
+  poolDayData?: { feesUSD: string }[];
 };
 
 // Discover hookless pools via the official Uniswap V4 subgraph (mainnets only). Returns [] when
@@ -75,6 +85,7 @@ export async function fetchHooklessPools(
       id feeTier tickSpacing hooks totalValueLockedUSD
       token0 { id symbol decimals }
       token1 { id symbol decimals }
+      poolDayData(first: 7, orderBy: date, orderDirection: desc) { feesUSD }
     }
   }`;
 
@@ -88,8 +99,11 @@ export async function fetchHooklessPools(
   if (json.errors) throw new Error(json.errors[0]?.message ?? "subgraph error");
 
   const pools: SubgraphPool[] = json.data?.pools ?? [];
-  const mapped = pools.map(
-    (p): PoolCandidate => ({
+  const mapped = pools.map((p): PoolCandidate => {
+    const tvlUsd = Number(p.totalValueLockedUSD);
+    const days = p.poolDayData ?? [];
+    const avgDailyFees = days.length ? days.reduce((s, d) => s + Number(d.feesUSD), 0) / days.length : 0;
+    return {
       poolId: p.id as Hex,
       currency0: normalizeCurrency(p.token0.id),
       currency1: normalizeCurrency(p.token1.id),
@@ -100,10 +114,11 @@ export async function fetchHooklessPools(
       symbol1: p.token1.symbol,
       decimals0: Number(p.token0.decimals),
       decimals1: Number(p.token1.decimals),
-      tvlUsd: Number(p.totalValueLockedUSD),
+      tvlUsd,
+      aprPct: days.length ? feeAprPct(avgDailyFees, tvlUsd) : undefined,
       source: "subgraph",
-    }),
-  );
+    };
+  });
 
   // Allowlist path is already pure stable/stable. Otherwise fall back to the symbol regex
   // (subgraph chains without an allowlist), or pass through for the advanced (non-stable) path.

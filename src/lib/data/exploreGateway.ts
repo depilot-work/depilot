@@ -1,7 +1,7 @@
 import { type Address, type Hex, keccak256, encodeAbiParameters, getAddress } from "viem";
 import { exploreStatsUrl, EXPLORE_HEADERS } from "@config/discovery";
 import { stablecoinsFor } from "@config/stablecoins";
-import { looksStable, type PoolCandidate } from "./pools";
+import { feeAprPct, looksStable, type PoolCandidate } from "./pools";
 
 // Pool discovery via the Uniswap "explore gateway" (the same Connect-RPC the uniswap.org Explore ›
 // Pools page calls). Server-side only. Returns hookless stable/stable V4 pools as PoolCandidates.
@@ -86,6 +86,9 @@ export async function fetchGatewayStablePools(
       [s0, s1] = [s1, s0];
     }
     const fee = Number(p.feeTier ?? 0);
+    const tvl = p.totalLiquidity?.value;
+    // Fee APR from 1-day volume: dailyFees = volume1Day * feeRate (fee is feeTier in 1e-6).
+    const aprPct = feeAprPct((p.volume1Day?.value ?? 0) * (fee / 1e6), tvl);
     out.push({
       poolId: p.id as Hex,
       currency0: c0,
@@ -95,7 +98,8 @@ export async function fetchGatewayStablePools(
       hooks: ZERO_HOOKS,
       symbol0: s0,
       symbol1: s1,
-      tvlUsd: p.totalLiquidity?.value,
+      tvlUsd: tvl,
+      aprPct,
       source: "gateway",
     });
   }
