@@ -43,7 +43,7 @@ which forwards JSON-RPC to the upstream URL named per chain in `config/chains.ts
 | `UNICHAIN_SEPOLIA_RPC_URL` | Unichain Sepolia (1301) |
 | `ARBITRUM_RPC_URL` | Arbitrum (42161) |
 | `BASE_RPC_URL` | Base (8453) |
-| `NEXT_PUBLIC_THEGRAPH_API_KEY` | The Graph (mainnet V4 pool discovery; free 100k/mo) |
+| `THEGRAPH_API_KEY` | The Graph (V4 pool discovery; free 100k/mo) — server-only, not in the client bundle |
 | `NEXT_PUBLIC_DEFAULT_CHAIN_ID` | landing chain (default 1301) |
 
 Resolve the RPC URLs from the contracts repo `.env` (foundry `[rpc_endpoints]`).

@@ -1,8 +1,9 @@
 import type { Address } from "viem";
 
-// Major USD-pegged stablecoins per chain. Used to filter V4 pool discovery to stable/stable
-// pairs at the GraphQL level (token0_in / token1_in). Only chains with a V4 subgraph need entries.
-// Addresses are stored checksummed for human verification and lowercased at query-build time.
+// Major USD-pegged stablecoins per chain. Used to filter V4 pool discovery to stable/stable pairs —
+// at the GraphQL level on subgraph chains (token0_in / token1_in), and as the address allowlist for
+// the explore-gateway path (combined with a symbol + price-peg guard, so the list need not be
+// exhaustive). Addresses are stored checksummed for human verification and lowercased at query time.
 export const STABLECOINS: Record<number, Address[]> = {
   // Ethereum mainnet (1)
   1: [
@@ -24,6 +25,21 @@ export const STABLECOINS: Record<number, Address[]> = {
     "0x7e10036Acc4B56d4dFCa3b77810356CE52313F9C", // USDS
     "0x14D9143BEcC348920b68D123687045db49a016C6", // sUSDC (savings)
     "0xA06b10Db9F390990364A3984C04FadF1c13691b5", // sUSDS (savings)
+  ],
+  // Arbitrum One (42161) — explore-gateway discovery (no served analytics subgraph)
+  42161: [
+    "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", // USDC (native)
+    "0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8", // USDC.e (bridged)
+    "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", // USDT
+    "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1", // DAI
+    "0x5d3a1Ff2b6BAb83b63cd9AD0787074081a52ef34", // USDe (Ethena)
+  ],
+  // Base (8453) — explore-gateway discovery (no served analytics subgraph)
+  8453: [
+    "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", // USDC (native)
+    "0xd9aAEc86B65D86f6A7B5B1b0c42FFA531710b6CA", // USDbC (bridged)
+    "0x50c5725949A6F0c72E6C4a641F24049A917DB0Cb", // DAI
+    "0x5d3a1Ff2b6BAb83b63cd9AD0787074081a52ef34", // USDe (Ethena)
   ],
 };
 
