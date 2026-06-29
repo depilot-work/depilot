@@ -56,3 +56,48 @@ Requested stable = USD₮0 unless noted. Recipient is the deployer (for wallet/c
 - **End state:** manager [`0xB990…2332`](https://uniscan.xyz/address/0xB990e27ede83812a4F2D5Fd45D1aBFF44A622332) empty (0/0); all funds back in the deployer wallet.
 
 > Context: this sweep followed the on-chain verification of the withdraw `AmountNotDelivered` fix (the swap haircut). Pre-fix the full-drain withdraw reverted with `AmountNotDelivered(got, want)` (selector `0x9b425bea`); post-fix it succeeds, as confirmed above.
+
+---
+
+# Claim Fee & Reinvest test (Unichain, chain 130)
+
+**Date:** 2026-06-29 · driven through the real app (claim) + direct on-chain call (reinvest, see below). Managers: #1 (earner) [`0xB990…2332`](https://uniscan.xyz/address/0xB990e27ede83812a4F2D5Fd45D1aBFF44A622332), #2 (volume engine) [`0x3B5f…De62`](https://uniscan.xyz/address/0x3B5f77F998F3d58B0bE13d632da91D7CdA22De62).
+
+## Key finding — `reinvest` is NOT wired into the UI
+`reinvest(AllocLeg)` exists in the contract (`StableLPManager.reinvest`) and in the hook (`src/hooks/useFeeActions.ts` → `reinvest(leg)`), **but no component calls it** — `PositionCard.tsx` only renders the "Collect fees" button (`claimFees`). The only UI mentions of "reinvest" are marketing copy (HowItWorks) and the Operators page description. → **Gap: add a Reinvest/Compound button.** Because of this, reinvest was tested by a **direct on-chain call**, not a UI click.
+
+## How fees accrue & the claim
+UniLens computes fees live: `fees = L × (feeGrowthInside_now − feeGrowthInside_last) / 2¹²⁸`. The "Collect fees" button enables as soon as `fees0` or `fees1` ≥ 1 raw unit ($0.000001). `claimFees(salt)` pokes the position, skims the protocol cut, and settles the rest to manager idle.
+
+- A **$30.65** position in the deep **fee-100** pool accrued **fees0 = 0.000003 USDC** from organic swaps within minutes (the Collect button enabled). The position detail page renders fees at 6 dp (visible); the card rounds to 4 dp (shows `$0.00`).
+- **Claim:** gross 3 units → 1 unit protocol skim → **2 units (USDC) settled to manager idle** (`PoolManager → Manager 0.000002`), position fees reset 3 → 0. Screenshots captured at the claim step.
+
+## Volume engine (speed up accrual) — 2nd manager, same pool
+To accrue fees faster than waiting on organic volume, Manager #2 ran **`allocateFrom`(swap USD₮0→USDC) + `withdraw`(swap USDC→USD₮0) cycles through fee-100**. Those swaps generate fee growth credited to Manager #1's **untouched** position (so the lens keeps showing the growing live delta). Result: Manager #1 fees moved **fees0 9→11, fees1 0→1** (both sides > 0). Note: the pool is deep (L≈3.4×10¹², position share ≈0.09%), so each ~$4 swap adds only ~0.3 raw units — visible amounts need many cycles or hours.
+
+## Reinvest (compound) — direct call
+Built an `AllocLeg` for the fee-100 position and called `Manager#1.reinvest(leg)` (owner-authorized). Fees were imbalanced (11 USDC / 1 USD₮0), so the leg swapped **4 units USDC→USD₮0** to balance, then compounded.
+- **BEFORE:** L 3 072 843 064 · fees0=11 · fees1=1
+- **AFTER:** L 3 072 843 **596** (+532) · fees0=0 · fees1=0 — event `Reinvested(addedLiquidity=532)`. Fees folded back into the position.
+
+## Transactions
+
+| # | What | Tx |
+|---|------|----|
+| 1 | Deposit $40 USD₮0 → Manager #1 | [`0x5e11…4892`](https://uniscan.xyz/tx/0x5e118bf7fbbb092e645896fff38f2057f20b3394e21d06a50f032c49d9814892) |
+| 2 | Allocate $36 → fee-100 (open earning position $30.65) | [`0x721f…58c8`](https://uniscan.xyz/tx/0x721f533cbac9224359bbdc5050cc11c9e15804c527fdfa0c271d1c5c362b58c8) |
+| 3 | **`claimFees`** (Collect fees → manager idle) | [`0xdb87…9948`](https://uniscan.xyz/tx/0xdb87b3d594a82e4fe36b4145c8f2130d222b5cc5ea307b2429354b91bbc99948) |
+| 4 | Create Manager #2 (volume engine) | [`0xc431…3ba4`](https://uniscan.xyz/tx/0xc4318f23cb17cea0d99107a2f0a07431d799e049bf74de5267f6ea025d923ba4) |
+| 5 | Fund Manager #2 (7.66 USD₮0) | [`0x9a57…2ab5`](https://uniscan.xyz/tx/0x9a570d88116d61c27a466c32707d9fb6a36e6f5670d593fba3f3067d18ee2ab5) |
+| 6 | Volume cycles `allocateFrom`↔`withdraw` (swaps through fee-100) | series (~3–4 cycles on Manager #2) |
+| 7 | **`reinvest(AllocLeg)`** (compound, +532 L) — direct call (no UI button) | [`0xf90e…0dcb`](https://uniscan.xyz/tx/0xf90ecc235c05b26239099cdb7e041b94a152391ced326030c20bf918d4090dcb) |
+| 8 | Cleanup — Manager #1 close position | [`0x5f3a…f776`](https://uniscan.xyz/tx/0x5f3a115d8917f3aa3a556fc61fbaca170032cc5896f7152a1aec8ef5f548f776) |
+| 9 | Cleanup — Manager #1 sweep idle | [`0x97ff…f5ac`](https://uniscan.xyz/tx/0x97ffae9843a820bd59f2e16fa118e96c21bc0e888b214be4f82364dc73dbf5ac) |
+| 10 | Cleanup — Manager #2 sweep idle (USD₮0) | [`0xd02f…6567`](https://uniscan.xyz/tx/0xd02fd877eccf12bf12a29c0a6e72595d1321ebb43667418a7e82436bf40e6567) |
+| 11 | Cleanup — Manager #2 sweep idle (USDC) | [`0x82c1…58a8`](https://uniscan.xyz/tx/0x82c1dd7464396fa6185069ff842e4eef6721a5790c7bc0cfbc2b3a1d73c558a8) |
+
+## Outcome
+- **Claim Fee:** works end-to-end via the app (accrue → Collect → settle to idle → fees reset). Screenshots taken at the claim step.
+- **Reinvest:** works on-chain (poke → skim → balancing swap → add liquidity → fees reset, `Reinvested` event), **but is not reachable in the UI** — needs a button.
+- Amounts were tiny ($0.000003 claimed) because the fee-100 pool is deep and the position small during a low-volume window — exactly per the pre-test estimate; the volume engine confirms accrual can be driven, but a visible fee needs scale/time.
+- Both managers emptied; funds (~$44.6) recovered to the wallet. Gas ~negligible (Unichain L2).
