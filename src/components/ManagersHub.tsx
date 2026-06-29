@@ -1,0 +1,71 @@
+"use client";
+
+import { useState } from "react";
+import { useAccount, useChainId } from "wagmi";
+import { isChainDeployed } from "@/lib/contracts";
+import { useManagers } from "@/hooks/useManagers";
+import { ManagerCard } from "@/components/ManagerCard";
+import { TreasuryFooter } from "@/components/TreasuryFooter";
+import { CreateManagerModal } from "@/components/CreateManagerModal";
+import { Notice } from "@/components/ui/Notice";
+import { friendlyError } from "@/lib/errors";
+
+// Wallet-gated app surface (client island). Lives under the server-rendered landing hero; holds all
+// the wallet/manager logic that used to be the home page so the marketing content can be server HTML.
+export function ManagersHub() {
+  const { isConnected } = useAccount();
+  const chainId = useChainId();
+  const deployed = isChainDeployed(chainId);
+  const { data: managers, isLoading, error } = useManagers();
+  const [createOpen, setCreateOpen] = useState(false);
+
+  const canCreate = isConnected && deployed;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h2 className="font-display text-[22px] font-semibold leading-none">Your managers</h2>
+        <button className="btn-accent" disabled={!canCreate} onClick={() => setCreateOpen(true)}>
+          Create manager
+        </button>
+      </div>
+
+      <CreateManagerModal open={createOpen} chainId={chainId} onClose={() => setCreateOpen(false)} />
+
+      {!isConnected && <Notice title="Connect a wallet">Connect a wallet to view and create managers.</Notice>}
+
+      {isConnected && !deployed && (
+        <Notice tone="warn" title="unisafe isn't on this network">
+          Switch to a supported chain (Ethereum, Unichain, Arbitrum or Base) to use managers.
+        </Notice>
+      )}
+
+      {isConnected && deployed && (
+        <>
+          {error && (
+            <Notice tone="danger" title="Couldn't load managers">
+              {friendlyError(error)}
+            </Notice>
+          )}
+
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-4">
+            {managers?.map((m) => (
+              <ManagerCard key={m.manager} manager={m.manager} chainId={chainId} blockNumber={m.blockNumber} />
+            ))}
+            <button
+              onClick={() => setCreateOpen(true)}
+              className="flex min-h-[160px] flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-line2 text-tx3 transition hover:border-accent-line hover:text-accent"
+            >
+              <span className="text-3xl leading-none">+</span>
+              <span className="text-[12.5px] font-semibold">New manager</span>
+            </button>
+          </div>
+
+          {isLoading && <p className="text-[13px] text-tx3">Scanning factory logs…</p>}
+
+          {!!managers?.length && <TreasuryFooter manager={managers[0].manager} chainId={chainId} />}
+        </>
+      )}
+    </div>
+  );
+}

@@ -38,7 +38,7 @@ const STEPS: { icon: ReactNode; title: string; desc: string; syms: string[] }[] 
 
 export function HowItWorks() {
   return (
-    <section className="mt-14">
+    <section id="how-it-works" className="scroll-mt-24">
       <div className="mb-3 text-[11px] font-bold uppercase tracking-[.12em] text-accent">How it works</div>
       <h2 className="mb-5 font-display text-[20px] font-semibold">From idle stablecoins to compounding yield</h2>
 
