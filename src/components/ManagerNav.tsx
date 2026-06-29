@@ -2,13 +2,11 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useMode } from "@/mode/ModeProvider";
+import { ModeSwitch } from "@/components/ModeSwitch";
 
-// Manager sub-page tabs (underline-active) + the Retail/Advanced toggle.
+// Manager sub-page tabs (underline-active) + the Lite/Advanced mode switch.
 export function ManagerNav({ base }: { base: string }) {
   const pathname = usePathname();
-  const { mode, toggle } = useMode();
-  const advanced = mode === "advanced";
   const tabs = [
     { label: "Portfolio", href: base },
     { label: "Deposit", href: `${base}/deposit` },
@@ -34,15 +32,7 @@ export function ManagerNav({ base }: { base: string }) {
           );
         })}
       </div>
-      <button
-        onClick={toggle}
-        title="Toggle advanced view (full addresses + technical fields)"
-        className={`mb-1.5 rounded-[9px] border px-3 py-1.5 text-[12px] font-semibold transition ${
-          advanced ? "border-accent-line bg-accent-soft text-accent" : "border-line2 bg-s2 text-tx2 hover:text-tx"
-        }`}
-      >
-        Advanced
-      </button>
+      <ModeSwitch className="mb-1.5" />
     </nav>
   );
 }
