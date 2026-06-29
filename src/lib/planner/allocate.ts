@@ -1,5 +1,5 @@
 import { encodeAbiParameters, keccak256, type Address, type Hex } from "viem";
-import type { PoolKey } from "@/lib/types";
+import type { PoolKey, PositionView } from "@/lib/types";
 
 // Client-side liquidity math, ported from Uniswap v4 TickMath + LiquidityAmounts, so the
 // allocate form can size `minLiquidity` (the on-chain slippage floor) from the user's desired
@@ -155,4 +155,25 @@ export function planAllocLeg(p: PlanInput): AllocLeg {
     amount1Desired: p.amount1Desired,
     minLiquidity,
   };
+}
+
+// Build a no-pre-swap reinvest leg for a position's accrued fees. `reinvest` compounds the fees minus
+// the protocol cut, sized on-chain from the realized deltas; the leg's amount{0,1}Desired are ignored
+// on-chain but feed `planAllocLeg`'s `minLiquidity` floor — so we estimate from the net (post-cut)
+// fee amounts at the live price. Pre-swap fields stay zero (no rebalancing swap).
+export function planReinvestLeg(
+  p: Pick<PositionView, "key" | "tickLower" | "tickUpper" | "sqrtPriceX96" | "fees0" | "fees1">,
+  protocolFeeBps: number,
+  slippageBps = 50,
+): AllocLeg {
+  const cut = 10_000n - BigInt(protocolFeeBps);
+  return planAllocLeg({
+    key: p.key,
+    tickLower: p.tickLower,
+    tickUpper: p.tickUpper,
+    sqrtPriceX96: p.sqrtPriceX96,
+    amount0Desired: (p.fees0 * cut) / 10_000n,
+    amount1Desired: (p.fees1 * cut) / 10_000n,
+    slippageBps,
+  });
 }
