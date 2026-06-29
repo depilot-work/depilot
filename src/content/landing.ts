@@ -22,7 +22,7 @@ export const FAQ_ITEMS: Faq[] = [
   },
   {
     q: "Is unisafe safe and non-custodial?",
-    a: "Yes. Your Manager is an ERC-721 NFT that you own — only the NFT holder can move funds. unisafe uses hookless Uniswap v4 pools only and never takes custody of your principal.",
+    a: "Yes. Each Manager is your own separate smart-contract wallet, deployed just for you, that is itself a singleton ERC-721 NFT — whoever holds that one NFT controls the wallet and is the only address that can move its funds. unisafe uses hookless Uniswap v4 pools only and never takes custody of your principal.",
   },
   {
     q: "How do I earn yield on stablecoins?",

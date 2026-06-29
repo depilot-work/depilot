@@ -4,7 +4,7 @@
 
 ## What it is
 
-unisafe turns idle stablecoins into auto-compounding yield. You create a "Manager" — a singleton ERC-721 NFT that custodies your stablecoins. The Manager deploys those stablecoins as liquidity into hookless Uniswap v4 stable/stable pools and collects swap fees. You can reinvest the fees to compound, or claim them to the Manager balance, and withdraw to any address at any time. Because the Manager is an NFT, transferring the NFT transfers control of everything it holds.
+unisafe turns idle stablecoins into auto-compounding yield. You create a "Manager" — your own separate smart-contract wallet, deployed just for you, that is itself a singleton ERC-721 NFT and custodies your stablecoins. The Manager deploys those stablecoins as liquidity into hookless Uniswap v4 stable/stable pools and collects swap fees. You can reinvest the fees to compound, or claim them to the Manager balance, and withdraw to any address at any time. Because the Manager is an NFT, transferring the NFT transfers control of everything it holds.
 
 ## Supported chains and stablecoins
 
@@ -24,7 +24,7 @@ unisafe turns idle stablecoins into auto-compounding yield. You create a "Manage
 
 - No deposit or withdrawal fee.
 - A 10% protocol fee is taken only from the trading fees you earn; the remaining 90% stays in your Manager.
-- Non-custodial: only the Manager NFT holder can move funds. Principal is never taxed or taken into custody.
+- Non-custodial: each Manager is your own separate smart-contract wallet (a singleton ERC-721 NFT); only the NFT holder can move funds. Principal is never taxed or taken into custody.
 - Operator delegation: the owner can authorize operator addresses to allocate, reinvest and claim fees on the Manager's behalf — operators cannot withdraw funds.
 
 ## FAQ
@@ -42,7 +42,7 @@ Q: What are the fees?
 A: There is no deposit or withdrawal fee. A 10% protocol fee is taken only from the trading fees you earn; the remaining 90% stays in your Manager.
 
 Q: Is unisafe safe and non-custodial?
-A: Yes. Your Manager is an ERC-721 NFT that you own — only the NFT holder can move funds. unisafe uses hookless Uniswap v4 pools only and never takes custody of your principal.
+A: Yes. Each Manager is your own separate smart-contract wallet, deployed just for you, that is itself a singleton ERC-721 NFT — whoever holds that one NFT controls the wallet and is the only address that can move its funds. unisafe uses hookless Uniswap v4 pools only and never takes custody of your principal.
 
 Q: How do I earn yield on stablecoins?
 A: Your stablecoins provide liquidity to stable pools and collect swap fees. You can reinvest those fees back into the position to compound, or claim them to the Manager balance.

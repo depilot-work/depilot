@@ -78,7 +78,7 @@ export default function HomePage() {
           {[
             { t: "No deposit or withdrawal fee", d: "You keep 100% of your principal. unisafe never charges to move your stablecoins in or out." },
             { t: "10% protocol fee on earned fees", d: "A 10% fee applies only to the trading fees you earn — the remaining 90% stays in your Manager." },
-            { t: "You hold the keys", d: "Each Manager is an ERC-721 NFT. Only the NFT holder can move funds; operators can manage but never withdraw." },
+            { t: "You hold the keys", d: "Each Manager is your own contract-wallet — a singleton ERC-721 NFT. Only the NFT holder can move funds; operators can manage but never withdraw." },
           ].map((f) => (
             <div key={f.t} className="rounded-[13px] border border-line bg-s1 px-4 py-4">
               <div className="text-[14px] font-semibold">{f.t}</div>

@@ -1,6 +1,6 @@
 # unisafe
 
-> unisafe is an NFT-owned vault ("Manager") that keeps your stablecoins safe and earns auto-compounding fees by providing liquidity to stablecoin pools on Uniswap v4. The Manager is an ERC-721 NFT — whoever holds it controls the funds. It is built by Envelop.
+> unisafe is an NFT-owned vault ("Manager") that keeps your stablecoins safe and earns auto-compounding fees by providing liquidity to stablecoin pools on Uniswap v4. Each Manager is your own separate smart-contract wallet that is itself a singleton ERC-721 NFT — whoever holds that one NFT controls the wallet and its funds. It is built by Envelop.
 
 unisafe lets you deposit major stablecoins (USDC, USDT, DAI), deploy them to hookless Uniswap v4 stable pools in a single transaction, reinvest or claim the trading fees you earn, and withdraw to any address at any time. Supported chains: Ethereum, Unichain, Arbitrum and Base. There is no deposit or withdrawal fee; a 10% protocol fee applies only to earned trading fees.
 
