@@ -1,0 +1,105 @@
+import { type Address, type Hex, keccak256, encodeAbiParameters, getAddress } from "viem";
+import { exploreStatsUrl, EXPLORE_HEADERS } from "@config/discovery";
+import { stablecoinsFor } from "@config/stablecoins";
+import { looksStable, type PoolCandidate } from "./pools";
+
+// Pool discovery via the Uniswap "explore gateway" (the same Connect-RPC the uniswap.org Explore ›
+// Pools page calls). Server-side only. Returns hookless stable/stable V4 pools as PoolCandidates.
+//
+// The gateway omits tickSpacing, so we recover it from the poolId: in V4
+//   poolId = keccak256(abi.encode(currency0, currency1, fee, tickSpacing, hooks))
+// with currency0 < currency1. tickSpacing is a small int for stable pools, so a short brute-force
+// over the poolId is exact and cheap.
+
+const ZERO_HOOKS: Address = "0x0000000000000000000000000000000000000000";
+const TICK_SPACING_MAX = 2000; // covers every real stable-pool spacing (1, 10, 60, 200, customs)
+const POOL_KEY_ABI = [
+  { type: "address" }, // currency0
+  { type: "address" }, // currency1
+  { type: "uint24" }, //  fee
+  { type: "int24" }, //   tickSpacing
+  { type: "address" }, // hooks
+] as const;
+
+type GwToken = { address: string; symbol?: string; price?: { value?: number } };
+type GwPool = {
+  id: string;
+  feeTier?: number;
+  protocolVersion?: string;
+  hook?: { address?: string };
+  totalLiquidity?: { value?: number };
+  volume1Day?: { value?: number };
+  token0: GwToken;
+  token1: GwToken;
+};
+
+/// Recover a hookless pool's tickSpacing by matching its poolId. Returns 0 if not found in range.
+function resolveTickSpacing(poolId: string, currency0: Address, currency1: Address, fee: number): number {
+  const target = poolId.toLowerCase();
+  for (let ts = 1; ts <= TICK_SPACING_MAX; ts++) {
+    const id = keccak256(encodeAbiParameters(POOL_KEY_ABI, [currency0, currency1, fee, ts, ZERO_HOOKS]));
+    if (id.toLowerCase() === target) return ts;
+  }
+  return 0;
+}
+
+/// Fetch hookless stable/stable V4 pools for `chainId` from the explore gateway.
+/// `minTvlUsd` drops dust/spam pools; `first` caps the result count (already TVL-ordered).
+export async function fetchGatewayStablePools(
+  chainId: number,
+  opts: { first?: number; minTvlUsd?: number } = {},
+): Promise<PoolCandidate[]> {
+  const url = exploreStatsUrl(chainId);
+  if (!url) return [];
+
+  const res = await fetch(url, { headers: EXPLORE_HEADERS });
+  if (!res.ok) throw new Error(`explore gateway ${res.status}`);
+  const json = (await res.json()) as { stats?: { poolStats?: GwPool[] } };
+  const pools = json.stats?.poolStats ?? [];
+
+  const allow = stablecoinsFor(chainId);
+  const allowSet = allow ? new Set(allow.map((a) => a.toLowerCase())) : null;
+  const minTvl = opts.minTvlUsd ?? 0;
+
+  const isStable = (t: GwToken): boolean => {
+    // Allowlist OR symbol so an incomplete per-chain allowlist never excludes a real stable; the
+    // price-peg guard then rejects mislabeled / depegged tokens regardless.
+    const known = (allowSet?.has((t.address || "").toLowerCase()) ?? false) || looksStable(t.symbol);
+    const price = t.price?.value;
+    const pegged = price == null || (price >= 0.95 && price <= 1.05);
+    return known && pegged;
+  };
+
+  const out: PoolCandidate[] = [];
+  for (const p of pools) {
+    if (p.protocolVersion !== "V4") continue;
+    if (p.hook?.address) continue; // hookless only ("" / absent)
+    if (!isStable(p.token0) || !isStable(p.token1)) continue;
+    if ((p.totalLiquidity?.value ?? 0) < minTvl) continue;
+
+    let c0 = getAddress(p.token0.address);
+    let c1 = getAddress(p.token1.address);
+    let s0 = p.token0.symbol;
+    let s1 = p.token1.symbol;
+    if (BigInt(c0) > BigInt(c1)) {
+      [c0, c1] = [c1, c0];
+      [s0, s1] = [s1, s0];
+    }
+    const fee = Number(p.feeTier ?? 0);
+    out.push({
+      poolId: p.id as Hex,
+      currency0: c0,
+      currency1: c1,
+      fee,
+      tickSpacing: resolveTickSpacing(p.id, c0, c1, fee),
+      hooks: ZERO_HOOKS,
+      symbol0: s0,
+      symbol1: s1,
+      tvlUsd: p.totalLiquidity?.value,
+      source: "gateway",
+    });
+  }
+
+  out.sort((a, b) => (b.tvlUsd ?? 0) - (a.tvlUsd ?? 0));
+  return opts.first ? out.slice(0, opts.first) : out;
+}

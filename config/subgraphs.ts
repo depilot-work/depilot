@@ -1,5 +1,6 @@
 // Uniswap V4 subgraph endpoints (The Graph decentralized network) for pool discovery.
-// Free tier: 100k queries/month. Build the URL with NEXT_PUBLIC_THEGRAPH_API_KEY.
+// Free tier: 100k queries/month. Build the URL with THEGRAPH_API_KEY (server-only — the subgraph is
+// queried server-side via /api/pools and /api/pool, so the key never reaches the client bundle).
 //
 // Unichain Sepolia (testnet) is intentionally absent: the decentralized network does not
 // serve testnet subgraphs. Sepolia pool discovery falls back to Ponder(Initialize) + StateView.
@@ -18,7 +19,7 @@ export const V4_SUBGRAPH_IDS: Record<number, string> = {
 export function v4SubgraphUrl(chainId: number): string | null {
   const id = V4_SUBGRAPH_IDS[chainId];
   if (!id) return null;
-  const key = process.env.NEXT_PUBLIC_THEGRAPH_API_KEY;
+  const key = process.env.THEGRAPH_API_KEY;
   if (!key) return null;
   return `https://gateway.thegraph.com/api/${key}/subgraphs/id/${id}`;
 }

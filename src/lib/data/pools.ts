@@ -16,6 +16,9 @@ export type PoolCandidate = {
   decimals0?: number;
   decimals1?: number;
   tvlUsd?: number;
+  // Which discovery source produced this candidate. "gateway" pools have tickSpacing recovered from
+  // the poolId (0 if it could not be resolved) and no decimals (resolve on-chain when needed).
+  source?: "subgraph" | "gateway";
 };
 
 const ZERO_HOOKS: Address = "0x0000000000000000000000000000000000000000";
@@ -98,6 +101,7 @@ export async function fetchHooklessPools(
       decimals0: Number(p.token0.decimals),
       decimals1: Number(p.token1.decimals),
       tvlUsd: Number(p.totalValueLockedUSD),
+      source: "subgraph",
     }),
   );
 
