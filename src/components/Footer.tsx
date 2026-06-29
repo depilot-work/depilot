@@ -5,7 +5,7 @@ import { APP_NAME, ENVELOP_URL } from "@config/app";
 export function Footer() {
   return (
     <footer className="mt-16 border-t border-line">
-      <div className="mx-auto flex w-full max-w-[1160px] flex-wrap items-center justify-between gap-4 px-7 py-7 text-[12.5px] text-tx3">
+      <div className="mx-auto flex w-full max-w-[1160px] flex-wrap items-center justify-between gap-4 px-7 py-7 text-[12.5px] text-tx2">
         <nav aria-label="Footer" className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <Link href="/" className="hover:text-tx">
             Home
