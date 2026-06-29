@@ -1,5 +1,37 @@
-// App branding (Envelop / unisafe). Single source of truth for name, tagline, and version.
+// App branding (Envelop / unisafe). Single source of truth for name, tagline, version, and SEO copy.
 export const APP_NAME = "unisafe";
 export const APP_TAGLINE = "Keep your stable safe & earn with Uniswap";
 export const APP_VERSION = "0.1.0"; // keep in sync with package.json
 export const ENVELOP_URL = "https://envelop.is";
+
+// Canonical production origin (override per-env). Used for metadataBase, canonical, OG, sitemap, robots.
+export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://unisafe.envelop.is";
+
+// One-paragraph product description (≤ ~160 chars sweet spot) — used for <meta description>, OG, JSON-LD.
+export const APP_DESCRIPTION =
+  "unisafe is an NFT-owned vault that keeps your stablecoins safe and earns auto-compounding fees on " +
+  "Uniswap v4 — deploy USDC, USDT and DAI to stable pools on Ethereum, Unichain, Arbitrum and Base, " +
+  "and withdraw anytime.";
+
+// Short SEO summary for cards/social previews.
+export const APP_SUMMARY = "Keep stablecoins safe and earn auto-compounding fees on Uniswap v4.";
+
+export const APP_KEYWORDS = [
+  "stablecoin liquidity",
+  "Uniswap v4",
+  "stable LP manager",
+  "auto-compounding stablecoin yield",
+  "NFT vault",
+  "USDC",
+  "USDT",
+  "DAI",
+  "stablecoin yield",
+  "Ethereum",
+  "Unichain",
+  "Arbitrum",
+  "Base",
+  "Envelop",
+];
+
+// External/social links (truthful only). sameAs for JSON-LD / footer linking.
+export const SOCIAL_LINKS: { label: string; url: string }[] = [{ label: "Envelop", url: ENVELOP_URL }];
