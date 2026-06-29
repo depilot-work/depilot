@@ -31,6 +31,9 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
   const router = useRouter();
   const { address } = useAccount();
   const discovery = usePoolDiscovery(chainId, true);
+  // No served pool-discovery subgraph on this chain (e.g. Ethereum/Arbitrum/Base): Presets and
+  // Select-pools are "coming soon"; only Unichain is live. Users add pools manually via /create.
+  const comingSoon = !discovery.hasSource;
   const candidates = discovery.data ?? [];
 
   const [step, setStep] = useState(1);
@@ -144,19 +147,29 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
         {step === 2 && (
           <>
             <div className="flex rounded-[11px] border border-line2 bg-bg p-1 text-[12.5px] font-semibold">
-              {(["presets", "select", "id"] as Mode[]).map((md) => (
-                <button
-                  key={md}
-                  onClick={() => setMode(md)}
-                  className={`flex-1 rounded-[8px] px-3 py-1.5 transition ${mode === md ? "bg-s3 text-tx" : "text-tx3 hover:text-tx"}`}
-                >
-                  {md === "presets" ? "Presets" : md === "select" ? "Select pools" : "Pool ID"}
-                </button>
-              ))}
+              {(["presets", "select", "id"] as Mode[]).map((md) => {
+                const soon = comingSoon && md !== "id"; // discovery-backed modes; Pool ID is manual
+                return (
+                  <button
+                    key={md}
+                    disabled={soon}
+                    onClick={() => !soon && setMode(md)}
+                    className={`flex-1 rounded-[8px] px-3 py-1.5 leading-tight transition ${
+                      mode === md ? "bg-s3 text-tx" : "text-tx3 hover:text-tx"
+                    } ${soon ? "cursor-not-allowed opacity-60 hover:text-tx3" : ""}`}
+                  >
+                    {md === "presets" ? "Presets" : md === "select" ? "Select pools" : "Pool ID"}
+                    {soon && <span className="block text-[9px] font-medium text-tx3">Coming soon</span>}
+                  </button>
+                );
+              })}
             </div>
 
             {!discovery.hasSource ? (
-              <Notice tone="warn">Pool discovery isn&apos;t available on this network. Switch to Unichain.</Notice>
+              <Notice tone="warn">
+                Pool discovery is coming soon on {CHAIN_BY_ID[chainId]?.name ?? "this network"}. To create a
+                manager here now, add pools manually on the full create page.
+              </Notice>
             ) : mode === "presets" ? (
               <div className="space-y-2">
                 {PRESETS.map((p) => (

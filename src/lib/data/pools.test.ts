@@ -40,7 +40,7 @@ describe("fetchHooklessPools", () => {
   it("returns [] (no fetch) when no subgraph key is configured", async () => {
     vi.stubEnv("NEXT_PUBLIC_THEGRAPH_API_KEY", "");
     const fn = mockFetch({});
-    expect(await fetchHooklessPools(1, { stableOnly: true })).toEqual([]);
+    expect(await fetchHooklessPools(130, { stableOnly: true })).toEqual([]);
     expect(fn).not.toHaveBeenCalled();
   });
 
@@ -61,7 +61,7 @@ describe("fetchHooklessPools", () => {
         ],
       },
     });
-    const out = await fetchHooklessPools(1, { stableOnly: true, minTvlUsd: 1000 });
+    const out = await fetchHooklessPools(130, { stableOnly: true, minTvlUsd: 1000 });
     const q = lastBody(fn);
     expect(q).toContain("token0_in");
     expect(q).toContain("token1_in");
@@ -83,21 +83,21 @@ describe("fetchHooklessPools", () => {
   it("omits the token_in filter on the non-stable path", async () => {
     vi.stubEnv("NEXT_PUBLIC_THEGRAPH_API_KEY", "k");
     const fn = mockFetch({ data: { pools: [] } });
-    await fetchHooklessPools(1, { stableOnly: false });
+    await fetchHooklessPools(130, { stableOnly: false });
     expect(lastBody(fn)).not.toContain("token0_in");
   });
 
   it("throws a clean error on a non-ok response", async () => {
     vi.stubEnv("NEXT_PUBLIC_THEGRAPH_API_KEY", "k");
     mockFetch({}, false, 502);
-    await expect(fetchHooklessPools(1, { stableOnly: true })).rejects.toThrow(/502/);
+    await expect(fetchHooklessPools(130, { stableOnly: true })).rejects.toThrow(/502/);
   });
 });
 
 describe("fetchPool", () => {
   it("returns null when no subgraph key is configured", async () => {
     vi.stubEnv("NEXT_PUBLIC_THEGRAPH_API_KEY", "");
-    expect(await fetchPool(1, "0xpool")).toBeNull();
+    expect(await fetchPool(130, "0xpool")).toBeNull();
   });
 
   it("maps a full pool incl. bigint liquidity, tick, and day data; normalizes zero→native", async () => {
@@ -126,7 +126,7 @@ describe("fetchPool", () => {
         },
       },
     });
-    const p = await fetchPool(1, "0xPOOL");
+    const p = await fetchPool(130, "0xPOOL");
     expect(p?.liquidity).toBe(123456789012345n);
     expect(p?.tick).toBe(-276324);
     expect(p?.currency0).toBe(NATIVE_ADDRESS);
@@ -136,6 +136,6 @@ describe("fetchPool", () => {
   it("returns null when the pool is absent", async () => {
     vi.stubEnv("NEXT_PUBLIC_THEGRAPH_API_KEY", "k");
     mockFetch({ data: { pool: null } });
-    expect(await fetchPool(1, "0xpool")).toBeNull();
+    expect(await fetchPool(130, "0xpool")).toBeNull();
   });
 });
