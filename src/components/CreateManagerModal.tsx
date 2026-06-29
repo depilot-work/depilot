@@ -14,7 +14,7 @@ import { Notice } from "@/components/ui/Notice";
 import { chainShort } from "@config/chainMeta";
 import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
-import { shortAddr } from "@/lib/format";
+import { fmtFeePct, shortAddr } from "@/lib/format";
 import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import type { PoolConfig } from "@/lib/types";
 
@@ -221,26 +221,33 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
               </div>
             ) : (
               <div className="max-h-[260px] space-y-1.5 overflow-y-auto">
-                {candidates.length === 0 && <Notice>No pools found.</Notice>}
-                {candidates.map((c) => {
-                  const k = poolKey(c);
-                  const on = picked.has(k);
-                  return (
-                    <button
-                      key={k}
-                      onClick={() => setPicked((s) => { const n = new Set(s); on ? n.delete(k) : n.add(k); return n; })}
-                      className={`flex w-full items-center gap-3 rounded-[11px] border px-3 py-2.5 text-left transition ${
-                        on ? "border-accent-line bg-accent-soft" : "border-line bg-bg hover:border-line2"
-                      }`}
-                    >
-                      <TokenGlyphStack tokens={[{ address: c.currency0, symbol: c.symbol0 ?? "?" }, { address: c.currency1, symbol: c.symbol1 ?? "?" }]} chainId={chainId} size={22} />
-                      <span className="font-display text-[13px] font-semibold">{c.symbol0}/{c.symbol1}</span>
-                      <span className="num text-[11px] text-tx3">{c.fee / 10000}%</span>
-                      <span className="num text-[11px] text-accent">{c.aprPct != null ? `${c.aprPct.toFixed(2)}% APR` : "— APR"}</span>
-                      <span className={`ml-auto text-[13px] ${on ? "text-accent" : "text-tx3"}`}>{on ? "✓" : "+"}</span>
-                    </button>
-                  );
-                })}
+                {discovery.isLoading ? (
+                  <Notice>Discovering pools…</Notice>
+                ) : discovery.isError ? (
+                  <Notice tone="danger">{friendlyError(discovery.error)}</Notice>
+                ) : candidates.length === 0 ? (
+                  <Notice>No pools found — use the Manual tab to add one.</Notice>
+                ) : (
+                  candidates.map((c) => {
+                    const k = poolKey(c);
+                    const on = picked.has(k);
+                    return (
+                      <button
+                        key={k}
+                        onClick={() => setPicked((s) => { const n = new Set(s); on ? n.delete(k) : n.add(k); return n; })}
+                        className={`flex w-full items-center gap-3 rounded-[11px] border px-3 py-2.5 text-left transition ${
+                          on ? "border-accent-line bg-accent-soft" : "border-line bg-bg hover:border-line2"
+                        }`}
+                      >
+                        <TokenGlyphStack tokens={[{ address: c.currency0, symbol: c.symbol0 ?? "?" }, { address: c.currency1, symbol: c.symbol1 ?? "?" }]} chainId={chainId} size={22} />
+                        <span className="font-display text-[13px] font-semibold">{c.symbol0}/{c.symbol1}</span>
+                        <span className="num text-[11px] text-tx3">{fmtFeePct(c.fee)}</span>
+                        <span className="num text-[11px] text-accent">{c.aprPct != null ? `${c.aprPct.toFixed(2)}% APR` : "— APR"}</span>
+                        <span className={`ml-auto text-[13px] ${on ? "text-accent" : "text-tx3"}`}>{on ? "✓" : "+"}</span>
+                      </button>
+                    );
+                  })
+                )}
               </div>
             )}
 
@@ -353,7 +360,7 @@ function ManualPoolEntry({
           {pools.map((p) => (
             <div key={poolKey(p)} className="flex items-center gap-2 rounded-[11px] border border-line bg-bg px-3 py-2 text-[12.5px]">
               <span className="num">{shortAddr(p.currency0, 6, 4)} / {shortAddr(p.currency1, 6, 4)}</span>
-              <span className="num text-tx3">{p.fee / 10000}% · sp {p.tickSpacing}</span>
+              <span className="num text-tx3">{fmtFeePct(p.fee)} · sp {p.tickSpacing}</span>
               <button className="ml-auto text-[16px] text-tx3 hover:text-danger" aria-label="Remove" onClick={() => onRemove(poolKey(p))}>×</button>
             </div>
           ))}

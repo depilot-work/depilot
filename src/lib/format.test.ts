@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fmtAmount, stableToUsd, fmtUsd, fmtBps, shortAddr, fmtDate, tickFromSqrtPriceX96, inRange } from "./format";
+import { fmtAmount, stableToUsd, fmtUsd, fmtBps, fmtFeePct, shortAddr, fmtDate, tickFromSqrtPriceX96, inRange } from "./format";
 
 const Q96 = 1n << 96n;
 
@@ -40,6 +40,16 @@ describe("fmtBps", () => {
     [1_000, "10%"],
     [25, "0.25%"],
   ])("%d → %s", (bps, out) => expect(fmtBps(bps)).toBe(out));
+});
+
+describe("fmtFeePct — V4 fee tier → aligned percent", () => {
+  it.each([
+    [100, "0.0100%"],
+    [500, "0.0500%"],
+    [5, "0.0005%"],
+    [18, "0.0018%"],
+    [3000, "0.3000%"],
+  ])("%d → %s", (fee, out) => expect(fmtFeePct(fee)).toBe(out));
 });
 
 describe("shortAddr", () => {

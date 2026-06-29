@@ -28,6 +28,12 @@ export function fmtBps(bps: number): string {
   return `${(bps / 100).toFixed(bps % 100 === 0 ? 0 : 2)}%`;
 }
 
+// V4 fee tier (hundredths of a bip, e.g. 100 = 0.01%) -> aligned, readable percent. Stable pools use
+// sub-0.1% custom tiers, so a fixed 4-decimal form keeps the column tidy: 100 -> "0.0100%".
+export function fmtFeePct(feeTier: number): string {
+  return `${(feeTier / 10000).toFixed(4)}%`;
+}
+
 // Unix seconds -> YYYY-MM-DD (locale-stable, on-theme).
 export function fmtDate(tsSeconds: number): string {
   return new Date(tsSeconds * 1000).toISOString().slice(0, 10);
