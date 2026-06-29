@@ -1,0 +1,60 @@
+# unisafe — full overview
+
+> unisafe is an NFT-owned vault ("Manager") that keeps your stablecoins safe and earns auto-compounding fees by providing liquidity to stablecoin pools on Uniswap v4. The Manager is an ERC-721 NFT — whoever holds it controls the funds. Built by Envelop. Live at https://unisafe.envelop.is
+
+## What it is
+
+unisafe turns idle stablecoins into auto-compounding yield. You create a "Manager" — a singleton ERC-721 NFT that custodies your stablecoins. The Manager deploys those stablecoins as liquidity into hookless Uniswap v4 stable/stable pools and collects swap fees. You can reinvest the fees to compound, or claim them to the Manager balance, and withdraw to any address at any time. Because the Manager is an NFT, transferring the NFT transfers control of everything it holds.
+
+## Supported chains and stablecoins
+
+- Chains: Ethereum, Unichain, Arbitrum, Base.
+- Stablecoins: USDC, USDT, DAI and other major stablecoins.
+- Pools: hookless Uniswap v4 stable/stable pools only (pools with hooks are rejected).
+
+## How it works (step by step)
+
+1. Stables on your wallet — start with any stablecoin in your own wallet.
+2. Create & fund — create a Manager (an NFT) and move your stablecoins onto its balance.
+3. Deploy to Uniswap pools — open one position per pool from idle balances, in a single transaction.
+4. Earn & compound fees — collect fees to the Manager or reinvest them back into the position.
+5. Withdraw anytime — exit to any stablecoin, sent to any address you choose.
+
+## Fees and security
+
+- No deposit or withdrawal fee.
+- A 10% protocol fee is taken only from the trading fees you earn; the remaining 90% stays in your Manager.
+- Non-custodial: only the Manager NFT holder can move funds. Principal is never taxed or taken into custody.
+- Operator delegation: the owner can authorize operator addresses to allocate, reinvest and claim fees on the Manager's behalf — operators cannot withdraw funds.
+
+## FAQ
+
+Q: What is unisafe?
+A: unisafe is an NFT-owned vault (a "Manager") that holds your stablecoins and earns auto-compounding fees by providing liquidity to stablecoin pools on Uniswap v4. Whoever holds the Manager NFT controls the funds.
+
+Q: How does unisafe work?
+A: Create a Manager (minted as an NFT), fund it with stablecoins, deploy them to one or more Uniswap v4 stable pools in a single transaction, then collect or reinvest the fees and withdraw to any address at any time.
+
+Q: Which stablecoins and chains are supported?
+A: Major stablecoins such as USDC, USDT and DAI, on Ethereum, Unichain, Arbitrum and Base.
+
+Q: What are the fees?
+A: There is no deposit or withdrawal fee. A 10% protocol fee is taken only from the trading fees you earn; the remaining 90% stays in your Manager.
+
+Q: Is unisafe safe and non-custodial?
+A: Yes. Your Manager is an ERC-721 NFT that you own — only the NFT holder can move funds. unisafe uses hookless Uniswap v4 pools only and never takes custody of your principal.
+
+Q: How do I earn yield on stablecoins?
+A: Your stablecoins provide liquidity to stable pools and collect swap fees. You can reinvest those fees back into the position to compound, or claim them to the Manager balance.
+
+Q: Can I delegate management to an operator?
+A: Yes. The owner can authorize operator addresses to allocate, reinvest and claim fees on the Manager's behalf, without the ability to withdraw funds.
+
+Q: What is a Manager NFT?
+A: Each Manager is a singleton NFT. Transferring the NFT transfers control of all the stablecoins and positions it holds.
+
+## Links
+
+- App and landing: https://unisafe.envelop.is/
+- Create a Manager: https://unisafe.envelop.is/create
+- Envelop (team): https://envelop.is
