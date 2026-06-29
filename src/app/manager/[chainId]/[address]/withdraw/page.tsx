@@ -14,6 +14,7 @@ import { useWithdrawIdle } from "@/hooks/useWithdrawIdle";
 import { useMode } from "@/mode/ModeProvider";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
+import { OptimizeChip } from "@/components/ai/OptimizeChip";
 import { Notice } from "@/components/ui/Notice";
 import { planWithdrawPositions, planCloseAll, otherToStable, haircutOther, WITHDRAW_HAIRCUT_BPS, type WithdrawToParams } from "@/lib/planner/withdraw";
 import { fmtAmount, shortAddr } from "@/lib/format";
@@ -254,12 +255,15 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
       <ManagerNav base={base} />
 
       <div className="mx-auto max-w-[560px] space-y-4">
-        <div>
-          <h1 className="font-display text-[20px] font-semibold">Withdraw</h1>
-          <p className="mt-1 text-[13px] text-tx2">
-            Send funds to any address. Idle is sent directly; positions are unwound and the other side is
-            swapped into your chosen stable.
-          </p>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h1 className="font-display text-[20px] font-semibold">Withdraw</h1>
+            <p className="mt-1 text-[13px] text-tx2">
+              Send funds to any address. Idle is sent directly; positions are unwound and the other side is
+              swapped into your chosen stable.
+            </p>
+          </div>
+          <OptimizeChip context="withdraw" className="shrink-0" />
         </div>
 
         {!owner ? (
