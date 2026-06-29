@@ -32,11 +32,11 @@ export function Header() {
         </div>
       </Link>
 
-      <div className="flex items-center gap-2.5">
+      <nav aria-label="Main" className="flex items-center gap-2.5">
         <NetworkSelector />
 
         {isConnected && address ? (
-          <button className="btn num inline-flex items-center gap-2" onClick={() => disconnect()} title="Disconnect">
+          <button className="btn num inline-flex items-center gap-2" onClick={() => disconnect()} title="Disconnect" aria-label="Disconnect wallet">
             <span className="dot-live" />
             {short(address)}
           </button>
@@ -45,7 +45,7 @@ export function Header() {
             {isPending ? "Connecting…" : "Connect"}
           </button>
         )}
-      </div>
+      </nav>
     </header>
   );
 }

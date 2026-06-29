@@ -1,12 +1,37 @@
-import { ENVELOP_URL } from "@config/app";
+import Link from "next/link";
+import { APP_NAME, ENVELOP_URL } from "@config/app";
 
+// Site footer (server-rendered on every page) — crawlable internal + external links.
 export function Footer() {
   return (
-    <footer className="mt-10 border-t border-border px-4 py-5 text-center text-xs text-muted">
-      Powered by{" "}
-      <a href={ENVELOP_URL} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
-        Envelop
-      </a>
+    <footer className="mt-16 border-t border-line">
+      <div className="mx-auto flex w-full max-w-[1160px] flex-wrap items-center justify-between gap-4 px-7 py-7 text-[12.5px] text-tx3">
+        <nav aria-label="Footer" className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <Link href="/" className="hover:text-tx">
+            Home
+          </Link>
+          <Link href="/#how-it-works" className="hover:text-tx">
+            How it works
+          </Link>
+          <Link href="/#chains" className="hover:text-tx">
+            Networks
+          </Link>
+          <Link href="/#fees" className="hover:text-tx">
+            Fees &amp; security
+          </Link>
+          <Link href="/#faq" className="hover:text-tx">
+            FAQ
+          </Link>
+        </nav>
+        <div className="flex items-center gap-2">
+          <span>
+            {APP_NAME} — powered by{" "}
+            <a href={ENVELOP_URL} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
+              Envelop
+            </a>
+          </span>
+        </div>
+      </div>
     </footer>
   );
 }
