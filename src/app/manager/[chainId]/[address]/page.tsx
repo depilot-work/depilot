@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { Address } from "viem";
 import { useAccount } from "wagmi";
 import { useManagerInfo } from "@/hooks/useManagerInfo";
@@ -13,6 +13,7 @@ import { useMode } from "@/mode/ModeProvider";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { PositionCard } from "@/components/manager/PositionCard";
+import { ClaimFeesModal } from "@/components/manager/ClaimFeesModal";
 import { DescriptorNotice } from "@/components/manager/DescriptorNotice";
 import { IdleSummary } from "@/components/manager/IdleSummary";
 import { AvailablePools } from "@/components/manager/AvailablePools";
@@ -20,8 +21,10 @@ import { CopyButton } from "@/components/CopyButton";
 import { deploymentAddresses, isChainDeployed } from "@/lib/contracts";
 import { chainShort } from "@config/chainMeta";
 import { fmtBps, fmtUsd, inRange, shortAddr, stableToUsd } from "@/lib/format";
+import { planReinvestLeg } from "@/lib/planner/allocate";
 import { friendlyError } from "@/lib/errors";
 import { Notice } from "@/components/ui/Notice";
+import type { PositionView } from "@/lib/types";
 
 export default function ManagerPage({ params }: { params: { chainId: string; address: string } }) {
   const chainId = Number(params.chainId);
@@ -36,6 +39,7 @@ export default function ManagerPage({ params }: { params: { chainId: string; add
   const { data: positions, refetch } = usePortfolio(manager, chainId);
   const nft = useManagerNft(manager, chainId);
   const fees = useFeeActions(manager, chainId);
+  const [claimTarget, setClaimTarget] = useState<PositionView | null>(null);
 
   const isOwner = !!address && !!info && address.toLowerCase() === info.owner.toLowerCase();
 
@@ -49,10 +53,20 @@ export default function ManagerPage({ params }: { params: { chainId: string; add
 
   useEffect(() => {
     if (fees.isConfirmed) {
-      toast("Fees collected");
+      toast(fees.pendingFn === "reinvest" ? "Reinvested" : "Fees collected");
+      setClaimTarget(null);
       refetch();
     }
   }, [fees.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function confirmClaim(mode: "collect" | "reinvest", slippageBps: number) {
+    if (!claimTarget) return;
+    if (mode === "reinvest") {
+      fees.reinvest(planReinvestLeg(claimTarget, info?.protocolFeeBps ?? 0, slippageBps));
+    } else {
+      fees.claimFees(claimTarget.salt);
+    }
+  }
 
   if (!isChainDeployed(chainId)) {
     return (
@@ -147,7 +161,7 @@ export default function ManagerPage({ params }: { params: { chainId: string; add
                 get={get}
                 advanced={advanced}
                 busy={busy}
-                onCollect={() => fees.claimFees(p.salt)}
+                onCollect={() => setClaimTarget(p)}
               />
             ))}
           </div>
@@ -156,6 +170,17 @@ export default function ManagerPage({ params }: { params: { chainId: string; add
         )}
         {fees.error && <div className="mt-2 text-[12px] text-danger">{friendlyError(fees.error)}</div>}
       </section>
+
+      <ClaimFeesModal
+        open={!!claimTarget}
+        onClose={() => setClaimTarget(null)}
+        position={claimTarget}
+        get={get}
+        protocolFeeBps={info?.protocolFeeBps ?? 0}
+        advanced={advanced}
+        busy={busy}
+        onConfirm={confirmClaim}
+      />
 
       {advanced && info && (
         <div className="text-[11.5px] text-tx3">

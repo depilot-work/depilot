@@ -6,9 +6,10 @@ import {
   estimateLiquidity,
   swapPriceLimit,
   planAllocLeg,
+  planReinvestLeg,
   type PlanInput,
 } from "./allocate";
-import type { PoolKey } from "@/lib/types";
+import type { PoolKey, PositionView } from "@/lib/types";
 
 const Q96 = 1n << 96n;
 const ZERO = "0x0000000000000000000000000000000000000000" as const;
@@ -140,5 +141,42 @@ describe("planAllocLeg", () => {
     expect(leg.poolId).toBe(poolIdOf(input.key));
     expect(leg.amount0Desired).toBe(1_000_000n);
     expect(leg.amount1Desired).toBe(1_000_000n);
+  });
+});
+
+describe("planReinvestLeg", () => {
+  const pos: Pick<PositionView, "key" | "tickLower" | "tickUpper" | "sqrtPriceX96" | "fees0" | "fees1"> = {
+    key: key(USDC, USDT),
+    tickLower: -10,
+    tickUpper: 10,
+    sqrtPriceX96: getSqrtRatioAtTick(0),
+    fees0: 1_000_000n,
+    fees1: 1_000_000n,
+  };
+
+  it("is a no-pre-swap leg on the position's pool", () => {
+    const leg = planReinvestLeg(pos, 1000);
+    expect(leg.zeroForOne).toBe(false);
+    expect(leg.swapAmountIn).toBe(0n);
+    expect(leg.swapPriceLimit).toBe(0n);
+    expect(leg.poolId).toBe(poolIdOf(pos.key));
+  });
+
+  it("nets the protocol cut out of the desired amounts (10% ⇒ 90% compounded)", () => {
+    const leg = planReinvestLeg(pos, 1000);
+    expect(leg.amount0Desired).toBe(900_000n);
+    expect(leg.amount1Desired).toBe(900_000n);
+  });
+
+  it("minLiquidity floor falls as the protocol fee rises (less to compound)", () => {
+    const lo = planReinvestLeg(pos, 1000).minLiquidity; // 90% compounded
+    const hi = planReinvestLeg(pos, 5000).minLiquidity; // 50% compounded
+    expect(hi).toBeLessThan(lo);
+  });
+
+  it("minLiquidity floor falls as slippage widens", () => {
+    const tight = planReinvestLeg(pos, 1000, 50).minLiquidity;
+    const loose = planReinvestLeg(pos, 1000, 200).minLiquidity;
+    expect(loose).toBeLessThan(tight);
   });
 });
