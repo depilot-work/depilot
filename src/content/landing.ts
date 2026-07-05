@@ -29,6 +29,10 @@ export const FAQ_ITEMS: Faq[] = [
     a: "Your stablecoins provide liquidity to stable pools and collect swap fees. You can reinvest those fees back into the position to compound, or claim them to the Manager balance.",
   },
   {
+    q: "How is the APR on the Manager NFT calculated?",
+    a: "The APR shown inside the Manager NFT image is estimated on-chain from your positions’ uncollected trading fees. For each open position it takes the fees earned so far, annualizes them over how long that position has been open (fees times 365 days, divided by the position’s age), adds this up across all positions, and divides by the current principal value of those positions, counting every stablecoin as one dollar. It is an estimate that projects recent fee earnings out to a full year, so a freshly opened position can read an unusually high or volatile number until it matures. This on-chain figure is computed differently from the pool APR shown elsewhere in the app, which uses the pool’s trailing daily fees divided by its total value locked, so the two will not usually match.",
+  },
+  {
     q: "Can I delegate management to an operator?",
     a: "Yes. The owner can authorize operator addresses to allocate, reinvest and claim fees on the Manager’s behalf, without the ability to withdraw funds.",
   },

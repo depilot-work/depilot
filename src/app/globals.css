@@ -58,6 +58,17 @@ body {
     opacity: 0.35;
   }
 }
+/* One-shot highlight when Optimize fills a pool card. */
+@keyframes uOptimizeFlash {
+  0% {
+    background-color: theme("colors.accent-soft");
+    border-color: theme("colors.accent");
+  }
+  100% {
+    background-color: theme("colors.s1");
+    border-color: theme("colors.accent-line");
+  }
+}
 
 /* Tabular mono numbers for all financial readouts. */
 .num {
@@ -106,5 +117,10 @@ body {
     @apply inline-block h-[7px] w-[7px] rounded-full bg-accent;
     box-shadow: 0 0 7px theme("colors.accent");
     animation: uPulse 2s ease-in-out infinite;
+  }
+
+  /* One-shot highlight applied to a pool card the moment Optimize fills it. */
+  .optimize-flash {
+    animation: uOptimizeFlash 1.1s ease-out;
   }
 }
