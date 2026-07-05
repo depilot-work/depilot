@@ -1,20 +1,30 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef } from "react";
 import { useAccount, useConnect, useDisconnect } from "wagmi";
 import { APP_NAME, APP_TAGLINE, APP_VERSION } from "@config/app";
 import { NetworkSelector } from "@/components/NetworkSelector";
+import { track } from "@/lib/analytics";
 
 function short(addr: string) {
   return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
 }
 
 export function Header() {
-  const { address, isConnected } = useAccount();
+  const { address, isConnected, connector, chainId } = useAccount();
   const { connect, connectors, isPending } = useConnect();
   const { disconnect } = useDisconnect();
 
   const injected = connectors.find((c) => c.type === "injected") ?? connectors[0];
+
+  // Analytics: emit on the connect/disconnect state transition (no wallet address is sent).
+  const wasConnected = useRef(false);
+  useEffect(() => {
+    if (isConnected && !wasConnected.current) track("wallet_connect", { connector: connector?.type, chain_id: chainId });
+    else if (!isConnected && wasConnected.current) track("wallet_disconnect", { chain_id: chainId });
+    wasConnected.current = isConnected;
+  }, [isConnected, connector, chainId]);
 
   return (
     <header className="sticky top-0 z-40 flex items-center justify-between gap-6 border-b border-line bg-[rgba(10,12,16,.78)] px-7 py-4 backdrop-blur-[14px]">

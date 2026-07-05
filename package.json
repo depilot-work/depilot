@@ -13,9 +13,13 @@
     "test:run": "vitest run",
     "coverage": "vitest run --coverage",
     "sync-abi": "node scripts/sync-abi.mjs",
-    "sync-deployments": "node scripts/sync-deployments.mjs"
+    "sync-deployments": "node scripts/sync-deployments.mjs",
+    "analytics:ga4": "node analytics/apply-ga4.mjs",
+    "analytics:gtm": "node analytics/apply-gtm.mjs",
+    "analytics:export": "node analytics/export-gtm.mjs"
   },
   "dependencies": {
+    "@next/third-parties": "^14.2.35",
     "@tanstack/react-query": "^5.59.0",
     "next": "^14.2.35",
     "react": "18.3.1",
@@ -33,6 +37,8 @@
     "@vitejs/plugin-react": "^4.7.0",
     "@vitest/coverage-v8": "^3.2.6",
     "autoprefixer": "^10.4.20",
+    "dotenv": "^17.4.2",
+    "googleapis": "^144.0.0",
     "jsdom": "^26.1.0",
     "postcss": "^8.4.47",
     "tailwindcss": "^3.4.13",

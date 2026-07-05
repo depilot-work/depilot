@@ -12,6 +12,7 @@ import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
 import { useCreateManager } from "@/hooks/useCreateManager";
 import { defaultTickRange, recenterAutoRanges, type PoolCandidate } from "@/lib/data/pools";
 import { poolIdOf } from "@/lib/planner/allocate";
+import { track } from "@/lib/analytics";
 import { fmtUsd, shortAddr } from "@/lib/format";
 import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import type { PoolConfig } from "@/lib/types";
@@ -43,9 +44,10 @@ export default function CreatePage() {
   // Navigate to the new manager once the tx confirms.
   useEffect(() => {
     if (isConfirmed && createdAddress) {
+      track("create_manager", { chain_id: chainId, pool_count: selected.length, manager: createdAddress });
       router.push(`/manager/${chainId}/${createdAddress}`);
     }
-  }, [isConfirmed, createdAddress, chainId, router]);
+  }, [isConfirmed, createdAddress, chainId, router]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const key = (p: { currency0: Address; currency1: Address; fee: number }) =>
     `${p.currency0.toLowerCase()}-${p.currency1.toLowerCase()}-${p.fee}`;

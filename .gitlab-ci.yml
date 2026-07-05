@@ -3,6 +3,7 @@
 # Required CI/CD variables (Settings → CI/CD → Variables; mark masked, ideally protected):
 #   NEXT_PUBLIC_THEGRAPH_API_KEY   The Graph API key (build-time, baked into the client bundle)
 #   NEXT_PUBLIC_DEFAULT_CHAIN_ID   optional; default 130 (Unichain mainnet)
+#   NEXT_PUBLIC_GTM_ID             optional; Google Tag Manager container id (build-time, baked in)
 #   MAINNET_RPC_URL, ARBITRUM_RPC_URL, BASE_RPC_URL,
 #   UNICHAIN_RPC_URL, UNICHAIN_SEPOLIA_RPC_URL   server-side RPC endpoints (runtime)
 
@@ -48,6 +49,7 @@ deploy:
       cat > .env <<EOF
       NEXT_PUBLIC_THEGRAPH_API_KEY=${NEXT_PUBLIC_THEGRAPH_API_KEY}
       NEXT_PUBLIC_DEFAULT_CHAIN_ID=${NEXT_PUBLIC_DEFAULT_CHAIN_ID:-130}
+      NEXT_PUBLIC_GTM_ID=${NEXT_PUBLIC_GTM_ID}
       MAINNET_RPC_URL=${MAINNET_RPC_URL}
       ARBITRUM_RPC_URL=${ARBITRUM_RPC_URL}
       BASE_RPC_URL=${BASE_RPC_URL}

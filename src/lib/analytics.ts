@@ -1,0 +1,37 @@
+// Thin, typed wrapper around GTM's dataLayer (via @next/third-parties' sendGTMEvent). No-ops when no
+// GTM container is configured (NEXT_PUBLIC_GTM_ID unset), so dev/preview builds never emit events.
+//
+// Privacy: we intentionally do NOT send wallet addresses or any PII as event params — only chain id,
+// counts, USD amounts, token symbols, and coarse mode/kind labels. A manager's contract address is
+// not PII and may be included.
+//
+// Consent note (known debt): there is no consent banner yet, so GA4 runs with analytics_storage
+// granted by default — not GDPR-compliant for the EEA. When Consent Mode v2 is added, gate track()
+// / the GTM mount on consent here; call sites won't need to change.
+"use client";
+
+import { sendGTMEvent } from "@next/third-parties/google";
+import { GTM_ID } from "@config/app";
+
+// Core-funnel events + their allowed params. Keep names snake_case (GA4 convention).
+export type AnalyticsEvents = {
+  wallet_connect: { connector?: string; chain_id?: number };
+  wallet_disconnect: { chain_id?: number };
+  create_manager: { chain_id: number; pool_count: number; manager?: string };
+  deposit: { chain_id: number; token?: string; usd_total?: number };
+  allocate: { chain_id: number; positions: number; usd_total: number; mode: string };
+  withdraw: { chain_id: number; kind: "idle" | "positions" | "all"; usd_total?: number };
+};
+
+export type AnalyticsEvent = keyof AnalyticsEvents;
+
+// Emit a typed event to the dataLayer. Safe to call from any client component; no-op without a
+// container. GTM triggers/tags (configured via analytics/ scripts) forward these to GA4.
+export function track<E extends AnalyticsEvent>(event: E, params: AnalyticsEvents[E]): void {
+  if (!GTM_ID) return;
+  try {
+    sendGTMEvent({ event, ...params });
+  } catch {
+    // never let analytics break the app
+  }
+}

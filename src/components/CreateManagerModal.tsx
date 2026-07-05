@@ -9,6 +9,7 @@ import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
 import { useCreateManager } from "@/hooks/useCreateManager";
 import { defaultTickRange, rangeAroundTick, type PoolCandidate } from "@/lib/data/pools";
 import { poolIdOf } from "@/lib/planner/allocate";
+import { track } from "@/lib/analytics";
 import { Modal } from "@/components/ui/Modal";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { CheckIcon } from "@/components/ui/Icon";
@@ -71,8 +72,11 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (isConfirmed && createdAddress) setStep(4);
-  }, [isConfirmed, createdAddress]);
+    if (isConfirmed && createdAddress) {
+      track("create_manager", { chain_id: chainId, pool_count: selected.length, manager: createdAddress });
+      setStep(4);
+    }
+  }, [isConfirmed, createdAddress]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selected: PoolCandidate[] = useMemo(() => {
     if (mode === "manual") return manualPools;
