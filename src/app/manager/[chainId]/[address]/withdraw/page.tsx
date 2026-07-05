@@ -217,10 +217,25 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
     startSteps(s);
   }
 
-  // Withdraw all: close every position (deliver requested-side), then sweep all idle (incl. freed sides).
+  // Everything the manager can send out: any open position OR any non-zero idle balance.
+  const hasIdle = (info?.idleBalances ?? []).some((b) => b > 0n);
+  const hasAnything = allPositions.length > 0 || hasIdle;
+
+  // Withdraw all: close every position (deliver requested-side) then sweep all idle (incl. freed
+  // sides). With no positions it collapses to a single idle sweep — every managed stable in one tx.
   function executeAll() {
-    if (!requested || !recipientValid || allPositions.length === 0) return;
-    const close = planCloseAll({ positions: allPositions, requestedStable: requested, recipient: recipient as Address });
+    if (!recipientValid || !hasAnything) return;
+    const recip = recipient as Address;
+
+    if (allPositions.length === 0) {
+      // Idle-only manager: sweep every managed stable's current idle balance in one batch tx.
+      const sweep = (stables ?? []).map((s, i) => ({ stable: s, amount: info?.idleBalances[i] ?? 0n }));
+      startSteps([{ kind: "idle", items: sweep, recipient: recip }]);
+      return;
+    }
+
+    if (!requested) return;
+    const close = planCloseAll({ positions: allPositions, requestedStable: requested, recipient: recip });
     if (!close.params) return;
     const sweep = (stables ?? []).map((s, i) => {
       const sideSum = sumSide(allPositions, s);
@@ -230,7 +245,7 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
       const amt = cur + sideSum - delivered;
       return { stable: s, amount: amt > 0n ? amt : 0n };
     });
-    startSteps([{ kind: "positions", params: close.params }, { kind: "idle", items: sweep, recipient: recipient as Address }]);
+    startSteps([{ kind: "positions", params: close.params }, { kind: "idle", items: sweep, recipient: recip }]);
   }
 
   const destLabel = dest === "wallet" ? "my wallet" : dest === "manager" ? "Manager" : shortAddr(recipient || "0x", 6, 4);
@@ -399,7 +414,7 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
               <div className="space-y-2 border-t border-line pt-4">
                 <button
                   className="btn-secondary w-full"
-                  disabled={busy || !recipientValid || allPositions.length === 0}
+                  disabled={busy || !recipientValid || !hasAnything}
                   onClick={executeAll}
                 >
                   Withdraw all to {destLabel}
@@ -409,7 +424,9 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
                   Swap all to native (coming soon)
                 </label>
                 <p className="text-[11px] text-tx3">
-                  Closes every position and sends both stablecoins to the destination (2 transactions).
+                  {allPositions.length === 0
+                    ? "Sends every idle stablecoin to the destination in one transaction."
+                    : "Closes every position and sends all idle + freed stablecoins to the destination (2 transactions)."}
                 </p>
               </div>
             )}
