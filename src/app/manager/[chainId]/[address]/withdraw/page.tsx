@@ -18,6 +18,7 @@ import { OptimizeChip } from "@/components/ai/OptimizeChip";
 import { Notice } from "@/components/ui/Notice";
 import { planWithdrawPositions, planCloseAll, otherToStable, haircutOther, WITHDRAW_HAIRCUT_BPS, type WithdrawToParams } from "@/lib/planner/withdraw";
 import { fmtAmount, shortAddr } from "@/lib/format";
+import { track } from "@/lib/analytics";
 import { friendlyError } from "@/lib/errors";
 import type { PositionView } from "@/lib/types";
 
@@ -73,6 +74,8 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
   const [steps, setSteps] = useState<Step[] | null>(null);
   const [stepIdx, setStepIdx] = useState(0);
   const hashesRef = useRef<Hex[]>([]);
+  // Analytics context for the withdraw event, fired once the whole sequence completes.
+  const evtRef = useRef<{ kind: "idle" | "positions" | "all"; usd?: number } | null>(null);
   // Post-tx breakdown (decoded from the executed transactions' Transfer events).
   const [result, setResult] = useState<{ toRecipient: Flow[]; toManager: Flow[] } | null>(null);
 
@@ -94,6 +97,10 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
       fireStep(steps[next]);
     } else {
       toast("Withdrawal complete");
+      if (evtRef.current) {
+        track("withdraw", { chain_id: chainId, kind: evtRef.current.kind, usd_total: evtRef.current.usd });
+        evtRef.current = null;
+      }
       setSteps(null);
       const hs = hashesRef.current;
       hashesRef.current = [];
@@ -214,6 +221,7 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
     const s: Step[] = [];
     if (idleStep) s.push({ kind: "idle", items: [{ stable: requested, amount: idleUse }], recipient: recipient as Address });
     if (positionAmount > 0n && planPos?.params) s.push({ kind: "positions", params: planPos.params });
+    evtRef.current = { kind: positionAmount > 0n ? "positions" : "idle", usd: Number(amount) || undefined };
     startSteps(s);
   }
 
@@ -226,6 +234,7 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
   function executeAll() {
     if (!recipientValid || !hasAnything) return;
     const recip = recipient as Address;
+    evtRef.current = { kind: "all" };
 
     if (allPositions.length === 0) {
       // Idle-only manager: sweep every managed stable's current idle balance in one batch tx.

@@ -5,7 +5,8 @@ import { Providers } from "./providers";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { JsonLd, organizationSchema, websiteSchema } from "@/components/seo/JsonLd";
-import { APP_DESCRIPTION, APP_KEYWORDS, APP_NAME, APP_SUMMARY, APP_TAGLINE, ENVELOP_URL, SITE_URL } from "@config/app";
+import { GoogleTagManager } from "@next/third-parties/google";
+import { APP_DESCRIPTION, APP_KEYWORDS, APP_NAME, APP_SUMMARY, APP_TAGLINE, ENVELOP_URL, GTM_ID, SITE_URL } from "@config/app";
 
 // Redesign typography: Space Grotesk (display), Hanken Grotesk (body), JetBrains Mono (data).
 const display = Space_Grotesk({ subsets: ["latin"], weight: ["500", "600", "700"], variable: "--font-display" });
@@ -38,6 +39,7 @@ export const viewport: Viewport = { themeColor: "#0C0F14", colorScheme: "dark" }
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${display.variable} ${sans.variable} ${mono.variable}`}>
+      {GTM_ID && <GoogleTagManager gtmId={GTM_ID} />}
       <body className="flex min-h-screen flex-col bg-bg font-sans text-tx antialiased">
         <a
           href="#main"

@@ -5,6 +5,10 @@ export const APP_VERSION = "0.2.0"; // keep in sync with package.json
 export const ENVELOP_URL = "https://envelop.is";
 export const GITHUB_URL = "https://github.com/dao-envelop/uni-smart-wallet";
 
+// Google Tag Manager container id (public, baked into the client bundle). Undefined in dev/preview
+// without the env var → analytics stays off (see src/lib/analytics.ts + layout GoogleTagManager).
+export const GTM_ID = process.env.NEXT_PUBLIC_GTM_ID;
+
 // Canonical production origin (override per-env). Used for metadataBase, canonical, OG, sitemap, robots.
 export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://unisafe.envelop.is";
 

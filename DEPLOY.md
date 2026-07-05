@@ -23,6 +23,7 @@ Project → **Settings → CI/CD → Variables** (mark **Masked**; **Protected**
 | --- | --- | --- |
 | `THEGRAPH_API_KEY` | runtime | The Graph key — **server-only** (used by `/api/pools` and `/api/pool`); not in the client bundle |
 | `NEXT_PUBLIC_DEFAULT_CHAIN_ID` | build | optional, default **130** (Unichain mainnet) |
+| `NEXT_PUBLIC_GTM_ID` | build | optional; Google Tag Manager container id (`GTM-…`), baked into the client bundle. Blank = analytics off |
 | `UNICHAIN_RPC_URL` | runtime | server-side, used by `/api/rpc/130` |
 | `MAINNET_RPC_URL` | runtime | `/api/rpc/1` |
 | `ARBITRUM_RPC_URL` | runtime | `/api/rpc/42161` |

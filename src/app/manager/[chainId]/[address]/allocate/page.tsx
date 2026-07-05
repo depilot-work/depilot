@@ -21,6 +21,7 @@ import { Notice } from "@/components/ui/Notice";
 import { poolIdOf, type AllocLeg } from "@/lib/planner/allocate";
 import { buildAllocLeg, type AllocSwapOverride } from "@/lib/planner/allocateRow";
 import { optimizeAllocate } from "@/lib/planner/optimizeAllocate";
+import { track } from "@/lib/analytics";
 import { fmtAmount, fmtUsd, shortAddr, stableToUsd } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
 import type { PoolConfig } from "@/lib/types";
@@ -70,6 +71,13 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
 
   useEffect(() => {
     if (isConfirmed && hash) {
+      const done = Object.values(rows).filter((r) => r.deployUsd > 0);
+      track("allocate", {
+        chain_id: chainId,
+        positions: done.length,
+        usd_total: done.reduce((s, r) => s + r.deployUsd, 0),
+        mode: source === "auto" ? "auto" : "single",
+      });
       toast("Allocation submitted");
       void buildAllocResult(hash);
     }
