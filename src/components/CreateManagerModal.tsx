@@ -5,8 +5,10 @@ import { useRouter } from "next/navigation";
 import { useAccount } from "wagmi";
 import { isAddress, type Address } from "viem";
 import { usePoolDiscovery } from "@/hooks/usePoolDiscovery";
+import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
 import { useCreateManager } from "@/hooks/useCreateManager";
-import { defaultTickRange, type PoolCandidate } from "@/lib/data/pools";
+import { defaultTickRange, rangeAroundTick, type PoolCandidate } from "@/lib/data/pools";
+import { poolIdOf } from "@/lib/planner/allocate";
 import { Modal } from "@/components/ui/Modal";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { CheckIcon } from "@/components/ui/Icon";
@@ -83,6 +85,13 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
 
   const count = selected.length;
 
+  // Live tick per selected pool → range centered on the price (handles cross-decimal / depeg).
+  const selectedPoolIds = useMemo(
+    () => selected.map((c) => poolIdOf({ currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO })),
+    [selected],
+  );
+  const { ticks, isLoading: ticksLoading } = usePoolsLiquidity(selectedPoolIds, chainId);
+
   // Name is optional (blank ⇒ contract default) but, if given, must fit bytes32.
   const nameTooLong = nameByteLength(name) > MAX_NAME_BYTES;
 
@@ -99,10 +108,13 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
 
   function deploy() {
     if (!address || count === 0 || nameTooLong) return;
-    const pools: PoolConfig[] = selected.map((c) => ({
-      key: { currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO },
-      ...defaultTickRange(c.tickSpacing),
-    }));
+    const pools: PoolConfig[] = selected.map((c) => {
+      const key = { currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO };
+      const t = ticks[poolIdOf(key).toLowerCase()];
+      // Center on the live tick when known; fall back to the decimal-aware default otherwise.
+      const range = t !== undefined ? rangeAroundTick(c.tickSpacing, t) : defaultTickRange(c.tickSpacing, c.decimals0, c.decimals1);
+      return { key, ...range };
+    });
     create({ owner: address, name: encodeManagerName(name), pools });
   }
 
@@ -270,8 +282,18 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
             {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
             <div className="flex justify-between pt-1">
               <button className="btn-secondary" onClick={() => setStep(2)}>Back</button>
-              <button className="btn-accent" disabled={isPending || isConfirming || count === 0 || nameTooLong} onClick={deploy}>
-                {isPending ? "Confirm in wallet…" : isConfirming ? "Deploying…" : "Deploy manager"}
+              <button
+                className="btn-accent"
+                disabled={isPending || isConfirming || count === 0 || nameTooLong || ticksLoading}
+                onClick={deploy}
+              >
+                {isPending
+                  ? "Confirm in wallet…"
+                  : isConfirming
+                    ? "Deploying…"
+                    : ticksLoading
+                      ? "Reading pool prices…"
+                      : "Deploy manager"}
               </button>
             </div>
           </>

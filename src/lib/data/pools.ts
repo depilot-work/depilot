@@ -2,6 +2,7 @@ import type { Address, Hex } from "viem";
 import { v4SubgraphUrl } from "@config/subgraphs";
 import { stablecoinsFor } from "@config/stablecoins";
 import { NATIVE_ADDRESS } from "@/lib/types";
+import { poolIdOf } from "@/lib/planner/allocate";
 
 // A hookless pool candidate the create-flow can turn into a PoolConfig.
 export type PoolCandidate = {
@@ -32,11 +33,74 @@ export function feeAprPct(dailyFeesUsd: number, tvlUsd?: number): number | undef
   return (dailyFeesUsd / tvlUsd) * 365 * 100;
 }
 
-// Symmetric, tickSpacing-aligned default range around the 1:1 tick. Always valid; the
-// operator narrows it later. Advanced mode lets the user override before submit.
-export function defaultTickRange(tickSpacing: number): { tickLower: number; tickUpper: number } {
+// Ticks per 10x price move: log_1.0001(10). A pool's price is token1/token0 in *raw* units, so a
+// pair with mismatched decimals sits at tick ≈ (dec1 - dec0) * this, NOT at tick 0. e.g. DAI(18)/
+// USDT(6) trades 1:1 at tick ≈ -276324, not 0.
+const TICKS_PER_DECADE = Math.log(10) / Math.log(1.0001);
+
+// tickSpacing-aligned tick of the 1:1 real-value price, accounting for the decimal gap between the
+// two currencies. Zero when decimals match (or are unknown).
+export function parityTick(tickSpacing: number, decimals0?: number, decimals1?: number): number {
+  if (decimals0 == null || decimals1 == null || decimals0 === decimals1) return 0;
+  const raw = (decimals1 - decimals0) * TICKS_PER_DECADE;
+  return Math.round(raw / tickSpacing) * tickSpacing;
+}
+
+// Symmetric, tickSpacing-aligned range of ±(spacing*100) centered on a given tick (snapped to
+// spacing). Use with the pool's live tick for a range that's guaranteed to contain the price.
+export function rangeAroundTick(tickSpacing: number, tick: number): { tickLower: number; tickUpper: number } {
   const half = tickSpacing * 100;
-  return { tickLower: -half, tickUpper: half };
+  const center = Math.round(tick / tickSpacing) * tickSpacing;
+  return { tickLower: center - half, tickUpper: center + half };
+}
+
+// Symmetric, tickSpacing-aligned default range centered on the 1:1 price. For same-decimal pairs
+// that's around tick 0; for mismatched decimals (e.g. DAI 18 / USDT 6) it's centered on the
+// decimal-adjusted parity tick, so the range actually contains the live price. Used as the fallback
+// when the pool's live tick isn't available (uninitialized pool); prefer rangeAroundTick(liveTick)
+// when you have it — it also absorbs depeg. Always valid; the operator narrows it in Advanced mode.
+export function defaultTickRange(
+  tickSpacing: number,
+  decimals0?: number,
+  decimals1?: number,
+): { tickLower: number; tickUpper: number } {
+  return rangeAroundTick(tickSpacing, parityTick(tickSpacing, decimals0, decimals1));
+}
+
+// Re-center any pool still on its auto-derived default range onto its live tick, once the on-chain
+// tick is known. This is what makes cross-decimal / depegged pools get a range that actually
+// contains the price regardless of how they were added (subgraph, gateway, or manual entry, where
+// decimals aren't available up front). Pools the operator edited by hand (autoRange === false) are
+// left untouched. Returns the same array reference when nothing changed (safe to call in an effect).
+export function recenterAutoRanges<
+  T extends {
+    currency0: Address;
+    currency1: Address;
+    fee: number;
+    tickSpacing: number;
+    tickLower: number;
+    tickUpper: number;
+    autoRange?: boolean;
+  },
+>(items: T[], ticks: Record<string, number>): T[] {
+  let changed = false;
+  const next = items.map((s) => {
+    if (s.autoRange === false) return s;
+    const id = poolIdOf({
+      currency0: s.currency0,
+      currency1: s.currency1,
+      fee: s.fee,
+      tickSpacing: s.tickSpacing,
+      hooks: ZERO_HOOKS,
+    }).toLowerCase();
+    const t = ticks[id];
+    if (t === undefined) return s;
+    const r = rangeAroundTick(s.tickSpacing, t);
+    if (r.tickLower === s.tickLower && r.tickUpper === s.tickUpper) return s;
+    changed = true;
+    return { ...s, ...r };
+  });
+  return changed ? next : items;
 }
 
 // Treat a currency as a "stable" by symbol (best-effort; the on-chain product accepts any pair).

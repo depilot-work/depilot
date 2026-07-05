@@ -8,8 +8,10 @@ import { useAccount, useChainId } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
 import { useMode } from "@/mode/ModeProvider";
 import { usePoolDiscovery } from "@/hooks/usePoolDiscovery";
+import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
 import { useCreateManager } from "@/hooks/useCreateManager";
-import { defaultTickRange, type PoolCandidate } from "@/lib/data/pools";
+import { defaultTickRange, recenterAutoRanges, type PoolCandidate } from "@/lib/data/pools";
+import { poolIdOf } from "@/lib/planner/allocate";
 import { fmtUsd, shortAddr } from "@/lib/format";
 import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import type { PoolConfig } from "@/lib/types";
@@ -17,7 +19,7 @@ import type { PoolConfig } from "@/lib/types";
 const MAX_POOLS = 8;
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 
-type SelectedPool = PoolCandidate & { tickLower: number; tickUpper: number };
+type SelectedPool = PoolCandidate & { tickLower: number; tickUpper: number; autoRange?: boolean };
 
 export default function CreatePage() {
   const router = useRouter();
@@ -51,14 +53,27 @@ export default function CreatePage() {
   function addPool(p: PoolCandidate) {
     if (selected.length >= MAX_POOLS) return;
     if (selected.some((s) => key(s) === key(p))) return;
-    setSelected([...selected, { ...p, ...defaultTickRange(p.tickSpacing) }]);
+    // Seed with the decimal-aware default; re-centered on the live tick once it's read (see effect).
+    setSelected([...selected, { ...p, ...defaultTickRange(p.tickSpacing, p.decimals0, p.decimals1), autoRange: true }]);
   }
   function removePool(i: number) {
     setSelected(selected.filter((_, idx) => idx !== i));
   }
   function patch(i: number, field: "tickLower" | "tickUpper", v: number) {
-    setSelected(selected.map((s, idx) => (idx === i ? { ...s, [field]: v } : s)));
+    // Hand-editing a tick opts this pool out of auto re-centering.
+    setSelected(selected.map((s, idx) => (idx === i ? { ...s, [field]: v, autoRange: false } : s)));
   }
+
+  // Center each auto pool's range on its live tick — the robust fix for cross-decimal / depegged
+  // pools whose price sits far from tick 0 (e.g. DAI 18 / USDT 6 trades 1:1 near tick -276324).
+  const selectedPoolIds = useMemo(
+    () => selected.map((s) => poolIdOf({ currency0: s.currency0, currency1: s.currency1, fee: s.fee, tickSpacing: s.tickSpacing, hooks: ZERO })),
+    [selected],
+  );
+  const { ticks } = usePoolsLiquidity(selectedPoolIds, chainId);
+  useEffect(() => {
+    setSelected((prev) => recenterAutoRanges(prev, ticks));
+  }, [ticks]);
 
   const pools: PoolConfig[] = useMemo(
     () =>

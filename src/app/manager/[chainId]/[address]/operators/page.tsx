@@ -1,12 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { isAddress, type Address } from "viem";
 import { useAccount } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
 import { useManagerInfo } from "@/hooks/useManagerInfo";
+import { usePortfolio } from "@/hooks/usePortfolio";
 import { useOperators } from "@/hooks/useOperators";
+import { useRetireManager, DEAD_ADDRESS } from "@/hooks/useRetireManager";
 import { useMode } from "@/mode/ModeProvider";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
@@ -19,17 +22,36 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
   const chainId = Number(params.chainId);
   const manager = params.address as Address;
   const base = `/manager/${chainId}/${manager}`;
+  const router = useRouter();
   const { address } = useAccount();
   const { mode } = useMode();
   const advanced = mode === "advanced";
   const toast = useToast();
 
   const { data: info } = useManagerInfo(manager, chainId);
+  const { data: positions } = usePortfolio(manager, chainId);
   const { operators, isLoading, setOperator, isPending, isConfirming, error } = useOperators(manager, chainId);
+  const retire = useRetireManager(manager, chainId);
 
   const [newOp, setNewOp] = useState("");
+  const [burnConfirm, setBurnConfirm] = useState("");
   const isOwner = !!address && !!info && address.toLowerCase() === info.owner.toLowerCase();
   const busy = isPending || isConfirming;
+  const retireBusy = retire.isPending || retire.isConfirming;
+
+  // Burn is only safe when nothing is left behind: no idle balance and no open positions.
+  const idleEmpty = !!info && info.idleBalances.every((b) => b === 0n);
+  const noPositions = (positions ?? []).every((p) => p.liquidity === 0n);
+  const emptyKnown = !!info && positions !== undefined; // both reads settled
+  const canBurn = isOwner && emptyKnown && idleEmpty && noPositions && !retireBusy;
+
+  // Ownership is gone once the burn confirms — leave the manager view.
+  useEffect(() => {
+    if (retire.isConfirmed) {
+      toast("Manager burned");
+      router.push("/");
+    }
+  }, [retire.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!isChainDeployed(chainId)) {
     return (
@@ -111,6 +133,51 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
       </div>
 
       {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+
+      {advanced && (
+        <div className="card space-y-3 border border-danger p-4">
+          <div>
+            <h2 className="font-display text-[15px] font-semibold text-danger">Danger zone</h2>
+            <p className="mt-1 text-[12.5px] text-tx2">
+              Burn this manager — send its ownership NFT to a dead address ({shortAddr(DEAD_ADDRESS)}).
+              Control is renounced <span className="font-semibold">permanently</span>: no one can ever operate it
+              again and it drops out of your list. The contract forbids address(0), so a dead address is used.
+              This cannot be undone.
+            </p>
+          </div>
+
+          {!isOwner ? (
+            <Notice tone="warn">Only the owner can burn this manager.</Notice>
+          ) : !emptyKnown ? (
+            <div className="text-[12.5px] text-tx3">Checking balances…</div>
+          ) : !idleEmpty || !noPositions ? (
+            <Notice tone="warn">
+              Withdraw all idle funds and close every position first — burning is only allowed when the manager
+              is empty.
+            </Notice>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                className="num w-40 rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[13px] outline-none placeholder:text-tx3"
+                placeholder="type BURN"
+                value={burnConfirm}
+                onChange={(e) => setBurnConfirm(e.target.value)}
+              />
+              <button
+                className="rounded-[11px] border border-danger px-4 py-2.5 text-[13px] font-semibold text-danger transition hover:bg-danger hover:text-white disabled:opacity-50"
+                disabled={!canBurn || burnConfirm.trim() !== "BURN"}
+                onClick={() => {
+                  retire.retire(info!.owner);
+                  toast("Burning manager…");
+                }}
+              >
+                {retireBusy ? "Burning…" : "Burn manager"}
+              </button>
+            </div>
+          )}
+          {retire.error && <Notice tone="danger">{friendlyError(retire.error)}</Notice>}
+        </div>
+      )}
     </div>
   );
 }
