@@ -121,7 +121,9 @@ async function main() {
       name,
       type: "gaawe",
       parameter: [
-        { type: "template", key: "measurementId", value: C.GA4_MEASUREMENT_ID },
+        // GA4 Event tags send with an explicit Measurement ID via measurementIdOverride (the plain
+        // "measurementId" key is for referencing a config/Google tag, and errors if left empty here).
+        { type: "template", key: "measurementIdOverride", value: C.GA4_MEASUREMENT_ID },
         { type: "template", key: "eventName", value: e.name },
         { type: "list", key: "eventSettingsTable", list: e.params.map((p) => ({
           type: "map",
