@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { decodeEventLog, erc20Abi, getAddress, parseUnits, type Address, type Hex } from "viem";
@@ -55,6 +55,8 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
   const [rows, setRows] = useState<Record<string, RowState>>({});
   // Per-pool USD input, lifted out of AllocRow so Optimize can fill it (key = poolId).
   const [amounts, setAmounts] = useState<Record<string, string>>({});
+  // Bumped on each Optimize click → triggers the per-card fill highlight.
+  const [optimizeRun, setOptimizeRun] = useState(0);
   // "auto" = allocate from all idle (both pool sides). An address = single-source allocateFrom mode.
   const [source, setSource] = useState<Address | "auto">("auto");
   // Post-tx breakdown (decoded from the allocate transaction).
@@ -154,7 +156,16 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
       liquidity: liquidity[poolIdOf(pc.key).toLowerCase()] ?? 0n,
       inRange: !outOfRange.has(poolIdOf(pc.key)),
     }));
-    setAmounts(optimizeAllocate({ pools: optPools, idleUsd, source, hasLiquidity }));
+    const result = optimizeAllocate({ pools: optPools, idleUsd, source, hasLiquidity });
+    setAmounts(result);
+    setOptimizeRun((n) => n + 1); // flash the filled cards
+    const filled = Object.keys(result).length;
+    if (filled === 0) {
+      toast("Nothing to allocate — no eligible idle for these pools");
+    } else {
+      const total = Object.values(result).reduce((s, v) => s + Number(v), 0);
+      toast(`Optimized · ${filled} pool${filled === 1 ? "" : "s"} · ${fmtUsd(total)}`);
+    }
   }
 
   if (!isChainDeployed(chainId)) {
@@ -291,6 +302,7 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
                 forceSwapFrom={side}
                 outOfRange={outOfRange.has(id)}
                 value={amounts[id] ?? ""}
+                optimizeRun={optimizeRun}
                 onAmt={(v) => setAmounts((m) => ({ ...m, [id]: v }))}
                 maxUsd={
                   source === "auto" ? undefined : stableToUsd(idle[source.toLowerCase()] ?? 0n, get(source as Address).decimals)
@@ -378,6 +390,7 @@ function AllocRow({
   forceSwapFrom,
   outOfRange = false,
   value,
+  optimizeRun = 0,
   onAmt,
   maxUsd: maxUsdOverride,
 }: {
@@ -392,12 +405,32 @@ function AllocRow({
   forceSwapFrom?: 0 | 1; // single-source mode: always swap from this side
   outOfRange?: boolean; // live price outside the configured range → no two-sided deposit possible
   value: string; // USD input, controlled by the parent (so Optimize can fill it)
+  optimizeRun?: number; // increments on each Optimize click → replays the fill highlight
   onAmt: (v: string) => void;
   maxUsd?: number; // override (single-source: capped by the source's idle)
 }) {
   const slot0 = usePoolSlot0(poolId, chainId);
   const t0 = get(pc.key.currency0);
   const t1 = get(pc.key.currency1);
+
+  // One-shot highlight when Optimize fills this card. `false → rAF(true)` restarts the CSS
+  // animation on repeat clicks; only flash cards Optimize actually filled (value > 0).
+  const [flash, setFlash] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
+    if (!(Number(value) > 0)) return;
+    setFlash(false);
+    const raf = requestAnimationFrame(() => setFlash(true));
+    const t = setTimeout(() => setFlash(false), 1200);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t);
+    };
+  }, [optimizeRun]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Advanced overrides (hidden by default). Reset with the row on source switch (key remount).
   const [showAdv, setShowAdv] = useState(false);
@@ -459,7 +492,7 @@ function AllocRow({
   const included = usd > 0;
 
   return (
-    <div className={`rounded-[14px] border bg-s1 p-4 transition ${included ? "border-accent-line" : "border-line"}`}>
+    <div className={`rounded-[14px] border bg-s1 p-4 transition ${included ? "border-accent-line" : "border-line"} ${flash ? "optimize-flash" : ""}`}>
       <div className="flex flex-wrap items-center gap-3.5">
         <TokenGlyphStack
           tokens={[
