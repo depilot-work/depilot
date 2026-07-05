@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { looksStable, defaultTickRange, feeAprPct, fetchHooklessPools, fetchPool } from "./pools";
+import { looksStable, defaultTickRange, parityTick, feeAprPct, fetchHooklessPools, fetchPool } from "./pools";
 import { NATIVE_ADDRESS } from "@/lib/types";
 
 const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
@@ -40,12 +40,54 @@ describe("feeAprPct — annualized fee APR", () => {
   });
 });
 
-describe("defaultTickRange — symmetric, spacing*100", () => {
+describe("defaultTickRange — symmetric, spacing*100 around the parity tick", () => {
   it.each([
     [1, -100, 100],
     [10, -1000, 1000],
     [60, -6000, 6000],
-  ])("spacing %d", (sp, lo, hi) => expect(defaultTickRange(sp)).toEqual({ tickLower: lo, tickUpper: hi }));
+  ])("same/unknown decimals → centered on 0 (spacing %d)", (sp, lo, hi) =>
+    expect(defaultTickRange(sp)).toEqual({ tickLower: lo, tickUpper: hi }),
+  );
+
+  it("same decimals → centered on 0", () => {
+    expect(defaultTickRange(1, 6, 6)).toEqual({ tickLower: -100, tickUpper: 100 });
+  });
+
+  it("DAI(18)/USDT(6): centered on the negative parity tick, contains the live ~1:1 price", () => {
+    const r = defaultTickRange(1, 18, 6);
+    // 1:1 real value trades at tick ≈ -276324; the range must bracket it.
+    expect(r.tickLower).toBeLessThan(-276000);
+    expect(r.tickUpper).toBeLessThan(-276000);
+    expect(r.tickUpper - r.tickLower).toBe(200); // spacing*100 each side
+    expect(-276318).toBeGreaterThan(r.tickLower);
+    expect(-276318).toBeLessThan(r.tickUpper);
+  });
+
+  it("PYUSD(6)/USDS(18): centered on the positive parity tick", () => {
+    const r = defaultTickRange(1, 6, 18);
+    expect(r.tickLower).toBeGreaterThan(276000);
+    expect(276324).toBeGreaterThan(r.tickLower);
+    expect(276324).toBeLessThan(r.tickUpper);
+  });
+});
+
+describe("parityTick", () => {
+  it("0 for matching / unknown decimals", () => {
+    expect(parityTick(1, 6, 6)).toBe(0);
+    expect(parityTick(1)).toBe(0);
+    expect(parityTick(1, 18, undefined)).toBe(0);
+  });
+  it("negative when currency0 has more decimals, snapped to spacing", () => {
+    const t = parityTick(1, 18, 6);
+    expect(t).toBeLessThan(-276000);
+    expect(Number.isInteger(t)).toBe(true);
+  });
+  it("sign flips with decimal order", () => {
+    expect(parityTick(1, 6, 18)).toBe(-parityTick(1, 18, 6));
+  });
+  it("snaps to tickSpacing", () => {
+    expect(Math.abs(parityTick(60, 18, 6) % 60)).toBe(0);
+  });
 });
 
 describe("fetchHooklessPools", () => {

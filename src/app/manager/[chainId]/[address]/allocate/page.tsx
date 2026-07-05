@@ -126,9 +126,20 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
     return set;
   }, [positions]);
 
-  // On-chain pool depth for the Optimize weighting (batched multicall).
+  // On-chain pool depth + current tick for the Optimize weighting / range guard (batched multicall).
   const poolIds = useMemo(() => pools.map((pc) => poolIdOf(pc.key)), [pools]);
-  const { liquidity, hasSource: hasLiquidity } = usePoolsLiquidity(poolIds, chainId);
+  const { liquidity, ticks, hasSource: hasLiquidity } = usePoolsLiquidity(poolIds, chainId);
+
+  // A pool whose live price sits outside its configured tick range can only take a single-sided
+  // deposit — flag it so we never auto-fill or submit a (broken) two-sided leg into it.
+  const outOfRange = useMemo(() => {
+    const set = new Set<string>();
+    pools.forEach((pc) => {
+      const t = ticks[poolIdOf(pc.key).toLowerCase()];
+      if (t !== undefined && (t < pc.tickLower || t > pc.tickUpper)) set.add(poolIdOf(pc.key));
+    });
+    return set;
+  }, [pools, ticks]);
 
   // Optimize: auto-fill every pool card's USD from idle size/composition weighted by pool depth.
   // Fills only — the user reviews and clicks Execute. See lib/planner/optimizeAllocate.ts.
@@ -141,6 +152,7 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
       currency0: pc.key.currency0,
       currency1: pc.key.currency1,
       liquidity: liquidity[poolIdOf(pc.key).toLowerCase()] ?? 0n,
+      inRange: !outOfRange.has(poolIdOf(pc.key)),
     }));
     setAmounts(optimizeAllocate({ pools: optPools, idleUsd, source, hasLiquidity }));
   }
@@ -277,6 +289,7 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
                 topup={existing.has(id.toLowerCase())}
                 get={get}
                 forceSwapFrom={side}
+                outOfRange={outOfRange.has(id)}
                 value={amounts[id] ?? ""}
                 onAmt={(v) => setAmounts((m) => ({ ...m, [id]: v }))}
                 maxUsd={
@@ -296,6 +309,14 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
         </div>
       )}
 
+      {outOfRange.size > 0 && (
+        <Notice tone="warn">
+          {outOfRange.size} pool{outOfRange.size === 1 ? "" : "s"} {outOfRange.size === 1 ? "has" : "have"} a price
+          outside their configured tick range, so a two-sided deposit isn&apos;t possible — they&apos;re disabled
+          here. This usually means the range was set without accounting for the tokens&apos; decimals; recreate the
+          pool with a decimal-aware range.
+        </Notice>
+      )}
       {over.length > 0 && (
         <Notice tone="warn">
           Planned amounts exceed idle for {over.map((a) => get(a).symbol).join(", ")}. Reduce the inputs or
@@ -355,6 +376,7 @@ function AllocRow({
   get,
   onChange,
   forceSwapFrom,
+  outOfRange = false,
   value,
   onAmt,
   maxUsd: maxUsdOverride,
@@ -368,6 +390,7 @@ function AllocRow({
   get: (a: Address) => { symbol: string; decimals: number };
   onChange: (s: RowState | null) => void;
   forceSwapFrom?: 0 | 1; // single-source mode: always swap from this side
+  outOfRange?: boolean; // live price outside the configured range → no two-sided deposit possible
   value: string; // USD input, controlled by the parent (so Optimize can fill it)
   onAmt: (v: string) => void;
   maxUsd?: number; // override (single-source: capped by the source's idle)
@@ -417,7 +440,7 @@ function AllocRow({
 
   useEffect(() => {
     onChange(
-      built
+      built && !outOfRange
         ? {
             leg: built.leg,
             deployUsd: usd,
@@ -430,7 +453,7 @@ function AllocRow({
           }
         : null,
     );
-  }, [built, usd, topup]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [built, usd, topup, outOfRange]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const maxUsd = maxUsdOverride ?? stableToUsd(idle0, t0.decimals) + stableToUsd(idle1, t1.decimals);
   const included = usd > 0;
@@ -455,20 +478,32 @@ function AllocRow({
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-[10px] border border-line2 bg-bg px-3 py-2">
+          <div className={`flex items-center gap-1.5 rounded-[10px] border border-line2 bg-bg px-3 py-2 ${outOfRange ? "opacity-45" : ""}`}>
             <span className="num text-[14px] text-tx3">$</span>
             <input
-              className="num w-24 bg-transparent text-right text-[14px] outline-none placeholder:text-tx3"
+              className="num w-24 bg-transparent text-right text-[14px] outline-none placeholder:text-tx3 disabled:cursor-not-allowed"
               placeholder="0.00"
-              value={value}
+              value={outOfRange ? "" : value}
+              disabled={outOfRange}
               onChange={(e) => onAmt(e.target.value)}
             />
           </div>
-          <button className="btn px-2.5 py-2 text-[11px]" onClick={() => onAmt(String(Math.floor(maxUsd * 100) / 100))}>
+          <button
+            className="btn px-2.5 py-2 text-[11px] disabled:cursor-not-allowed disabled:opacity-45"
+            disabled={outOfRange}
+            onClick={() => onAmt(String(Math.floor(maxUsd * 100) / 100))}
+          >
             MAX
           </button>
         </div>
       </div>
+
+      {outOfRange && (
+        <div className="mt-3 rounded-[10px] border border-[rgba(255,199,107,.28)] bg-[rgba(255,199,107,.1)] px-3 py-2 text-[11.5px] font-semibold text-warn">
+          ⚠ Price is outside this pool&apos;s configured range — a two-sided deposit isn&apos;t possible. Recreate
+          the pool with a decimal-aware range.
+        </div>
+      )}
 
       <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3">
         <span className="text-[11px] text-tx3">You deploy</span>
@@ -485,7 +520,8 @@ function AllocRow({
         )}
       </div>
 
-      {/* Advanced overrides — collapsed by default. */}
+      {/* Advanced overrides — collapsed by default; hidden when the pool is out of range. */}
+      {!outOfRange && (
       <div className="mt-3 border-t border-line pt-2.5">
         <button
           type="button"
@@ -550,6 +586,7 @@ function AllocRow({
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

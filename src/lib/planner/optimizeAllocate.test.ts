@@ -107,6 +107,29 @@ describe("optimizeAllocate — auto mode", () => {
     expect(optimizeAllocate({ pools: [], idleUsd: { [lc(USDC)]: 100 }, source: "auto", hasLiquidity: true })).toEqual({});
   });
 
+  it("skips out-of-range pools (inRange=false)", () => {
+    const inR = pool(USDC, USDT, 100n);
+    const outR = { ...pool(USDC, DAI, 100n), inRange: false };
+    const r = optimizeAllocate({
+      pools: [inR, outR],
+      idleUsd: { [lc(USDC)]: 1000, [lc(USDT)]: 1000, [lc(DAI)]: 1000 },
+      source: "auto",
+      hasLiquidity: true,
+    });
+    expect(r[outR.poolId]).toBeUndefined();
+    expect(Number(r[inR.poolId])).toBeGreaterThan(0);
+  });
+
+  it("all pools out of range → {}", () => {
+    const pools = [
+      { ...pool(USDC, USDT, 100n), inRange: false },
+      { ...pool(USDC, DAI, 100n), inRange: false },
+    ];
+    expect(
+      optimizeAllocate({ pools, idleUsd: { [lc(USDC)]: 1000, [lc(USDT)]: 1000, [lc(DAI)]: 1000 }, source: "auto", hasLiquidity: true }),
+    ).toEqual({});
+  });
+
   it("floors to 2 decimals", () => {
     const pools = [pool(USDC, USDT, 100n)];
     const r = optimizeAllocate({

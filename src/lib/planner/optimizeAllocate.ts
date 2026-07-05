@@ -11,6 +11,9 @@ export type OptimizePool = {
   currency0: Address;
   currency1: Address;
   liquidity: bigint; // StateView.getLiquidity; 0n for a zero-liquidity / unknown pool
+  // False when the live price is outside the pool's configured tick range — a two-sided deposit
+  // isn't possible there, so Optimize skips it (default true when unknown).
+  inRange?: boolean;
 };
 
 export type OptimizeInput = {
@@ -127,6 +130,10 @@ function optimizeAuto(input: OptimizeInput): OptimizeResult {
 }
 
 export function optimizeAllocate(input: OptimizeInput): OptimizeResult {
-  if (input.pools.length === 0) return {};
-  return input.source === "auto" ? optimizeAuto(input) : optimizeSingleSource(input, input.source);
+  // Out-of-range pools can't take a two-sided deposit — skip them so Optimize never fills a card
+  // that would deploy single-sided.
+  const pools = input.pools.filter((p) => p.inRange !== false);
+  if (pools.length === 0) return {};
+  const scoped = { ...input, pools };
+  return scoped.source === "auto" ? optimizeAuto(scoped) : optimizeSingleSource(scoped, scoped.source);
 }

@@ -51,7 +51,7 @@ export default function CreatePage() {
   function addPool(p: PoolCandidate) {
     if (selected.length >= MAX_POOLS) return;
     if (selected.some((s) => key(s) === key(p))) return;
-    setSelected([...selected, { ...p, ...defaultTickRange(p.tickSpacing) }]);
+    setSelected([...selected, { ...p, ...defaultTickRange(p.tickSpacing, p.decimals0, p.decimals1) }]);
   }
   function removePool(i: number) {
     setSelected(selected.filter((_, idx) => idx !== i));

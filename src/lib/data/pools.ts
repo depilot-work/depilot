@@ -32,11 +32,31 @@ export function feeAprPct(dailyFeesUsd: number, tvlUsd?: number): number | undef
   return (dailyFeesUsd / tvlUsd) * 365 * 100;
 }
 
-// Symmetric, tickSpacing-aligned default range around the 1:1 tick. Always valid; the
-// operator narrows it later. Advanced mode lets the user override before submit.
-export function defaultTickRange(tickSpacing: number): { tickLower: number; tickUpper: number } {
+// Ticks per 10x price move: log_1.0001(10). A pool's price is token1/token0 in *raw* units, so a
+// pair with mismatched decimals sits at tick ≈ (dec1 - dec0) * this, NOT at tick 0. e.g. DAI(18)/
+// USDT(6) trades 1:1 at tick ≈ -276324, not 0.
+const TICKS_PER_DECADE = Math.log(10) / Math.log(1.0001);
+
+// tickSpacing-aligned tick of the 1:1 real-value price, accounting for the decimal gap between the
+// two currencies. Zero when decimals match (or are unknown).
+export function parityTick(tickSpacing: number, decimals0?: number, decimals1?: number): number {
+  if (decimals0 == null || decimals1 == null || decimals0 === decimals1) return 0;
+  const raw = (decimals1 - decimals0) * TICKS_PER_DECADE;
+  return Math.round(raw / tickSpacing) * tickSpacing;
+}
+
+// Symmetric, tickSpacing-aligned default range centered on the 1:1 price. For same-decimal pairs
+// that's around tick 0; for mismatched decimals (e.g. DAI 18 / USDT 6) it's centered on the
+// decimal-adjusted parity tick, so the range actually contains the live price. Always valid; the
+// operator narrows it later, and Advanced mode lets the user override before submit.
+export function defaultTickRange(
+  tickSpacing: number,
+  decimals0?: number,
+  decimals1?: number,
+): { tickLower: number; tickUpper: number } {
   const half = tickSpacing * 100;
-  return { tickLower: -half, tickUpper: half };
+  const center = parityTick(tickSpacing, decimals0, decimals1);
+  return { tickLower: center - half, tickUpper: center + half };
 }
 
 // Treat a currency as a "stable" by symbol (best-effort; the on-chain product accepts any pair).

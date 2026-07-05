@@ -6,27 +6,37 @@ import { StateViewAbi } from "@/lib/abi/stateView";
 import { deploymentAddresses } from "@/lib/contracts";
 import type { SupportedChainId } from "@config/chains";
 
-// Live per-pool liquidity via StateView.getLiquidity(poolId), batched into one multicall. Used by
-// the Allocate "Optimize" button to weight the idle split toward deeper pools. Returns hasSource=false
-// when no StateView is configured for the chain (then Optimize falls back to equal weights).
+// Live per-pool state (liquidity + current tick) via StateView, batched into one multicall. The
+// Allocate "Optimize" button weights the idle split by liquidity, and both Optimize and the row
+// guard use the tick to detect pools whose configured range no longer contains the live price.
+// Returns hasSource=false when no StateView is configured for the chain.
 export function usePoolsLiquidity(poolIds: readonly (Hex | undefined)[], chainId?: number) {
   const stateView = chainId !== undefined ? deploymentAddresses(chainId).stateView : undefined;
   const ids = poolIds.filter((id): id is Hex => !!id);
   const cid = chainId as SupportedChainId | undefined;
 
+  // Two reads per pool: [getLiquidity, getSlot0], interleaved.
   const q = useReadContracts({
-    contracts: ids.map(
-      (id) => ({ abi: StateViewAbi, address: stateView, functionName: "getLiquidity", args: [id], chainId: cid }) as const,
+    contracts: ids.flatMap(
+      (id) =>
+        [
+          { abi: StateViewAbi, address: stateView, functionName: "getLiquidity", args: [id], chainId: cid },
+          { abi: StateViewAbi, address: stateView, functionName: "getSlot0", args: [id], chainId: cid },
+        ] as const,
     ),
     query: { enabled: !!stateView && ids.length > 0 },
   });
 
   const liquidity: Record<string, bigint> = {};
+  const ticks: Record<string, number> = {};
   if (q.data) {
     ids.forEach((id, i) => {
-      liquidity[id.toLowerCase()] = (q.data![i]?.result as bigint | undefined) ?? 0n;
+      const key = id.toLowerCase();
+      liquidity[key] = (q.data![i * 2]?.result as bigint | undefined) ?? 0n;
+      const slot0 = q.data![i * 2 + 1]?.result as readonly [bigint, number, number, number] | undefined;
+      if (slot0) ticks[key] = slot0[1];
     });
   }
 
-  return { hasSource: !!stateView, liquidity, isLoading: q.isLoading };
+  return { hasSource: !!stateView, liquidity, ticks, isLoading: q.isLoading };
 }

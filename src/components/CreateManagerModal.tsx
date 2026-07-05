@@ -101,7 +101,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
     if (!address || count === 0 || nameTooLong) return;
     const pools: PoolConfig[] = selected.map((c) => ({
       key: { currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO },
-      ...defaultTickRange(c.tickSpacing),
+      ...defaultTickRange(c.tickSpacing, c.decimals0, c.decimals1),
     }));
     create({ owner: address, name: encodeManagerName(name), pools });
   }
