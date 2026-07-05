@@ -1,11 +1,11 @@
 import Link from "next/link";
-import { ManagersHub } from "@/components/ManagersHub";
 import { HowItWorks } from "@/components/HowItWorks";
+import { TreasurySection } from "@/components/TreasurySection";
 import { JsonLd, faqSchema, softwareAppSchema } from "@/components/seo/JsonLd";
 import { FAQ_ITEMS } from "@/content/landing";
 
-// Server-rendered landing: real marketing HTML for crawlers/AI (hero, how-it-works, chains, fees, FAQ)
-// with the wallet-gated app embedded as a client island (<ManagersHub />). No "use client" here.
+// Server-rendered landing: real marketing HTML for crawlers/AI (hero, how-it-works, chains, fees, FAQ,
+// treasury). The wallet-gated app lives on its own route (/app). No "use client" here.
 
 const CHAINS = [
   { id: 1, name: "Ethereum" },
@@ -34,7 +34,7 @@ export default function HomePage() {
             Base. Withdraw to any address, anytime.
           </p>
           <div className="mt-7 flex flex-wrap items-center gap-3">
-            <Link href="#app" className="btn-accent">
+            <Link href="/app" className="btn-accent">
               Open the app
             </Link>
             <Link href="#how-it-works" className="btn-secondary">
@@ -42,11 +42,6 @@ export default function HomePage() {
             </Link>
           </div>
         </div>
-      </section>
-
-      {/* App island (wallet-gated) */}
-      <section id="app" className="scroll-mt-24">
-        <ManagersHub />
       </section>
 
       <HowItWorks />
@@ -101,6 +96,8 @@ export default function HomePage() {
           ))}
         </div>
       </section>
+
+      <TreasurySection />
 
       <JsonLd data={softwareAppSchema()} />
       <JsonLd data={faqSchema(FAQ_ITEMS)} />

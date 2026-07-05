@@ -12,6 +12,7 @@ export const abis = {
 type DeploymentEntry = {
   name?: string;
   factory?: string;
+  impl?: string; // StableLPManager implementation (holds immutable PROTOCOL_TREASURY / PROTOCOL_FEE_BPS)
   lens?: string;
   feeRedeemer?: string;
   descriptor?: string;
@@ -34,6 +35,7 @@ export function deploymentAddresses(chainId: number) {
   const e = entry(chainId);
   return {
     factory: addr(e?.factory),
+    impl: addr(e?.impl),
     lens: addr(e?.lens),
     feeRedeemer: addr(e?.feeRedeemer),
     descriptor: addr(e?.descriptor),

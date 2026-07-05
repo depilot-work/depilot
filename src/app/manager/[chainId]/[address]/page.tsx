@@ -20,7 +20,7 @@ import { AvailablePools } from "@/components/manager/AvailablePools";
 import { CopyButton } from "@/components/CopyButton";
 import { deploymentAddresses, isChainDeployed } from "@/lib/contracts";
 import { chainShort } from "@config/chainMeta";
-import { fmtBps, fmtUsd, inRange, shortAddr, stableToUsd } from "@/lib/format";
+import { fmtUsd, inRange, shortAddr, stableToUsd } from "@/lib/format";
 import { planReinvestLeg } from "@/lib/planner/allocate";
 import { friendlyError } from "@/lib/errors";
 import { Notice } from "@/components/ui/Notice";
@@ -181,13 +181,6 @@ export default function ManagerPage({ params }: { params: { chainId: string; add
         busy={busy}
         onConfirm={confirmClaim}
       />
-
-      {advanced && info && (
-        <div className="text-[11.5px] text-tx3">
-          Protocol fee <span className="num text-tx2">{fmtBps(info.protocolFeeBps)}</span> · Treasury{" "}
-          <span className="num text-tx2">{shortAddr(info.treasury)}</span>
-        </div>
-      )}
     </div>
   );
 }
