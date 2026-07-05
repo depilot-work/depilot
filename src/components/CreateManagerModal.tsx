@@ -90,7 +90,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
     () => selected.map((c) => poolIdOf({ currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO })),
     [selected],
   );
-  const { ticks } = usePoolsLiquidity(selectedPoolIds, chainId);
+  const { ticks, isLoading: ticksLoading } = usePoolsLiquidity(selectedPoolIds, chainId);
 
   // Name is optional (blank ⇒ contract default) but, if given, must fit bytes32.
   const nameTooLong = nameByteLength(name) > MAX_NAME_BYTES;
@@ -282,8 +282,18 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
             {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
             <div className="flex justify-between pt-1">
               <button className="btn-secondary" onClick={() => setStep(2)}>Back</button>
-              <button className="btn-accent" disabled={isPending || isConfirming || count === 0 || nameTooLong} onClick={deploy}>
-                {isPending ? "Confirm in wallet…" : isConfirming ? "Deploying…" : "Deploy manager"}
+              <button
+                className="btn-accent"
+                disabled={isPending || isConfirming || count === 0 || nameTooLong || ticksLoading}
+                onClick={deploy}
+              >
+                {isPending
+                  ? "Confirm in wallet…"
+                  : isConfirming
+                    ? "Deploying…"
+                    : ticksLoading
+                      ? "Reading pool prices…"
+                      : "Deploy manager"}
               </button>
             </div>
           </>
