@@ -7,6 +7,19 @@ type LogClient = {
   getBlockNumber(): Promise<bigint>;
   getLogs(args: unknown): Promise<unknown[]>;
 };
+type ReadClient = { readContract(args: unknown): Promise<unknown> };
+
+// The manager is a singleton ERC-721; current holder = ownerOf(1).
+const OWNER_OF_ABI = [
+  {
+    type: "function",
+    name: "ownerOf",
+    stateMutability: "view",
+    inputs: [{ name: "tokenId", type: "uint256" }],
+    outputs: [{ name: "", type: "address" }],
+  },
+] as const;
+const SINGLETON_TOKEN_ID = 1n;
 
 // Fallback manager discovery via `eth_getLogs` on the factory's StableLPManagerCreated event.
 // The real path is a Ponder indexer (PLAN.md step 9); this keeps the HUB working without it.
@@ -62,6 +75,36 @@ export async function fetchManagersByOwner(
     }
     return dedupe(out);
   }
+}
+
+// Drop managers this wallet no longer holds. Discovery lists by INITIAL factory owner, but the
+// singleton NFT can be transferred or retired (burned to a dead address) — so re-verify the CURRENT
+// owner via ownerOf(1) and keep only those still owned by `owner`. On a read error we keep the entry
+// (don't hide a real manager on a transient RPC hiccup); a burned manager reads back the dead
+// address and is filtered out cleanly.
+export async function filterByCurrentOwner(
+  client: ReadClient,
+  managers: DiscoveredManager[],
+  owner: Address,
+): Promise<DiscoveredManager[]> {
+  if (managers.length === 0) return managers;
+  const want = owner.toLowerCase();
+  const kept = await Promise.all(
+    managers.map(async (m) => {
+      try {
+        const cur = (await client.readContract({
+          abi: OWNER_OF_ABI,
+          address: m.manager,
+          functionName: "ownerOf",
+          args: [SINGLETON_TOKEN_ID],
+        })) as Address;
+        return cur.toLowerCase() === want ? m : null;
+      } catch {
+        return m; // transient read failure → keep rather than hide
+      }
+    }),
+  );
+  return kept.filter((m): m is DiscoveredManager => m !== null);
 }
 
 function dedupe(items: DiscoveredManager[]): DiscoveredManager[] {
