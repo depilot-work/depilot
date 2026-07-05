@@ -117,4 +117,41 @@ describe("buildAllocLeg", () => {
       expect(r.lp0).toBeLessThanOrEqual(r.leg.swapAmountIn);
     });
   });
+
+  describe("swapOverride (advanced manual pre-swap)", () => {
+    it("zeroForOne override → used0 includes the swap input, minLiquidity dropped", () => {
+      // Both sides funded → auto would NOT swap; the override forces it.
+      const r = buildAllocLeg(base({ swapOverride: { zeroForOne: true, swapAmountIn: 20_000_000n } }))!;
+      expect(r.leg.zeroForOne).toBe(true);
+      expect(r.leg.swapAmountIn).toBe(20_000_000n);
+      expect(r.leg.minLiquidity).toBe(0n);
+      expect(r.used0).toBe(r.lp0 + 20_000_000n);
+      expect(r.used1).toBe(r.lp1);
+      expect(r.swapShort).toBe("USDT");
+      expect(r.leg.swapPriceLimit).toBe((Q96 * 9_950n) / 10_000n); // derived 50bps lower bound
+    });
+
+    it("oneForZero override → used1 includes the swap input, produces sym0", () => {
+      const r = buildAllocLeg(base({ swapOverride: { zeroForOne: false, swapAmountIn: 15_000_000n } }))!;
+      expect(r.leg.zeroForOne).toBe(false);
+      expect(r.used1).toBe(r.lp1 + 15_000_000n);
+      expect(r.used0).toBe(r.lp0);
+      expect(r.swapShort).toBe("USDC");
+      expect(r.leg.swapPriceLimit).toBe((Q96 * 10_050n) / 10_000n); // derived 50bps upper bound
+    });
+
+    it("explicit swapPriceLimit is respected over the derived one", () => {
+      const r = buildAllocLeg(
+        base({ swapOverride: { zeroForOne: true, swapAmountIn: 10_000_000n, swapPriceLimit: 12345n } }),
+      )!;
+      expect(r.leg.swapPriceLimit).toBe(12345n);
+    });
+
+    it("takes precedence over forceSwapFrom", () => {
+      const r = buildAllocLeg(
+        base({ forceSwapFrom: 0, swapOverride: { zeroForOne: false, swapAmountIn: 5_000_000n } }),
+      )!;
+      expect(r.leg.zeroForOne).toBe(false); // override direction, not forceSwapFrom's
+    });
+  });
 });

@@ -15,12 +15,42 @@ const COPY: Record<Context, { title: string; body: string }> = {
   },
 };
 
-// Stub for the upcoming AI path planner. Renders a compact "✨ Optimize · Soon" chip; clicking it
-// opens a teaser popover that ends in "Coming soon". No logic is wired yet — this is the UI anchor
-// for the real planner (which will sit on top of lib/planner/{allocate,withdraw}.ts).
-export function OptimizeChip({ context, className = "" }: { context: Context; className?: string }) {
+// Dual-mode "✨ Optimize" chip. When `onOptimize` is provided (Allocate), it's an active button that
+// runs the deterministic planner to auto-fill the pool cards. Without it (Withdraw), it stays a stub:
+// clicking opens a teaser popover that ends in "Coming soon" — the anchor for the upcoming planner
+// on top of lib/planner/{allocate,withdraw}.ts.
+export function OptimizeChip({
+  context,
+  className = "",
+  onOptimize,
+  ready = true,
+}: {
+  context: Context;
+  className?: string;
+  onOptimize?: () => void;
+  ready?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const copy = COPY[context];
+  const active = !!onOptimize;
+
+  if (active) {
+    return (
+      <div className={`relative ${className}`}>
+        <button
+          type="button"
+          onClick={onOptimize}
+          disabled={!ready}
+          title="Auto-fill amounts across pools from idle & pool depth"
+          className="inline-flex items-center gap-1.5 rounded-[9px] border border-accent-line bg-accent-soft px-3 py-1.5 text-[12.5px] font-semibold text-accent transition hover:border-accent disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <span aria-hidden>✨</span>
+          Optimize
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className={`relative ${className}`}>
       <button

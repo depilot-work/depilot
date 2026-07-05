@@ -3,13 +3,14 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { decodeEventLog, erc20Abi, getAddress, type Address, type Hex } from "viem";
+import { decodeEventLog, erc20Abi, getAddress, parseUnits, type Address, type Hex } from "viem";
 import { usePublicClient } from "wagmi";
 import { deploymentAddresses, isChainDeployed } from "@/lib/contracts";
 import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { usePoolSlot0 } from "@/hooks/usePoolSlot0";
+import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
 import { useAllocate } from "@/hooks/useAllocate";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
@@ -18,7 +19,8 @@ import { IdleSummary } from "@/components/manager/IdleSummary";
 import { OptimizeChip } from "@/components/ai/OptimizeChip";
 import { Notice } from "@/components/ui/Notice";
 import { poolIdOf, type AllocLeg } from "@/lib/planner/allocate";
-import { buildAllocLeg } from "@/lib/planner/allocateRow";
+import { buildAllocLeg, type AllocSwapOverride } from "@/lib/planner/allocateRow";
+import { optimizeAllocate } from "@/lib/planner/optimizeAllocate";
 import { fmtAmount, fmtUsd, shortAddr, stableToUsd } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
 import type { PoolConfig } from "@/lib/types";
@@ -51,6 +53,8 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
   const client = usePublicClient();
 
   const [rows, setRows] = useState<Record<string, RowState>>({});
+  // Per-pool USD input, lifted out of AllocRow so Optimize can fill it (key = poolId).
+  const [amounts, setAmounts] = useState<Record<string, string>>({});
   // "auto" = allocate from all idle (both pool sides). An address = single-source allocateFrom mode.
   const [source, setSource] = useState<Address | "auto">("auto");
   // Post-tx breakdown (decoded from the allocate transaction).
@@ -59,6 +63,7 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
   // Switching source changes leg sizing/eligible pools — clear any pending row amounts.
   useEffect(() => {
     setRows({});
+    setAmounts({});
   }, [source]);
 
   useEffect(() => {
@@ -120,6 +125,25 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
     positions?.forEach((p) => p.liquidity > 0n && set.add(p.salt.toLowerCase()));
     return set;
   }, [positions]);
+
+  // On-chain pool depth for the Optimize weighting (batched multicall).
+  const poolIds = useMemo(() => pools.map((pc) => poolIdOf(pc.key)), [pools]);
+  const { liquidity, hasSource: hasLiquidity } = usePoolsLiquidity(poolIds, chainId);
+
+  // Optimize: auto-fill every pool card's USD from idle size/composition weighted by pool depth.
+  // Fills only — the user reviews and clicks Execute. See lib/planner/optimizeAllocate.ts.
+  function handleOptimize() {
+    if (!info) return;
+    const idleUsd: Record<string, number> = {};
+    stables.forEach((a, i) => (idleUsd[a.toLowerCase()] = stableToUsd(info.idleBalances[i] ?? 0n, get(a).decimals)));
+    const optPools = pools.map((pc) => ({
+      poolId: poolIdOf(pc.key),
+      currency0: pc.key.currency0,
+      currency1: pc.key.currency1,
+      liquidity: liquidity[poolIdOf(pc.key).toLowerCase()] ?? 0n,
+    }));
+    setAmounts(optimizeAllocate({ pools: optPools, idleUsd, source, hasLiquidity }));
+  }
 
   if (!isChainDeployed(chainId)) {
     return (
@@ -214,7 +238,12 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
             </button>
           );
         })}
-        <OptimizeChip context="allocate" className="ml-auto" />
+        <OptimizeChip
+          context="allocate"
+          className="ml-auto"
+          onOptimize={handleOptimize}
+          ready={!!info && pools.length > 0}
+        />
       </div>
 
       <IdleSummary stables={stables} idleBalances={info?.idleBalances ?? []} chainId={chainId} get={get} over={over} />
@@ -248,6 +277,8 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
                 topup={existing.has(id.toLowerCase())}
                 get={get}
                 forceSwapFrom={side}
+                value={amounts[id] ?? ""}
+                onAmt={(v) => setAmounts((m) => ({ ...m, [id]: v }))}
                 maxUsd={
                   source === "auto" ? undefined : stableToUsd(idle[source.toLowerCase()] ?? 0n, get(source as Address).decimals)
                 }
@@ -324,6 +355,8 @@ function AllocRow({
   get,
   onChange,
   forceSwapFrom,
+  value,
+  onAmt,
   maxUsd: maxUsdOverride,
 }: {
   pc: PoolConfig;
@@ -335,14 +368,32 @@ function AllocRow({
   get: (a: Address) => { symbol: string; decimals: number };
   onChange: (s: RowState | null) => void;
   forceSwapFrom?: 0 | 1; // single-source mode: always swap from this side
+  value: string; // USD input, controlled by the parent (so Optimize can fill it)
+  onAmt: (v: string) => void;
   maxUsd?: number; // override (single-source: capped by the source's idle)
 }) {
-  const [amt, setAmt] = useState("");
   const slot0 = usePoolSlot0(poolId, chainId);
   const t0 = get(pc.key.currency0);
   const t1 = get(pc.key.currency1);
 
-  const usd = Number(amt) || 0;
+  // Advanced overrides (hidden by default). Reset with the row on source switch (key remount).
+  const [showAdv, setShowAdv] = useState(false);
+  const [slippageBps, setSlippageBps] = useState(50);
+  const [manualSwap, setManualSwap] = useState(false);
+  const [swapDir, setSwapDir] = useState<0 | 1>(0); // 0 = token0→token1, 1 = token1→token0
+  const [swapAmtStr, setSwapAmtStr] = useState("");
+
+  // Manual pre-swap is only meaningful in auto mode; single-source already pins the swap via forceSwapFrom.
+  const canManualSwap = forceSwapFrom === undefined;
+  const swapOverride: AllocSwapOverride | undefined = useMemo(() => {
+    if (!manualSwap || !canManualSwap) return undefined;
+    const amt = Number(swapAmtStr) || 0;
+    if (amt <= 0) return undefined;
+    const zeroForOne = swapDir === 0;
+    return { zeroForOne, swapAmountIn: parseUnits(String(amt), zeroForOne ? t0.decimals : t1.decimals) };
+  }, [manualSwap, canManualSwap, swapAmtStr, swapDir, t0.decimals, t1.decimals]);
+
+  const usd = Number(value) || 0;
   const built = useMemo(
     () =>
       buildAllocLeg({
@@ -357,9 +408,11 @@ function AllocRow({
         sym1: t1.symbol,
         idle0,
         idle1,
+        slippageBps,
         forceSwapFrom,
+        swapOverride,
       }),
-    [usd, idle0, idle1, slot0.sqrtPriceX96, forceSwapFrom], // eslint-disable-line react-hooks/exhaustive-deps
+    [usd, idle0, idle1, slot0.sqrtPriceX96, forceSwapFrom, slippageBps, swapOverride], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   useEffect(() => {
@@ -407,11 +460,11 @@ function AllocRow({
             <input
               className="num w-24 bg-transparent text-right text-[14px] outline-none placeholder:text-tx3"
               placeholder="0.00"
-              value={amt}
-              onChange={(e) => setAmt(e.target.value)}
+              value={value}
+              onChange={(e) => onAmt(e.target.value)}
             />
           </div>
-          <button className="btn px-2.5 py-2 text-[11px]" onClick={() => setAmt(String(Math.floor(maxUsd * 100) / 100))}>
+          <button className="btn px-2.5 py-2 text-[11px]" onClick={() => onAmt(String(Math.floor(maxUsd * 100) / 100))}>
             MAX
           </button>
         </div>
@@ -429,6 +482,72 @@ function AllocRow({
           <span className="inline-flex items-center gap-1.5 rounded-[8px] border border-[rgba(255,199,107,.28)] bg-[rgba(255,199,107,.1)] px-2.5 py-1 text-[11.5px] font-semibold text-warn">
             ⇄ Swap ~{fmtUsd(built.swapUsd)} → {built.swapShort}
           </span>
+        )}
+      </div>
+
+      {/* Advanced overrides — collapsed by default. */}
+      <div className="mt-3 border-t border-line pt-2.5">
+        <button
+          type="button"
+          onClick={() => setShowAdv((v) => !v)}
+          aria-expanded={showAdv}
+          className="text-[11px] font-semibold text-tx3 transition hover:text-tx2"
+        >
+          {showAdv ? "▾" : "▸"} Advanced
+        </button>
+        {showAdv && (
+          <div className="mt-2.5 space-y-3">
+            <div className="flex items-center gap-2">
+              <span className="w-28 text-[11.5px] text-tx3">Slippage</span>
+              <input
+                type="number"
+                min={0}
+                step={1}
+                className="num w-20 rounded-[9px] border border-line2 bg-bg px-2.5 py-1.5 text-right text-[12.5px] outline-none"
+                value={slippageBps}
+                onChange={(e) => setSlippageBps(Math.max(0, Number(e.target.value) || 0))}
+              />
+              <span className="text-[11.5px] text-tx3">bps</span>
+            </div>
+
+            {canManualSwap ? (
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-[11.5px] text-tx2">
+                  <input type="checkbox" checked={manualSwap} onChange={(e) => setManualSwap(e.target.checked)} />
+                  Manual pre-swap
+                </label>
+                {manualSwap && (
+                  <div className="flex flex-wrap items-center gap-2 pl-6">
+                    <select
+                      className="rounded-[9px] border border-line2 bg-bg px-2.5 py-1.5 text-[12px] outline-none"
+                      value={swapDir}
+                      onChange={(e) => setSwapDir(Number(e.target.value) === 1 ? 1 : 0)}
+                    >
+                      <option value={0}>
+                        {t0.symbol} → {t1.symbol}
+                      </option>
+                      <option value={1}>
+                        {t1.symbol} → {t0.symbol}
+                      </option>
+                    </select>
+                    <input
+                      className="num w-28 rounded-[9px] border border-line2 bg-bg px-2.5 py-1.5 text-right text-[12.5px] outline-none placeholder:text-tx3"
+                      placeholder={`${swapDir === 0 ? t0.symbol : t1.symbol} in`}
+                      value={swapAmtStr}
+                      onChange={(e) => setSwapAmtStr(e.target.value)}
+                    />
+                    {built && built.leg.swapAmountIn > 0n && (
+                      <span className="num text-[11px] text-tx3">
+                        limit {built.leg.swapPriceLimit === 0n ? "—" : built.leg.swapPriceLimit.toString()}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="text-[11px] text-tx3">Pre-swap is fixed by the single-source mode.</p>
+            )}
+          </div>
         )}
       </div>
     </div>

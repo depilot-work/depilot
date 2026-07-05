@@ -6,6 +6,14 @@ import { planAllocLeg, swapPriceLimit, type AllocLeg } from "./allocate";
 // $1-par, half/half split; LP at 97% to leave a settle buffer; if one side's idle balance is
 // short, pre-swap that side in-pool from the abundant one. Returns null for usd <= 0.
 
+// Advanced-mode manual pre-swap: bypasses the automatic short-side / forceSwapFrom decision and
+// pins the swap explicitly. When set, minLiquidity is dropped to 0 (final split is unknown pre-swap).
+export type AllocSwapOverride = {
+  zeroForOne: boolean;
+  swapAmountIn: bigint; // amount of the FROM-side token to pre-swap
+  swapPriceLimit?: bigint; // optional; derived from sqrtPriceX96 ± slippage when omitted
+};
+
 export type AllocRowInput = {
   key: PoolKey;
   tickLower: number;
@@ -22,6 +30,8 @@ export type AllocRowInput = {
   // Single-source (allocateFrom) mode: force the pre-swap FROM this side regardless of idle, so the
   // leg consumes only that token (the other side is produced by the swap). 0 = currency0, 1 = currency1.
   forceSwapFrom?: 0 | 1;
+  // Advanced mode: explicit pre-swap override. Takes precedence over the auto/forceSwapFrom decision.
+  swapOverride?: AllocSwapOverride;
 };
 
 export type AllocRowResult = {
@@ -52,7 +62,13 @@ export function buildAllocLeg(p: AllocRowInput): AllocRowResult | null {
   let zeroForOne = false;
   let swapAmountIn = 0n;
   let swapUsd = 0;
-  if (p.forceSwapFrom === 0) {
+  if (p.swapOverride) {
+    // Advanced manual override: pin the pre-swap directly, ignore the auto/forceSwapFrom heuristics.
+    zeroForOne = p.swapOverride.zeroForOne;
+    swapAmountIn = p.swapOverride.swapAmountIn;
+    // USD estimate of the swapped leg ($1-par): the FROM-side token amount at its decimals.
+    swapUsd = Number(swapAmountIn) / 10 ** (zeroForOne ? p.dec0 : p.dec1);
+  } else if (p.forceSwapFrom === 0) {
     // single-source from currency0: swap token0 → token1 for the other half
     zeroForOne = true;
     swapAmountIn = need0;
@@ -84,7 +100,8 @@ export function buildAllocLeg(p: AllocRowInput): AllocRowResult | null {
     slippageBps: bps,
   });
   if (swapAmountIn > 0n) {
-    const limit = p.sqrtPriceX96 ? swapPriceLimit(p.sqrtPriceX96, zeroForOne, bps) : 0n;
+    const derived = p.sqrtPriceX96 ? swapPriceLimit(p.sqrtPriceX96, zeroForOne, bps) : 0n;
+    const limit = p.swapOverride?.swapPriceLimit ?? derived;
     leg = { ...leg, zeroForOne, swapAmountIn, swapPriceLimit: limit, minLiquidity: 0n };
   }
   const used0 = lp0 + (zeroForOne ? swapAmountIn : 0n);
