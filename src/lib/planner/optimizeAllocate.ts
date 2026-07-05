@@ -25,7 +25,6 @@ export type OptimizeInput = {
 
 export type OptimizeResult = Record<string, string>; // poolId -> USD string ("12.34", 2dp floored)
 
-const WEIGHT_SCALE = 1_000_000n; // bigint fraction scale — avoids Number(uint128) precision loss
 const EPS = 1e-9;
 const MIN_USD = 0.01;
 
@@ -33,15 +32,19 @@ function floor2(x: number): number {
   return Math.floor(x * 100) / 100;
 }
 
-// Liquidity-proportional weights, normalized to sum 1. Falls back to equal weights when there is no
-// liquidity source or every eligible pool has zero liquidity.
+// Liquidity-proportional weights (relative magnitudes; not normalized). Falls back to equal weights
+// when there is no liquidity source or every eligible pool has zero liquidity. Uses a plain
+// Number(liq)/Number(total) ratio: bigint pre-scaling truncated any pool whose liquidity share fell
+// below the scale (e.g. SCALE=1e6 zeroed a pool at 2.8e-7 of the total, dropping it entirely), and
+// float precision is irrelevant for a ratio we only compare relatively.
 function weightsFor(pools: readonly OptimizePool[], hasLiquidity: boolean): number[] {
   const total = pools.reduce((s, p) => s + (p.liquidity > 0n ? p.liquidity : 0n), 0n);
   if (!hasLiquidity || total === 0n) {
     const w = pools.length > 0 ? 1 / pools.length : 0;
     return pools.map(() => w);
   }
-  return pools.map((p) => Number((((p.liquidity > 0n ? p.liquidity : 0n) * WEIGHT_SCALE) / total)) / Number(WEIGHT_SCALE));
+  const t = Number(total);
+  return pools.map((p) => Number(p.liquidity > 0n ? p.liquidity : 0n) / t);
 }
 
 // Single-source mode: only the source token is drawn (the other side is produced by the in-pool

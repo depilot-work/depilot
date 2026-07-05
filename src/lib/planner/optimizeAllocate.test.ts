@@ -41,6 +41,35 @@ describe("optimizeAllocate — auto mode", () => {
     expect(a / b).toBeCloseTo(3, 1);
   });
 
+  it("funds a pool whose liquidity share is below 1e-6 of the total (regression: SCALE truncation)", () => {
+    const USDE = "0x4c9edd5852cd905f086c759e8383e09bff1e68b3" as Address;
+    // A huge frozen pool (no USDe idle) inflates the total so USDC/USDT's share is ~5e-7 — the old
+    // Number(liq*1e6/total) rounded that to weight 0 and dropped the pool entirely.
+    const giant = pool(USDE, USDT, 74_000_000_000_000_000_000_000n); // 7.4e22, unfundable
+    const deep = pool(DAI, USDT, 3_000_000_000_000_000_000_000n); // 3e21, DAI-capped
+    const tiny = pool(USDC, USDT, 38_000_000_000_000_000n); // 3.8e16 → share ~4.9e-7
+    const r = optimizeAllocate({
+      pools: [giant, deep, tiny],
+      idleUsd: { [lc(USDT)]: 30, [lc(USDC)]: 20, [lc(DAI)]: 4, [lc(USDE)]: 0 },
+      source: "auto",
+      hasLiquidity: true,
+    });
+    expect(Number(r[tiny.poolId] ?? 0)).toBeGreaterThan(0); // was silently dropped before the fix
+    expect(Number(r[deep.poolId] ?? 0)).toBeGreaterThan(0);
+    expect(r[giant.poolId]).toBeUndefined(); // frozen — no USDe idle
+    // Per-token spend (usd/2 each side) never exceeds idle → guard stays green.
+    const spend: Record<string, number> = {};
+    for (const p of [giant, deep, tiny]) {
+      const u = Number(r[p.poolId] ?? 0);
+      if (u <= 0) continue;
+      spend[lc(p.currency0)] = (spend[lc(p.currency0)] ?? 0) + u / 2;
+      spend[lc(p.currency1)] = (spend[lc(p.currency1)] ?? 0) + u / 2;
+    }
+    expect(spend[lc(USDC)]).toBeLessThanOrEqual(20 + 1e-6);
+    expect(spend[lc(USDT)]).toBeLessThanOrEqual(30 + 1e-6);
+    expect(spend[lc(DAI)]).toBeLessThanOrEqual(4 + 1e-6);
+  });
+
   it("never overshoots a shared token bucket (USDC used by both pools)", () => {
     // Both pools draw USDC. USDC idle is the scarce side.
     const pools = [pool(USDC, USDT, 100n), pool(USDC, DAI, 100n)];
