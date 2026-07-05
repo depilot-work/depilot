@@ -1,7 +1,7 @@
 // App branding (Envelop / unisafe). Single source of truth for name, tagline, version, and SEO copy.
 export const APP_NAME = "unisafe";
 export const APP_TAGLINE = "Keep your stable safe & earn with Uniswap";
-export const APP_VERSION = "0.1.0"; // keep in sync with package.json
+export const APP_VERSION = "0.2.0"; // keep in sync with package.json
 export const ENVELOP_URL = "https://envelop.is";
 
 // Canonical production origin (override per-env). Used for metadataBase, canonical, OG, sitemap, robots.
