@@ -1,0 +1,927 @@
+{
+  "path": "accounts/6353143308/containers/257424083/versions/2",
+  "accountId": "6353143308",
+  "containerId": "257424083",
+  "containerVersionId": "2",
+  "name": "analytics 2026-07-05T12:59",
+  "container": {
+    "path": "accounts/6353143308/containers/257424083",
+    "accountId": "6353143308",
+    "containerId": "257424083",
+    "name": "unisafe.envelop.is",
+    "publicId": "GTM-KJD9FNTX",
+    "usageContext": [
+      "web"
+    ],
+    "fingerprint": "1783253946756",
+    "tagManagerUrl": "https://tagmanager.google.com/#/container/accounts/6353143308/containers/257424083/workspaces?apiLink=container",
+    "features": {
+      "supportUserPermissions": true,
+      "supportEnvironments": true,
+      "supportWorkspaces": true,
+      "supportGtagConfigs": false,
+      "supportBuiltInVariables": true,
+      "supportClients": false,
+      "supportFolders": true,
+      "supportTags": true,
+      "supportTemplates": true,
+      "supportTriggers": true,
+      "supportVariables": true,
+      "supportVersions": true,
+      "supportZones": true,
+      "supportTransformations": false
+    },
+    "tagIds": [
+      "GTM-KJD9FNTX"
+    ]
+  },
+  "tag": [
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "tagId": "18",
+      "name": "GA4 Configuration",
+      "type": "googtag",
+      "parameter": [
+        {
+          "type": "template",
+          "key": "tagId",
+          "value": "G-Y07SJBJXYF"
+        },
+        {
+          "type": "list",
+          "key": "configSettingsTable",
+          "list": [
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "send_page_view"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "true"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "fingerprint": "1783256367450",
+      "firingTriggerId": [
+        "2147479553"
+      ],
+      "consentSettings": {
+        "consentStatus": "notSet"
+      }
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "tagId": "19",
+      "name": "GA4 Event - wallet_connect",
+      "type": "gaawe",
+      "parameter": [
+        {
+          "type": "list",
+          "key": "eventSettingsTable",
+          "list": [
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "connector"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - connector}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "chain_id"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - chain_id}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "template",
+          "key": "eventName",
+          "value": "wallet_connect"
+        },
+        {
+          "type": "template",
+          "key": "measurementIdOverride",
+          "value": "G-Y07SJBJXYF"
+        }
+      ],
+      "fingerprint": "1783256368910",
+      "firingTriggerId": [
+        "12"
+      ],
+      "consentSettings": {
+        "consentStatus": "notSet"
+      }
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "tagId": "20",
+      "name": "GA4 Event - wallet_disconnect",
+      "type": "gaawe",
+      "parameter": [
+        {
+          "type": "list",
+          "key": "eventSettingsTable",
+          "list": [
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "chain_id"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - chain_id}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "template",
+          "key": "eventName",
+          "value": "wallet_disconnect"
+        },
+        {
+          "type": "template",
+          "key": "measurementIdOverride",
+          "value": "G-Y07SJBJXYF"
+        }
+      ],
+      "fingerprint": "1783256369898",
+      "firingTriggerId": [
+        "13"
+      ],
+      "consentSettings": {
+        "consentStatus": "notSet"
+      }
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "tagId": "21",
+      "name": "GA4 Event - create_manager",
+      "type": "gaawe",
+      "parameter": [
+        {
+          "type": "list",
+          "key": "eventSettingsTable",
+          "list": [
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "chain_id"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - chain_id}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "pool_count"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - pool_count}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "manager"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - manager}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "template",
+          "key": "eventName",
+          "value": "create_manager"
+        },
+        {
+          "type": "template",
+          "key": "measurementIdOverride",
+          "value": "G-Y07SJBJXYF"
+        }
+      ],
+      "fingerprint": "1783256371285",
+      "firingTriggerId": [
+        "14"
+      ],
+      "consentSettings": {
+        "consentStatus": "notSet"
+      }
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "tagId": "22",
+      "name": "GA4 Event - deposit",
+      "type": "gaawe",
+      "parameter": [
+        {
+          "type": "list",
+          "key": "eventSettingsTable",
+          "list": [
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "chain_id"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - chain_id}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "token"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - token}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "usd_total"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - usd_total}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "template",
+          "key": "eventName",
+          "value": "deposit"
+        },
+        {
+          "type": "template",
+          "key": "measurementIdOverride",
+          "value": "G-Y07SJBJXYF"
+        }
+      ],
+      "fingerprint": "1783256372733",
+      "firingTriggerId": [
+        "15"
+      ],
+      "consentSettings": {
+        "consentStatus": "notSet"
+      }
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "tagId": "23",
+      "name": "GA4 Event - allocate",
+      "type": "gaawe",
+      "parameter": [
+        {
+          "type": "list",
+          "key": "eventSettingsTable",
+          "list": [
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "chain_id"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - chain_id}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "positions"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - positions}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "usd_total"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - usd_total}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "mode"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - mode}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "template",
+          "key": "eventName",
+          "value": "allocate"
+        },
+        {
+          "type": "template",
+          "key": "measurementIdOverride",
+          "value": "G-Y07SJBJXYF"
+        }
+      ],
+      "fingerprint": "1783256374193",
+      "firingTriggerId": [
+        "16"
+      ],
+      "consentSettings": {
+        "consentStatus": "notSet"
+      }
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "tagId": "24",
+      "name": "GA4 Event - withdraw",
+      "type": "gaawe",
+      "parameter": [
+        {
+          "type": "list",
+          "key": "eventSettingsTable",
+          "list": [
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "chain_id"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - chain_id}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "kind"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - kind}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "usd_total"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - usd_total}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "template",
+          "key": "eventName",
+          "value": "withdraw"
+        },
+        {
+          "type": "template",
+          "key": "measurementIdOverride",
+          "value": "G-Y07SJBJXYF"
+        }
+      ],
+      "fingerprint": "1783256375585",
+      "firingTriggerId": [
+        "17"
+      ],
+      "consentSettings": {
+        "consentStatus": "notSet"
+      }
+    }
+  ],
+  "trigger": [
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "triggerId": "12",
+      "name": "CE - wallet_connect",
+      "type": "customEvent",
+      "customEventFilter": [
+        {
+          "type": "equals",
+          "parameter": [
+            {
+              "type": "template",
+              "key": "arg0",
+              "value": "{{_event}}"
+            },
+            {
+              "type": "template",
+              "key": "arg1",
+              "value": "wallet_connect"
+            }
+          ]
+        }
+      ],
+      "fingerprint": "1783256357079"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "triggerId": "13",
+      "name": "CE - wallet_disconnect",
+      "type": "customEvent",
+      "customEventFilter": [
+        {
+          "type": "equals",
+          "parameter": [
+            {
+              "type": "template",
+              "key": "arg0",
+              "value": "{{_event}}"
+            },
+            {
+              "type": "template",
+              "key": "arg1",
+              "value": "wallet_disconnect"
+            }
+          ]
+        }
+      ],
+      "fingerprint": "1783256358669"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "triggerId": "14",
+      "name": "CE - create_manager",
+      "type": "customEvent",
+      "customEventFilter": [
+        {
+          "type": "equals",
+          "parameter": [
+            {
+              "type": "template",
+              "key": "arg0",
+              "value": "{{_event}}"
+            },
+            {
+              "type": "template",
+              "key": "arg1",
+              "value": "create_manager"
+            }
+          ]
+        }
+      ],
+      "fingerprint": "1783256360138"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "triggerId": "15",
+      "name": "CE - deposit",
+      "type": "customEvent",
+      "customEventFilter": [
+        {
+          "type": "equals",
+          "parameter": [
+            {
+              "type": "template",
+              "key": "arg0",
+              "value": "{{_event}}"
+            },
+            {
+              "type": "template",
+              "key": "arg1",
+              "value": "deposit"
+            }
+          ]
+        }
+      ],
+      "fingerprint": "1783256361597"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "triggerId": "16",
+      "name": "CE - allocate",
+      "type": "customEvent",
+      "customEventFilter": [
+        {
+          "type": "equals",
+          "parameter": [
+            {
+              "type": "template",
+              "key": "arg0",
+              "value": "{{_event}}"
+            },
+            {
+              "type": "template",
+              "key": "arg1",
+              "value": "allocate"
+            }
+          ]
+        }
+      ],
+      "fingerprint": "1783256363078"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "triggerId": "17",
+      "name": "CE - withdraw",
+      "type": "customEvent",
+      "customEventFilter": [
+        {
+          "type": "equals",
+          "parameter": [
+            {
+              "type": "template",
+              "key": "arg0",
+              "value": "{{_event}}"
+            },
+            {
+              "type": "template",
+              "key": "arg1",
+              "value": "withdraw"
+            }
+          ]
+        }
+      ],
+      "fingerprint": "1783256364583"
+    }
+  ],
+  "variable": [
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "3",
+      "name": "DLV - connector",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "connector"
+        }
+      ],
+      "fingerprint": "1783256342511"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "4",
+      "name": "DLV - chain_id",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "chain_id"
+        }
+      ],
+      "fingerprint": "1783256344082"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "5",
+      "name": "DLV - pool_count",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "pool_count"
+        }
+      ],
+      "fingerprint": "1783256345508"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "6",
+      "name": "DLV - manager",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "manager"
+        }
+      ],
+      "fingerprint": "1783256346881"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "7",
+      "name": "DLV - token",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "token"
+        }
+      ],
+      "fingerprint": "1783256348276"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "8",
+      "name": "DLV - usd_total",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "usd_total"
+        }
+      ],
+      "fingerprint": "1783256349769"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "9",
+      "name": "DLV - positions",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "positions"
+        }
+      ],
+      "fingerprint": "1783256351292"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "10",
+      "name": "DLV - mode",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "mode"
+        }
+      ],
+      "fingerprint": "1783256352791"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "11",
+      "name": "DLV - kind",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "kind"
+        }
+      ],
+      "fingerprint": "1783256354294"
+    }
+  ],
+  "builtInVariable": [
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "type": "pageUrl",
+      "name": "Page URL"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "type": "pageHostname",
+      "name": "Page Hostname"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "type": "pagePath",
+      "name": "Page Path"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "type": "referrer",
+      "name": "Referrer"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "type": "event",
+      "name": "Event"
+    }
+  ],
+  "fingerprint": "1783256377218",
+  "tagManagerUrl": "https://tagmanager.google.com/#/versions/accounts/6353143308/containers/257424083/versions/2?apiLink=version"
+}
