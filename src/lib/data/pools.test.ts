@@ -1,9 +1,22 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { looksStable, defaultTickRange, parityTick, feeAprPct, fetchHooklessPools, fetchPool } from "./pools";
+import {
+  looksStable,
+  defaultTickRange,
+  parityTick,
+  rangeAroundTick,
+  recenterAutoRanges,
+  feeAprPct,
+  fetchHooklessPools,
+  fetchPool,
+} from "./pools";
+import { poolIdOf } from "@/lib/planner/allocate";
 import { NATIVE_ADDRESS } from "@/lib/types";
+import type { Address } from "viem";
 
 const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
 const USDT = "0xdac17f958d2ee523a2206206994597c13d831ec7";
+const DAI = "0x6b175474e89094c44da98b954eedeac495271d0f";
+const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 
 function mockFetch(payload: unknown, ok = true, status = 200) {
   const fn = vi.fn(async () => ({ ok, status, json: async () => payload }) as unknown as Response);
@@ -87,6 +100,50 @@ describe("parityTick", () => {
   });
   it("snaps to tickSpacing", () => {
     expect(Math.abs(parityTick(60, 18, 6) % 60)).toBe(0);
+  });
+});
+
+describe("rangeAroundTick", () => {
+  it("centers ±spacing*100 on the snapped tick", () => {
+    expect(rangeAroundTick(1, 0)).toEqual({ tickLower: -100, tickUpper: 100 });
+    expect(rangeAroundTick(1, -276318)).toEqual({ tickLower: -276418, tickUpper: -276218 });
+  });
+  it("snaps the center to tickSpacing", () => {
+    // tick 57 with spacing 10 → center 60 → [ -940, 1060 ]
+    expect(rangeAroundTick(10, 57)).toEqual({ tickLower: -940, tickUpper: 1060 });
+  });
+});
+
+describe("recenterAutoRanges", () => {
+  const mk = (currency0: Address, currency1: Address, over: Record<string, unknown> = {}) => ({
+    currency0,
+    currency1,
+    fee: 68,
+    tickSpacing: 1,
+    tickLower: -100,
+    tickUpper: 100,
+    autoRange: true,
+    ...over,
+  });
+  const idOf = (currency0: Address, currency1: Address) =>
+    poolIdOf({ currency0, currency1, fee: 68, tickSpacing: 1, hooks: ZERO }).toLowerCase();
+
+  it("re-centers an auto pool onto its live tick", () => {
+    const items = [mk(DAI as Address, USDT as Address)];
+    const out = recenterAutoRanges(items, { [idOf(DAI as Address, USDT as Address)]: -276318 });
+    expect(out[0].tickLower).toBe(-276418);
+    expect(out[0].tickUpper).toBe(-276218);
+  });
+  it("leaves hand-edited pools (autoRange=false) untouched", () => {
+    const items = [mk(DAI as Address, USDT as Address, { autoRange: false })];
+    const out = recenterAutoRanges(items, { [idOf(DAI as Address, USDT as Address)]: -276318 });
+    expect(out[0].tickLower).toBe(-100);
+  });
+  it("returns the same reference when nothing changes (no tick / already centered)", () => {
+    const items = [mk(DAI as Address, USDT as Address)];
+    expect(recenterAutoRanges(items, {})).toBe(items); // no tick known
+    const centered = recenterAutoRanges(items, { [idOf(DAI as Address, USDT as Address)]: -276318 });
+    expect(recenterAutoRanges(centered, { [idOf(DAI as Address, USDT as Address)]: -276318 })).toBe(centered);
   });
 });
 
