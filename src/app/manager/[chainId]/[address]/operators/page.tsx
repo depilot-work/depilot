@@ -10,6 +10,7 @@ import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useOperators } from "@/hooks/useOperators";
 import { useRetireManager, DEAD_ADDRESS } from "@/hooks/useRetireManager";
+import { useTransferManager } from "@/hooks/useTransferManager";
 import { useMode } from "@/mode/ModeProvider";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
@@ -32,12 +33,16 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
   const { data: positions } = usePortfolio(manager, chainId);
   const { operators, isLoading, setOperator, isPending, isConfirming, error } = useOperators(manager, chainId);
   const retire = useRetireManager(manager, chainId);
+  const xfer = useTransferManager(manager, chainId);
 
   const [newOp, setNewOp] = useState("");
   const [burnConfirm, setBurnConfirm] = useState("");
+  const [newOwner, setNewOwner] = useState("");
+  const [ack, setAck] = useState(false);
   const isOwner = !!address && !!info && address.toLowerCase() === info.owner.toLowerCase();
   const busy = isPending || isConfirming;
   const retireBusy = retire.isPending || retire.isConfirming;
+  const xferBusy = xfer.isPending || xfer.isConfirming;
 
   // Burn is only safe when nothing is left behind: no idle balance and no open positions.
   const idleEmpty = !!info && info.idleBalances.every((b) => b === 0n);
@@ -45,13 +50,29 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
   const emptyKnown = !!info && positions !== undefined; // both reads settled
   const canBurn = isOwner && emptyKnown && idleEmpty && noPositions && !retireBusy;
 
-  // Ownership is gone once the burn confirms — leave the manager view.
+  // Transfer validation: a real, distinct address (not self / the manager / a dead-or-zero address).
+  const recipient = newOwner.trim();
+  const recipientLc = recipient.toLowerCase();
+  const isSelf = !!info && recipientLc === info.owner.toLowerCase();
+  const isManager = recipientLc === manager.toLowerCase();
+  const isDeadOrZero =
+    recipientLc === DEAD_ADDRESS.toLowerCase() || recipientLc === "0x0000000000000000000000000000000000000000";
+  const recipientValid = isAddress(recipient) && !isSelf && !isManager && !isDeadOrZero;
+  const canTransfer = isOwner && recipientValid && ack && !xferBusy;
+
+  // Ownership is gone once a burn or transfer confirms — leave the manager view.
   useEffect(() => {
     if (retire.isConfirmed) {
       toast("Manager burned");
       router.push("/");
     }
   }, [retire.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (xfer.isConfirmed) {
+      toast("Manager transferred");
+      router.push("/");
+    }
+  }, [xfer.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!isChainDeployed(chainId)) {
     return (
@@ -135,47 +156,95 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
       {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
 
       {advanced && (
-        <div className="card space-y-3 border border-danger p-4">
-          <div>
-            <h2 className="font-display text-[15px] font-semibold text-danger">Danger zone</h2>
-            <p className="mt-1 text-[12.5px] text-tx2">
-              Burn this manager — send its ownership NFT to a dead address ({shortAddr(DEAD_ADDRESS)}).
-              Control is renounced <span className="font-semibold">permanently</span>: no one can ever operate it
-              again and it drops out of your list. The contract forbids address(0), so a dead address is used.
-              This cannot be undone.
-            </p>
+        <div className="card space-y-4 border border-danger p-4">
+          <h2 className="font-display text-[15px] font-semibold text-danger">Danger zone</h2>
+
+          {/* Transfer ownership — hand the NFT (and all funds/positions) to another address. */}
+          <div className="space-y-2.5">
+            <div>
+              <h3 className="text-[13.5px] font-semibold text-tx">Transfer ownership</h3>
+              <p className="mt-1 text-[12.5px] text-tx2">
+                Hands over the Manager NFT — and with it every stablecoin, open position and all control — to
+                another address. Operators are cleared. Irreversible; make sure the address is correct and you
+                control it.
+              </p>
+            </div>
+            {!isOwner ? (
+              <Notice tone="warn">Only the owner can transfer this manager.</Notice>
+            ) : (
+              <div className="space-y-2.5">
+                <input
+                  className="num w-full rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[13px] outline-none placeholder:text-tx3"
+                  placeholder="New owner address 0x…"
+                  value={newOwner}
+                  onChange={(e) => setNewOwner(e.target.value)}
+                />
+                {recipient && !isAddress(recipient) && <p className="text-[12px] text-danger">Invalid address.</p>}
+                {isAddress(recipient) && isSelf && <p className="text-[12px] text-danger">That’s already the owner.</p>}
+                {isAddress(recipient) && isManager && <p className="text-[12px] text-danger">Can’t send to the manager itself.</p>}
+                {isAddress(recipient) && isDeadOrZero && <p className="text-[12px] text-danger">Use Burn below to retire the manager.</p>}
+                <label className="flex items-start gap-2 text-[12px] text-tx2">
+                  <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 accent-danger" />
+                  I understand this transfers all funds and control to this address.
+                </label>
+                <button
+                  className="rounded-[11px] border border-danger px-4 py-2.5 text-[13px] font-semibold text-danger transition hover:bg-danger hover:text-white disabled:opacity-50"
+                  disabled={!canTransfer}
+                  onClick={() => {
+                    xfer.transfer(info!.owner, recipient as Address);
+                    toast("Transferring manager…");
+                  }}
+                >
+                  {xferBusy ? "Transferring…" : "Transfer manager"}
+                </button>
+                {xfer.error && <Notice tone="danger">{friendlyError(xfer.error)}</Notice>}
+              </div>
+            )}
           </div>
 
-          {!isOwner ? (
-            <Notice tone="warn">Only the owner can burn this manager.</Notice>
-          ) : !emptyKnown ? (
-            <div className="text-[12.5px] text-tx3">Checking balances…</div>
-          ) : !idleEmpty || !noPositions ? (
-            <Notice tone="warn">
-              Withdraw all idle funds and close every position first — burning is only allowed when the manager
-              is empty.
-            </Notice>
-          ) : (
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                className="num w-40 rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[13px] outline-none placeholder:text-tx3"
-                placeholder="type BURN"
-                value={burnConfirm}
-                onChange={(e) => setBurnConfirm(e.target.value)}
-              />
-              <button
-                className="rounded-[11px] border border-danger px-4 py-2.5 text-[13px] font-semibold text-danger transition hover:bg-danger hover:text-white disabled:opacity-50"
-                disabled={!canBurn || burnConfirm.trim() !== "BURN"}
-                onClick={() => {
-                  retire.retire(info!.owner);
-                  toast("Burning manager…");
-                }}
-              >
-                {retireBusy ? "Burning…" : "Burn manager"}
-              </button>
+          <div className="border-t border-line" />
+
+          {/* Burn (retire) — send the NFT to a dead address; only when the manager is empty. */}
+          <div className="space-y-2.5">
+            <div>
+              <h3 className="text-[13.5px] font-semibold text-tx">Burn (retire)</h3>
+              <p className="mt-1 text-[12.5px] text-tx2">
+                Send its ownership NFT to a dead address ({shortAddr(DEAD_ADDRESS)}). Control is renounced{" "}
+                <span className="font-semibold">permanently</span>: no one can ever operate it again and it drops
+                out of your list. The contract forbids address(0), so a dead address is used. This cannot be undone.
+              </p>
             </div>
-          )}
-          {retire.error && <Notice tone="danger">{friendlyError(retire.error)}</Notice>}
+            {!isOwner ? (
+              <Notice tone="warn">Only the owner can burn this manager.</Notice>
+            ) : !emptyKnown ? (
+              <div className="text-[12.5px] text-tx3">Checking balances…</div>
+            ) : !idleEmpty || !noPositions ? (
+              <Notice tone="warn">
+                Withdraw all idle funds and close every position first — burning is only allowed when the manager
+                is empty.
+              </Notice>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  className="num w-40 rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[13px] outline-none placeholder:text-tx3"
+                  placeholder="type BURN"
+                  value={burnConfirm}
+                  onChange={(e) => setBurnConfirm(e.target.value)}
+                />
+                <button
+                  className="rounded-[11px] border border-danger px-4 py-2.5 text-[13px] font-semibold text-danger transition hover:bg-danger hover:text-white disabled:opacity-50"
+                  disabled={!canBurn || burnConfirm.trim() !== "BURN"}
+                  onClick={() => {
+                    retire.retire(info!.owner);
+                    toast("Burning manager…");
+                  }}
+                >
+                  {retireBusy ? "Burning…" : "Burn manager"}
+                </button>
+              </div>
+            )}
+            {retire.error && <Notice tone="danger">{friendlyError(retire.error)}</Notice>}
+          </div>
         </div>
       )}
     </div>
