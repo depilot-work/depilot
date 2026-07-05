@@ -13,6 +13,14 @@ export default async function Image({ params }: { params: { chainId: string; add
   const meta = await getManagerMeta(chainId, params.address);
   const title = meta.name || "Stablecoin LP Manager";
   const sub = `${meta.chainName ?? `chain ${chainId}`} · ${shortAddress(params.address)}`;
+  // Portfolio figures straight from the NFT metadata attributes (null → keep the static tagline).
+  const stats = meta.stats
+    ? [
+        { label: "Positions", value: String(meta.stats.positions) },
+        { label: "Total value", value: `$${meta.stats.totalUsdLabel}` },
+        { label: "Est. APR", value: `${(meta.stats.aprBps / 100).toFixed(2)}%` },
+      ]
+    : null;
 
   return new ImageResponse(
     (
@@ -57,9 +65,22 @@ export default async function Image({ params }: { params: { chainId: string; add
           <div style={{ marginTop: 22, fontSize: 30, color: "#9AA7B0" }}>{sub}</div>
         </div>
 
-        <div style={{ fontSize: 24, color: "#9AA7B0" }}>
-          NFT-owned vault earning auto-compounding fees on Uniswap v4.
-        </div>
+        {stats ? (
+          <div style={{ display: "flex", gap: 64 }}>
+            {stats.map((s) => (
+              <div key={s.label} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{ fontSize: 22, color: "#9AA7B0", textTransform: "uppercase", letterSpacing: 1 }}>
+                  {s.label}
+                </div>
+                <div style={{ fontSize: 46, fontWeight: 800, color: "#34E3AC" }}>{s.value}</div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div style={{ fontSize: 24, color: "#9AA7B0" }}>
+            NFT-owned vault earning auto-compounding fees on Uniswap v4.
+          </div>
+        )}
       </div>
     ),
     { ...size },
