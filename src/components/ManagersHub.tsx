@@ -5,7 +5,6 @@ import { useAccount, useChainId } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
 import { useManagers } from "@/hooks/useManagers";
 import { ManagerCard } from "@/components/ManagerCard";
-import { TreasuryFooter } from "@/components/TreasuryFooter";
 import { CreateManagerModal } from "@/components/CreateManagerModal";
 import { Notice } from "@/components/ui/Notice";
 import { friendlyError } from "@/lib/errors";
@@ -62,8 +61,6 @@ export function ManagersHub() {
           </div>
 
           {isLoading && <p className="text-[13px] text-tx3">Scanning factory logs…</p>}
-
-          {!!managers?.length && <TreasuryFooter manager={managers[0].manager} chainId={chainId} />}
         </>
       )}
     </div>

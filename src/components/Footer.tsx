@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { APP_NAME, ENVELOP_URL } from "@config/app";
+import { APP_NAME, ENVELOP_URL, GITHUB_URL } from "@config/app";
+import { GithubIcon } from "@/components/ui/Icon";
 
 // Site footer (server-rendered on every page) — crawlable internal + external links.
 export function Footer() {
@@ -22,8 +23,21 @@ export function Footer() {
           <Link href="/#faq" className="hover:text-tx">
             FAQ
           </Link>
+          <Link href="/app" className="hover:text-tx">
+            App
+          </Link>
         </nav>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3.5">
+          <a
+            href={GITHUB_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="Smart contracts on GitHub"
+            title="Smart contracts on GitHub"
+            className="text-tx3 transition hover:text-tx"
+          >
+            <GithubIcon size={18} />
+          </a>
           <span>
             {APP_NAME} — powered by{" "}
             <a href={ENVELOP_URL} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">

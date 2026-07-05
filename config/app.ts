@@ -3,6 +3,7 @@ export const APP_NAME = "unisafe";
 export const APP_TAGLINE = "Keep your stable safe & earn with Uniswap";
 export const APP_VERSION = "0.2.0"; // keep in sync with package.json
 export const ENVELOP_URL = "https://envelop.is";
+export const GITHUB_URL = "https://github.com/dao-envelop/uni-smart-wallet";
 
 // Canonical production origin (override per-env). Used for metadataBase, canonical, OG, sitemap, robots.
 export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://unisafe.envelop.is";
@@ -34,4 +35,7 @@ export const APP_KEYWORDS = [
 ];
 
 // External/social links (truthful only). sameAs for JSON-LD / footer linking.
-export const SOCIAL_LINKS: { label: string; url: string }[] = [{ label: "Envelop", url: ENVELOP_URL }];
+export const SOCIAL_LINKS: { label: string; url: string }[] = [
+  { label: "Envelop", url: ENVELOP_URL },
+  { label: "GitHub", url: GITHUB_URL },
+];
