@@ -1,0 +1,36 @@
+import { defineConfig, devices } from "@playwright/test";
+
+// Visual-regression harness. Screenshots key routes (baseline in e2e/visual.spec.ts-snapshots) and
+// diffs them after refactors so a broken layout fails CI. Runs against a production build with
+// NEXT_PUBLIC_E2E=1 (mock wallet auto-connected as a real manager owner) + NEXT_PUBLIC_DEFAULT_CHAIN_ID=1.
+// Determinism: animations disabled, reduced motion, and volatile values masked in the spec.
+const PORT = 3210;
+
+export default defineConfig({
+  testDir: "./e2e",
+  fullyParallel: false,
+  workers: 1,
+  timeout: 90_000,
+  expect: {
+    toHaveScreenshot: {
+      maxDiffPixelRatio: 0.01,
+      animations: "disabled",
+      caret: "hide",
+      scale: "css",
+    },
+  },
+  use: {
+    baseURL: `http://localhost:${PORT}`,
+    navigationTimeout: 45_000,
+  },
+  projects: [
+    { name: "desktop", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } } },
+    { name: "mobile", use: { ...devices["Pixel 5"], viewport: { width: 390, height: 844 } } },
+  ],
+  webServer: {
+    command: "npm run build:e2e && npm run start:e2e",
+    url: `http://localhost:${PORT}`,
+    timeout: 240_000,
+    reuseExistingServer: !process.env.CI,
+  },
+});
