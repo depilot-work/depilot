@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { isAddress, type Address } from "viem";
@@ -11,6 +11,7 @@ import { usePortfolio } from "@/hooks/usePortfolio";
 import { useOperators } from "@/hooks/useOperators";
 import { useRetireManager, DEAD_ADDRESS } from "@/hooks/useRetireManager";
 import { useTransferManager } from "@/hooks/useTransferManager";
+import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useMode } from "@/mode/ModeProvider";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
@@ -61,18 +62,14 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
   const canTransfer = isOwner && recipientValid && ack && !xferBusy;
 
   // Ownership is gone once a burn or transfer confirms — leave the manager view.
-  useEffect(() => {
-    if (retire.isConfirmed) {
-      toast("Manager burned");
-      router.push("/");
-    }
-  }, [retire.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (xfer.isConfirmed) {
-      toast("Manager transferred");
-      router.push("/");
-    }
-  }, [xfer.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
+  useOnConfirmed(retire.isConfirmed, () => {
+    toast("Manager burned");
+    router.push("/");
+  });
+  useOnConfirmed(xfer.isConfirmed, () => {
+    toast("Manager transferred");
+    router.push("/");
+  });
 
   if (!isChainDeployed(chainId)) {
     return (

@@ -19,6 +19,7 @@ import { Notice } from "@/components/ui/Notice";
 import { planWithdrawPositions, planCloseAll, otherToStable, haircutOther, WITHDRAW_HAIRCUT_BPS, type WithdrawToParams } from "@/lib/planner/withdraw";
 import { fmtAmount, shortAddr } from "@/lib/format";
 import { track } from "@/lib/analytics";
+import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { friendlyError } from "@/lib/errors";
 import type { PositionView } from "@/lib/types";
 
@@ -107,18 +108,18 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
       void buildResult(hs); // decode the executed txs → post-tx breakdown
     }
   }
-  useEffect(() => {
-    if (idleHook.isConfirmed && steps && steps[stepIdx]?.kind === "idle") {
+  useOnConfirmed(idleHook.isConfirmed, () => {
+    if (steps && steps[stepIdx]?.kind === "idle") {
       if (idleHook.hash) hashesRef.current.push(idleHook.hash);
       advance();
     }
-  }, [idleHook.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    if (posHook.isConfirmed && steps && steps[stepIdx]?.kind === "positions") {
+  });
+  useOnConfirmed(posHook.isConfirmed, () => {
+    if (steps && steps[stepIdx]?.kind === "positions") {
       if (posHook.hash) hashesRef.current.push(posHook.hash);
       advance();
     }
-  }, [posHook.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
+  });
   // A rejected/failed write never confirms, so the step machine would stay "busy" and lock the button.
   // Abort the sequence on error so the form re-enables (the friendly error is still shown).
   useEffect(() => {

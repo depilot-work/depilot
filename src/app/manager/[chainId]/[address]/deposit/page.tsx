@@ -16,6 +16,7 @@ import { useToast } from "@/components/ui/Toast";
 import { fmtAmount } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
 import { track } from "@/lib/analytics";
+import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 
 export default function DepositPage({ params }: { params: { chainId: string; address: string } }) {
   const chainId = Number(params.chainId);
@@ -37,19 +38,17 @@ export default function DepositPage({ params }: { params: { chainId: string; add
     if (!selected && stables?.length) setSelected(stables[0]);
   }, [stables, selected]);
 
-  useEffect(() => {
-    if (isConfirmed) {
-      track("deposit", {
-        chain_id: chainId,
-        token: selected ? meta(selected).symbol : undefined,
-        usd_total: Number(amount) || undefined,
-      });
-      toast("Deposit confirmed");
-      setAmount("");
-      refetch();
-      reset();
-    }
-  }, [isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
+  useOnConfirmed(isConfirmed, () => {
+    track("deposit", {
+      chain_id: chainId,
+      token: selected ? meta(selected).symbol : undefined,
+      usd_total: Number(amount) || undefined,
+    });
+    toast("Deposit confirmed");
+    setAmount("");
+    refetch();
+    reset();
+  });
 
   if (!isChainDeployed(chainId)) {
     return (
