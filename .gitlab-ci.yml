@@ -14,9 +14,9 @@ stages:
 variables:
   APP_DIR: /home/devops/unisafe
 
-# Unit tests + coverage gate. Runs in a node:20 container (the v8 coverage provider needs
-# Node >=20 for node:inspector/promises). `--user` keeps the workspace runner-owned so the next
-# checkout's git clean works. No env needed — data-layer tests stub fetch/env themselves.
+# Lint + typecheck + unit tests + coverage gate. Runs in a node:20 container (the v8 coverage
+# provider needs Node >=20 for node:inspector/promises). `--user` keeps the workspace runner-owned so
+# the next checkout's git clean works. No env needed — data-layer tests stub fetch/env themselves.
 test:
   stage: test
   tags:
@@ -30,7 +30,7 @@ test:
       -e HOME=/tmp -e npm_config_cache=/tmp/.npm
       -v "$CI_PROJECT_DIR":/app -w /app
       node:20-alpine
-      sh -c "npm ci && npm run test:run && npm run coverage"
+      sh -c "npm ci && npm run lint && npm run typecheck && npm run test:run && npm run coverage"
 
 deploy:
   stage: deploy
