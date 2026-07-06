@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Address } from "viem";
 import { useSetDescriptor } from "@/hooks/useSetDescriptor";
+import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { deploymentAddresses } from "@/lib/contracts";
 import { useToast } from "@/components/ui/Toast";
 import { WarnIcon } from "@/components/ui/Icon";
@@ -30,12 +31,10 @@ export function DescriptorNotice({
 
   const outdated = !!current && !!descriptorAddr && current.toLowerCase() !== descriptorAddr.toLowerCase();
 
-  useEffect(() => {
-    if (setDesc.isConfirmed) {
-      toast(outdated ? "Descriptor updated" : "Descriptor connected");
-      onConnected();
-    }
-  }, [setDesc.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
+  useOnConfirmed(setDesc.isConfirmed, () => {
+    toast(outdated ? "Descriptor updated" : "Descriptor connected");
+    onConnected();
+  });
 
   if (dismissed || !descriptorAddr) return null;
 

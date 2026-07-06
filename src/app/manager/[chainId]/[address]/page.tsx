@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { Address } from "viem";
 import { useAccount } from "wagmi";
 import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useFeeActions } from "@/hooks/useFeeActions";
+import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useManagerNft } from "@/hooks/useManagerNft";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { useMode } from "@/mode/ModeProvider";
@@ -51,13 +52,11 @@ export default function ManagerPage({ params }: { params: { chainId: string; add
   const currencies = info?.managedStables ?? [];
   const { get } = useTokenMetas(currencies, chainId);
 
-  useEffect(() => {
-    if (fees.isConfirmed) {
-      toast(fees.pendingFn === "reinvest" ? "Reinvested" : "Fees collected");
-      setClaimTarget(null);
-      refetch();
-    }
-  }, [fees.isConfirmed]); // eslint-disable-line react-hooks/exhaustive-deps
+  useOnConfirmed(fees.isConfirmed, () => {
+    toast(fees.pendingFn === "reinvest" ? "Reinvested" : "Fees collected");
+    setClaimTarget(null);
+    refetch();
+  });
 
   function confirmClaim(mode: "collect" | "reinvest", slippageBps: number) {
     if (!claimTarget) return;
