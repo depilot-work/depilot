@@ -169,15 +169,6 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
     if (!requested && stables?.length) setRequested(stables[0]);
   }, [stables, requested]);
 
-  if (!isChainDeployed(chainId)) {
-    return (
-      <div className="space-y-5">
-        <Back />
-        <Notice tone="warn" title="StableLP isn't on this network">Switch to a supported chain.</Notice>
-      </div>
-    );
-  }
-
   const recipient: string = dest === "wallet" ? owner ?? "" : dest === "manager" ? manager : custom;
   const recipientValid = isAddress(recipient);
   const m = requested ? meta(requested) : undefined;
@@ -199,6 +190,17 @@ export default function WithdrawPage({ params }: { params: { chainId: string; ad
       : 0n;
 
   const positionsValueS = useMemo(() => valueInRequested(effPositions, requested), [effPositions, requested]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // All hooks are above this point — early-return only after them (rules-of-hooks).
+  if (!isChainDeployed(chainId)) {
+    return (
+      <div className="space-y-5">
+        <Back />
+        <Notice tone="warn" title="StableLP isn't on this network">Switch to a supported chain.</Notice>
+      </div>
+    );
+  }
+
   const available = (useIdle ? idleReq : 0n) + positionsValueS;
 
   const idleUse = parsed ? (useIdle ? (parsed < idleReq ? parsed : idleReq) : 0n) : 0n;
