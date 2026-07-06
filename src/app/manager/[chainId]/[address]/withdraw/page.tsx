@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { decodeEventLog, erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Hex } from "viem";
@@ -20,6 +20,7 @@ import { planWithdrawPositions, planCloseAll, otherToStable, haircutOther, WITHD
 import { fmtAmount, shortAddr } from "@/lib/format";
 import { track } from "@/lib/analytics";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
+import { PageLoading } from "@/components/ui/Loading";
 import { friendlyError } from "@/lib/errors";
 import type { PositionView } from "@/lib/types";
 
@@ -30,7 +31,16 @@ type Step =
   | { kind: "idle"; items: { stable: Address; amount: bigint }[]; recipient: Address }
   | { kind: "positions"; params: WithdrawToParams };
 
-export default function WithdrawPage({ params }: { params: { chainId: string; address: string } }) {
+// useSearchParams (below, for the ?stable/?amount prefill) must sit inside a Suspense boundary.
+export default function WithdrawPage(props: { params: { chainId: string; address: string } }) {
+  return (
+    <Suspense fallback={<PageLoading lines={3} />}>
+      <WithdrawInner {...props} />
+    </Suspense>
+  );
+}
+
+function WithdrawInner({ params }: { params: { chainId: string; address: string } }) {
   const router = useRouter();
   const chainId = Number(params.chainId);
   const manager = params.address as Address;

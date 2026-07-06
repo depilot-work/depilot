@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { getManagerMeta, shortAddress } from "@/lib/server/managerMeta";
+import { getManagerMeta } from "@/lib/server/managerMeta";
+import { shortAddr } from "@/lib/format";
 import { SITE_URL } from "@config/app";
 
 // Per-manager metadata (title + share card). Overrides the generic /manager title and the root OG
@@ -13,7 +14,7 @@ export async function generateMetadata({
   const chainId = Number(params.chainId);
   const meta = await getManagerMeta(chainId, params.address);
   const name = meta.name || "Manager";
-  const short = shortAddress(params.address);
+  const short = shortAddr(params.address);
   const title = `${name} · ${short}`;
   const description = `${name} — a stablecoin LP manager on ${meta.chainName ?? "Uniswap v4"}, earning auto-compounding fees via unisafe.`;
   const url = `${SITE_URL}/manager/${chainId}/${params.address}`;

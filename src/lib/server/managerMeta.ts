@@ -19,8 +19,6 @@ export type ManagerMeta = {
   stats: ManagerStats | null;
 };
 
-export const shortAddress = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-
 const TOKEN_ID = 1n; // singleton ownership NFT
 
 // Parse the base64 (or URI-encoded) data:application/json tokenURI and pull the descriptor's
