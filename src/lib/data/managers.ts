@@ -1,5 +1,5 @@
-import type { Address } from "viem";
-import { parseAbiItem } from "viem";
+import type { Address, Hex } from "viem";
+import { decodeEventLog, parseAbiItem } from "viem";
 
 // Structural client type — avoids the viem/wagmi PublicClient generic-union mismatch
 // (OP-stack chains widen the block/tx types). We only need these two methods.
@@ -34,6 +34,20 @@ export const STABLELP_CREATED_EVENT = parseAbiItem(
 
 export type DiscoveredManager = { manager: Address; owner: Address; nonce: bigint; blockNumber: bigint };
 
+// The structural client returns raw `unknown` logs; decode each against the event ABI so the
+// args ({ manager, owner, nonce }) are typed instead of reached through with `as any`. The block
+// number is a log field (not an arg), read off the same raw log.
+type RawCreatedLog = { data: Hex; topics: [signature: Hex, ...args: Hex[]]; blockNumber: bigint };
+function decodeCreated(l: unknown): DiscoveredManager | undefined {
+  try {
+    const raw = l as RawCreatedLog;
+    const { args } = decodeEventLog({ abi: [STABLELP_CREATED_EVENT], data: raw.data, topics: raw.topics });
+    return { manager: args.manager, owner: args.owner, nonce: args.nonce, blockNumber: raw.blockNumber };
+  } catch {
+    return undefined;
+  }
+}
+
 export async function fetchManagersByOwner(
   client: LogClient,
   factory: Address,
@@ -44,14 +58,7 @@ export async function fetchManagersByOwner(
   const from = opts.fromBlock ?? 0n;
 
   const collect = (logs: unknown[]) =>
-    logs
-      .map((l) => ({
-        manager: (l as any).args.manager as Address,
-        owner: (l as any).args.owner as Address,
-        nonce: (l as any).args.nonce as bigint,
-        blockNumber: (l as any).blockNumber as bigint,
-      }))
-      .filter((m) => m.manager && m.owner);
+    logs.map(decodeCreated).filter((m): m is DiscoveredManager => !!m && !!m.manager && !!m.owner);
 
   const query = (fromBlock: bigint, toBlock: bigint) =>
     client.getLogs({

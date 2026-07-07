@@ -1,10 +1,17 @@
 import { describe, it, expect, vi } from "vitest";
-import { fetchOperators } from "./operators";
+import { encodeAbiParameters, encodeEventTopics, getAddress } from "viem";
+import { fetchOperators, OPERATOR_SET_EVENT } from "./operators";
 
-const MGR = "0xManager00000000000000000000000000000000" as const;
-const A = "0xAaA1111111111111111111111111111111111111" as const;
-const B = "0xBbB2222222222222222222222222222222222222" as const;
-const ev = (operator: string, allowed: boolean) => ({ args: { operator, allowed } });
+const MGR = "0xManager00000000000000000000000000000000" as const; // param only — never decoded
+const A = "0xaaa1111111111111111111111111111111111111" as const;
+const B = "0xbbb2222222222222222222222222222222222222" as const;
+
+// A real encoded OperatorSet log (operator indexed → topic; allowed non-indexed → data), matching
+// what the on-chain getLogs returns and what fetchOperators now decodes via decodeEventLog.
+const ev = (operator: `0x${string}`, allowed: boolean) => ({
+  topics: encodeEventTopics({ abi: [OPERATOR_SET_EVENT], eventName: "OperatorSet", args: { operator } }),
+  data: encodeAbiParameters([{ type: "bool" }], [allowed]),
+});
 
 describe("fetchOperators — folds OperatorSet logs (last per operator wins)", () => {
   it("returns only currently-allowed operators", async () => {
@@ -12,7 +19,7 @@ describe("fetchOperators — folds OperatorSet logs (last per operator wins)", (
       getBlockNumber: vi.fn(async () => 100n),
       getLogs: vi.fn(async () => [ev(A, true), ev(B, true), ev(A, false)]),
     };
-    expect(await fetchOperators(client, MGR)).toEqual([B]);
+    expect(await fetchOperators(client, MGR)).toEqual([getAddress(B)]);
   });
 
   it("re-enabling after a disable keeps the operator", async () => {
@@ -20,7 +27,7 @@ describe("fetchOperators — folds OperatorSet logs (last per operator wins)", (
       getBlockNumber: vi.fn(async () => 100n),
       getLogs: vi.fn(async () => [ev(A, true), ev(A, false), ev(A, true)]),
     };
-    expect(await fetchOperators(client, MGR)).toEqual([A]);
+    expect(await fetchOperators(client, MGR)).toEqual([getAddress(A)]);
   });
 
   it("falls back to chunked paging when the full-range query throws", async () => {
@@ -35,7 +42,7 @@ describe("fetchOperators — folds OperatorSet logs (last per operator wins)", (
     };
     const out = await fetchOperators(client, MGR, { fromBlock: 0n });
     expect(call).toBeGreaterThan(1);
-    expect(out.sort()).toEqual([A, B].sort());
+    expect(out.sort()).toEqual([getAddress(A), getAddress(B)].sort());
   });
 
   it("empty log set → no operators", async () => {

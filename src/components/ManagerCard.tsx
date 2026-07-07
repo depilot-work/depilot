@@ -41,6 +41,8 @@ export function ManagerCard({ manager, chainId }: { manager: Address; chainId: n
       {/* NFT artwork banner (square, full art) */}
       <div className="relative aspect-square w-full border-b border-line bg-bg">
         {nft.image ? (
+          // On-chain NFT artwork (a data-URI SVG or arbitrary tokenURI host), not a bundleable static
+          // asset — raw <img> renders the data URI directly without next/image domain config.
           // eslint-disable-next-line @next/next/no-img-element
           <img src={nft.image} alt={nft.name ?? "Manager NFT"} className="h-full w-full object-cover" />
         ) : (

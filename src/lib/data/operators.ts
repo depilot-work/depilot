@@ -1,5 +1,5 @@
-import type { Address } from "viem";
-import { parseAbiItem } from "viem";
+import type { Address, Hex } from "viem";
+import { decodeEventLog, parseAbiItem } from "viem";
 
 // No public operator enumeration on-chain (the list is internal), but OperatorSet is emitted on
 // every enable/disable (and on auto-clear at NFT transfer). Fold the logs to the current set.
@@ -9,6 +9,18 @@ type LogClient = {
   getBlockNumber(): Promise<bigint>;
   getLogs(args: unknown): Promise<unknown[]>;
 };
+
+// The structural client returns raw `unknown` logs; decode each against the event ABI so `.args`
+// is typed ({ operator, allowed }) instead of an `as any` reach-through.
+type RawLog = { data: Hex; topics: [signature: Hex, ...args: Hex[]] };
+function decodeOperatorSet(l: unknown) {
+  try {
+    const { data, topics } = l as RawLog;
+    return decodeEventLog({ abi: [OPERATOR_SET_EVENT], data, topics }).args;
+  } catch {
+    return undefined;
+  }
+}
 
 export async function fetchOperators(
   client: LogClient,
@@ -36,9 +48,10 @@ export async function fetchOperators(
   // Logs are chronological; the last entry per operator wins.
   const state = new Map<string, { addr: Address; allowed: boolean }>();
   for (const l of logs) {
-    const a = (l as any).args.operator as Address;
-    const allowed = (l as any).args.allowed as boolean;
-    if (a) state.set(a.toLowerCase(), { addr: a, allowed });
+    const args = decodeOperatorSet(l);
+    if (!args) continue;
+    const a = args.operator;
+    if (a) state.set(a.toLowerCase(), { addr: a, allowed: args.allowed });
   }
   return [...state.values()].filter((v) => v.allowed).map((v) => v.addr);
 }

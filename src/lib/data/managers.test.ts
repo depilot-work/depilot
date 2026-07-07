@@ -1,15 +1,18 @@
 import { describe, it, expect, vi } from "vitest";
-import { fetchManagersByOwner, filterByCurrentOwner, type DiscoveredManager } from "./managers";
-import type { Address } from "viem";
+import { encodeAbiParameters, encodeEventTopics, getAddress, type Address } from "viem";
+import { fetchManagersByOwner, filterByCurrentOwner, STABLELP_CREATED_EVENT, type DiscoveredManager } from "./managers";
 
-const FACTORY = "0xfactory0000000000000000000000000000000000" as const;
+const FACTORY = "0xfactory0000000000000000000000000000000000" as const; // param only — never decoded
 const OWNER = "0x1111111111111111111111111111111111111111" as const;
 const DEAD = "0x000000000000000000000000000000000000dEaD" as const;
 const M1 = "0xaaa1111111111111111111111111111111111111" as const;
 const M2 = "0xbbb2222222222222222222222222222222222222" as const;
 
-const log = (manager: string, blockNumber: bigint, nonce = 0n) => ({
-  args: { manager, owner: OWNER, nonce },
+// A real encoded StableLPManagerCreated log (manager+owner indexed → topics; nonce → data). The
+// block number is a log field, not an arg. Matches what fetchManagersByOwner now decodes.
+const log = (manager: `0x${string}`, blockNumber: bigint, nonce = 0n) => ({
+  topics: encodeEventTopics({ abi: [STABLELP_CREATED_EVENT], eventName: "StableLPManagerCreated", args: { manager, owner: OWNER } }),
+  data: encodeAbiParameters([{ type: "uint256" }], [nonce]),
   blockNumber,
 });
 
@@ -21,14 +24,15 @@ describe("fetchManagersByOwner", () => {
     };
     const out = await fetchManagersByOwner(client, FACTORY, OWNER, { fromBlock: 0n });
     expect(client.getLogs).toHaveBeenCalledTimes(1);
-    expect(out.map((m) => m.manager)).toEqual([M1, M2]);
+    expect(out.map((m) => m.manager)).toEqual([getAddress(M1), getAddress(M2)]);
     expect(out[0].blockNumber).toBe(10n);
   });
 
-  it("filters out logs missing manager/owner", async () => {
+  it("drops undecodable logs (wrong/garbage topics)", async () => {
     const client = {
       getBlockNumber: vi.fn(async () => 100n),
-      getLogs: vi.fn(async () => [log(M1, 1n), { args: { manager: undefined, owner: OWNER }, blockNumber: 2n }]),
+      // Second entry has empty topics → decodeEventLog throws → dropped.
+      getLogs: vi.fn(async () => [log(M1, 1n), { data: "0x" as const, topics: [] as const, blockNumber: 2n }]),
     };
     const out = await fetchManagersByOwner(client, FACTORY, OWNER);
     expect(out).toHaveLength(1);
@@ -47,7 +51,7 @@ describe("fetchManagersByOwner", () => {
     };
     const out = await fetchManagersByOwner(client, FACTORY, OWNER, { fromBlock: 0n });
     expect(call).toBeGreaterThan(1); // retried in chunks
-    expect(out.map((m) => m.manager)).toEqual([M1, M2]);
+    expect(out.map((m) => m.manager)).toEqual([getAddress(M1), getAddress(M2)]);
   });
 });
 

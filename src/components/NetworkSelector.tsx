@@ -20,6 +20,8 @@ function ChainIcon({ id, size = 18 }: { id: number; size?: number }) {
       </span>
     );
   }
+  // Remote CDN chain logo (arbitrary host) with an onError → letter-badge fallback; raw <img> avoids
+  // next/image remote-domain config and lets the fallback fire. Not a bundleable static asset.
   // eslint-disable-next-line @next/next/no-img-element
   return <img src={logo} alt="" width={size} height={size} className="shrink-0 rounded-full" onError={() => setBroken(true)} />;
 }
