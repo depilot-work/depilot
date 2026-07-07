@@ -186,3 +186,30 @@ export function planWithdrawSimple(args: {
     },
   };
 }
+
+// Deliverable value (in requested-stable raw units) of the given positions: the requested side at $1
+// par + the other side converted at the live pool price (otherToStable) then discounted by the withdraw
+// haircut. Mirrors planWithdrawPositions' valuation so Available / MAX reflect what can truly be withdrawn.
+export function valueInRequested(positions: readonly PositionView[], requested: Address | undefined): bigint {
+  if (!requested) return 0n;
+  const req = requested.toLowerCase();
+  let v = 0n;
+  for (const p of positions) {
+    const sIs0 = p.key.currency0.toLowerCase() === req;
+    const sAmt = sIs0 ? p.amount0 : p.amount1;
+    const otherAmt = sIs0 ? p.amount1 : p.amount0;
+    v += sAmt + haircutOther(otherToStable(otherAmt, p.sqrtPriceX96, sIs0));
+  }
+  return v;
+}
+
+// Sum of a stable's raw amount across all positions (both sides).
+export function sumSide(positions: readonly PositionView[], stable: Address): bigint {
+  const s = stable.toLowerCase();
+  let v = 0n;
+  for (const p of positions) {
+    if (p.key.currency0.toLowerCase() === s) v += p.amount0;
+    if (p.key.currency1.toLowerCase() === s) v += p.amount1;
+  }
+  return v;
+}

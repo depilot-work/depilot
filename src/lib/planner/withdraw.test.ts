@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { planWithdrawPositions, planWithdrawSimple, planCloseAll, otherToStable, WITHDRAW_HAIRCUT_BPS, type WithdrawToParams } from "./withdraw";
+import { planWithdrawPositions, planWithdrawSimple, planCloseAll, otherToStable, valueInRequested, sumSide, WITHDRAW_HAIRCUT_BPS, type WithdrawToParams } from "./withdraw";
 import type { PositionView, PoolKey } from "@/lib/types";
 
 const dec = (a: `0x${string}`) => (a.toLowerCase() === "0x6b175474e89094c44da98b954eedeac495271d0f" ? 18 : 6);
@@ -229,5 +229,27 @@ describe("planCloseAll", () => {
   it("errors when there are no positions", () => {
     const { error } = planCloseAll({ positions: [], requestedStable: USDC, recipient: RECIP });
     expect(error).toMatch(/no open positions/i);
+  });
+});
+
+describe("sumSide", () => {
+  it("sums the matching side across positions (USDC=currency0, USDT=currency1)", () => {
+    const ps = [pos(), pos({ salt: SALT2, amount0: 250_000_000n, amount1: 100_000_000n })];
+    expect(sumSide(ps, USDC)).toBe(1_250_000_000n); // 1000 + 250
+    expect(sumSide(ps, USDT)).toBe(600_000_000n); //  500 + 100
+  });
+  it("returns 0 for a stable not in any pair", () => {
+    expect(sumSide([pos()], DAI)).toBe(0n);
+  });
+});
+
+describe("valueInRequested", () => {
+  it("requested side at par + haircut-discounted other side (1:1 price)", () => {
+    // sqrtPriceX96 = 2^96 → other side values 1:1; haircut = 40bps.
+    const v = valueInRequested([pos()], USDC); // 1000 USDC + haircut(500 USDT)
+    expect(v).toBe(1_000_000_000n + (500_000_000n * (10_000n - BigInt(WITHDRAW_HAIRCUT_BPS))) / 10_000n);
+  });
+  it("returns 0 when requested is undefined", () => {
+    expect(valueInRequested([pos()], undefined)).toBe(0n);
   });
 });

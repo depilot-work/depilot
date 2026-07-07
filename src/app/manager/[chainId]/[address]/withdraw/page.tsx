@@ -1,36 +1,28 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { BackLink } from "@/components/BackLink";
 import { useRouter, useSearchParams } from "next/navigation";
-import { formatUnits, getAddress, isAddress, parseUnits, type Address, type Hex } from "viem";
-import { useAccount, usePublicClient } from "wagmi";
+import { formatUnits, isAddress, parseUnits, type Address } from "viem";
+import { useAccount } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
 import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
-import { useWithdraw } from "@/hooks/useWithdraw";
-import { useWithdrawIdle } from "@/hooks/useWithdrawIdle";
+import { useWithdrawFlow, type WithdrawSeqStep } from "@/hooks/useWithdrawFlow";
 import { useMode } from "@/mode/ModeProvider";
-import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { OptimizeChip } from "@/components/ai/OptimizeChip";
 import { Notice } from "@/components/ui/Notice";
 import { PreviewRow } from "@/components/ui/DataRow";
-import { planWithdrawPositions, planCloseAll, otherToStable, haircutOther, WITHDRAW_HAIRCUT_BPS, type WithdrawToParams } from "@/lib/planner/withdraw";
+import { WithdrawResult } from "@/components/manager/WithdrawResult";
+import { SourceRow, DestCard } from "@/components/manager/WithdrawControls";
+import { planWithdrawPositions, planCloseAll, valueInRequested, sumSide, WITHDRAW_HAIRCUT_BPS } from "@/lib/planner/withdraw";
 import { fmtAmount, shortAddr } from "@/lib/format";
-import { track } from "@/lib/analytics";
-import { useOnConfirmed } from "@/hooks/useOnConfirmed";
-import { decodeTransferFlows, flowsToList, type Flow, type TransferFilter } from "@/lib/tx/transfers";
 import { PageLoading } from "@/components/ui/Loading";
 import { friendlyError } from "@/lib/errors";
-import type { PositionView } from "@/lib/types";
 
 type Dest = "wallet" | "manager" | "custom";
-// A sequenced withdrawal step (mixed flows run idle via the escape hatch + positions via withdrawTo).
-type Step =
-  | { kind: "idle"; items: { stable: Address; amount: bigint }[]; recipient: Address }
-  | { kind: "positions"; params: WithdrawToParams };
 
 // useSearchParams (below, for the ?stable/?amount prefill) must sit inside a Suspense boundary.
 export default function WithdrawPage(props: { params: { chainId: string; address: string } }) {
@@ -49,7 +41,6 @@ function WithdrawInner({ params }: { params: { chainId: string; address: string 
   const { address: owner } = useAccount();
   const { mode } = useMode();
   const advanced = mode === "advanced";
-  const toast = useToast();
   const search = useSearchParams();
 
   const { data: info } = useManagerInfo(manager, chainId);
@@ -78,91 +69,8 @@ function WithdrawInner({ params }: { params: { chainId: string; address: string 
   const [idleSource, setIdleSource] = useState(true);
   const [deselected, setDeselected] = useState<Set<string>>(new Set());
 
-  const idleHook = useWithdrawIdle(manager, chainId);
-  const posHook = useWithdraw(manager, chainId);
-  const client = usePublicClient();
-
-  // Sequenced execution: run steps one tx at a time.
-  const [steps, setSteps] = useState<Step[] | null>(null);
-  const [stepIdx, setStepIdx] = useState(0);
-  const hashesRef = useRef<Hex[]>([]);
-  // Analytics context for the withdraw event, fired once the whole sequence completes.
-  const evtRef = useRef<{ kind: "idle" | "positions" | "all"; usd?: number } | null>(null);
-  // Post-tx breakdown (decoded from the executed transactions' Transfer events).
-  const [result, setResult] = useState<{ toRecipient: Flow[]; toManager: Flow[] } | null>(null);
-
-  function fireStep(s: Step) {
-    if (s.kind === "idle") idleHook.withdrawIdleBatch(s.items, s.recipient);
-    else if (s.params) posHook.withdraw(s.params);
-  }
-  function startSteps(s: Step[]) {
-    if (!s.length) return;
-    setSteps(s);
-    setStepIdx(0);
-    fireStep(s[0]);
-  }
-  function advance() {
-    if (!steps) return;
-    const next = stepIdx + 1;
-    if (next < steps.length) {
-      setStepIdx(next);
-      fireStep(steps[next]);
-    } else {
-      toast("Withdrawal complete");
-      if (evtRef.current) {
-        track("withdraw", { chain_id: chainId, kind: evtRef.current.kind, usd_total: evtRef.current.usd });
-        evtRef.current = null;
-      }
-      setSteps(null);
-      const hs = hashesRef.current;
-      hashesRef.current = [];
-      void buildResult(hs); // decode the executed txs → post-tx breakdown
-    }
-  }
-  useOnConfirmed(idleHook.isConfirmed, () => {
-    if (steps && steps[stepIdx]?.kind === "idle") {
-      if (idleHook.hash) hashesRef.current.push(idleHook.hash);
-      advance();
-    }
-  });
-  useOnConfirmed(posHook.isConfirmed, () => {
-    if (steps && steps[stepIdx]?.kind === "positions") {
-      if (posHook.hash) hashesRef.current.push(posHook.hash);
-      advance();
-    }
-  });
-  // A rejected/failed write never confirms, so the step machine would stay "busy" and lock the button.
-  // Abort the sequence on error so the form re-enables (the friendly error is still shown).
-  useEffect(() => {
-    if ((idleHook.error || posHook.error) && steps) {
-      setSteps(null);
-      hashesRef.current = [];
-    }
-  }, [idleHook.error, posHook.error]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Decode the executed transactions' ERC20 Transfer events into recipient/manager flows.
-  async function buildResult(hashes: Hex[]) {
-    if (!client || hashes.length === 0) return;
-    const recip = recipient && isAddress(recipient) ? getAddress(recipient) : undefined;
-    const mgr = getAddress(manager);
-    const receipts = [];
-    for (const h of hashes) {
-      try {
-        receipts.push(await client.getTransactionReceipt({ hash: h }));
-      } catch {
-        /* receipt fetch failed — skip */
-      }
-    }
-    // Recipient checked before manager (first-match wins) — matches the original else-if.
-    const filters: Record<string, TransferFilter> = {};
-    if (recip) filters.toRecipient = { to: recip };
-    filters.toManager = { to: mgr };
-    const f = decodeTransferFlows(
-      receipts.flatMap((r) => r.logs),
-      filters,
-    );
-    setResult({ toRecipient: flowsToList(f.toRecipient ?? {}), toManager: flowsToList(f.toManager ?? {}) });
-  }
+  const recipient: string = dest === "wallet" ? owner ?? "" : dest === "manager" ? manager : custom;
+  const flow = useWithdrawFlow(manager, chainId, recipient);
 
   useEffect(() => {
     const qsStable = search.get("stable");
@@ -174,7 +82,6 @@ function WithdrawInner({ params }: { params: { chainId: string; address: string 
     if (!requested && stables?.length) setRequested(stables[0]);
   }, [stables, requested]);
 
-  const recipient: string = dest === "wallet" ? owner ?? "" : dest === "manager" ? manager : custom;
   const recipientValid = isAddress(recipient);
   const m = requested ? meta(requested) : undefined;
   const parsed = amount && m ? safe(() => parseUnits(amount, m.decimals)) : undefined;
@@ -215,7 +122,7 @@ function WithdrawInner({ params }: { params: { chainId: string; address: string 
       ? planWithdrawPositions({ positions: effPositions, requestedStable: requested, amount: positionAmount, recipient: recipient as Address, dec })
       : undefined;
 
-  const busy = steps !== null || idleHook.isPending || idleHook.isConfirming || posHook.isPending || posHook.isConfirming;
+  const busy = flow.busy;
   const planError = positionAmount > 0n ? planPos?.error : undefined;
   // Recipient == the manager itself ⇒ idle is already there, so the idle transfer is a wasteful no-op; skip it.
   const sameAsManager = recipientValid && recipient.toLowerCase() === manager.toLowerCase();
@@ -225,11 +132,10 @@ function WithdrawInner({ params }: { params: { chainId: string; address: string 
 
   function execute() {
     if (!requested || !parsed) return;
-    const s: Step[] = [];
+    const s: WithdrawSeqStep[] = [];
     if (idleStep) s.push({ kind: "idle", items: [{ stable: requested, amount: idleUse }], recipient: recipient as Address });
     if (positionAmount > 0n && planPos?.params) s.push({ kind: "positions", params: planPos.params });
-    evtRef.current = { kind: positionAmount > 0n ? "positions" : "idle", usd: Number(amount) || undefined };
-    startSteps(s);
+    flow.startSteps(s, { kind: positionAmount > 0n ? "positions" : "idle", usd: Number(amount) || undefined });
   }
 
   // Everything the manager can send out: any open position OR any non-zero idle balance.
@@ -241,12 +147,11 @@ function WithdrawInner({ params }: { params: { chainId: string; address: string 
   function executeAll() {
     if (!recipientValid || !hasAnything) return;
     const recip = recipient as Address;
-    evtRef.current = { kind: "all" };
 
     if (allPositions.length === 0) {
       // Idle-only manager: sweep every managed stable's current idle balance in one batch tx.
       const sweep = (stables ?? []).map((s, i) => ({ stable: s, amount: info?.idleBalances[i] ?? 0n }));
-      startSteps([{ kind: "idle", items: sweep, recipient: recip }]);
+      flow.startSteps([{ kind: "idle", items: sweep, recipient: recip }], { kind: "all" });
       return;
     }
 
@@ -261,7 +166,7 @@ function WithdrawInner({ params }: { params: { chainId: string; address: string 
       const amt = cur + sideSum - delivered;
       return { stable: s, amount: amt > 0n ? amt : 0n };
     });
-    startSteps([{ kind: "positions", params: close.params }, { kind: "idle", items: sweep, recipient: recip }]);
+    flow.startSteps([{ kind: "positions", params: close.params }, { kind: "idle", items: sweep, recipient: recip }], { kind: "all" });
   }
 
   const destLabel = dest === "wallet" ? "my wallet" : dest === "manager" ? "Manager" : shortAddr(recipient || "0x", 6, 4);
@@ -270,8 +175,8 @@ function WithdrawInner({ params }: { params: { chainId: string; address: string 
   // swapped (other-side ≈ half) portion. Most is consumed by the actual swap loss, so real dust is less.
   const previewDust = ((positionAmount / 2n) * BigInt(WITHDRAW_HAIRCUT_BPS)) / 10000n;
   const showPreview = !!parsed && parsed > 0n && parsed <= available && !planError && (idleUse > 0n || !!planPos?.params);
-  const err = idleHook.error ?? posHook.error;
-  const phaseKind = steps?.[stepIdx]?.kind;
+  const err = flow.error;
+  const phaseKind = flow.phaseKind;
   const ctaLabel = busy
     ? phaseKind === "idle"
       ? "Withdrawing idle…"
@@ -299,8 +204,8 @@ function WithdrawInner({ params }: { params: { chainId: string; address: string 
 
         {!owner ? (
           <Notice title="Connect a wallet">Connect a wallet to withdraw.</Notice>
-        ) : result ? (
-          <ResultPanel result={result} meta={meta} onDone={() => { setResult(null); router.push(base); }} />
+        ) : flow.result ? (
+          <WithdrawResult result={flow.result} meta={meta} onDone={() => { flow.dismissResult(); router.push(base); }} />
         ) : (
           <div className="card space-y-4 p-5">
             {/* Destination */}
@@ -452,103 +357,6 @@ function WithdrawInner({ params }: { params: { chainId: string; address: string 
     </div>
   );
 }
-
-// Deliverable value (in requested-stable raw units) of the given positions: the requested side at $1
-// par + the other side converted at the live pool price (otherToStable) then discounted by the withdraw
-// haircut. Mirrors planWithdrawPositions' valuation so Available / MAX reflect what can truly be
-// withdrawn (no "Available 4.42 but the tx reverts").
-function valueInRequested(positions: readonly PositionView[], requested: Address | undefined): bigint {
-  if (!requested) return 0n;
-  const req = requested.toLowerCase();
-  let v = 0n;
-  for (const p of positions) {
-    const sIs0 = p.key.currency0.toLowerCase() === req;
-    const sAmt = sIs0 ? p.amount0 : p.amount1;
-    const otherAmt = sIs0 ? p.amount1 : p.amount0;
-    v += sAmt + haircutOther(otherToStable(otherAmt, p.sqrtPriceX96, sIs0));
-  }
-  return v;
-}
-
-// Sum of a stable's raw amount across all positions (both sides).
-function sumSide(positions: readonly PositionView[], stable: Address): bigint {
-  const s = stable.toLowerCase();
-  let v = 0n;
-  for (const p of positions) {
-    if (p.key.currency0.toLowerCase() === s) v += p.amount0;
-    if (p.key.currency1.toLowerCase() === s) v += p.amount1;
-  }
-  return v;
-}
-
-// Post-tx breakdown: actual ERC20 flows decoded from the executed transactions' Transfer events.
-function ResultPanel({
-  result,
-  meta,
-  onDone,
-}: {
-  result: { toRecipient: Flow[]; toManager: Flow[] };
-  meta: (a: Address) => { symbol: string; decimals: number };
-  onDone: () => void;
-}) {
-  const line = (f: Flow) => `${fmtAmount(f.value, meta(f.token).decimals, 4)} ${meta(f.token).symbol}`;
-  return (
-    <div className="card space-y-4 p-5">
-      <div className="flex items-center gap-2">
-        <span className="dot-live" />
-        <h2 className="font-display text-[16px] font-semibold">Withdrawal complete</h2>
-      </div>
-      <div className="space-y-2 rounded-[12px] border border-line2 bg-bg p-3.5">
-        <div className="text-[11px] uppercase tracking-[.06em] text-tx3">Sent to recipient</div>
-        {result.toRecipient.length ? (
-          result.toRecipient.map((f) => (
-            <div key={f.token} className="num text-[13.5px] font-semibold text-accent">{line(f)}</div>
-          ))
-        ) : (
-          <div className="text-[12px] text-tx3">—</div>
-        )}
-        {result.toManager.length > 0 && (
-          <>
-            <div className="mt-2 text-[11px] uppercase tracking-[.06em] text-tx3">Dust returned to manager</div>
-            {result.toManager.map((f) => (
-              <div key={f.token} className="num text-[12px] text-tx2">{line(f)}</div>
-            ))}
-          </>
-        )}
-      </div>
-      <button className="btn-accent w-full" onClick={onDone}>
-        Back to manager
-      </button>
-    </div>
-  );
-}
-
-function SourceRow({ label, checked, onToggle }: { label: string; checked: boolean; onToggle: () => void }) {
-  return (
-    <label className="num flex cursor-pointer items-center gap-2 rounded-[10px] border border-line bg-bg px-3 py-2 text-[12px] text-tx2">
-      <input type="checkbox" checked={checked} onChange={onToggle} className="accent-accent" />
-      {label}
-    </label>
-  );
-}
-
-function DestCard({ label, sub, active, onClick }: { label: string; sub: string; active: boolean; onClick: () => void }) {
-  return (
-    <button
-      onClick={onClick}
-      className={`flex min-w-[150px] flex-1 items-center gap-2.5 rounded-[12px] border px-3 py-2.5 text-left transition ${
-        active ? "border-accent-line bg-accent-soft" : "border-line bg-bg hover:border-line2"
-      }`}
-    >
-      <div className="min-w-0 flex-1">
-        <div className="text-[13.5px] font-semibold text-tx">{label}</div>
-        <div className="num truncate text-[10.5px] text-tx3">{sub}</div>
-      </div>
-      <span className={`text-[12px] font-bold ${active ? "text-accent" : "text-transparent"}`}>✓</span>
-    </button>
-  );
-}
-
 
 function safe<T>(fn: () => T): T | undefined {
   try {
