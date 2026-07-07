@@ -9,8 +9,7 @@ import { isChainDeployed } from "@/lib/contracts";
 import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useOperators } from "@/hooks/useOperators";
-import { useRetireManager, DEAD_ADDRESS } from "@/hooks/useRetireManager";
-import { useTransferManager } from "@/hooks/useTransferManager";
+import { useNftTransfer, DEAD_ADDRESS } from "@/hooks/useNftTransfer";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useMode } from "@/mode/ModeProvider";
 import { useToast } from "@/components/ui/Toast";
@@ -33,8 +32,8 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
   const { data: info } = useManagerInfo(manager, chainId);
   const { data: positions } = usePortfolio(manager, chainId);
   const { operators, isLoading, setOperator, isPending, isConfirming, error } = useOperators(manager, chainId);
-  const retire = useRetireManager(manager, chainId);
-  const xfer = useTransferManager(manager, chainId);
+  const burn = useNftTransfer(manager, chainId);
+  const xfer = useNftTransfer(manager, chainId);
 
   const [newOp, setNewOp] = useState("");
   const [burnConfirm, setBurnConfirm] = useState("");
@@ -42,14 +41,14 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
   const [ack, setAck] = useState(false);
   const isOwner = !!address && !!info && address.toLowerCase() === info.owner.toLowerCase();
   const busy = isPending || isConfirming;
-  const retireBusy = retire.isPending || retire.isConfirming;
+  const burnBusy = burn.isPending || burn.isConfirming;
   const xferBusy = xfer.isPending || xfer.isConfirming;
 
   // Burn is only safe when nothing is left behind: no idle balance and no open positions.
   const idleEmpty = !!info && info.idleBalances.every((b) => b === 0n);
   const noPositions = (positions ?? []).every((p) => p.liquidity === 0n);
   const emptyKnown = !!info && positions !== undefined; // both reads settled
-  const canBurn = isOwner && emptyKnown && idleEmpty && noPositions && !retireBusy;
+  const canBurn = isOwner && emptyKnown && idleEmpty && noPositions && !burnBusy;
 
   // Transfer validation: a real, distinct address (not self / the manager / a dead-or-zero address).
   const recipient = newOwner.trim();
@@ -62,7 +61,7 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
   const canTransfer = isOwner && recipientValid && ack && !xferBusy;
 
   // Ownership is gone once a burn or transfer confirms — leave the manager view.
-  useOnConfirmed(retire.isConfirmed, () => {
+  useOnConfirmed(burn.isConfirmed, () => {
     toast("Manager burned");
     router.push("/");
   });
@@ -232,15 +231,15 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
                   className="rounded-[11px] border border-danger px-4 py-2.5 text-[13px] font-semibold text-danger transition hover:bg-danger hover:text-white disabled:opacity-50"
                   disabled={!canBurn || burnConfirm.trim() !== "BURN"}
                   onClick={() => {
-                    retire.retire(info!.owner);
+                    burn.transfer(info!.owner, DEAD_ADDRESS);
                     toast("Burning manager…");
                   }}
                 >
-                  {retireBusy ? "Burning…" : "Burn manager"}
+                  {burnBusy ? "Burning…" : "Burn manager"}
                 </button>
               </div>
             )}
-            {retire.error && <Notice tone="danger">{friendlyError(retire.error)}</Notice>}
+            {burn.error && <Notice tone="danger">{friendlyError(burn.error)}</Notice>}
           </div>
         </div>
       )}

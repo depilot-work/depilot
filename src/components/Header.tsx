@@ -6,10 +6,7 @@ import { useAccount, useConnect, useDisconnect } from "wagmi";
 import { APP_NAME, APP_TAGLINE, APP_VERSION } from "@config/app";
 import { NetworkSelector } from "@/components/NetworkSelector";
 import { track } from "@/lib/analytics";
-
-function short(addr: string) {
-  return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
-}
+import { shortAddr } from "@/lib/format";
 
 export function Header() {
   const { address, isConnected, connector, chainId } = useAccount();
@@ -48,7 +45,7 @@ export function Header() {
         {isConnected && address ? (
           <button className="btn num inline-flex items-center gap-2" onClick={() => disconnect()} title="Disconnect" aria-label="Disconnect wallet">
             <span className="dot-live" />
-            {short(address)}
+            {shortAddr(address)}
           </button>
         ) : (
           <button className="btn-accent" disabled={isPending || !injected} onClick={() => injected && connect({ connector: injected })}>

@@ -1,5 +1,6 @@
 import { ImageResponse } from "next/og";
-import { getManagerMeta, shortAddress } from "@/lib/server/managerMeta";
+import { getManagerMeta } from "@/lib/server/managerMeta";
+import { shortAddr } from "@/lib/format";
 import { APP_NAME } from "@config/app";
 
 export const runtime = "nodejs";
@@ -12,7 +13,7 @@ export default async function Image({ params }: { params: { chainId: string; add
   const chainId = Number(params.chainId);
   const meta = await getManagerMeta(chainId, params.address);
   const title = meta.name || "Stablecoin LP Manager";
-  const sub = `${meta.chainName ?? `chain ${chainId}`} · ${shortAddress(params.address)}`;
+  const sub = `${meta.chainName ?? `chain ${chainId}`} · ${shortAddr(params.address)}`;
   // Portfolio figures straight from the NFT metadata attributes (null → keep the static tagline).
   const stats = meta.stats
     ? [
