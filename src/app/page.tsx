@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 import { HowItWorks } from "@/components/HowItWorks";
 import { TreasurySection } from "@/components/TreasurySection";
 import { JsonLd, faqSchema, softwareAppSchema } from "@/components/seo/JsonLd";
@@ -53,8 +54,8 @@ export default function HomePage() {
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {CHAINS.map((c) => (
             <div key={c.id} className="flex items-center gap-3 rounded-[13px] border border-line bg-s1 px-4 py-3.5">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={`/chains/${c.id}.svg`} alt={`${c.name} logo`} width={24} height={24} className="rounded-full" />
+              {/* Local /public chain logo — unoptimized: SVGs are already vectors (skips the optimizer + its SVG guard). */}
+              <Image src={`/chains/${c.id}.svg`} alt={`${c.name} logo`} width={24} height={24} className="rounded-full" unoptimized />
               <span className="text-[14px] font-semibold">{c.name}</span>
             </div>
           ))}

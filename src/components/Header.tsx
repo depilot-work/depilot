@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Image from "next/image";
 import { useEffect, useRef } from "react";
 import { useAccount, useConnect, useDisconnect } from "wagmi";
 import { APP_NAME, APP_TAGLINE, APP_VERSION } from "@config/app";
@@ -26,8 +27,8 @@ export function Header() {
   return (
     <header className="sticky top-0 z-40 flex items-center justify-between gap-6 border-b border-line bg-[rgba(10,12,16,.78)] px-7 py-4 backdrop-blur-[14px]">
       <Link href="/" className="flex items-center gap-2.5">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/envelop.svg" alt="Envelop" className="h-[34px] w-[34px]" />
+        {/* Local /public logo — unoptimized: SVG is already a vector (skips the optimizer + its SVG guard). */}
+        <Image src="/envelop.svg" alt="Envelop" width={34} height={34} className="h-[34px] w-[34px]" unoptimized />
         <div className="leading-tight">
           <div className="flex items-center gap-2">
             <span className="font-display text-[17px] font-bold text-accent">{APP_NAME}</span>
