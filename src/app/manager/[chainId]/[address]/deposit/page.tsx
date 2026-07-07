@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
+import { BackLink } from "@/components/BackLink";
 import { formatUnits, parseUnits, type Address } from "viem";
 import { useAccount } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
@@ -53,7 +53,7 @@ export default function DepositPage({ params }: { params: { chainId: string; add
   if (!isChainDeployed(chainId)) {
     return (
       <div className="space-y-5">
-        <Back />
+        <BackLink />
         <Notice tone="warn" title="StableLP isn't on this network">Switch to a supported chain.</Notice>
       </div>
     );
@@ -75,7 +75,7 @@ export default function DepositPage({ params }: { params: { chainId: string; add
 
   return (
     <div className="space-y-6">
-      <Back />
+      <BackLink />
       <ManagerNav base={base} />
 
       <div className="mx-auto max-w-[520px] space-y-4">
@@ -147,10 +147,3 @@ export default function DepositPage({ params }: { params: { chainId: string; add
   );
 }
 
-function Back() {
-  return (
-    <Link href="/" className="text-[12.5px] text-tx2 hover:text-tx">
-      ← all managers
-    </Link>
-  );
-}

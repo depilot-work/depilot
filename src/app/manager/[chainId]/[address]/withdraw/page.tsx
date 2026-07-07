@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { BackLink } from "@/components/BackLink";
 import { useRouter, useSearchParams } from "next/navigation";
 import { formatUnits, getAddress, isAddress, parseUnits, type Address, type Hex } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
@@ -16,6 +16,7 @@ import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { OptimizeChip } from "@/components/ai/OptimizeChip";
 import { Notice } from "@/components/ui/Notice";
+import { PreviewRow } from "@/components/ui/DataRow";
 import { planWithdrawPositions, planCloseAll, otherToStable, haircutOther, WITHDRAW_HAIRCUT_BPS, type WithdrawToParams } from "@/lib/planner/withdraw";
 import { fmtAmount, shortAddr } from "@/lib/format";
 import { track } from "@/lib/analytics";
@@ -199,7 +200,7 @@ function WithdrawInner({ params }: { params: { chainId: string; address: string 
   if (!isChainDeployed(chainId)) {
     return (
       <div className="space-y-5">
-        <Back />
+        <BackLink />
         <Notice tone="warn" title="StableLP isn't on this network">Switch to a supported chain.</Notice>
       </div>
     );
@@ -281,7 +282,7 @@ function WithdrawInner({ params }: { params: { chainId: string; address: string 
 
   return (
     <div className="space-y-6">
-      <Back />
+      <BackLink />
       <ManagerNav base={base} />
 
       <div className="mx-auto max-w-[560px] space-y-4">
@@ -480,15 +481,6 @@ function sumSide(positions: readonly PositionView[], stable: Address): bigint {
   return v;
 }
 
-function PreviewRow({ k, v }: { k: string; v: string }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="text-tx3">{k}</span>
-      <span className="num text-tx2">{v}</span>
-    </div>
-  );
-}
-
 // Post-tx breakdown: actual ERC20 flows decoded from the executed transactions' Transfer events.
 function ResultPanel({
   result,
@@ -557,13 +549,6 @@ function DestCard({ label, sub, active, onClick }: { label: string; sub: string;
   );
 }
 
-function Back() {
-  return (
-    <Link href="/" className="text-[12.5px] text-tx2 hover:text-tx">
-      ← all managers
-    </Link>
-  );
-}
 
 function safe<T>(fn: () => T): T | undefined {
   try {

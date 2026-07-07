@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
+import { BackLink } from "@/components/BackLink";
 import { isAddress, type Address } from "viem";
 import { useAccount, useChainId } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
@@ -14,6 +14,7 @@ import { defaultTickRange, recenterAutoRanges, type PoolCandidate } from "@/lib/
 import { poolIdOf } from "@/lib/planner/allocate";
 import { track } from "@/lib/analytics";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
+import { Notice } from "@/components/ui/Notice";
 import { fmtUsd, shortAddr } from "@/lib/format";
 import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import type { PoolConfig } from "@/lib/types";
@@ -95,13 +96,11 @@ export default function CreatePage() {
   const canSubmit = !!owner && pools.length > 0 && !nameTooLong && !isPending && !isConfirming;
 
   if (!isConnected) return <Notice>Connect a wallet to create a manager.</Notice>;
-  if (!deployed) return <Notice warn>StableLP is not deployed on this chain.</Notice>;
+  if (!deployed) return <Notice tone="warn">StableLP is not deployed on this chain.</Notice>;
 
   return (
     <div className="space-y-5">
-      <Link href="/" className="text-xs text-muted hover:text-fg">
-        ← all managers
-      </Link>
+      <BackLink />
       <h1 className="text-lg font-semibold">Create manager</h1>
 
       <Section title="Name">
@@ -295,6 +294,3 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function Notice({ children, warn }: { children: React.ReactNode; warn?: boolean }) {
-  return <div className={`panel p-6 ${warn ? "text-warn" : "text-muted"}`}>{children}</div>;
-}
