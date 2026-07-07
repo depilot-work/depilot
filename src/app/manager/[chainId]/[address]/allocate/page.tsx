@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { decodeEventLog, erc20Abi, getAddress, parseUnits, type Address, type Hex } from "viem";
+import { getAddress, parseUnits, type Address, type Hex } from "viem";
 import { usePublicClient } from "wagmi";
 import { deploymentAddresses, isChainDeployed } from "@/lib/contracts";
 import { useManagerInfo } from "@/hooks/useManagerInfo";
@@ -21,6 +21,7 @@ import { Notice } from "@/components/ui/Notice";
 import { poolIdOf, type AllocLeg } from "@/lib/planner/allocate";
 import { buildAllocLeg, type AllocSwapOverride } from "@/lib/planner/allocateRow";
 import { optimizeAllocate } from "@/lib/planner/optimizeAllocate";
+import { decodeTransferFlows, type Flow } from "@/lib/tx/transfers";
 import { track } from "@/lib/analytics";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { fmtAmount, fmtUsd, shortAddr, stableToUsd } from "@/lib/format";
@@ -37,7 +38,6 @@ type RowState = {
   used0: bigint;
   used1: bigint;
 };
-type Flow = { token: Address; value: bigint };
 
 export default function AllocatePage({ params }: { params: { chainId: string; address: string } }) {
   const router = useRouter();
@@ -91,23 +91,14 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
     }
     const PM = getAddress(pm);
     const MGR = getAddress(manager);
-    const prov: Record<string, bigint> = {};
-    const ret: Record<string, bigint> = {};
+    let prov: Record<string, bigint>, ret: Record<string, bigint>;
     try {
       const r = await client.getTransactionReceipt({ hash: h });
-      for (const l of r.logs) {
-        try {
-          const ev = decodeEventLog({ abi: erc20Abi, data: l.data, topics: l.topics });
-          if (ev.eventName !== "Transfer") continue;
-          const from = getAddress(ev.args.from as Address);
-          const to = getAddress(ev.args.to as Address);
-          const tok = getAddress(l.address);
-          if (from === MGR && to === PM) prov[tok] = (prov[tok] ?? 0n) + (ev.args.value as bigint);
-          else if (from === PM && to === MGR) ret[tok] = (ret[tok] ?? 0n) + (ev.args.value as bigint);
-        } catch {
-          /* non-Transfer */
-        }
-      }
+      // Net deployed = manager→PoolManager transfers minus residual PoolManager→manager returns.
+      ({ deployed: prov, returned: ret } = decodeTransferFlows(r.logs, {
+        deployed: { from: MGR, to: PM },
+        returned: { from: PM, to: MGR },
+      }));
     } catch {
       router.push(base);
       return;
