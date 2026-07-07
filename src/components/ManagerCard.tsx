@@ -2,13 +2,11 @@
 
 import Link from "next/link";
 import type { Address } from "viem";
-import { useManagerInfo } from "@/hooks/useManagerInfo";
-import { usePortfolio } from "@/hooks/usePortfolio";
-import { useTokenMetas } from "@/hooks/useTokenMetas";
+import { useManagerView } from "@/hooks/useManagerView";
 import { useManagerNft } from "@/hooks/useManagerNft";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { chainShort } from "@config/chainMeta";
-import { fmtUsd, shortAddr, stableToUsd } from "@/lib/format";
+import { fmtUsd, shortAddr } from "@/lib/format";
 
 // Generative mint orb shown (full-bleed) when the NFT has no on-chain image yet.
 function OrbFill({ seed }: { seed: string }) {
@@ -29,19 +27,10 @@ function OrbFill({ seed }: { seed: string }) {
 }
 
 export function ManagerCard({ manager, chainId }: { manager: Address; chainId: number; blockNumber?: bigint }) {
-  const { data } = useManagerInfo(manager, chainId);
-  const { data: positions } = usePortfolio(manager, chainId);
-  const { get } = useTokenMetas(data?.managedStables, chainId);
+  const { info, tvl, get } = useManagerView(manager, chainId);
   const nft = useManagerNft(manager, chainId);
 
-  const stables = data?.managedStables ?? [];
-  const idleUsd = data?.idleBalances.reduce((s, b, i) => s + stableToUsd(b, get(stables[i]).decimals), 0) ?? 0;
-  const posUsd =
-    positions?.reduce(
-      (s, p) => s + stableToUsd(p.amount0, get(p.key.currency0).decimals) + stableToUsd(p.amount1, get(p.key.currency1).decimals),
-      0,
-    ) ?? 0;
-  const tvl = idleUsd + posUsd;
+  const stables = info?.managedStables ?? [];
   const glyphTokens = stables.map((a) => ({ address: a, symbol: get(a).symbol }));
 
   return (
@@ -86,7 +75,7 @@ export function ManagerCard({ manager, chainId }: { manager: Address; chainId: n
         <div className="grid grid-cols-2 gap-1.5">
           <div className="rounded-[10px] border border-line bg-white/[.025] px-2.5 py-1.5">
             <div className="text-[10px] text-tx3">Pools</div>
-            <div className="num font-display text-[14px] font-semibold">{data?.pools.length ?? 0}</div>
+            <div className="num font-display text-[14px] font-semibold">{info?.pools.length ?? 0}</div>
           </div>
           <div className="rounded-[10px] border border-line bg-white/[.025] px-2.5 py-1.5">
             <div className="text-[10px] text-tx3">Avg APR</div>

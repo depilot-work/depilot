@@ -6,8 +6,10 @@ import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { TokenIcon } from "@/components/TokenIcon";
 import { BackButton } from "@/components/BackButton";
 import { Copyable } from "@/components/CopyButton";
+import { Stat, Field } from "@/components/ui/DataRow";
 import { SUPPORTED_CHAINS } from "@config/chains";
 import { fmtDate, fmtUsd, shortAddr } from "@/lib/format";
+import { feeAprPct } from "@/lib/valuation";
 import type { PoolStats } from "@/lib/data/pools";
 
 export default function PoolCardPage({ params }: { params: { chainId: string; poolId: string } }) {
@@ -41,8 +43,7 @@ function PoolCard({ chainId, pool }: { chainId: number; pool: PoolStats }) {
   const explorer = SUPPORTED_CHAINS.find((c) => c.id === chainId)?.blockExplorers?.default?.url;
 
   // Fee APR from the average daily fees over the loaded window (today's partial day alone is noisy).
-  const avgDailyFees = pool.days.length ? pool.days.reduce((s, d) => s + d.feesUsd, 0) / pool.days.length : 0;
-  const feeApr = pool.tvlUsd > 0 ? (avgDailyFees / pool.tvlUsd) * 365 * 100 : undefined;
+  const feeApr = feeAprPct(pool.days, pool.tvlUsd);
 
   return (
     <div className="space-y-4">
@@ -135,24 +136,6 @@ function PoolCard({ chainId, pool }: { chainId: number; pool: PoolStats }) {
           </a>
         )}
       </div>
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="panel p-3">
-      <div className="text-xs text-muted">{label}</div>
-      <div className="num mt-1 text-lg text-fg">{value}</div>
-    </div>
-  );
-}
-
-function Field({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <div className="text-xs text-muted">{label}</div>
-      <div className="num text-fg">{value}</div>
     </div>
   );
 }

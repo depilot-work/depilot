@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import { BackLink } from "@/components/BackLink";
 import { useRouter } from "next/navigation";
 import { getAddress, parseUnits, type Address, type Hex } from "viem";
 import { usePublicClient } from "wagmi";
@@ -18,6 +18,7 @@ import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { IdleSummary } from "@/components/manager/IdleSummary";
 import { OptimizeChip } from "@/components/ai/OptimizeChip";
 import { Notice } from "@/components/ui/Notice";
+import { PreviewRow } from "@/components/ui/DataRow";
 import { poolIdOf, type AllocLeg } from "@/lib/planner/allocate";
 import { buildAllocLeg, type AllocSwapOverride } from "@/lib/planner/allocateRow";
 import { optimizeAllocate } from "@/lib/planner/optimizeAllocate";
@@ -169,7 +170,7 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
   if (!isChainDeployed(chainId)) {
     return (
       <div className="space-y-5">
-        <Back />
+        <BackLink />
         <Notice tone="warn" title="StableLP isn't on this network">Switch to a supported chain.</Notice>
       </div>
     );
@@ -218,7 +219,7 @@ export default function AllocatePage({ params }: { params: { chainId: string; ad
 
   return (
     <div className="space-y-6">
-      <Back />
+      <BackLink />
       <ManagerNav base={base} />
 
       {result ? (
@@ -656,15 +657,6 @@ function DisabledPoolRow({
   );
 }
 
-function PreviewRow({ k, v }: { k: string; v: string }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="text-tx3">{k}</span>
-      <span className="num text-tx2">{v}</span>
-    </div>
-  );
-}
-
 // Post-tx breakdown: net deployed into positions vs residual returned to idle (decoded from Transfers).
 function AllocResult({
   result,
@@ -703,10 +695,3 @@ function AllocResult({
   );
 }
 
-function Back() {
-  return (
-    <Link href="/" className="text-[12.5px] text-tx2 hover:text-tx">
-      ← all managers
-    </Link>
-  );
-}

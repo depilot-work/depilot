@@ -1,15 +1,12 @@
 "use client";
 
-import Link from "next/link";
+import { BackLink } from "@/components/BackLink";
 import { useState } from "react";
 import type { Address } from "viem";
-import { useAccount } from "wagmi";
-import { useManagerInfo } from "@/hooks/useManagerInfo";
-import { usePortfolio } from "@/hooks/usePortfolio";
+import { useManagerView } from "@/hooks/useManagerView";
 import { useFeeActions } from "@/hooks/useFeeActions";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useManagerNft } from "@/hooks/useManagerNft";
-import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { useMode } from "@/mode/ModeProvider";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
@@ -21,7 +18,7 @@ import { AvailablePools } from "@/components/manager/AvailablePools";
 import { CopyButton } from "@/components/CopyButton";
 import { deploymentAddresses, isChainDeployed } from "@/lib/contracts";
 import { chainShort } from "@config/chainMeta";
-import { fmtUsd, inRange, shortAddr, stableToUsd } from "@/lib/format";
+import { fmtUsd, inRange, shortAddr } from "@/lib/format";
 import { planReinvestLeg } from "@/lib/planner/allocate";
 import { friendlyError } from "@/lib/errors";
 import { Notice } from "@/components/ui/Notice";
@@ -33,16 +30,12 @@ export default function ManagerPage({ params }: { params: { chainId: string; add
   const base = `/manager/${chainId}/${manager}`;
   const { mode } = useMode();
   const advanced = mode === "advanced";
-  const { address } = useAccount();
   const toast = useToast();
 
-  const { data: info } = useManagerInfo(manager, chainId);
-  const { data: positions, refetch } = usePortfolio(manager, chainId);
+  const { info, positions, isOwner, idleUsd, tvl, get, refetch } = useManagerView(manager, chainId);
   const nft = useManagerNft(manager, chainId);
   const fees = useFeeActions(manager, chainId);
   const [claimTarget, setClaimTarget] = useState<PositionView | null>(null);
-
-  const isOwner = !!address && !!info && address.toLowerCase() === info.owner.toLowerCase();
 
   // Descriptor health: missing, or pointing at an older descriptor than the app's current one.
   const appDescriptor = deploymentAddresses(chainId).descriptor;
@@ -50,7 +43,6 @@ export default function ManagerPage({ params }: { params: { chainId: string; add
     nft.hasDescriptor && !!appDescriptor && nft.descriptor?.toLowerCase() !== appDescriptor.toLowerCase();
 
   const currencies = info?.managedStables ?? [];
-  const { get } = useTokenMetas(currencies, chainId);
 
   useOnConfirmed(fees.isConfirmed, () => {
     toast(fees.pendingFn === "reinvest" ? "Reinvested" : "Fees collected");
@@ -76,13 +68,6 @@ export default function ManagerPage({ params }: { params: { chainId: string; add
     );
   }
 
-  const idleUsd = info?.idleBalances.reduce((s, b, i) => s + stableToUsd(b, get(currencies[i]).decimals), 0) ?? 0;
-  const posUsd =
-    positions?.reduce(
-      (s, p) => s + stableToUsd(p.amount0, get(p.key.currency0).decimals) + stableToUsd(p.amount1, get(p.key.currency1).decimals),
-      0,
-    ) ?? 0;
-  const tvl = idleUsd + posUsd;
   const inRangeCount = positions?.filter((p) => inRange(p)).length ?? 0;
   const busy = fees.isPending || fees.isConfirming;
 
@@ -181,14 +166,6 @@ export default function ManagerPage({ params }: { params: { chainId: string; add
         onConfirm={confirmClaim}
       />
     </div>
-  );
-}
-
-function BackLink() {
-  return (
-    <Link href="/" className="text-[12.5px] text-tx2 hover:text-tx">
-      ← all managers
-    </Link>
   );
 }
 

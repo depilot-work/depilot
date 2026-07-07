@@ -8,6 +8,7 @@ import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { CopyButton } from "@/components/CopyButton";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { fmtAmount, fmtUsd, inRange, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
+import { feeAprPct } from "@/lib/valuation";
 import type { PositionView } from "@/lib/types";
 
 const clamp = (n: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, n));
@@ -38,8 +39,7 @@ export function PositionCard({
   const valueUsd = stableToUsd(p.amount0, t0.decimals) + stableToUsd(p.amount1, t1.decimals);
   const feesUsd = stableToUsd(p.fees0, t0.decimals) + stableToUsd(p.fees1, t1.decimals);
 
-  const avgDailyFees = pool?.days.length ? pool.days.reduce((s, d) => s + d.feesUsd, 0) / pool.days.length : 0;
-  const apr = pool && pool.tvlUsd > 0 ? (avgDailyFees / pool.tvlUsd) * 365 * 100 : undefined;
+  const apr = feeAprPct(pool?.days, pool?.tvlUsd ?? 0);
 
   // Human price (token1 per token0) accounting for decimals; tick→price.
   const dec = t0.decimals - t1.decimals;

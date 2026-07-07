@@ -9,8 +9,10 @@ import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { TokenIcon } from "@/components/TokenIcon";
 import { BackButton } from "@/components/BackButton";
 import { Copyable } from "@/components/CopyButton";
+import { Stat, Field } from "@/components/ui/DataRow";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { fmtAmount, fmtDate, fmtUsd, inRange, shortAddr, stableToUsd } from "@/lib/format";
+import { feeAprPct } from "@/lib/valuation";
 
 // price of token1 in token0 at a given tick (1.0001^tick).
 function priceAtTick(tick: number): number {
@@ -48,8 +50,7 @@ export default function PositionCardPage({
           const principalUsd = stableToUsd(p.amount0, t0.decimals) + stableToUsd(p.amount1, t1.decimals);
           const feesUsd = stableToUsd(p.fees0, t0.decimals) + stableToUsd(p.fees1, t1.decimals);
           const ageDays = (Date.now() / 1000 - Number(p.openedAt)) / 86400;
-          const avgDailyFees = pool?.days.length ? pool.days.reduce((s, d) => s + d.feesUsd, 0) / pool.days.length : 0;
-          const poolApr = pool && pool.tvlUsd > 0 ? (avgDailyFees / pool.tvlUsd) * 365 * 100 : undefined;
+          const poolApr = feeAprPct(pool?.days, pool?.tvlUsd ?? 0);
           return (
             <div className="space-y-4">
               {/* Header */}
@@ -113,24 +114,6 @@ export default function PositionCardPage({
           );
         })()
       )}
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="panel p-3">
-      <div className="text-xs text-muted">{label}</div>
-      <div className="num mt-1 text-lg text-fg">{value}</div>
-    </div>
-  );
-}
-
-function Field({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <div className="text-xs text-muted">{label}</div>
-      <div className="num text-fg">{value}</div>
     </div>
   );
 }

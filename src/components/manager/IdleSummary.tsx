@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { formatUnits, type Address } from "viem";
 import { TokenIcon } from "@/components/TokenIcon";
-import { fmtAmount, fmtUsd, stableToUsd } from "@/lib/format";
+import { fmtAmount, fmtUsd } from "@/lib/format";
+import { idleUsd as calcIdleUsd } from "@/lib/valuation";
 
 // "Idle on manager" panel — uninvested stablecoin balances sitting on the manager. Shared by the
 // Portfolio and Allocate tabs. `idleBalances` is index-aligned to `stables` (info.managedStables).
@@ -24,7 +25,7 @@ export function IdleSummary({
   withdrawBase?: string; // e.g. `/manager/<chainId>/<addr>` — enables per-chip "Withdraw" shortcut
 }) {
   if (!stables.length) return null;
-  const idleUsd = stables.reduce((s, a, i) => s + stableToUsd(idleBalances[i] ?? 0n, get(a).decimals), 0);
+  const idleUsd = calcIdleUsd(stables, idleBalances, get);
   const overSet = new Set((over ?? []).map((a) => a.toLowerCase()));
 
   return (

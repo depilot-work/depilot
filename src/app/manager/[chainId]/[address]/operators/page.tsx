@@ -1,13 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import { BackLink } from "@/components/BackLink";
 import { useRouter } from "next/navigation";
 import { isAddress, type Address } from "viem";
-import { useAccount } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
-import { useManagerInfo } from "@/hooks/useManagerInfo";
-import { usePortfolio } from "@/hooks/usePortfolio";
+import { useManagerView } from "@/hooks/useManagerView";
 import { useOperators } from "@/hooks/useOperators";
 import { useNftTransfer, DEAD_ADDRESS } from "@/hooks/useNftTransfer";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
@@ -24,13 +22,11 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
   const manager = params.address as Address;
   const base = `/manager/${chainId}/${manager}`;
   const router = useRouter();
-  const { address } = useAccount();
   const { mode } = useMode();
   const advanced = mode === "advanced";
   const toast = useToast();
 
-  const { data: info } = useManagerInfo(manager, chainId);
-  const { data: positions } = usePortfolio(manager, chainId);
+  const { info, positions, isOwner } = useManagerView(manager, chainId);
   const { operators, isLoading, setOperator, isPending, isConfirming, error } = useOperators(manager, chainId);
   const burn = useNftTransfer(manager, chainId);
   const xfer = useNftTransfer(manager, chainId);
@@ -39,7 +35,6 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
   const [burnConfirm, setBurnConfirm] = useState("");
   const [newOwner, setNewOwner] = useState("");
   const [ack, setAck] = useState(false);
-  const isOwner = !!address && !!info && address.toLowerCase() === info.owner.toLowerCase();
   const busy = isPending || isConfirming;
   const burnBusy = burn.isPending || burn.isConfirming;
   const xferBusy = xfer.isPending || xfer.isConfirming;
@@ -73,7 +68,7 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
   if (!isChainDeployed(chainId)) {
     return (
       <div className="space-y-5">
-        <Back />
+        <BackLink />
         <Notice tone="warn" title="StableLP isn't on this network">Switch to a supported chain.</Notice>
       </div>
     );
@@ -81,7 +76,7 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
 
   return (
     <div className="space-y-6">
-      <Back />
+      <BackLink />
       <ManagerNav base={base} />
 
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -247,10 +242,3 @@ export default function OperatorsPage({ params }: { params: { chainId: string; a
   );
 }
 
-function Back() {
-  return (
-    <Link href="/" className="text-[12.5px] text-tx2 hover:text-tx">
-      ← all managers
-    </Link>
-  );
-}
