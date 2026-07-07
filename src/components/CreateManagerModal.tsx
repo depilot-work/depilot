@@ -3,11 +3,12 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAccount } from "wagmi";
-import { isAddress, type Address } from "viem";
+import type { Address } from "viem";
 import { usePoolDiscovery } from "@/hooks/usePoolDiscovery";
 import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
 import { useCreateManager } from "@/hooks/useCreateManager";
-import { defaultTickRange, rangeAroundTick, type PoolCandidate } from "@/lib/data/pools";
+import { defaultTickRange, rangeAroundTick, MAX_POOLS, poolCandidateKey, type PoolCandidate } from "@/lib/data/pools";
+import { ManualPoolEntry } from "@/components/manager/ManualPoolEntry";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { track } from "@/lib/analytics";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
@@ -18,20 +19,17 @@ import { Notice } from "@/components/ui/Notice";
 import { chainShort } from "@config/chainMeta";
 import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
-import { fmtFeePct, shortAddr } from "@/lib/format";
+import { fmtFeePct } from "@/lib/format";
 import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import type { PoolConfig } from "@/lib/types";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
-const MAX_POOLS = 8; // StableLPManager caps a manager at 8 pools
 const PRESETS = [
   { key: "conservative", label: "Conservative", n: 1 },
   { key: "balanced", label: "Balanced", n: 2 },
   { key: "aggressive", label: "Aggressive", n: 3 },
 ] as const;
 type Mode = "presets" | "select" | "manual";
-
-const poolKey = (p: PoolCandidate) => `${p.currency0}-${p.currency1}-${p.fee}`;
 
 // TVL-weighted average fee APR (%) across a preset's pools; undefined if none carry APR data.
 function presetAprPct(pools: PoolCandidate[]): number | undefined {
@@ -83,7 +81,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
       const n = PRESETS.find((p) => p.key === preset)?.n ?? 1;
       return candidates.slice(0, n);
     }
-    return candidates.filter((c) => picked.has(poolKey(c)));
+    return candidates.filter((c) => picked.has(poolCandidateKey(c)));
   }, [mode, preset, picked, manualPools, candidates]);
 
   const count = selected.length;
@@ -104,10 +102,10 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
     const [a, b] = c0.toLowerCase() < c1.toLowerCase() ? [c0, c1] : [c1, c0];
     const cand: PoolCandidate = { currency0: a as Address, currency1: b as Address, fee, tickSpacing, hooks: ZERO };
     setManualPools((prev) =>
-      prev.length >= MAX_POOLS || prev.some((p) => poolKey(p) === poolKey(cand)) ? prev : [...prev, cand],
+      prev.length >= MAX_POOLS || prev.some((p) => poolCandidateKey(p) === poolCandidateKey(cand)) ? prev : [...prev, cand],
     );
   }
-  const removeManualPool = (k: string) => setManualPools((prev) => prev.filter((p) => poolKey(p) !== k));
+  const removeManualPool = (k: string) => setManualPools((prev) => prev.filter((p) => poolCandidateKey(p) !== k));
 
   function deploy() {
     if (!address || count === 0 || nameTooLong) return;
@@ -244,7 +242,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
                   <Notice>No pools found — use the Manual tab to add one.</Notice>
                 ) : (
                   candidates.map((c) => {
-                    const k = poolKey(c);
+                    const k = poolCandidateKey(c);
                     const on = picked.has(k);
                     return (
                       <button
@@ -334,63 +332,6 @@ function Row({ k, v }: { k: string; v: string }) {
     <div className="flex items-center justify-between">
       <span className="text-tx3">{k}</span>
       <span className="font-semibold text-tx">{v}</span>
-    </div>
-  );
-}
-
-// Manual pool entry — add a hookless stable pool by its PoolKey fields. Works on any chain (no
-// discovery source needed), so it's the create path on networks without pool discovery and a
-// complement to Presets/Select elsewhere.
-function ManualPoolEntry({
-  pools,
-  onAdd,
-  onRemove,
-}: {
-  pools: PoolCandidate[];
-  onAdd: (c0: string, c1: string, fee: number, tickSpacing: number) => void;
-  onRemove: (key: string) => void;
-}) {
-  const [c0, setC0] = useState("");
-  const [c1, setC1] = useState("");
-  const [fee, setFee] = useState("100");
-  const [spacing, setSpacing] = useState("1");
-  const full = pools.length >= MAX_POOLS;
-  const valid =
-    isAddress(c0) && isAddress(c1) && c0.toLowerCase() !== c1.toLowerCase() && Number(fee) > 0 && Number(spacing) > 0 && !full;
-
-  function submit() {
-    if (!valid) return;
-    onAdd(c0, c1, Number(fee), Number(spacing));
-    setC0("");
-    setC1("");
-  }
-
-  const inputCls =
-    "w-full rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[13px] outline-none placeholder:text-tx3";
-  return (
-    <div className="space-y-3">
-      <div className="text-[11.5px] text-tx3">Add a hookless stable pool by its tokens and fee. currency0/1 are auto-sorted.</div>
-      <input className={inputCls} placeholder="currency0  0x…" value={c0} onChange={(e) => setC0(e.target.value)} />
-      <input className={inputCls} placeholder="currency1  0x…" value={c1} onChange={(e) => setC1(e.target.value)} />
-      <div className="grid grid-cols-2 gap-2">
-        <input className={inputCls} inputMode="numeric" placeholder="fee (e.g. 100)" value={fee} onChange={(e) => setFee(e.target.value)} />
-        <input className={inputCls} inputMode="numeric" placeholder="tickSpacing (e.g. 1)" value={spacing} onChange={(e) => setSpacing(e.target.value)} />
-      </div>
-      <button className="btn-soft w-full" disabled={!valid} onClick={submit}>
-        {full ? `Max ${MAX_POOLS} pools` : "Add pool"}
-      </button>
-
-      {pools.length > 0 && (
-        <div className="space-y-1.5">
-          {pools.map((p) => (
-            <div key={poolKey(p)} className="flex items-center gap-2 rounded-[11px] border border-line bg-bg px-3 py-2 text-[12.5px]">
-              <span className="num">{shortAddr(p.currency0, 6, 4)} / {shortAddr(p.currency1, 6, 4)}</span>
-              <span className="num text-tx3">{fmtFeePct(p.fee)} · sp {p.tickSpacing}</span>
-              <button className="ml-auto text-[16px] text-tx3 hover:text-danger" aria-label="Remove" onClick={() => onRemove(poolKey(p))}>×</button>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

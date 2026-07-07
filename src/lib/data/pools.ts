@@ -27,6 +27,11 @@ export type PoolCandidate = {
 
 const ZERO_HOOKS: Address = "0x0000000000000000000000000000000000000000";
 
+// StableLPManager caps a manager at 8 pools.
+export const MAX_POOLS = 8;
+// Stable identity for a candidate (dedupe / selection key): the sorted-agnostic tokens + fee.
+export const poolCandidateKey = (p: PoolCandidate) => `${p.currency0}-${p.currency1}-${p.fee}`;
+
 // Annualized fee APR (%) from average daily fees and TVL. Undefined when TVL is non-positive.
 export function feeAprPct(dailyFeesUsd: number, tvlUsd?: number): number | undefined {
   if (!tvlUsd || tvlUsd <= 0 || !Number.isFinite(dailyFeesUsd)) return undefined;
