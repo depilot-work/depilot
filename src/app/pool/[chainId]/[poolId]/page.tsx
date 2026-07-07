@@ -1,21 +1,31 @@
-"use client";
-
 import type { Hex } from "viem";
-import { usePool } from "@/hooks/usePool";
-import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { TokenIcon } from "@/components/TokenIcon";
 import { BackButton } from "@/components/BackButton";
 import { Copyable } from "@/components/CopyButton";
 import { Stat, Field } from "@/components/ui/DataRow";
 import { SUPPORTED_CHAINS } from "@config/chains";
+import { V4_SUBGRAPH_IDS } from "@config/subgraphs";
 import { fmtDate, fmtUsd, shortAddr } from "@/lib/format";
 import { feeAprPct } from "@/lib/valuation";
-import type { PoolStats } from "@/lib/data/pools";
+import { fetchPool, type PoolStats } from "@/lib/data/pools";
 
-export default function PoolCardPage({ params }: { params: { chainId: string; poolId: string } }) {
+// Server-rendered read-only pool card: stats come from the V4 subgraph on the server (the API key
+// stays server-side), so the client ships only the small interactive islands (copy, token icons,
+// back button) instead of the whole react-query fetch. Suspends on loading.tsx while fetching.
+export default async function PoolCardPage({ params }: { params: { chainId: string; poolId: string } }) {
   const chainId = Number(params.chainId);
   const poolId = params.poolId as Hex;
-  const { data: pool, isLoading, error, hasSource } = usePool(chainId, poolId);
+  const hasSource = !!V4_SUBGRAPH_IDS[chainId];
+
+  let pool: PoolStats | null = null;
+  let failed = false;
+  if (hasSource) {
+    try {
+      pool = await fetchPool(chainId, poolId);
+    } catch {
+      failed = true;
+    }
+  }
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -23,10 +33,8 @@ export default function PoolCardPage({ params }: { params: { chainId: string; po
       <h1 className="text-lg font-semibold">Pool</h1>
       {!hasSource ? (
         <div className="panel p-6 text-warn">No pool index (subgraph) for this chain.</div>
-      ) : isLoading ? (
-        <div className="panel p-6 text-muted">Loading pool…</div>
-      ) : error ? (
-        <div className="panel p-6 text-danger">Failed to load: {String(error)}</div>
+      ) : failed ? (
+        <div className="panel p-6 text-danger">Failed to load pool.</div>
       ) : !pool ? (
         <div className="panel p-6 text-muted">Pool not found.</div>
       ) : (
@@ -37,9 +45,6 @@ export default function PoolCardPage({ params }: { params: { chainId: string; po
 }
 
 function PoolCard({ chainId, pool }: { chainId: number; pool: PoolStats }) {
-  const { get } = useTokenMetas([pool.currency0, pool.currency1], chainId);
-  const t0 = get(pool.currency0);
-  const t1 = get(pool.currency1);
   const explorer = SUPPORTED_CHAINS.find((c) => c.id === chainId)?.blockExplorers?.default?.url;
 
   // Fee APR from the average daily fees over the loaded window (today's partial day alone is noisy).

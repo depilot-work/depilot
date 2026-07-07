@@ -1,13 +1,20 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import { useAccount, useChainId } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
 import { useManagers } from "@/hooks/useManagers";
 import { ManagerCard } from "@/components/ManagerCard";
-import { CreateManagerModal } from "@/components/CreateManagerModal";
 import { Notice } from "@/components/ui/Notice";
 import { friendlyError } from "@/lib/errors";
+
+// Heavy, rarely-opened wizard (pool discovery + liquidity multicalls + manual entry): code-split so
+// its bundle stays out of the /app initial load and only fetches when the user clicks Create.
+const CreateManagerModal = dynamic(
+  () => import("@/components/CreateManagerModal").then((m) => m.CreateManagerModal),
+  { ssr: false },
+);
 
 // Wallet-gated app surface (client island). Lives under the server-rendered landing hero; holds all
 // the wallet/manager logic that used to be the home page so the marketing content can be server HTML.
@@ -29,7 +36,7 @@ export function ManagersHub() {
         </button>
       </div>
 
-      <CreateManagerModal open={createOpen} chainId={chainId} onClose={() => setCreateOpen(false)} />
+      {createOpen && <CreateManagerModal open chainId={chainId} onClose={() => setCreateOpen(false)} />}
 
       {!isConnected && <Notice title="Connect a wallet">Connect a wallet to view and create managers.</Notice>}
 

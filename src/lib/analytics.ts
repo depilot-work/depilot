@@ -8,7 +8,9 @@
 // Consent note (known debt): there is no consent banner yet, so GA4 runs with analytics_storage
 // granted by default — not GDPR-compliant for the EEA. When Consent Mode v2 is added, gate track()
 // / the GTM mount on consent here; call sites won't need to change.
-"use client";
+//
+// No "use client" here: this is a plain module (sendGTMEvent is a no-op on the server, and track()
+// is only ever called from client components / event handlers, which carry their own directive).
 
 import { sendGTMEvent } from "@next/third-parties/google";
 import { GTM_ID } from "@config/app";
