@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { decodeEventLog, erc20Abi, formatUnits, getAddress, isAddress, parseUnits, type Address, type Hex } from "viem";
+import { formatUnits, getAddress, isAddress, parseUnits, type Address, type Hex } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
 import { useManagerInfo } from "@/hooks/useManagerInfo";
@@ -20,12 +20,12 @@ import { planWithdrawPositions, planCloseAll, otherToStable, haircutOther, WITHD
 import { fmtAmount, shortAddr } from "@/lib/format";
 import { track } from "@/lib/analytics";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
+import { decodeTransferFlows, flowsToList, type Flow, type TransferFilter } from "@/lib/tx/transfers";
 import { PageLoading } from "@/components/ui/Loading";
 import { friendlyError } from "@/lib/errors";
 import type { PositionView } from "@/lib/types";
 
 type Dest = "wallet" | "manager" | "custom";
-type Flow = { token: Address; value: bigint };
 // A sequenced withdrawal step (mixed flows run idle via the escape hatch + positions via withdrawTo).
 type Step =
   | { kind: "idle"; items: { stable: Address; amount: bigint }[]; recipient: Address }
@@ -144,30 +144,23 @@ function WithdrawInner({ params }: { params: { chainId: string; address: string 
     if (!client || hashes.length === 0) return;
     const recip = recipient && isAddress(recipient) ? getAddress(recipient) : undefined;
     const mgr = getAddress(manager);
-    const rcp: Record<string, bigint> = {};
-    const mng: Record<string, bigint> = {};
+    const receipts = [];
     for (const h of hashes) {
       try {
-        const r = await client.getTransactionReceipt({ hash: h });
-        for (const l of r.logs) {
-          try {
-            const ev = decodeEventLog({ abi: erc20Abi, data: l.data, topics: l.topics });
-            if (ev.eventName !== "Transfer") continue;
-            const to = getAddress(ev.args.to as Address);
-            const tok = getAddress(l.address);
-            if (recip && to === recip) rcp[tok] = (rcp[tok] ?? 0n) + (ev.args.value as bigint);
-            else if (to === mgr) mng[tok] = (mng[tok] ?? 0n) + (ev.args.value as bigint);
-          } catch {
-            /* non-Transfer log */
-          }
-        }
+        receipts.push(await client.getTransactionReceipt({ hash: h }));
       } catch {
-        /* receipt fetch failed */
+        /* receipt fetch failed — skip */
       }
     }
-    const toFlows = (m: Record<string, bigint>): Flow[] =>
-      Object.entries(m).map(([token, value]) => ({ token: token as Address, value }));
-    setResult({ toRecipient: toFlows(rcp), toManager: toFlows(mng) });
+    // Recipient checked before manager (first-match wins) — matches the original else-if.
+    const filters: Record<string, TransferFilter> = {};
+    if (recip) filters.toRecipient = { to: recip };
+    filters.toManager = { to: mgr };
+    const f = decodeTransferFlows(
+      receipts.flatMap((r) => r.logs),
+      filters,
+    );
+    setResult({ toRecipient: flowsToList(f.toRecipient ?? {}), toManager: flowsToList(f.toManager ?? {}) });
   }
 
   useEffect(() => {
