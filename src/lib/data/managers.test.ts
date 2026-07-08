@@ -38,20 +38,39 @@ describe("fetchManagersByOwner", () => {
     expect(out).toHaveLength(1);
   });
 
-  it("falls back to chunked paging when the full-range getLogs throws", async () => {
-    let call = 0;
+  it("pages a wide history in <=chunk spans and returns managers in block order", async () => {
+    // Range-limited RPC (like Base: eth_getLogs capped at a 10k-block span). Keyed off the requested
+    // range — not call order — so the assertion is deterministic regardless of span concurrency.
+    const entries = [log(M1, 5n), log(M2, 12_000n)];
     const client = {
       getBlockNumber: vi.fn(async () => 15_000n),
-      getLogs: vi.fn(async () => {
-        call += 1;
-        if (call === 1) throw new Error("range too wide");
-        // chunked calls (chunk default 10k → ranges [0,9999],[10000,15000])
-        return call === 2 ? [log(M1, 5n)] : [log(M2, 12_000n)];
+      getLogs: vi.fn(async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => {
+        if (toBlock - fromBlock > 10_000n) throw new Error("eth_getLogs is limited to a 10,000 range");
+        return entries.filter((e) => e.blockNumber >= fromBlock && e.blockNumber <= toBlock);
+      }),
+    };
+    // 15_000 range > 10k chunk → paged into [0,9999] + [10000,15000], never one full-range query.
+    const out = await fetchManagersByOwner(client, FACTORY, OWNER, { fromBlock: 0n });
+    expect(client.getLogs.mock.calls.length).toBeGreaterThan(1); // paged, not one full-range call
+    // No call exceeded the 10k range limit (i.e. we never issued the doomed full-range probe).
+    for (const [{ fromBlock, toBlock }] of client.getLogs.mock.calls as [{ fromBlock: bigint; toBlock: bigint }][]) {
+      expect(toBlock - fromBlock).toBeLessThanOrEqual(10_000n);
+    }
+    expect(out.map((m) => m.manager)).toEqual([getAddress(M1), getAddress(M2)]);
+  });
+
+  it("tolerates a persistently failing span without blanking the rest of the list", async () => {
+    // M1 lives in span [0,9999]; that span always errors. M2 lives in the next span, which succeeds.
+    // The failing span is retried once then skipped, so M2 still surfaces.
+    const client = {
+      getBlockNumber: vi.fn(async () => 15_000n),
+      getLogs: vi.fn(async ({ fromBlock, toBlock }: { fromBlock: bigint; toBlock: bigint }) => {
+        if (fromBlock === 0n) throw new Error("transient span failure");
+        return [log(M2, 12_000n)].filter((e) => e.blockNumber >= fromBlock && e.blockNumber <= toBlock);
       }),
     };
     const out = await fetchManagersByOwner(client, FACTORY, OWNER, { fromBlock: 0n });
-    expect(call).toBeGreaterThan(1); // retried in chunks
-    expect(out.map((m) => m.manager)).toEqual([getAddress(M1), getAddress(M2)]);
+    expect(out.map((m) => m.manager)).toEqual([getAddress(M2)]);
   });
 });
 
