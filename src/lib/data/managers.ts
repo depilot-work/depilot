@@ -56,6 +56,7 @@ export async function fetchManagersByOwner(
 ): Promise<DiscoveredManager[]> {
   const latest = await client.getBlockNumber();
   const from = opts.fromBlock ?? 0n;
+  const chunk = opts.chunk ?? 10_000n;
 
   const collect = (logs: unknown[]) =>
     logs.map(decodeCreated).filter((m): m is DiscoveredManager => !!m && !!m.manager && !!m.owner);
@@ -69,19 +70,39 @@ export async function fetchManagersByOwner(
       toBlock,
     });
 
-  try {
-    // Address + indexed-topic filtered queries are cheap; most RPCs serve them over the full range.
+  // Small range (e.g. a freshly-deployed chain): a single query is enough.
+  if (latest <= from || latest - from <= chunk) {
     return dedupe(collect(await query(from, latest)));
-  } catch {
-    // Range-limited RPC: page in chunks (default 10k blocks).
-    const chunk = opts.chunk ?? 10_000n;
-    const out: DiscoveredManager[] = [];
-    for (let lo = from; lo <= latest; lo += chunk) {
-      const hi = lo + chunk - 1n > latest ? latest : lo + chunk - 1n;
-      out.push(...collect(await query(lo, hi)));
-    }
-    return dedupe(out);
   }
+
+  // Wide history: page the whole range in <=chunk spans. We deliberately do NOT attempt a single
+  // full-range query first — range-limited RPCs (Base caps eth_getLogs at a 10k-block span) reject
+  // it, which surfaces as an /api/rpc 500 in the console and, because the old sequential fallback
+  // aborted on the first failing span, an empty manager list. Run the spans with bounded concurrency
+  // so a long history stays fast without tripping the RPC's per-second rate limit, and tolerate the
+  // odd transient span failure (retry once, then skip that span) so one hiccup can't blank the list.
+  const ranges: Array<[bigint, bigint]> = [];
+  for (let lo = from; lo <= latest; lo += chunk) {
+    ranges.push([lo, lo + chunk - 1n > latest ? latest : lo + chunk - 1n]);
+  }
+  const runSpan = async ([lo, hi]: [bigint, bigint]): Promise<DiscoveredManager[]> => {
+    try {
+      return collect(await query(lo, hi));
+    } catch {
+      try {
+        return collect(await query(lo, hi)); // one retry for a transient RPC hiccup
+      } catch {
+        return []; // give up on this span; keep the rest of the scan alive
+      }
+    }
+  };
+  const CONCURRENCY = 6;
+  const out: DiscoveredManager[] = [];
+  for (let i = 0; i < ranges.length; i += CONCURRENCY) {
+    const batch = await Promise.all(ranges.slice(i, i + CONCURRENCY).map(runSpan));
+    for (const logs of batch) out.push(...logs);
+  }
+  return dedupe(out);
 }
 
 // Drop managers this wallet no longer holds. Discovery lists by INITIAL factory owner, but the
