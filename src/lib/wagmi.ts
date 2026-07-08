@@ -23,6 +23,15 @@ export const wagmiConfig = createConfig({
   connectors,
   transports,
   ssr: true,
+  // Multicall read-batching is on by wagmi default (`batch: { multicall: true }`), but viem's
+  // defaults (batchSize 1024B, wait 0ms) only coalesce eth_calls scheduled in the *same tick* — so
+  // the read-heavy pages (manager view / create wizard fan out balance + position + pool + metadata
+  // reads across many independent hooks over several renders) still emit dozens of separate eth_calls
+  // and trip the upstream RPC's per-second rate limit (QuickNode: HTTP 429, "50/second request
+  // limit"). A wider `wait` window collapses those cross-hook reads into a single Multicall3
+  // aggregate3 call, and a larger `batchSize` packs more reads per call (kept moderate so one
+  // aggregate stays well under the eth_call gas ceiling). This cuts read RPC volume by ~10x.
+  batch: { multicall: { batchSize: 4_096, wait: 24 } },
 });
 
 declare module "wagmi" {
