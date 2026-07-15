@@ -44,8 +44,49 @@ The project must have access to the **`envshell-ha`** runner (shared with the ot
 
 ## Deploy
 
-Push to `master` → pipeline runs the `deploy` job. Roll back by reverting the commit and re-pushing,
-or on the host: `cd /home/devops/unisafe && docker compose up -d`.
+Push to `master` → the pipeline runs `test`, then the `deploy` job. Deploy is gated on `master`
+**and** a change to a build-relevant path (the `.ci_paths` allowlist in `.gitlab-ci.yml` — docs and
+screenshots alone don't redeploy). To roll back, see [Rollback](#rollback).
+
+## Rollback
+
+The deploy always **rebuilds `unisafe:latest` from the source it checks out** — there is no image
+registry, and the previous image is pruned each deploy (`docker image prune -f`). So rolling back
+means **redeploying older source**, not repointing to an old image. Two ways:
+
+### 1. Fast / emergency — re-run the last good commit's deploy job
+Redeploys the old code in minutes without touching git. `master` stays ahead of what's live, so treat
+it as a stopgap and follow up with a revert (path 2).
+
+```bash
+glab ci list                                   # find the master pipeline of the last good commit → <pid>
+glab api "projects/:id/pipelines/<pid>/jobs" --jq '.[]|select(.name=="deploy")|.id'
+glab api --method POST "projects/:id/jobs/<job_id>/retry"
+```
+(or in the UI: that pipeline → the `deploy` job → **Retry**). This is also how you force a redeploy
+when no build-relevant file changed — a normal `master` push touching only docs/screenshots is
+filtered out by `.ci_paths`.
+
+### 2. Durable / recommended — `git revert` on `master`
+Brings `master`'s tree back to the good state so HEAD and the live site agree; no history rewrite.
+
+```bash
+git revert <bad-sha>                                     # a normal commit
+git revert -m 1 <merge-sha>                              # an MR merge commit
+git revert --no-commit <good-sha>..HEAD && git commit    # undo everything after <good-sha>
+```
+Land it on `master` the usual way; the revert touches `src/**`, so `test` runs and `deploy` rebuilds
+from the reverted state. **Never** `git reset --hard` + force-push `master`.
+
+### Notes
+- Every rollback is a full rebuild (a few minutes to live) — there is no instant image swap.
+- **CI variables are not in git.** If the bad change was a CI/CD variable, revert it under
+  **Settings → CI/CD → Variables** too. `NEXT_PUBLIC_*` are build-time (baked into the bundle);
+  `*_RPC_URL` are runtime.
+- Deploying an **arbitrary old SHA** can't be done via "Run pipeline on a branch/tag" (deploy is
+  `master`-only) — use path 1 (retry that commit's pipeline) or path 2 (revert `master` to it).
+- On the host, `cd /home/devops/unisafe && docker compose up -d` only **restarts the current image**
+  (already `unisafe:latest` = the bad build) — it does **not** roll back. Use path 1 or 2.
 
 ## Verify / debug (on the host)
 
