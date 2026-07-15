@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, use } from "react";
 import { BackLink } from "@/components/BackLink";
 import { useRouter } from "next/navigation";
 import { isAddress, type Address } from "viem";
@@ -17,7 +17,8 @@ import { Notice } from "@/components/ui/Notice";
 import { shortAddr } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
 
-export default function OperatorsPage({ params }: { params: { chainId: string; address: string } }) {
+export default function OperatorsPage(props: { params: Promise<{ chainId: string; address: string }> }) {
+  const params = use(props.params);
   const chainId = Number(params.chainId);
   const manager = params.address as Address;
   const base = `/manager/${chainId}/${manager}`;

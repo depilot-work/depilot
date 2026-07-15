@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, use, useEffect, useMemo, useState } from "react";
 import { BackLink } from "@/components/BackLink";
 import { useRouter, useSearchParams } from "next/navigation";
 import { formatUnits, isAddress, parseUnits, type Address } from "viem";
@@ -25,15 +25,16 @@ import { friendlyError } from "@/lib/errors";
 type Dest = "wallet" | "manager" | "custom";
 
 // useSearchParams (below, for the ?stable/?amount prefill) must sit inside a Suspense boundary.
-export default function WithdrawPage(props: { params: { chainId: string; address: string } }) {
+export default function WithdrawPage(props: { params: Promise<{ chainId: string; address: string }> }) {
   return (
     <Suspense fallback={<PageLoading lines={3} />}>
-      <WithdrawInner {...props} />
+      <WithdrawInner params={props.params} />
     </Suspense>
   );
 }
 
-function WithdrawInner({ params }: { params: { chainId: string; address: string } }) {
+function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: string; address: string }> }) {
+  const params = use(paramsPromise);
   const router = useRouter();
   const chainId = Number(params.chainId);
   const manager = params.address as Address;

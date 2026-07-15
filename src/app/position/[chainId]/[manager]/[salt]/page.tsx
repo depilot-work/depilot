@@ -19,11 +19,12 @@ function priceAtTick(tick: number): number {
 // Server-rendered read-only position card: the on-chain position + token metas + pool APR are read on
 // the server RPC (no wallet context), so the client ships only the interactive islands. Suspends on
 // loading.tsx while reading.
-export default async function PositionCardPage({
-  params,
-}: {
-  params: { chainId: string; manager: string; salt: string };
-}) {
+export default async function PositionCardPage(
+  props: {
+    params: Promise<{ chainId: string; manager: string; salt: string }>;
+  }
+) {
+  const params = await props.params;
   const chainId = Number(params.chainId);
   const manager = params.manager as Address;
   const salt = params.salt as Hex;

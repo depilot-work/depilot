@@ -7,7 +7,8 @@ import { RPC_ENV_BY_CHAIN_ID } from "@config/chains";
 
 export const runtime = "nodejs";
 
-export async function POST(req: NextRequest, { params }: { params: { chainId: string } }) {
+export async function POST(req: NextRequest, props: { params: Promise<{ chainId: string }> }) {
+  const params = await props.params;
   const chainId = Number(params.chainId);
   const envVar = RPC_ENV_BY_CHAIN_ID[chainId];
   if (!envVar) {

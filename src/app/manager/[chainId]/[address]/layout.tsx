@@ -6,11 +6,12 @@ import { SITE_URL } from "@config/app";
 // Per-manager metadata (title + share card). Overrides the generic /manager title and the root OG
 // image with this manager's on-chain name and a manager-specific card (see opengraph-image.tsx).
 // Still noindex — these are per-user views, but they should preview richly when shared.
-export async function generateMetadata({
-  params,
-}: {
-  params: { chainId: string; address: string };
-}): Promise<Metadata> {
+export async function generateMetadata(
+  props: {
+    params: Promise<{ chainId: string; address: string }>;
+  }
+): Promise<Metadata> {
+  const params = await props.params;
   const chainId = Number(params.chainId);
   const meta = await getManagerMeta(chainId, params.address);
   const name = meta.name || "Manager";
