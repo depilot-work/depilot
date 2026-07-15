@@ -54,6 +54,7 @@ export function AllocRow({
       return;
     }
     if (!(Number(value) > 0)) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- restart the one-shot fill highlight (false → rAF(true)) when Optimize fills this card
     setFlash(false);
     const raf = requestAnimationFrame(() => setFlash(true));
     const t = setTimeout(() => setFlash(false), 1200);

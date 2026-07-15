@@ -8,8 +8,14 @@ import { useEffect, useRef } from "react";
 // closure (kept in a ref), so call sites need no exhaustive-deps disable.
 export function useOnConfirmed(ready: boolean, cb: () => void): void {
   const cbRef = useRef(cb);
-  cbRef.current = cb;
   const fired = useRef(false);
+
+  // Keep the ref pointing at the latest callback. Updated in an effect (not during render) so the
+  // ready-transition effect below — declared after, so it runs after this one on each commit —
+  // always invokes the current closure.
+  useEffect(() => {
+    cbRef.current = cb;
+  });
 
   useEffect(() => {
     if (ready && !fired.current) {

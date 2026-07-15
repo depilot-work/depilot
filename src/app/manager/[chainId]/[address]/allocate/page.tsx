@@ -34,8 +34,8 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
 
   const { data: info } = useManagerInfo(manager, chainId);
   const { data: positions } = usePortfolio(manager, chainId);
-  const pools = info?.pools ?? [];
-  const stables = info?.managedStables ?? [];
+  const pools = useMemo(() => info?.pools ?? [], [info]);
+  const stables = useMemo(() => info?.managedStables ?? [], [info]);
   const { get } = useTokenMetas(stables, chainId);
 
   const [rows, setRows] = useState<Record<string, RowState>>({});
@@ -47,10 +47,12 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
   const [source, setSource] = useState<Address | "auto">("auto");
 
   // Switching source changes leg sizing/eligible pools — clear any pending row amounts.
+  /* eslint-disable react-hooks/set-state-in-effect -- clearing pending rows when the source changes is the effect's purpose */
   useEffect(() => {
     setRows({});
     setAmounts({});
   }, [source]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   const idle = useMemo(() => {
     const m: Record<string, bigint> = {};

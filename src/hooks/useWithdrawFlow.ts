@@ -38,6 +38,31 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
   // Post-tx breakdown (decoded from the executed transactions' Transfer events).
   const [result, setResult] = useState<WithdrawResultData | null>(null);
 
+  // Decode the executed transactions' ERC20 Transfer events into recipient/manager flows.
+  // Declared before `advance` (which calls it) so the reference is not a forward one.
+  async function buildResult(hashes: Hex[]) {
+    if (!client || hashes.length === 0) return;
+    const recip = recipient && isAddress(recipient) ? getAddress(recipient) : undefined;
+    const mgr = getAddress(manager);
+    const receipts = [];
+    for (const h of hashes) {
+      try {
+        receipts.push(await client.getTransactionReceipt({ hash: h }));
+      } catch {
+        /* receipt fetch failed — skip */
+      }
+    }
+    // Recipient checked before manager (first-match wins) — matches the original else-if.
+    const filters: Record<string, TransferFilter> = {};
+    if (recip) filters.toRecipient = { to: recip };
+    filters.toManager = { to: mgr };
+    const f = decodeTransferFlows(
+      receipts.flatMap((r) => r.logs),
+      filters,
+    );
+    setResult({ toRecipient: flowsToList(f.toRecipient ?? {}), toManager: flowsToList(f.toManager ?? {}) });
+  }
+
   function fireStep(s: WithdrawSeqStep) {
     if (s.kind === "idle") idleHook.withdrawIdleBatch(s.items, s.recipient);
     else if (s.params) posHook.withdraw(s.params);
@@ -83,34 +108,12 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
   // Abort the sequence on error so the form re-enables (the friendly error is still shown).
   useEffect(() => {
     if ((idleHook.error || posHook.error) && steps) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- aborting the step machine on a write error is the whole point of this effect
       setSteps(null);
       hashesRef.current = [];
     }
-  }, [idleHook.error, posHook.error]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Decode the executed transactions' ERC20 Transfer events into recipient/manager flows.
-  async function buildResult(hashes: Hex[]) {
-    if (!client || hashes.length === 0) return;
-    const recip = recipient && isAddress(recipient) ? getAddress(recipient) : undefined;
-    const mgr = getAddress(manager);
-    const receipts = [];
-    for (const h of hashes) {
-      try {
-        receipts.push(await client.getTransactionReceipt({ hash: h }));
-      } catch {
-        /* receipt fetch failed — skip */
-      }
-    }
-    // Recipient checked before manager (first-match wins) — matches the original else-if.
-    const filters: Record<string, TransferFilter> = {};
-    if (recip) filters.toRecipient = { to: recip };
-    filters.toManager = { to: mgr };
-    const f = decodeTransferFlows(
-      receipts.flatMap((r) => r.logs),
-      filters,
-    );
-    setResult({ toRecipient: flowsToList(f.toRecipient ?? {}), toManager: flowsToList(f.toManager ?? {}) });
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally abort only on new errors, not on `steps` identity
+  }, [idleHook.error, posHook.error]);
 
   const busy = steps !== null || idleHook.isPending || idleHook.isConfirming || posHook.isPending || posHook.isConfirming;
   const error = idleHook.error ?? posHook.error;

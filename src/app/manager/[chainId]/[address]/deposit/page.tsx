@@ -36,6 +36,7 @@ export default function DepositPage(props: { params: Promise<{ chainId: string; 
   const [amount, setAmount] = useState("");
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- default-select the first stable once the managed list loads
     if (!selected && stables?.length) setSelected(stables[0]);
   }, [stables, selected]);
 

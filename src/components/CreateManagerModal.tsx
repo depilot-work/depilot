@@ -46,7 +46,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
   // No served pool-discovery subgraph on this chain (e.g. Ethereum/Arbitrum/Base): Presets and
   // Select-pools are "coming soon"; only Unichain is live. Users add pools manually via /create.
   const comingSoon = !discovery.hasSource;
-  const candidates = discovery.data ?? [];
+  const candidates = useMemo(() => discovery.data ?? [], [discovery.data]);
 
   const [step, setStep] = useState(1);
   const [name, setName] = useState("");
@@ -57,9 +57,21 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
 
   const { create, isPending, isConfirming, isConfirmed, createdAddress, error, reset } = useCreateManager(address, chainId);
 
+  // Declared here (before the confirm callback that reads selected.length) so the reference is not
+  // a forward one.
+  const selected: PoolCandidate[] = useMemo(() => {
+    if (mode === "manual") return manualPools;
+    if (mode === "presets") {
+      const n = PRESETS.find((p) => p.key === preset)?.n ?? 1;
+      return candidates.slice(0, n);
+    }
+    return candidates.filter((c) => picked.has(poolCandidateKey(c)));
+  }, [mode, preset, picked, manualPools, candidates]);
+
   // reset when (re)opened; chains without discovery open straight into the Manual tab
   useEffect(() => {
     if (open) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- resetting the wizard when the modal reopens is the effect's purpose
       setStep(1);
       setName("");
       setMode(comingSoon ? "manual" : "presets");
@@ -74,15 +86,6 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
     track("create_manager", { chain_id: chainId, pool_count: selected.length, manager: createdAddress });
     setStep(4);
   });
-
-  const selected: PoolCandidate[] = useMemo(() => {
-    if (mode === "manual") return manualPools;
-    if (mode === "presets") {
-      const n = PRESETS.find((p) => p.key === preset)?.n ?? 1;
-      return candidates.slice(0, n);
-    }
-    return candidates.filter((c) => picked.has(poolCandidateKey(c)));
-  }, [mode, preset, picked, manualPools, candidates]);
 
   const count = selected.length;
 

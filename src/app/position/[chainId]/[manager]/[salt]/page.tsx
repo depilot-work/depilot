@@ -54,6 +54,7 @@ async function PositionDetail({ chainId, manager, p }: { chainId: number; manage
   const ok = inRange(p);
   const principalUsd = stableToUsd(p.amount0, t0.decimals) + stableToUsd(p.amount1, t1.decimals);
   const feesUsd = stableToUsd(p.fees0, t0.decimals) + stableToUsd(p.fees1, t1.decimals);
+  // eslint-disable-next-line react-hooks/purity -- server component: age is computed once at request time, not during a client re-render
   const ageDays = (Date.now() / 1000 - Number(p.openedAt)) / 86400;
   const poolApr = feeAprPct(pool?.days, pool?.tvlUsd ?? 0);
 

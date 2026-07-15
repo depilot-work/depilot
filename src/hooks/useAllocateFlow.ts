@@ -30,18 +30,8 @@ export function useAllocateFlow(
   const { allocate, allocateFrom, hash, isPending, isConfirming, isConfirmed, error } = useAllocate(manager, chainId);
   const [result, setResult] = useState<AllocResultData | null>(null);
 
-  useOnConfirmed(isConfirmed && !!hash, () => {
-    track("allocate", {
-      chain_id: chainId,
-      positions: tracking.positions,
-      usd_total: tracking.usdTotal,
-      mode: tracking.mode,
-    });
-    toast("Allocation submitted");
-    void buildAllocResult(hash!);
-  });
-
   // Decode the allocate tx: net deployed (manager→PoolManager) minus residual returned (PoolManager→manager).
+  // Declared before the confirm callback that calls it so the reference is not a forward one.
   async function buildAllocResult(h: Hex) {
     const pm = deploymentAddresses(chainId).poolManager;
     if (!client || !pm) {
@@ -72,6 +62,17 @@ export function useAllocateFlow(
     });
     setResult({ deployed, returned });
   }
+
+  useOnConfirmed(isConfirmed && !!hash, () => {
+    track("allocate", {
+      chain_id: chainId,
+      positions: tracking.positions,
+      usd_total: tracking.usdTotal,
+      mode: tracking.mode,
+    });
+    toast("Allocation submitted");
+    void buildAllocResult(hash!);
+  });
 
   return { allocate, allocateFrom, isPending, isConfirming, error, result, dismissResult: () => setResult(null) };
 }

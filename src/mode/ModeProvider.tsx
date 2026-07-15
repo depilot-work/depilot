@@ -18,6 +18,9 @@ const STORAGE_KEY = "stablelp.uiMode";
 export function ModeProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<UiMode>("retail");
 
+  // Read the persisted/URL mode after mount. Client-only (window), so this can't be a lazy
+  // useState initializer without a hydration mismatch — the effect + setState is the SSR-safe form.
+  /* eslint-disable react-hooks/set-state-in-effect -- SSR-safe one-shot init from URL/localStorage */
   useEffect(() => {
     const url = new URLSearchParams(window.location.search).get("mode");
     if (url === "advanced" || url === "retail") {
@@ -27,6 +30,7 @@ export function ModeProvider({ children }: { children: ReactNode }) {
     const stored = window.localStorage.getItem(STORAGE_KEY);
     if (stored === "advanced" || stored === "retail") setModeState(stored);
   }, []);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   const setMode = (m: UiMode) => {
     setModeState(m);
