@@ -11,7 +11,7 @@ Full design and roadmap: [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Prerequisites
 
-- Node `>=18.18`
+- Node `>=20.9` (matches the Docker/CI `node:20` runtime; Node 18 is EOL)
 - npm (pnpm via corepack is broken in some envs; npm is the supported path)
 - The contracts repo checked out as a sibling: `../uniswap-smart-wallet` (for ABI sync)
 
