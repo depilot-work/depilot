@@ -101,7 +101,7 @@ function WithdrawInner({ params }: { params: { chainId: string; address: string 
       ? info?.idleBalances[stables.findIndex((s) => s.toLowerCase() === requested.toLowerCase())] ?? 0n
       : 0n;
 
-  const positionsValueS = useMemo(() => valueInRequested(effPositions, requested), [effPositions, requested]); // eslint-disable-line react-hooks/exhaustive-deps
+  const positionsValueS = useMemo(() => valueInRequested(effPositions, requested), [effPositions, requested]);
 
   // All hooks are above this point — early-return only after them (rules-of-hooks).
   if (!isChainDeployed(chainId)) {
