@@ -73,13 +73,16 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
   const recipient: string = dest === "wallet" ? owner ?? "" : dest === "manager" ? manager : custom;
   const flow = useWithdrawFlow(manager, chainId, recipient);
 
+  /* eslint-disable react-hooks/set-state-in-effect -- one-shot prefill from the ?stable/?amount query on mount */
   useEffect(() => {
     const qsStable = search.get("stable");
     const qsAmount = search.get("amount");
     if (qsStable && isAddress(qsStable)) setRequested(qsStable as Address);
     if (qsAmount) setAmount(qsAmount);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  /* eslint-enable react-hooks/set-state-in-effect */
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- default-select the first stable once the managed list loads
     if (!requested && stables?.length) setRequested(stables[0]);
   }, [stables, requested]);
 

@@ -74,6 +74,7 @@ export default function CreatePage() {
   );
   const { ticks } = usePoolsLiquidity(selectedPoolIds, chainId);
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- re-center ranges once the async live ticks load
     setSelected((prev) => recenterAutoRanges(prev, ticks));
   }, [ticks]);
 

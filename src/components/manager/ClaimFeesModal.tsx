@@ -35,12 +35,14 @@ export function ClaimFeesModal({
   const [slippage, setSlippage] = useState("50");
 
   // Reset to defaults each time the popup (re)opens.
+  /* eslint-disable react-hooks/set-state-in-effect -- resetting the form when the modal reopens is the effect's purpose */
   useEffect(() => {
     if (open) {
       setMode("collect");
       setSlippage("50");
     }
   }, [open]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   if (!position) return null;
 
