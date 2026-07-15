@@ -1,7 +1,7 @@
 "use client";
 
 import { BackLink } from "@/components/BackLink";
-import { useState } from "react";
+import { use, useState } from "react";
 import type { Address } from "viem";
 import { useManagerView } from "@/hooks/useManagerView";
 import { useFeeActions } from "@/hooks/useFeeActions";
@@ -24,7 +24,8 @@ import { friendlyError } from "@/lib/errors";
 import { Notice } from "@/components/ui/Notice";
 import type { PositionView } from "@/lib/types";
 
-export default function ManagerPage({ params }: { params: { chainId: string; address: string } }) {
+export default function ManagerPage(props: { params: Promise<{ chainId: string; address: string }> }) {
+  const params = use(props.params);
   const chainId = Number(params.chainId);
   const manager = params.address as Address;
   const base = `/manager/${chainId}/${manager}`;

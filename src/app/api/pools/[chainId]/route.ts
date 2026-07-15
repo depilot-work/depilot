@@ -8,7 +8,10 @@ import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 // upstream subgraph/gateway is hit rarely and the Graph key + gateway headers stay server-side.
 
 export const runtime = "nodejs";
-export const revalidate = POOLS_REVALIDATE_SECONDS;
+// Next's route-segment `revalidate` must be a static literal (Turbopack in Next 16 no longer
+// evaluates an imported identifier here) — keep it in sync with POOLS_REVALIDATE_SECONDS (3600),
+// which is still used below for the unstable_cache TTL.
+export const revalidate = 3600;
 
 // Per-chain cached discovery. unstable_cache keys on chainId; the hour TTL drives the refresh.
 function cachedDiscover(chainId: number) {
@@ -22,7 +25,8 @@ function cachedDiscover(chainId: number) {
   )();
 }
 
-export async function GET(_req: Request, { params }: { params: { chainId: string } }) {
+export async function GET(_req: Request, props: { params: Promise<{ chainId: string }> }) {
+  const params = await props.params;
   const chainId = Number(params.chainId);
   if (!Number.isInteger(chainId) || chainId <= 0) {
     return NextResponse.json({ error: `bad chainId ${params.chainId}` }, { status: 400 });

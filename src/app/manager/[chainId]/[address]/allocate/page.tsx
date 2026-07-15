@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, use } from "react";
 import { BackLink } from "@/components/BackLink";
 import { useRouter } from "next/navigation";
 import type { Address } from "viem";
@@ -24,7 +24,8 @@ import { optimizeAllocate } from "@/lib/planner/optimizeAllocate";
 import { fmtUsd, stableToUsd } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
 
-export default function AllocatePage({ params }: { params: { chainId: string; address: string } }) {
+export default function AllocatePage(props: { params: Promise<{ chainId: string; address: string }> }) {
+  const params = use(props.params);
   const router = useRouter();
   const chainId = Number(params.chainId);
   const manager = params.address as Address;

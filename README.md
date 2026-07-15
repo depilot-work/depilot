@@ -6,12 +6,12 @@ Frontend dApp for **StableLPManager** — an NFT-owned Uniswap V4 stable-LP mana
 Create and manage managers: deposit stables → allocate to V4 pools → monitor the live
 portfolio (via `UniLens`) → withdraw / reinvest / claim fees, with operator delegation.
 
-Stack: Next.js 14 (App Router) · TypeScript · wagmi v2 · viem v2 · TanStack Query · Tailwind.
+Stack: Next.js 16 (App Router, Turbopack) · React 19 · TypeScript · wagmi v2 · viem v2 · TanStack Query · Tailwind.
 Full design and roadmap: [`docs/PLAN.md`](docs/PLAN.md).
 
 ## Prerequisites
 
-- Node `>=18.18`
+- Node `>=20.9` (matches the Docker/CI `node:20` runtime; Node 18 is EOL)
 - npm (pnpm via corepack is broken in some envs; npm is the supported path)
 - The contracts repo checked out as a sibling: `../uniswap-smart-wallet` (for ABI sync)
 

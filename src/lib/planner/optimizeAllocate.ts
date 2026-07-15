@@ -85,7 +85,6 @@ function optimizeAuto(input: OptimizeInput): OptimizeResult {
   const x = pools.map(() => 0);
   const active = pools.map((_, i) => baseW[i] > 0);
 
-  // eslint-disable-next-line no-constant-condition
   while (true) {
     const idx = pools.map((_, i) => i).filter((i) => active[i]);
     const W = idx.reduce((s, i) => s + baseW[i], 0);

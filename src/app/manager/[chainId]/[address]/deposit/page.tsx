@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, use } from "react";
 import { BackLink } from "@/components/BackLink";
 import { formatUnits, parseUnits, type Address } from "viem";
 import { useAccount } from "wagmi";
@@ -18,7 +18,8 @@ import { friendlyError } from "@/lib/errors";
 import { track } from "@/lib/analytics";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 
-export default function DepositPage({ params }: { params: { chainId: string; address: string } }) {
+export default function DepositPage(props: { params: Promise<{ chainId: string; address: string }> }) {
+  const params = use(props.params);
   const chainId = Number(params.chainId);
   const manager = params.address as Address;
   const base = `/manager/${chainId}/${manager}`;

@@ -11,8 +11,9 @@ export const revalidate = 300;
 
 export async function GET(
   _req: Request,
-  { params }: { params: { chainId: string; poolId: string } },
+  props: { params: Promise<{ chainId: string; poolId: string }> }
 ) {
+  const params = await props.params;
   const chainId = Number(params.chainId);
   const poolId = params.poolId;
   if (!Number.isInteger(chainId) || chainId <= 0 || !poolId) {

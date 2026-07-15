@@ -12,7 +12,8 @@ import { fetchPool, type PoolStats } from "@/lib/data/pools";
 // Server-rendered read-only pool card: stats come from the V4 subgraph on the server (the API key
 // stays server-side), so the client ships only the small interactive islands (copy, token icons,
 // back button) instead of the whole react-query fetch. Suspends on loading.tsx while fetching.
-export default async function PoolCardPage({ params }: { params: { chainId: string; poolId: string } }) {
+export default async function PoolCardPage(props: { params: Promise<{ chainId: string; poolId: string }> }) {
+  const params = await props.params;
   const chainId = Number(params.chainId);
   const poolId = params.poolId as Hex;
   const hasSource = !!V4_SUBGRAPH_IDS[chainId];

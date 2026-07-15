@@ -9,7 +9,8 @@ export const contentType = "image/png";
 export const alt = "unisafe stablecoin manager";
 
 // Per-manager social card built from the Manager's on-chain metadata (its NFT name, chain, address).
-export default async function Image({ params }: { params: { chainId: string; address: string } }) {
+export default async function Image(props: { params: Promise<{ chainId: string; address: string }> }) {
+  const params = await props.params;
   const chainId = Number(params.chainId);
   const meta = await getManagerMeta(chainId, params.address);
   const title = meta.name || "Stablecoin LP Manager";
