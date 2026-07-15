@@ -14,6 +14,26 @@ stages:
 variables:
   APP_DIR: /home/devops/unisafe
 
+# Paths whose changes should run CI. Anything NOT listed here — docs (**/*.md, docs/**), planning
+# notes + design screenshots (tasks/**), Playwright baseline snapshots (e2e/visual.spec.ts-snapshots/**),
+# and analytics/ tooling (eslint-ignored, not typechecked/tested) — produces no pipeline. Both jobs
+# reference this. Over-listing is safe; under-listing would silently skip a real change.
+.ci_paths: &ci_paths
+  - "src/**/*"            # app code + bundled assets (icon.svg, fonts, globals.css) + in-tree unit tests
+  - "config/**/*"        # typechecked / imported by src
+  - "abi/**/*"           # typechecked / imported by src
+  - "public/**/*"        # served static assets (chains svg, envelop.svg, llms*.txt)
+  - "scripts/**/*"       # *.mjs is linted by `eslint .`
+  - "e2e/**/*.ts"        # visual.spec.ts is typechecked (NOT the *.png snapshots beside it)
+  - "*.ts"               # root: next-env.d.ts, tailwind/vitest/playwright configs (all typechecked)
+  - "*.mjs"              # root: next.config, postcss.config, eslint.config
+  - "*.json"             # root: package.json, package-lock.json, tsconfig.json
+  - ".nvmrc"
+  - "Dockerfile"
+  - "docker-compose.yaml"
+  - ".dockerignore"
+  - ".gitlab-ci.yml"
+
 # Lint + typecheck + unit tests + coverage gate. Runs in a node:20 container (the v8 coverage
 # provider needs Node >=20 for node:inspector/promises). `--user` keeps the workspace runner-owned so
 # the next checkout's git clean works. No env needed — data-layer tests stub fetch/env themselves.
@@ -23,6 +43,8 @@ test:
     - envshell-ha
   rules:
     - if: '$CI_COMMIT_BRANCH'
+      changes:
+        paths: *ci_paths
   script:
     - >
       docker run --rm
@@ -38,6 +60,8 @@ deploy:
     - envshell-ha
   rules:
     - if: '$CI_COMMIT_BRANCH == "master"'
+      changes:
+        paths: *ci_paths
   script:
     # 1. Sync the repo to a stable host directory (stable compose project = no duplicate stacks).
     - mkdir -p "$APP_DIR"
