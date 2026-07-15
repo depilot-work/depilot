@@ -56,14 +56,14 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
   const recipientValid = isAddress(recipient) && !isSelf && !isManager && !isDeadOrZero;
   const canTransfer = isOwner && recipientValid && ack && !xferBusy;
 
-  // Ownership is gone once a burn or transfer confirms — leave the manager view.
+  // Ownership is gone once a burn or transfer confirms — return to the managers list.
   useOnConfirmed(burn.isConfirmed, () => {
     toast("Manager burned");
-    router.push("/");
+    router.push("/app");
   });
   useOnConfirmed(xfer.isConfirmed, () => {
     toast("Manager transferred");
-    router.push("/");
+    router.push("/app");
   });
 
   if (!isChainDeployed(chainId)) {
