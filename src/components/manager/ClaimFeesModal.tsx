@@ -21,6 +21,7 @@ export function ClaimFeesModal({
   advanced,
   busy,
   onConfirm,
+  canReinvest = true,
 }: {
   open: boolean;
   onClose: () => void;
@@ -30,6 +31,7 @@ export function ClaimFeesModal({
   advanced: boolean;
   busy: boolean;
   onConfirm: (mode: Mode, slippageBps: number) => void;
+  canReinvest?: boolean; // Volatile has no reinvest — hide the toggle, collect only
 }) {
   const [mode, setMode] = useState<Mode>("collect");
   const [slippage, setSlippage] = useState("50");
@@ -76,7 +78,8 @@ export function ClaimFeesModal({
           </div>
         </div>
 
-        {/* mode toggle */}
+        {/* mode toggle — hidden when the product has no reinvest (Volatile) */}
+        {canReinvest && (
         <div className="flex rounded-[11px] border border-line2 bg-bg p-1 text-[12.5px] font-semibold">
           {(["collect", "reinvest"] as Mode[]).map((m) => (
             <button
@@ -88,6 +91,7 @@ export function ClaimFeesModal({
             </button>
           ))}
         </div>
+        )}
 
         <p className="text-[12px] text-tx3">
           {mode === "collect"

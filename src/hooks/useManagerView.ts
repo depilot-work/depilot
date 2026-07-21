@@ -6,6 +6,7 @@ import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { usePricesUsd } from "@/hooks/usePricesUsd";
+import { useProduct } from "@/hooks/useProduct";
 import { idleUsd as calcIdleUsd, positionsTvl } from "@/lib/valuation";
 
 /**
@@ -23,10 +24,11 @@ export function useManagerView(manager?: Address, chainId?: number) {
   const positions = positionsQuery.data;
   const { get } = useTokenMetas(info?.managedStables, chainId);
   const { get: priceGet } = usePricesUsd(chainId);
+  const { product } = useProduct(manager, chainId);
 
   const isOwner = !!address && !!info && address.toLowerCase() === info.owner.toLowerCase();
   const idleUsd = calcIdleUsd(info?.managedStables, info?.idleBalances, get, priceGet);
   const tvl = idleUsd + positionsTvl(positions, get, priceGet);
 
-  return { info, positions, isOwner, idleUsd, tvl, get, priceGet, refetch: positionsQuery.refetch };
+  return { info, positions, isOwner, idleUsd, tvl, get, priceGet, product, refetch: positionsQuery.refetch };
 }

@@ -5,6 +5,7 @@ import { use, useState } from "react";
 import type { Address } from "viem";
 import { useManagerView } from "@/hooks/useManagerView";
 import { useFeeActions } from "@/hooks/useFeeActions";
+import { useVolatileFeeActions } from "@/hooks/useVolatileFeeActions";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useManagerNft } from "@/hooks/useManagerNft";
 import { useMode } from "@/mode/ModeProvider";
@@ -33,9 +34,12 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const advanced = mode === "advanced";
   const toast = useToast();
 
-  const { info, positions, isOwner, idleUsd, tvl, get, refetch } = useManagerView(manager, chainId);
+  const { info, positions, isOwner, idleUsd, tvl, get, product, refetch } = useManagerView(manager, chainId);
+  const isVol = product === "volatile";
   const nft = useManagerNft(manager, chainId);
-  const fees = useFeeActions(manager, chainId);
+  const stableFees = useFeeActions(manager, chainId);
+  const volFees = useVolatileFeeActions(manager, chainId);
+  const fees = isVol ? volFees : stableFees; // shared surface: isPending/isConfirming/isConfirmed/error
   const [claimTarget, setClaimTarget] = useState<PositionView | null>(null);
 
   // Descriptor health: missing, or pointing at an older descriptor than the app's current one.
@@ -46,17 +50,20 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const currencies = info?.managedStables ?? [];
 
   useOnConfirmed(fees.isConfirmed, () => {
-    toast(fees.pendingFn === "reinvest" ? "Reinvested" : "Fees collected");
+    toast(!isVol && stableFees.pendingFn === "reinvest" ? "Reinvested" : "Fees collected");
     setClaimTarget(null);
     refetch();
   });
 
   function confirmClaim(mode: "collect" | "reinvest", slippageBps: number) {
     if (!claimTarget) return;
-    if (mode === "reinvest") {
-      fees.reinvest(planReinvestLeg(claimTarget, info?.protocolFeeBps ?? 0, slippageBps));
+    // Volatile has no reinvest — always collect. Stable can reinvest.
+    if (!isVol && mode === "reinvest") {
+      stableFees.reinvest(planReinvestLeg(claimTarget, info?.protocolFeeBps ?? 0, slippageBps));
+    } else if (isVol) {
+      volFees.claimFees(claimTarget.salt);
     } else {
-      fees.claimFees(claimTarget.salt);
+      stableFees.claimFees(claimTarget.salt);
     }
   }
 
@@ -95,6 +102,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
               <div className="mb-2 flex items-center gap-2.5">
                 <span className="font-display text-[15px] font-semibold">{nft.name ?? "Manager"}</span>
                 <span className="pill">{chainShort(chainId)}</span>
+                {product && <span className="pill">{isVol ? "Volatile" : "Stable"}</span>}
               </div>
               <div className="num flex items-center gap-2 text-[13px] text-tx2">
                 {advanced ? manager : shortAddr(manager, 6, 4)}
@@ -165,6 +173,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
         advanced={advanced}
         busy={busy}
         onConfirm={confirmClaim}
+        canReinvest={!isVol}
       />
     </div>
   );
