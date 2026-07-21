@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { BackLink } from "@/components/BackLink";
 import { isAddress, type Address } from "viem";
 import { useAccount, useChainId } from "wagmi";
-import { isChainDeployed } from "@/lib/contracts";
+import { isChainDeployed, isVolatileCapable } from "@/lib/contracts";
 import { useMode } from "@/mode/ModeProvider";
 import { usePoolDiscovery } from "@/hooks/usePoolDiscovery";
 import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
@@ -105,7 +106,14 @@ export default function CreatePage() {
   return (
     <div className="space-y-5">
       <BackLink />
-      <h1 className="text-lg font-semibold">Create manager</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-lg font-semibold">Create stable manager</h1>
+        {isVolatileCapable(chainId) && (
+          <Link href="/create/volatile" className="text-xs text-muted underline">
+            Volatile manager →
+          </Link>
+        )}
+      </div>
 
       <Section title="Name">
         <input
