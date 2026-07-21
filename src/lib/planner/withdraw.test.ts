@@ -56,9 +56,8 @@ describe("planWithdrawSimple — sizing", () => {
     const { params } = planWithdrawSimple({ position: pos(), requestedStable: USDC, amount: 500_000_000n, recipient: RECIP });
     // ceil(500e6 * 1e6 / 1000e6)=500000 ; *10100/10000 = 505000
     expect(params?.pulls[0].liquidityToPull).toBe(505_000n);
-    expect(params?.pulls[0].poolId).toBe(SALT);
+    expect(params?.pulls[0].salt).toBe(SALT);
     expect(params?.swaps).toEqual([]);
-    expect(params?.reinvestRemainder).toBe(false);
     expect(params?.recipient).toBe(RECIP);
   });
 
@@ -71,7 +70,7 @@ describe("planWithdrawSimple — sizing", () => {
     const { params } = planWithdrawSimple({ position: pos(), requestedStable: USDT, amount: 250_000_000n, recipient: RECIP });
     // sideTotal=500e6 → ceil(250e6*1e6/500e6)=500000 → *1.01 = 505000
     expect(params?.pulls[0].liquidityToPull).toBe(505_000n);
-    expect(params?.requestedStable).toBe(USDT);
+    expect(params?.requestedCurrency).toBe(USDT);
   });
 
   it("respects a custom bufferBps", () => {
@@ -93,7 +92,7 @@ describe("planWithdrawPositions — balanced multi-position + swap", () => {
     });
     expect(error).toBeUndefined();
     expect(params?.pulls.length).toBe(1);
-    expect(params?.pulls[0].poolId).toBe(SALT);
+    expect(params?.pulls[0].salt).toBe(SALT);
     expect(params?.swaps.length).toBe(1);
     // other side is currency1 (USDT) → sell token1 for token0 → zeroForOne=false; exact-in (negative).
     expect(params?.swaps[0].zeroForOne).toBe(false);
@@ -118,7 +117,7 @@ describe("planWithdrawPositions — balanced multi-position + swap", () => {
     });
     expect(error).toBeUndefined();
     expect(params?.pulls.length).toBe(2);
-    expect(params?.pulls[0].poolId).toBe(SALT); // largest first
+    expect(params?.pulls[0].salt).toBe(SALT); // largest first
   });
 
   it("amount beyond total position value → error", () => {
@@ -145,7 +144,7 @@ function estimateDelivered(
   const req = requested.toLowerCase();
   let got = 0n;
   for (const pull of params.pulls) {
-    const p = positions.find((x) => x.salt === pull.poolId)!;
+    const p = positions.find((x) => x.salt === pull.salt)!;
     const sIs0 = p.key.currency0.toLowerCase() === req;
     const sSide = sIs0 ? p.amount0 : p.amount1;
     const other = sIs0 ? p.amount1 : p.amount0;
@@ -170,7 +169,7 @@ describe("planWithdrawPositions — haircut makes full drains deliverable (no Am
     const { params, error } = planWithdrawPositions({ positions: [small, big], requestedStable: USDT, amount: AMOUNT, recipient: RECIP, dec });
     expect(error).toBeUndefined();
     expect(params?.pulls.length).toBe(2);
-    expect(params?.pulls[0].poolId).toBe(SALT); // largest first
+    expect(params?.pulls[0].salt).toBe(SALT); // largest first
     expect(params?.pulls[0].liquidityToPull).toBe(1_000_000n); // fully drained (capped at L)
     expect(params?.pulls[1].liquidityToPull).toBeLessThan(500_000n); // partial
   });

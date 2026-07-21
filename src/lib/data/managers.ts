@@ -1,5 +1,6 @@
 import type { Address, Hex } from "viem";
 import { decodeEventLog, parseAbiItem } from "viem";
+import { productFromOracleType, type Product } from "@/lib/product";
 
 // Structural client type — avoids the viem/wagmi PublicClient generic-union mismatch
 // (OP-stack chains widen the block/tx types). We only need these two methods.
@@ -21,51 +22,65 @@ const OWNER_OF_ABI = [
 ] as const;
 const SINGLETON_TOKEN_ID = 1n;
 
-// Fallback manager discovery via `eth_getLogs` on the factory's StableLPManagerCreated event.
+// Manager discovery via `eth_getLogs` on the universal LPManagerFactory's EnvelopV2Deployment event.
 // The real path is a Ponder indexer (PLAN.md step 9); this keeps the HUB working without it.
 //
-// NB: this lists managers by their INITIAL factory owner (the indexed `owner` topic). Since the
-// singleton NFT can be transferred, current ownership is re-verified on the manager page via
-// ownerOf(1). Good enough for v1 discovery.
+// NB: the event has NO indexed owner (unlike the old StableLPManagerCreated), so we scan ALL
+// deployments on the factory and filter to the wallet via ownerOf(1) (filterByCurrentOwner). The
+// non-indexed `envelopOracleType` tags the product (3000 stable / 3001 volatile).
 
-export const STABLELP_CREATED_EVENT = parseAbiItem(
-  "event StableLPManagerCreated(address indexed manager, address indexed owner, uint256 nonce)",
+export const ENVELOP_DEPLOYMENT_EVENT = parseAbiItem(
+  "event EnvelopV2Deployment(address indexed proxy, address indexed implementation, uint256 envelopOracleType)",
 );
 
-export type DiscoveredManager = { manager: Address; owner: Address; nonce: bigint; blockNumber: bigint };
+export type DiscoveredManager = {
+  manager: Address;
+  implementation: Address;
+  product: Product;
+  blockNumber: bigint;
+};
 
 // The structural client returns raw `unknown` logs; decode each against the event ABI so the
-// args ({ manager, owner, nonce }) are typed instead of reached through with `as any`. The block
-// number is a log field (not an arg), read off the same raw log.
-type RawCreatedLog = { data: Hex; topics: [signature: Hex, ...args: Hex[]]; blockNumber: bigint };
-function decodeCreated(l: unknown): DiscoveredManager | undefined {
+// args ({ proxy, implementation, envelopOracleType }) are typed instead of reached through with `as any`.
+type RawDeploymentLog = { data: Hex; topics: [signature: Hex, ...args: Hex[]]; blockNumber: bigint };
+function decodeDeployment(l: unknown): DiscoveredManager | undefined {
   try {
-    const raw = l as RawCreatedLog;
-    const { args } = decodeEventLog({ abi: [STABLELP_CREATED_EVENT], data: raw.data, topics: raw.topics });
-    return { manager: args.manager, owner: args.owner, nonce: args.nonce, blockNumber: raw.blockNumber };
+    const raw = l as RawDeploymentLog;
+    const { args } = decodeEventLog({ abi: [ENVELOP_DEPLOYMENT_EVENT], data: raw.data, topics: raw.topics });
+    return {
+      manager: args.proxy,
+      implementation: args.implementation,
+      product: productFromOracleType(args.envelopOracleType),
+      blockNumber: raw.blockNumber,
+    };
   } catch {
     return undefined;
   }
 }
 
-export async function fetchManagersByOwner(
+// Scan every EnvelopV2Deployment on the factory (all owners). Ownership is filtered afterwards via
+// filterByCurrentOwner. `implFilter`, when given, keeps only clones of the known impls (ignores
+// foreign/future implementations cloned through the same factory).
+export async function fetchManagers(
   client: LogClient,
   factory: Address,
-  owner: Address,
-  opts: { fromBlock?: bigint; chunk?: bigint } = {},
+  opts: { fromBlock?: bigint; chunk?: bigint; implFilter?: readonly Address[] } = {},
 ): Promise<DiscoveredManager[]> {
   const latest = await client.getBlockNumber();
   const from = opts.fromBlock ?? 0n;
   const chunk = opts.chunk ?? 10_000n;
+  const allow = opts.implFilter?.map((a) => a.toLowerCase());
 
   const collect = (logs: unknown[]) =>
-    logs.map(decodeCreated).filter((m): m is DiscoveredManager => !!m && !!m.manager && !!m.owner);
+    logs
+      .map(decodeDeployment)
+      .filter((m): m is DiscoveredManager => !!m && !!m.manager)
+      .filter((m) => !allow || allow.includes(m.implementation.toLowerCase()));
 
   const query = (fromBlock: bigint, toBlock: bigint) =>
     client.getLogs({
       address: factory,
-      event: STABLELP_CREATED_EVENT,
-      args: { owner },
+      event: ENVELOP_DEPLOYMENT_EVENT,
       fromBlock,
       toBlock,
     });
@@ -105,11 +120,10 @@ export async function fetchManagersByOwner(
   return dedupe(out);
 }
 
-// Drop managers this wallet no longer holds. Discovery lists by INITIAL factory owner, but the
-// singleton NFT can be transferred or retired (burned to a dead address) — so re-verify the CURRENT
-// owner via ownerOf(1) and keep only those still owned by `owner`. On a read error we keep the entry
-// (don't hide a real manager on a transient RPC hiccup); a burned manager reads back the dead
-// address and is filtered out cleanly.
+// Keep only managers the wallet currently holds. Discovery lists every deployment on the factory, so
+// re-verify the CURRENT owner via ownerOf(1) and keep only those owned by `owner`. On a read error we
+// keep the entry (don't hide a real manager on a transient RPC hiccup); a burned manager reads back the
+// dead address and is filtered out cleanly.
 export async function filterByCurrentOwner(
   client: ReadClient,
   managers: DiscoveredManager[],

@@ -44,7 +44,7 @@ export const StableLPManagerAbi = [
         "internalType": "uint256"
       }
     ],
-    "stateMutability": "view"
+    "stateMutability": "pure"
   },
   {
     "type": "function",
@@ -105,7 +105,7 @@ export const StableLPManagerAbi = [
       {
         "name": "legs",
         "type": "tuple[]",
-        "internalType": "struct StableLPManager.AllocLeg[]",
+        "internalType": "struct BaseLPManager.AllocLeg[]",
         "components": [
           {
             "name": "poolId",
@@ -165,7 +165,7 @@ export const StableLPManagerAbi = [
       {
         "name": "legs",
         "type": "tuple[]",
-        "internalType": "struct StableLPManager.AllocLeg[]",
+        "internalType": "struct BaseLPManager.AllocLeg[]",
         "components": [
           {
             "name": "poolId",
@@ -326,9 +326,14 @@ export const StableLPManagerAbi = [
             "internalType": "bytes32"
           },
           {
+            "name": "descriptor",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
             "name": "pools",
             "type": "tuple[]",
-            "internalType": "struct StableLPManager.PoolConfig[]",
+            "internalType": "struct StableLPManager.StablePoolInit[]",
             "components": [
               {
                 "name": "key",
@@ -593,16 +598,6 @@ export const StableLPManagerAbi = [
             "internalType": "contract IHooks"
           }
         ]
-      },
-      {
-        "name": "tickLower",
-        "type": "int24",
-        "internalType": "int24"
-      },
-      {
-        "name": "tickUpper",
-        "type": "int24",
-        "internalType": "int24"
       }
     ],
     "stateMutability": "view"
@@ -632,7 +627,7 @@ export const StableLPManagerAbi = [
     ],
     "outputs": [
       {
-        "name": "",
+        "name": "pos",
         "type": "tuple",
         "internalType": "struct V4PositionManager.Position",
         "components": [
@@ -695,66 +690,13 @@ export const StableLPManagerAbi = [
   },
   {
     "type": "function",
-    "name": "positions",
-    "inputs": [
-      {
-        "name": "",
-        "type": "bytes32",
-        "internalType": "bytes32"
-      }
-    ],
+    "name": "priceOracle",
+    "inputs": [],
     "outputs": [
       {
-        "name": "key",
-        "type": "tuple",
-        "internalType": "struct PoolKey",
-        "components": [
-          {
-            "name": "currency0",
-            "type": "address",
-            "internalType": "Currency"
-          },
-          {
-            "name": "currency1",
-            "type": "address",
-            "internalType": "Currency"
-          },
-          {
-            "name": "fee",
-            "type": "uint24",
-            "internalType": "uint24"
-          },
-          {
-            "name": "tickSpacing",
-            "type": "int24",
-            "internalType": "int24"
-          },
-          {
-            "name": "hooks",
-            "type": "address",
-            "internalType": "contract IHooks"
-          }
-        ]
-      },
-      {
-        "name": "tickLower",
-        "type": "int24",
-        "internalType": "int24"
-      },
-      {
-        "name": "tickUpper",
-        "type": "int24",
-        "internalType": "int24"
-      },
-      {
-        "name": "liquidity",
-        "type": "uint128",
-        "internalType": "uint128"
-      },
-      {
-        "name": "openedAt",
-        "type": "uint64",
-        "internalType": "uint64"
+        "name": "",
+        "type": "address",
+        "internalType": "address"
       }
     ],
     "stateMutability": "view"
@@ -766,7 +708,7 @@ export const StableLPManagerAbi = [
       {
         "name": "leg",
         "type": "tuple",
-        "internalType": "struct StableLPManager.AllocLeg",
+        "internalType": "struct BaseLPManager.AllocLeg",
         "components": [
           {
             "name": "poolId",
@@ -911,6 +853,19 @@ export const StableLPManagerAbi = [
   },
   {
     "type": "function",
+    "name": "setPriceOracle",
+    "inputs": [
+      {
+        "name": "oracle",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "supportsInterface",
     "inputs": [
       {
@@ -1009,7 +964,7 @@ export const StableLPManagerAbi = [
       {
         "name": "p",
         "type": "tuple",
-        "internalType": "struct StableLPManager.WithdrawToParams",
+        "internalType": "struct BaseLPManager.WithdrawToParams",
         "components": [
           {
             "name": "recipient",
@@ -1017,7 +972,7 @@ export const StableLPManagerAbi = [
             "internalType": "address"
           },
           {
-            "name": "requestedStable",
+            "name": "requestedCurrency",
             "type": "address",
             "internalType": "Currency"
           },
@@ -1029,12 +984,12 @@ export const StableLPManagerAbi = [
           {
             "name": "pulls",
             "type": "tuple[]",
-            "internalType": "struct StableLPManager.WithdrawStep[]",
+            "internalType": "struct BaseLPManager.WithdrawStep[]",
             "components": [
               {
-                "name": "poolId",
+                "name": "salt",
                 "type": "bytes32",
-                "internalType": "PoolId"
+                "internalType": "bytes32"
               },
               {
                 "name": "liquidityToPull",
@@ -1046,7 +1001,7 @@ export const StableLPManagerAbi = [
           {
             "name": "swaps",
             "type": "tuple[]",
-            "internalType": "struct StableLPManager.WithdrawSwap[]",
+            "internalType": "struct BaseLPManager.WithdrawSwap[]",
             "components": [
               {
                 "name": "poolId",
@@ -1069,11 +1024,6 @@ export const StableLPManagerAbi = [
                 "internalType": "uint160"
               }
             ]
-          },
-          {
-            "name": "reinvestRemainder",
-            "type": "bool",
-            "internalType": "bool"
           }
         ]
       }
@@ -1196,6 +1146,62 @@ export const StableLPManagerAbi = [
   },
   {
     "type": "event",
+    "name": "EtherBalanceChanged",
+    "inputs": [
+      {
+        "name": "balanceBefore",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "balanceAfter",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "txValue",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "txSender",
+        "type": "address",
+        "indexed": false,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "EtherReceived",
+    "inputs": [
+      {
+        "name": "balance",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "txValue",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "txSender",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "FeesCollected",
     "inputs": [
       {
@@ -1278,129 +1284,13 @@ export const StableLPManagerAbi = [
   },
   {
     "type": "event",
-    "name": "PositionClosed",
+    "name": "PriceOracleSet",
     "inputs": [
       {
-        "name": "salt",
-        "type": "bytes32",
+        "name": "oracle",
+        "type": "address",
         "indexed": true,
-        "internalType": "bytes32"
-      },
-      {
-        "name": "principal0",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "principal1",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "fees0",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "fees1",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "PositionDecreased",
-    "inputs": [
-      {
-        "name": "salt",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "bytes32"
-      },
-      {
-        "name": "deltaLiquidity",
-        "type": "uint128",
-        "indexed": false,
-        "internalType": "uint128"
-      },
-      {
-        "name": "principal0",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "principal1",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "fees0",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "fees1",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "PositionOpened",
-    "inputs": [
-      {
-        "name": "salt",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "bytes32"
-      },
-      {
-        "name": "poolId",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "PoolId"
-      },
-      {
-        "name": "tickLower",
-        "type": "int24",
-        "indexed": false,
-        "internalType": "int24"
-      },
-      {
-        "name": "tickUpper",
-        "type": "int24",
-        "indexed": false,
-        "internalType": "int24"
-      },
-      {
-        "name": "liquidity",
-        "type": "uint128",
-        "indexed": false,
-        "internalType": "uint128"
-      },
-      {
-        "name": "amount0Used",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "amount1Used",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
+        "internalType": "address"
       }
     ],
     "anonymous": false
@@ -1785,6 +1675,22 @@ export const StableLPManagerAbi = [
     "type": "error",
     "name": "NotPoolManager",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "OperatorSwapGuardRequired",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "OperatorSwapUnverified",
+    "inputs": [
+      {
+        "name": "poolId",
+        "type": "bytes32",
+        "internalType": "PoolId"
+      }
+    ]
   },
   {
     "type": "error",
