@@ -27,6 +27,15 @@ export type PoolCandidate = {
 
 const ZERO_HOOKS: Address = "0x0000000000000000000000000000000000000000";
 
+// The one product invariant: we only ever operate on Uniswap **V4** pools. A V4 poolId is a
+// bytes32 (0x + 64 hex). V2/V3 pools — in both the subgraph and the explore gateway — are keyed by
+// their 20-byte pool *address* (0x + 40 hex), so the id length is a definitive, source-agnostic
+// "is this a V4 pool" marker. Every discovery path guards on this so non-V4 pools can never leak
+// through (even if a subgraph URL is ever misconfigured to a V2/V3 deployment).
+export function isV4PoolId(id: string | undefined | null): boolean {
+  return typeof id === "string" && /^0x[0-9a-fA-F]{64}$/.test(id);
+}
+
 // StableLPManager caps a manager at 8 pools.
 export const MAX_POOLS = 8;
 // Stable identity for a candidate (dedupe / selection key): the sorted-agnostic tokens + fee.
@@ -167,7 +176,9 @@ export async function fetchHooklessPools(
   const json = await res.json();
   if (json.errors) throw new Error(json.errors[0]?.message ?? "subgraph error");
 
-  const pools: SubgraphPool[] = json.data?.pools ?? [];
+  // V4-only: keep pools whose id is a bytes32 poolId. The V4 subgraph returns only V4 pools, but this
+  // makes the invariant explicit and hard-fails safely if the URL ever points at a non-V4 deployment.
+  const pools: SubgraphPool[] = (json.data?.pools ?? []).filter((p: SubgraphPool) => isV4PoolId(p.id));
   const mapped = pools.map((p): PoolCandidate => {
     const tvlUsd = Number(p.totalValueLockedUSD);
     const days = p.poolDayData ?? [];
@@ -250,6 +261,7 @@ export async function fetchPool(chainId: number, poolId: string): Promise<PoolSt
   if (json.errors) throw new Error(json.errors[0]?.message ?? "subgraph error");
   const p = json.data?.pool;
   if (!p) return null;
+  if (!isV4PoolId(p.id)) return null; // V4-only: never surface a non-V4 pool's stats
 
   return {
     poolId: p.id as Hex,

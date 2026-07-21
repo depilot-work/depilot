@@ -22,12 +22,20 @@ export async function discoverPools(
   const first = opts.first ?? DEFAULT_FIRST;
   const minTvlUsd = opts.minTvlUsd ?? DEFAULT_MIN_TVL_USD;
   const stableOnly = opts.stableOnly ?? true;
+  const gatewayAvailable = GATEWAY_CHAINS.has(chainId);
 
+  // Prefer the V4 subgraph (richest data) but fall back to the explore gateway when the subgraph is
+  // unhealthy (indexer "too far behind" → throws) or returns nothing. The Graph's decentralized
+  // indexers go stale intermittently, so without this fallback discovery hard-errors on those windows.
   if (v4SubgraphUrl(chainId)) {
-    const pools = await fetchHooklessPools(chainId, { stableOnly, first, minTvlUsd });
-    return { source: "subgraph", pools };
+    try {
+      const pools = await fetchHooklessPools(chainId, { stableOnly, first, minTvlUsd });
+      if (pools.length > 0 || !gatewayAvailable) return { source: "subgraph", pools };
+    } catch (e) {
+      if (!gatewayAvailable) throw e; // no fallback source for this chain
+    }
   }
-  if (GATEWAY_CHAINS.has(chainId)) {
+  if (gatewayAvailable) {
     const pools = await fetchGatewayPools(chainId, { first, minTvlUsd, stableOnly });
     return { source: "gateway", pools };
   }

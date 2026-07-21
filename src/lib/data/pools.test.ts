@@ -8,6 +8,7 @@ import {
   feeAprPct,
   fetchHooklessPools,
   fetchPool,
+  isV4PoolId,
 } from "./pools";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { NATIVE_ADDRESS } from "@/lib/types";
@@ -17,6 +18,8 @@ const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
 const USDT = "0xdac17f958d2ee523a2206206994597c13d831ec7";
 const DAI = "0x6b175474e89094c44da98b954eedeac495271d0f";
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
+// A valid V4 poolId is bytes32 (0x + 64 hex); the subgraph keys pools by this.
+const POOL_ID = "0x" + "ab".repeat(32);
 
 function mockFetch(payload: unknown, ok = true, status = 200) {
   const fn = vi.fn(async () => ({ ok, status, json: async () => payload }) as unknown as Response);
@@ -30,6 +33,21 @@ function lastBody(fn: ReturnType<typeof vi.fn>): string {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+describe("isV4PoolId — V4-only marker", () => {
+  it("true for a bytes32 poolId", () => {
+    expect(isV4PoolId("0x" + "ab".repeat(32))).toBe(true);
+    expect(isV4PoolId("0x" + "AB".repeat(32))).toBe(true); // case-insensitive
+  });
+  it("false for a 20-byte pool address (V2/V3) and other non-bytes32 shapes", () => {
+    expect(isV4PoolId(USDC)).toBe(false); // 20-byte address
+    expect(isV4PoolId("0xpool")).toBe(false);
+    expect(isV4PoolId("0x" + "ab".repeat(31))).toBe(false); // 31 bytes
+    expect(isV4PoolId("ab".repeat(32))).toBe(false); // no 0x
+    expect(isV4PoolId(undefined)).toBe(false);
+    expect(isV4PoolId(null)).toBe(false);
+  });
 });
 
 describe("looksStable", () => {
@@ -161,7 +179,7 @@ describe("fetchHooklessPools", () => {
       data: {
         pools: [
           {
-            id: "0xpool",
+            id: POOL_ID,
             feeTier: "100",
             tickSpacing: "1",
             hooks: "0x0000000000000000000000000000000000000000",
@@ -201,6 +219,37 @@ describe("fetchHooklessPools", () => {
     expect(lastBody(fn)).not.toContain("token0_in");
   });
 
+  it("drops non-V4 pools (address-length id) — V4-only", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    mockFetch({
+      data: {
+        pools: [
+          {
+            id: USDC, // 20-byte address → not a V4 poolId
+            feeTier: "3000",
+            tickSpacing: "60",
+            hooks: "0x0000000000000000000000000000000000000000",
+            totalValueLockedUSD: "9999999",
+            token0: { id: USDC, symbol: "USDC", decimals: "6" },
+            token1: { id: DAI, symbol: "DAI", decimals: "18" },
+          },
+          {
+            id: POOL_ID, // valid V4 poolId → kept
+            feeTier: "100",
+            tickSpacing: "1",
+            hooks: "0x0000000000000000000000000000000000000000",
+            totalValueLockedUSD: "1000",
+            token0: { id: USDC, symbol: "USDC", decimals: "6" },
+            token1: { id: USDT, symbol: "USDT", decimals: "6" },
+          },
+        ],
+      },
+    });
+    const out = await fetchHooklessPools(130, { stableOnly: false });
+    expect(out).toHaveLength(1);
+    expect(out[0].poolId).toBe(POOL_ID);
+  });
+
   it("throws a clean error on a non-ok response", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     mockFetch({}, false, 502);
@@ -219,7 +268,7 @@ describe("fetchPool", () => {
     mockFetch({
       data: {
         pool: {
-          id: "0xpool",
+          id: POOL_ID,
           feeTier: "100",
           tickSpacing: "1",
           hooks: "0x0000000000000000000000000000000000000000",
@@ -251,5 +300,11 @@ describe("fetchPool", () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     mockFetch({ data: { pool: null } });
     expect(await fetchPool(130, "0xpool")).toBeNull();
+  });
+
+  it("returns null for a non-V4 pool id (address-length) — V4-only", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    mockFetch({ data: { pool: { id: USDC, token0: {}, token1: {} } } });
+    expect(await fetchPool(130, USDC)).toBeNull();
   });
 });
