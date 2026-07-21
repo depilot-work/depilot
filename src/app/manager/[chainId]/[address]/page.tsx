@@ -1,6 +1,7 @@
 "use client";
 
 import { BackLink } from "@/components/BackLink";
+import Link from "next/link";
 import { use, useState } from "react";
 import type { Address } from "viem";
 import { useManagerView } from "@/hooks/useManagerView";
@@ -140,9 +141,16 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
       <AvailablePools pools={info?.pools ?? []} chainId={chainId} get={get} />
 
       <section>
-        <h2 className="mb-3 font-display text-[17px] font-semibold">
-          Open positions {positions ? <span className="text-tx3">· {positions.length}</span> : null}
-        </h2>
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="font-display text-[17px] font-semibold">
+            Open positions {positions ? <span className="text-tx3">· {positions.length}</span> : null}
+          </h2>
+          {isVol && !!positions?.length && (
+            <Link href={`${base}/recenter`} className="text-xs text-muted underline">
+              Recenter →
+            </Link>
+          )}
+        </div>
         {positions?.length ? (
           <div className="space-y-3">
             {positions.map((p) => (
