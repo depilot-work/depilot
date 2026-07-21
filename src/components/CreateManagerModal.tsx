@@ -6,6 +6,7 @@ import { useAccount } from "wagmi";
 import { encodeFunctionData, type Address, type Hex } from "viem";
 import { usePoolDiscovery } from "@/hooks/usePoolDiscovery";
 import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
+import { useTokenList } from "@/hooks/useTokenList";
 import { useCreateManagerBase } from "@/hooks/useCreateManagerBase";
 import { deploymentAddresses, isVolatileCapable } from "@/lib/contracts";
 import { StableLPManagerAbi, VolatileLPManagerAbi } from "@abi/index";
@@ -55,6 +56,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
   // Select-pools are "coming soon"; only Unichain is live. Users add pools manually via /create.
   const comingSoon = !discovery.hasSource;
   const candidates = useMemo(() => discovery.data ?? [], [discovery.data]);
+  const { tokens } = useTokenList(chainId); // Manual tab symbol search
 
   const [step, setStep] = useState(1);
   const [name, setName] = useState("");
@@ -141,11 +143,9 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
     setStep(4);
   });
 
-  // Manual pool entry (works on any chain, no discovery source needed). PoolKey requires
-  // currency0 < currency1; dedupe by key and cap at MAX_POOLS.
-  function addManualPool(c0: string, c1: string, fee: number, tickSpacing: number) {
-    const [a, b] = c0.toLowerCase() < c1.toLowerCase() ? [c0, c1] : [c1, c0];
-    const cand: PoolCandidate = { currency0: a as Address, currency1: b as Address, fee, tickSpacing, hooks: ZERO };
+  // Manual pool entry builds a full PoolCandidate (currency0 < currency1 already sorted by the picker);
+  // dedupe by key and cap at MAX_POOLS.
+  function addManualPool(cand: PoolCandidate) {
     setManualPools((prev) =>
       prev.length >= MAX_POOLS || prev.some((p) => poolCandidateKey(p) === poolCandidateKey(cand)) ? prev : [...prev, cand],
     );
@@ -266,7 +266,16 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
             </div>
 
             {mode === "manual" ? (
-              <ManualPoolEntry pools={manualPools} onAdd={addManualPool} onRemove={removeManualPool} />
+              <ManualPoolEntry
+                pools={manualPools}
+                onAdd={addManualPool}
+                onRemove={removeManualPool}
+                tokens={tokens}
+                chainId={chainId}
+                discovered={candidates}
+                feeDefault={isStable ? 100 : 3000}
+                spacingDefault={isStable ? 1 : 60}
+              />
             ) : !discovery.hasSource ? (
               <Notice tone="warn">
                 Pool discovery is coming soon on {CHAIN_BY_ID[chainId]?.name ?? "this network"}. Use the
