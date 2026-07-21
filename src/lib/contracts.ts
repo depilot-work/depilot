@@ -1,18 +1,29 @@
 import type { Address } from "viem";
 import deployments from "@config/deployments.json";
-import { StableLPManagerAbi, StableLPFactoryAbi, UniLensAbi, FeeRedeemerAbi } from "@abi/index";
+import {
+  StableLPManagerAbi,
+  VolatileLPManagerAbi,
+  LPManagerFactoryAbi,
+  ChainlinkPriceOracleAbi,
+  UniLensAbi,
+  FeeRedeemerAbi,
+} from "@abi/index";
 
 export const abis = {
-  manager: StableLPManagerAbi,
-  factory: StableLPFactoryAbi,
+  manager: StableLPManagerAbi, // new-stack StableLPManager
+  volatileManager: VolatileLPManagerAbi,
+  factory: LPManagerFactoryAbi, // universal LPManagerFactory
+  oracle: ChainlinkPriceOracleAbi,
   lens: UniLensAbi,
   feeRedeemer: FeeRedeemerAbi,
 } as const;
 
 type DeploymentEntry = {
   name?: string;
-  factory?: string;
-  impl?: string; // StableLPManager implementation (holds immutable PROTOCOL_TREASURY / PROTOCOL_FEE_BPS)
+  factory?: string; // universal LPManagerFactory
+  impl?: string; // StableLPManager implementation
+  volatileImpl?: string; // VolatileLPManager implementation
+  oracle?: string; // ChainlinkPriceOracle (operator-swap guard)
   lens?: string;
   feeRedeemer?: string;
   descriptor?: string;
@@ -36,6 +47,8 @@ export function deploymentAddresses(chainId: number) {
   return {
     factory: addr(e?.factory),
     impl: addr(e?.impl),
+    volatileImpl: addr(e?.volatileImpl),
+    oracle: addr(e?.oracle),
     lens: addr(e?.lens),
     feeRedeemer: addr(e?.feeRedeemer),
     descriptor: addr(e?.descriptor),
@@ -48,6 +61,17 @@ export function deploymentAddresses(chainId: number) {
 export function isChainDeployed(chainId: number): boolean {
   const a = deploymentAddresses(chainId);
   return !!a.factory && !!a.lens;
+}
+
+// A chain can host Volatile managers once its VolatileLPManager impl is deployed.
+export function isVolatileCapable(chainId: number): boolean {
+  const a = deploymentAddresses(chainId);
+  return !!a.factory && !!a.lens && !!a.volatileImpl;
+}
+
+// A chain has a deployed operator-swap price oracle to wire into managers.
+export function isOracleConfigured(chainId: number): boolean {
+  return !!deploymentAddresses(chainId).oracle;
 }
 
 export function factoryFromBlock(chainId: number): bigint | undefined {

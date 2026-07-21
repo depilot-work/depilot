@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, "..");
-const srcDir = process.argv[2] ?? resolve(root, "..", "uni-smart-wallet", "deployments");
+const srcDir = process.argv[2] ?? resolve(root, "..", "uniswap-smart-wallet", "deployments");
 const configPath = resolve(root, "config", "deployments.json");
 
 if (!existsSync(srcDir)) {

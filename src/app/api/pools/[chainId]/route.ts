@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { unstable_cache } from "next/cache";
-import { discoverStablePools } from "@/lib/data/discover";
+import { discoverPools } from "@/lib/data/discover";
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 
 // Hourly-cached, server-side stable/stable V4 pool discovery for the create flow. The browser GETs
@@ -13,26 +13,28 @@ export const runtime = "nodejs";
 // which is still used below for the unstable_cache TTL.
 export const revalidate = 3600;
 
-// Per-chain cached discovery. unstable_cache keys on chainId; the hour TTL drives the refresh.
-function cachedDiscover(chainId: number) {
+// Per-chain cached discovery. unstable_cache keys on (chainId, stableOnly); the hour TTL drives refresh.
+function cachedDiscover(chainId: number, stableOnly: boolean) {
   return unstable_cache(
     async () => {
-      const r = await discoverStablePools(chainId);
+      const r = await discoverPools(chainId, { stableOnly });
       return { ...r, updatedAt: Date.now() };
     },
-    ["stable-pools", String(chainId)],
+    [stableOnly ? "stable-pools" : "all-pools", String(chainId)],
     { revalidate: POOLS_REVALIDATE_SECONDS, tags: [`pools-${chainId}`] },
   )();
 }
 
-export async function GET(_req: Request, props: { params: Promise<{ chainId: string }> }) {
+export async function GET(req: Request, props: { params: Promise<{ chainId: string }> }) {
   const params = await props.params;
   const chainId = Number(params.chainId);
   if (!Number.isInteger(chainId) || chainId <= 0) {
     return NextResponse.json({ error: `bad chainId ${params.chainId}` }, { status: 400 });
   }
+  // Volatile discovery passes ?stableOnly=false; default (Stable) keeps stable/stable pairs.
+  const stableOnly = new URL(req.url).searchParams.get("stableOnly") !== "false";
   try {
-    const data = await cachedDiscover(chainId);
+    const data = await cachedDiscover(chainId, stableOnly);
     return NextResponse.json(
       { chainId, ...data },
       {

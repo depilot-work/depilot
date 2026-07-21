@@ -10,8 +10,10 @@ import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
 import { useAllocateFlow } from "@/hooks/useAllocateFlow";
+import { useProduct } from "@/hooks/useProduct";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
+import { VolatileAllocate } from "@/components/manager/VolatileAllocate";
 import { IdleSummary } from "@/components/manager/IdleSummary";
 import { AllocRow, DisabledPoolRow } from "@/components/manager/AllocRow";
 import { AllocResult } from "@/components/manager/AllocResult";
@@ -33,6 +35,8 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
   const toast = useToast();
 
   const { data: info } = useManagerInfo(manager, chainId);
+  const { product } = useProduct(manager, chainId);
+  const isVol = product === "volatile";
   const { data: positions } = usePortfolio(manager, chainId);
   const pools = useMemo(() => info?.pools ?? [], [info]);
   const stables = useMemo(() => info?.managedStables ?? [], [info]);
@@ -129,6 +133,17 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
       <div className="space-y-5">
         <BackLink />
         <Notice tone="warn" title="StableLP isn't on this network">Switch to a supported chain.</Notice>
+      </div>
+    );
+  }
+
+  // Volatile managers use per-call ranges + multi-position-per-pool — a distinct allocate flow.
+  if (isVol) {
+    return (
+      <div className="space-y-6">
+        <BackLink />
+        <ManagerNav base={base} />
+        <VolatileAllocate manager={manager} chainId={chainId} base={base} info={info} get={get} />
       </div>
     );
   }

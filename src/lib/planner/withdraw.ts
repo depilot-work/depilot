@@ -1,8 +1,10 @@
 import type { Address, Hex } from "viem";
 import type { PositionView } from "@/lib/types";
-import { swapPriceLimit } from "./allocate";
+import { poolIdOf, swapPriceLimit } from "./allocate";
 
-export type WithdrawStep = { poolId: Hex; liquidityToPull: bigint };
+// New-stack BaseLPManager.WithdrawToParams: pulls are keyed by POSITION `salt`, swaps by the configured
+// POOL id (salt != poolId for Volatile; equal for Stable). `requestedCurrency` need not be a stable.
+export type WithdrawStep = { salt: Hex; liquidityToPull: bigint };
 export type WithdrawSwap = {
   poolId: Hex;
   zeroForOne: boolean;
@@ -11,11 +13,10 @@ export type WithdrawSwap = {
 };
 export type WithdrawToParams = {
   recipient: Address;
-  requestedStable: Address;
+  requestedCurrency: Address;
   amount: bigint;
   pulls: WithdrawStep[];
   swaps: WithdrawSwap[];
-  reinvestRemainder: boolean;
 };
 
 function ceilDiv(a: bigint, b: bigint): bigint {
@@ -80,6 +81,7 @@ export function planWithdrawPositions(args: {
 
   type P = {
     salt: Hex;
+    poolId: Hex; // configured pool id (== salt for Stable; distinct for Volatile) — used for the swap leg
     L: bigint;
     sAmount: bigint;
     otherAmount: bigint;
@@ -96,7 +98,7 @@ export function planWithdrawPositions(args: {
     const sAmount = sIs0 ? p.amount0 : p.amount1;
     const otherAmount = sIs0 ? p.amount1 : p.amount0;
     const otherInS = haircutOther(otherToStable(otherAmount, p.sqrtPriceX96, sIs0), haircut);
-    ps.push({ salt: p.salt, L: p.liquidity, sAmount, otherAmount, otherZeroForOne: !sIs0, sqrtP: p.sqrtPriceX96, valueInS: sAmount + otherInS });
+    ps.push({ salt: p.salt, poolId: poolIdOf(p.key), L: p.liquidity, sAmount, otherAmount, otherZeroForOne: !sIs0, sqrtP: p.sqrtPriceX96, valueInS: sAmount + otherInS });
   }
   if (ps.length === 0) return { error: "No open position holds this stable." };
   ps.sort((a, b) => (a.valueInS < b.valueInS ? 1 : a.valueInS > b.valueInS ? -1 : 0));
@@ -113,16 +115,16 @@ export function planWithdrawPositions(args: {
     let liq = ceilDiv(take * p.L, p.valueInS);
     if (liq > p.L) liq = p.L;
     if (liq === 0n) liq = 1n;
-    pulls.push({ poolId: p.salt, liquidityToPull: liq });
+    pulls.push({ salt: p.salt, liquidityToPull: liq });
     const freedOther = (p.otherAmount * liq) / p.L; // amounts are linear in L at fixed price
     if (freedOther > 0n) {
       const limit = p.sqrtP ? swapPriceLimit(p.sqrtP, p.otherZeroForOne, slip) : 0n;
-      swaps.push({ poolId: p.salt, zeroForOne: p.otherZeroForOne, amountSpecified: -freedOther, sqrtPriceLimitX96: limit });
+      swaps.push({ poolId: p.poolId, zeroForOne: p.otherZeroForOne, amountSpecified: -freedOther, sqrtPriceLimitX96: limit });
     }
     remaining -= take;
   }
   if (remaining > 0n) return { error: "Amount exceeds the withdrawable position value." };
-  return { params: { recipient, requestedStable, amount, pulls, swaps, reinvestRemainder: false } };
+  return { params: { recipient, requestedCurrency: requestedStable, amount, pulls, swaps } };
 }
 
 // Close ALL positions, delivering the `requestedStable`'s full position-side to `recipient` (no swaps);
@@ -138,13 +140,13 @@ export function planCloseAll(args: {
   let amount = 0n;
   for (const p of positions) {
     if (p.liquidity <= 0n) continue;
-    pulls.push({ poolId: p.salt, liquidityToPull: p.liquidity });
+    pulls.push({ salt: p.salt, liquidityToPull: p.liquidity });
     if (p.key.currency0.toLowerCase() === req) amount += p.amount0;
     else if (p.key.currency1.toLowerCase() === req) amount += p.amount1;
   }
   if (pulls.length === 0) return { error: "No open positions to close." };
   if (amount === 0n) return { error: "No position holds the requested stable." };
-  return { params: { recipient, requestedStable, amount, pulls, swaps: [], reinvestRemainder: false } };
+  return { params: { recipient, requestedCurrency: requestedStable, amount, pulls, swaps: [] } };
 }
 
 // Simplified v1 withdraw: pull from ONE position whose pair contains `requestedStable`, no swap.
@@ -178,11 +180,10 @@ export function planWithdrawSimple(args: {
   return {
     params: {
       recipient,
-      requestedStable,
+      requestedCurrency: requestedStable,
       amount,
-      pulls: [{ poolId: position.salt, liquidityToPull: liq }],
+      pulls: [{ salt: position.salt, liquidityToPull: liq }],
       swaps: [],
-      reinvestRemainder: false,
     },
   };
 }

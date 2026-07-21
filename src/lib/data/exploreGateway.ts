@@ -43,11 +43,12 @@ function resolveTickSpacing(poolId: string, currency0: Address, currency1: Addre
   return 0;
 }
 
-/// Fetch hookless stable/stable V4 pools for `chainId` from the explore gateway.
+/// Fetch hookless V4 pools for `chainId` from the explore gateway. `stableOnly` (default true) keeps
+/// only stable/stable pairs (the Stable product); false returns any hookless pair (Volatile discovery).
 /// `minTvlUsd` drops dust/spam pools; `first` caps the result count (already TVL-ordered).
-export async function fetchGatewayStablePools(
+export async function fetchGatewayPools(
   chainId: number,
-  opts: { first?: number; minTvlUsd?: number } = {},
+  opts: { first?: number; minTvlUsd?: number; stableOnly?: boolean } = {},
 ): Promise<PoolCandidate[]> {
   const url = exploreStatsUrl(chainId);
   if (!url) return [];
@@ -70,11 +71,12 @@ export async function fetchGatewayStablePools(
     return known && pegged;
   };
 
+  const stableOnly = opts.stableOnly ?? true;
   const out: PoolCandidate[] = [];
   for (const p of pools) {
     if (p.protocolVersion !== "V4") continue;
     if (p.hook?.address) continue; // hookless only ("" / absent)
-    if (!isStable(p.token0) || !isStable(p.token1)) continue;
+    if (stableOnly && (!isStable(p.token0) || !isStable(p.token1))) continue;
     if ((p.totalLiquidity?.value ?? 0) < minTvl) continue;
 
     let c0 = getAddress(p.token0.address);
@@ -106,4 +108,13 @@ export async function fetchGatewayStablePools(
 
   out.sort((a, b) => (b.tvlUsd ?? 0) - (a.tvlUsd ?? 0));
   return opts.first ? out.slice(0, opts.first) : out;
+}
+
+/// Stable/stable-only gateway discovery (the Stable product surface). Thin wrapper over
+/// {@link fetchGatewayPools}.
+export function fetchGatewayStablePools(
+  chainId: number,
+  opts: { first?: number; minTvlUsd?: number } = {},
+): Promise<PoolCandidate[]> {
+  return fetchGatewayPools(chainId, { ...opts, stableOnly: true });
 }

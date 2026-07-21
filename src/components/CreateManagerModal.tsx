@@ -55,10 +55,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [manualPools, setManualPools] = useState<PoolCandidate[]>([]);
 
-  const { create, isPending, isConfirming, isConfirmed, createdAddress, error, reset } = useCreateManager(address, chainId);
-
-  // Declared here (before the confirm callback that reads selected.length) so the reference is not
-  // a forward one.
+  // Declared before the create hook / confirm callback so the reference is not a forward one.
   const selected: PoolCandidate[] = useMemo(() => {
     if (mode === "manual") return manualPools;
     if (mode === "presets") {
@@ -67,6 +64,38 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
     }
     return candidates.filter((c) => picked.has(poolCandidateKey(c)));
   }, [mode, preset, picked, manualPools, candidates]);
+
+  const count = selected.length;
+
+  // Live tick per selected pool → range centered on the price (handles cross-decimal / depeg).
+  const selectedPoolIds = useMemo(
+    () => selected.map((c) => poolIdOf({ currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO })),
+    [selected],
+  );
+  const { ticks, isLoading: ticksLoading } = usePoolsLiquidity(selectedPoolIds, chainId);
+
+  // Name is optional (blank ⇒ contract default) but, if given, must fit bytes32.
+  const nameTooLong = nameByteLength(name) > MAX_NAME_BYTES;
+
+  // StablePoolInit[] with each range centered on the live tick (fallback: decimal-aware default). Built
+  // reactively so the universal-factory initData/prediction stay in sync with the selection.
+  const pools: PoolConfig[] = useMemo(
+    () =>
+      selected.map((c) => {
+        const key = { currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO };
+        const t = ticks[poolIdOf(key).toLowerCase()];
+        const range = t !== undefined ? rangeAroundTick(c.tickSpacing, t) : defaultTickRange(c.tickSpacing, c.decimals0, c.decimals1);
+        return { key, ...range };
+      }),
+    [selected, ticks],
+  );
+
+  const { create, isPending, isConfirming, isConfirmed, createdAddress, error, reset } = useCreateManager({
+    owner: address,
+    chainId,
+    name: encodeManagerName(name),
+    pools,
+  });
 
   // reset when (re)opened; chains without discovery open straight into the Manual tab
   useEffect(() => {
@@ -87,18 +116,6 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
     setStep(4);
   });
 
-  const count = selected.length;
-
-  // Live tick per selected pool → range centered on the price (handles cross-decimal / depeg).
-  const selectedPoolIds = useMemo(
-    () => selected.map((c) => poolIdOf({ currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO })),
-    [selected],
-  );
-  const { ticks, isLoading: ticksLoading } = usePoolsLiquidity(selectedPoolIds, chainId);
-
-  // Name is optional (blank ⇒ contract default) but, if given, must fit bytes32.
-  const nameTooLong = nameByteLength(name) > MAX_NAME_BYTES;
-
   // Manual pool entry (works on any chain, no discovery source needed). PoolKey requires
   // currency0 < currency1; dedupe by key and cap at MAX_POOLS.
   function addManualPool(c0: string, c1: string, fee: number, tickSpacing: number) {
@@ -112,14 +129,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
 
   function deploy() {
     if (!address || count === 0 || nameTooLong) return;
-    const pools: PoolConfig[] = selected.map((c) => {
-      const key = { currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO };
-      const t = ticks[poolIdOf(key).toLowerCase()];
-      // Center on the live tick when known; fall back to the decimal-aware default otherwise.
-      const range = t !== undefined ? rangeAroundTick(c.tickSpacing, t) : defaultTickRange(c.tickSpacing, c.decimals0, c.decimals1);
-      return { key, ...range };
-    });
-    create({ owner: address, name: encodeManagerName(name), pools });
+    create();
   }
 
   return (
