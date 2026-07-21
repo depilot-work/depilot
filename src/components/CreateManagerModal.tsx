@@ -3,10 +3,12 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAccount } from "wagmi";
-import type { Address } from "viem";
+import { encodeFunctionData, type Address, type Hex } from "viem";
 import { usePoolDiscovery } from "@/hooks/usePoolDiscovery";
 import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
-import { useCreateManager } from "@/hooks/useCreateManager";
+import { useCreateManagerBase } from "@/hooks/useCreateManagerBase";
+import { deploymentAddresses, isVolatileCapable } from "@/lib/contracts";
+import { StableLPManagerAbi, VolatileLPManagerAbi } from "@abi/index";
 import { defaultTickRange, rangeAroundTick, MAX_POOLS, poolCandidateKey, type PoolCandidate } from "@/lib/data/pools";
 import { ManualPoolEntry } from "@/components/manager/ManualPoolEntry";
 import { poolIdOf } from "@/lib/planner/allocate";
@@ -21,7 +23,7 @@ import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
 import { fmtFeePct } from "@/lib/format";
 import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
-import type { PoolConfig } from "@/lib/types";
+import type { PoolConfig, PoolKey } from "@/lib/types";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 const PRESETS = [
@@ -42,7 +44,13 @@ function presetAprPct(pools: PoolCandidate[]): number | undefined {
 export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; chainId: number; onClose: () => void }) {
   const router = useRouter();
   const { address } = useAccount();
-  const discovery = usePoolDiscovery(chainId, true);
+  // Product fork (Step 1): Stable (stable pairs, one fixed range per pool) vs Volatile (any V4 pair,
+  // per-allocation ranges, many positions per pool). Volatile is gated on the chain having a volatileImpl.
+  const [product, setProduct] = useState<"stable" | "volatile">("stable");
+  const isStable = product === "stable";
+  const volCapable = isVolatileCapable(chainId);
+  // Stable → discovered stable pools; Volatile → top-TVL V4 pools (the Uniswap Explore source).
+  const discovery = usePoolDiscovery(chainId, isStable);
   // No served pool-discovery subgraph on this chain (e.g. Ethereum/Arbitrum/Base): Presets and
   // Select-pools are "coming soon"; only Unichain is live. Users add pools manually via /create.
   const comingSoon = !discovery.hasSource;
@@ -77,8 +85,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
   // Name is optional (blank ⇒ contract default) but, if given, must fit bytes32.
   const nameTooLong = nameByteLength(name) > MAX_NAME_BYTES;
 
-  // StablePoolInit[] with each range centered on the live tick (fallback: decimal-aware default). Built
-  // reactively so the universal-factory initData/prediction stay in sync with the selection.
+  // Stable: StablePoolInit[] with each range centered on the live tick (fallback: decimal-aware default).
   const pools: PoolConfig[] = useMemo(
     () =>
       selected.map((c) => {
@@ -89,12 +96,29 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
       }),
     [selected, ticks],
   );
+  // Volatile: pool KEYS only (ranges are chosen per allocate call, not at creation).
+  const poolKeys: PoolKey[] = useMemo(
+    () => selected.map((c) => ({ currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO })),
+    [selected],
+  );
 
-  const { create, isPending, isConfirming, isConfirmed, createdAddress, error, reset } = useCreateManager({
+  // Universal-factory create, product-aware: pick impl + encode the product's initialize. The CREATE2
+  // salt binds keccak256(initData), so name + selection feed the hook reactively (prediction stays live).
+  const impl = isStable ? deploymentAddresses(chainId).impl : deploymentAddresses(chainId).volatileImpl;
+  const descriptor = deploymentAddresses(chainId).descriptor ?? ZERO;
+  const initData = useMemo<Hex | undefined>(() => {
+    if (!address || count === 0 || nameTooLong) return undefined;
+    const nm = encodeManagerName(name);
+    return isStable
+      ? encodeFunctionData({ abi: StableLPManagerAbi, functionName: "initialize", args: [{ owner: address, name: nm, descriptor, pools }] })
+      : encodeFunctionData({ abi: VolatileLPManagerAbi, functionName: "initialize", args: [{ owner: address, name: nm, descriptor, pools: poolKeys }] });
+  }, [isStable, address, name, nameTooLong, count, pools, poolKeys, descriptor]);
+
+  const { create, isPending, isConfirming, isConfirmed, createdAddress, error, reset } = useCreateManagerBase({
+    impl,
     owner: address,
     chainId,
-    name: encodeManagerName(name),
-    pools,
+    initData,
   });
 
   // reset when (re)opened; chains without discovery open straight into the Manual tab
@@ -103,6 +127,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
       // eslint-disable-next-line react-hooks/set-state-in-effect -- resetting the wizard when the modal reopens is the effect's purpose
       setStep(1);
       setName("");
+      setProduct("stable");
       setMode(comingSoon ? "manual" : "presets");
       setPreset("balanced");
       setPicked(new Set());
@@ -167,12 +192,37 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
       <div className="space-y-4 p-6">
         {step === 1 && (
           <>
+            <Field label="Manager type">
+              <div className="flex rounded-[11px] border border-line2 bg-bg p-1 text-[12.5px] font-semibold">
+                {(["stable", "volatile"] as const).map((pr) => {
+                  const disabled = pr === "volatile" && !volCapable;
+                  return (
+                    <button
+                      key={pr}
+                      disabled={disabled}
+                      onClick={() => !disabled && setProduct(pr)}
+                      className={`flex-1 rounded-[8px] px-3 py-1.5 leading-tight transition ${
+                        product === pr ? "bg-s3 text-tx" : "text-tx3 hover:text-tx"
+                      } ${disabled ? "cursor-not-allowed opacity-60 hover:text-tx3" : ""}`}
+                    >
+                      {pr === "stable" ? "Stable" : "Volatile"}
+                      {disabled && <span className="block text-[9px] font-medium text-tx3">Not on this chain</span>}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="text-[11.5px] text-tx3">
+                {isStable
+                  ? "Pegged pairs (USDC/USDT…). One fixed range per pool, set now — lower-touch, steady fees."
+                  : "Any V4 pair (ETH/USDC…). You pick the price range per allocation and can hold several ranges per pool — more control, more active."}
+              </div>
+            </Field>
             <Field label="Manager name">
               <input
                 className={`w-full rounded-[11px] border bg-bg px-3 py-2.5 text-[14px] outline-none placeholder:text-tx3 ${
                   nameTooLong ? "border-danger" : "border-line2"
                 }`}
-                placeholder="My stable vault"
+                placeholder={isStable ? "My stable vault" : "My volatile vault"}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -289,6 +339,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
           <>
             <div className="space-y-2.5 rounded-[12px] border border-line bg-bg p-4 text-[13.5px]">
               <Row k="Name" v={name || "—"} />
+              <Row k="Type" v={isStable ? "Stable" : "Volatile"} />
               <Row k="Network" v={CHAIN_BY_ID[chainId]?.name ?? chainShort(chainId)} />
               <Row k="Pools" v={String(count)} />
               <Row k="Deploy cost" v="~ gas only" />
@@ -298,14 +349,14 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
               <button className="btn-secondary" onClick={() => setStep(2)}>Back</button>
               <button
                 className="btn-accent"
-                disabled={isPending || isConfirming || count === 0 || nameTooLong || ticksLoading}
+                disabled={isPending || isConfirming || count === 0 || nameTooLong || (isStable && ticksLoading)}
                 onClick={deploy}
               >
                 {isPending
                   ? "Confirm in wallet…"
                   : isConfirming
                     ? "Deploying…"
-                    : ticksLoading
+                    : isStable && ticksLoading
                       ? "Reading pool prices…"
                       : "Deploy manager"}
               </button>
