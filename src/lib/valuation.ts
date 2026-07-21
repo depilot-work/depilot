@@ -1,28 +1,39 @@
 import type { Address } from "viem";
 import { stableToUsd } from "@/lib/format";
+import { valueUsd } from "@/lib/pricing/usd";
 import type { PositionView } from "@/lib/types";
 
 /** Decimals lookup, as returned by `useTokenMetas().get`. */
 export type MetaGet = (a: Address) => { decimals: number };
+/** USD price per whole token, or `undefined` when unknown (Uniswap API → pool → oracle). */
+export type PriceGet = (a: Address) => number | undefined;
+
+// USD of a raw amount: real price when the pricing service knows it, else the $1-par stable fallback
+// (unchanged legacy behaviour when no `price` lookup is supplied).
+function amountUsd(raw: bigint, token: Address, get: MetaGet, price?: PriceGet): number {
+  const p = price?.(token);
+  return p !== undefined ? valueUsd(raw, get(token).decimals, p) : stableToUsd(raw, get(token).decimals);
+}
 
 /**
- * USD value of the idle (unallocated) stable balances sitting on a manager.
+ * USD value of the idle (unallocated) balances sitting on a manager.
  * `stables[i]` pairs with `idleBalances[i]`; a missing balance counts as 0.
  */
 export function idleUsd(
   stables: readonly Address[] | undefined,
   idleBalances: readonly bigint[] | undefined,
   get: MetaGet,
+  price?: PriceGet,
 ): number {
   if (!stables || !idleBalances) return 0;
-  return stables.reduce((s, a, i) => s + stableToUsd(idleBalances[i] ?? 0n, get(a).decimals), 0);
+  return stables.reduce((s, a, i) => s + amountUsd(idleBalances[i] ?? 0n, a, get, price), 0);
 }
 
 /** USD value locked in a manager's open Uniswap positions (both legs). */
-export function positionsTvl(positions: readonly PositionView[] | undefined, get: MetaGet): number {
+export function positionsTvl(positions: readonly PositionView[] | undefined, get: MetaGet, price?: PriceGet): number {
   return (
     positions?.reduce(
-      (s, p) => s + stableToUsd(p.amount0, get(p.key.currency0).decimals) + stableToUsd(p.amount1, get(p.key.currency1).decimals),
+      (s, p) => s + amountUsd(p.amount0, p.key.currency0, get, price) + amountUsd(p.amount1, p.key.currency1, get, price),
       0,
     ) ?? 0
   );
