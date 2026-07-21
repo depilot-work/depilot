@@ -1,58 +1,68 @@
 {
   "1": {
-    "descriptor": "0x3218aa613C3545cf5Bf1698155e7BBb924A9b791",
-    "factory": "0x17b2B071821E1c3DF2C325E7c53B9D907a8436bE",
-    "feeRedeemer": "0x3352dbb1507182140225B9aFbeb40e604208F9Fe",
-    "fromBlock": 25421992,
-    "impl": "0xe4c62017a9044CE0Bf6519A02626224d9D3aB471",
-    "lens": "0xb309F1f386AaaBe8f1Dc81Fc2226DCe2B23de214",
     "name": "mainnet",
+    "factory": "0x75e5d72D6971221b6332AaE8F59759d4Ba366dd0",
+    "impl": "0x5a4417E55880De60A5b8C25F2100e7ba42BC43Bb",
+    "volatileImpl": "0x16932D018Da2F84ce4a784Fac71Fb0924F389F92",
+    "oracle": "0x67b914B41967AbFF6231E9c5114eA7Bc533Dfc9B",
+    "lens": "0xb309F1f386AaaBe8f1Dc81Fc2226DCe2B23de214",
+    "feeRedeemer": "0x3352dbb1507182140225B9aFbeb40e604208F9Fe",
+    "descriptor": "0x3218aa613C3545cf5Bf1698155e7BBb924A9b791",
     "poolManager": "0x000000000004444c5dc75cB358380D2e3dE08A90",
-    "stateView": "0x7ffe42c4a5deea5b0fec41c94c136cf115597227"
+    "stateView": "0x7ffe42c4a5deea5b0fec41c94c136cf115597227",
+    "fromBlock": 25580292
   },
   "130": {
-    "descriptor": "0xDAf75f915e648FBdE1017733B3E8998bBD29f0ba",
-    "factory": "0xC425A68df03764F648883b961eb982f087fe22ca",
-    "feeRedeemer": "0xc73724c684225DB5B1736a510825C0E76E8c9766",
-    "fromBlock": 51971210,
-    "impl": "0x886D60f9218A53546A4046BDf66c28881e67aD96",
-    "lens": "0x4765B0E28cdC0a9fd715B3520e94870473D3e7e4",
     "name": "unichain",
+    "factory": "0x62D51DFF0c264a5aF8452A10789E4C98b7413A3c",
+    "impl": "0x71B7a17299592e06b80c28C6aB1C1DB5dC67D06D",
+    "volatileImpl": "0x0A55A8e0Ee3d58e8D7d82803d70092903c593a96",
+    "oracle": "0xAC7966454B32006de29273094Ff0FCf8D367eF87",
+    "lens": "0x4765B0E28cdC0a9fd715B3520e94870473D3e7e4",
+    "feeRedeemer": "0xc73724c684225DB5B1736a510825C0E76E8c9766",
+    "descriptor": "0xDAf75f915e648FBdE1017733B3E8998bBD29f0ba",
     "poolManager": "0x1F98400000000000000000000000000000000004",
-    "stateView": "0x86e8631a016f9068c3f085faf484ee3f5fdee8f2"
+    "stateView": "0x86e8631a016f9068c3f085faf484ee3f5fdee8f2",
+    "fromBlock": 53877933
   },
   "1301": {
     "name": "unichain-sepolia",
-    "factory": "0x63c6c2D5cC5E987e59D321a4e4e9560c346fb8e8",
+    "factory": "0xF813Bdc4de2658e2bC7Dd2c4afdeC4846Cfa7986",
+    "impl": "0x789B70962c78c703Ec3403a722921Ecf1c823684",
+    "volatileImpl": "0x31D497F619DB989268c346D11fd7D980052124E1",
+    "oracle": "0xaA8D8504c86619bc39a81cce0E35d1d2e164dB51",
     "lens": "0xFaF8815D478cf2d8dbCE81440551e99Ce9fB1D52",
     "feeRedeemer": "0xA6014AAAd7C786b6c502b1F4B017392ac68Fd951",
     "descriptor": "0xDfEEB1e46C110Bea6d299136556003054c5C8363",
     "poolManager": "0x00B036B58a818B1BC34d502D3fE730Db729e62AC",
     "stateView": "0x0000000000000000000000000000000000000000",
-    "fromBlock": 55865503,
-    "impl": "0x746D334045E3F755984d111340cC158e7D89864e"
+    "fromBlock": 57770905
   },
   "8453": {
-    "descriptor": "0x22bBBE241464AB67c9B4F0881fA45F7f2d26870F",
-    "factory": "0x653bce4d7A6CF5C4FdbBD5fc6B2bB41c8eAFC56A",
-    "feeRedeemer": "0x21c23bA0ec49c9440CD259cCB48ff9D06CD16522",
-    "fromBlock": 47965265,
-    "impl": "0xa98F88B8Fb494651a7F5cAff67E86E94AD7b424a",
-    "lens": "0x4F85fFB544c0DE49a231408157c5b8dAB4A55a1C",
     "name": "base",
+    "factory": "0x7A3c8F45b809078da58d17fb6Cd059334622838F",
+    "impl": "0x9C10eD902Ae7fD997D92eeD7535849f204b727b7",
+    "volatileImpl": "0x28466e3e92CB6FB292618D0faEbB49624f4d6f0C",
+    "oracle": "0xf58208676a7b5a604df41ca25b5310f3cc997bF3",
+    "lens": "0x4F85fFB544c0DE49a231408157c5b8dAB4A55a1C",
+    "feeRedeemer": "0x21c23bA0ec49c9440CD259cCB48ff9D06CD16522",
+    "descriptor": "0x22bBBE241464AB67c9B4F0881fA45F7f2d26870F",
     "poolManager": "0x498581fF718922c3f8e6A244956aF099B2652b2b",
-    "stateView": "0xa3c0c9b65bad0b08107aa264b0f3db444b867a71"
+    "stateView": "0xa3c0c9b65bad0b08107aa264b0f3db444b867a71",
+    "fromBlock": 48918859
   },
   "42161": {
-    "descriptor": "0x7D85544213E61595f8757EBE0D0bF903bafb789d",
-    "factory": "0xAE46573C559d2ef665102E86289685C2602D96e3",
-    "feeRedeemer": "0x430D09A7969A5c6eF2fb5DcE40972d6e66eF5E33",
-    "fromBlock": 25421963,
-    "impl": "0x6Cd8a96c9A6E441Bfeea521F1B8E4b757debbD04",
-    "lens": "0x498E0Bb7F7413272D1cFa3B1219e13598498d428",
     "name": "arbitrum-one",
+    "factory": "0x8A56c6be755aC385395E96234b553DB1B9B06bEa",
+    "impl": "0x7f373092bDAFdc47a34c406Ec7Ac903B7780C4a2",
+    "volatileImpl": "0xa373FBAcd0964FCb7BC01CB447a2F25f11E8995b",
+    "oracle": "0xf8dA8DC6d8cDCadcc96b51d5fC0Cb59EF3672005",
+    "lens": "0x498E0Bb7F7413272D1cFa3B1219e13598498d428",
+    "feeRedeemer": "0x430D09A7969A5c6eF2fb5DcE40972d6e66eF5E33",
+    "descriptor": "0x7D85544213E61595f8757EBE0D0bF903bafb789d",
     "poolManager": "0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32",
-    "stateView": "0x76fd297e2d437cd7f76d50f01afe6160f86e9990"
+    "stateView": "0x76fd297e2d437cd7f76d50f01afe6160f86e9990",
+    "fromBlock": 486143228
   },
-  "_comment": "Per-chainId infrastructure addresses. These are deploy OUTPUTS (broadcast/), NOT in the contracts' chain_params.json. A chain with no entry is gated in the UI as 'not deployed'. Fill after deploying StableLPFactory + impl + UniLens + FeeRedeemer + descriptor to each chain."
+  "_comment": "Per-chainId infrastructure addresses for the NEW universal stack (LPManagerFactory + StableLPManager impl + VolatileLPManager impl + ChainlinkPriceOracle + UniLens + FeeRedeemer + descriptor). Deploy OUTPUTS mirrored from uniswap-smart-wallet/deployments/<chainId>.json, plus stateView (Uniswap v4 StateView, not in the contracts repo). NOTE: 42161 fromBlock is corrected to the real Arbitrum deploy block 486143228 (the deployments file wrote a mainnet-range block.number). A chain with no entry is gated in the UI as 'not deployed'."
 }

@@ -44,7 +44,7 @@ export const UniLensAbi = [
           {
             "name": "pools",
             "type": "tuple[]",
-            "internalType": "struct StableLPManager.PoolConfig[]",
+            "internalType": "struct BaseLPManager.PoolConfig[]",
             "components": [
               {
                 "name": "key",
@@ -77,16 +77,6 @@ export const UniLensAbi = [
                     "internalType": "contract IHooks"
                   }
                 ]
-              },
-              {
-                "name": "tickLower",
-                "type": "int24",
-                "internalType": "int24"
-              },
-              {
-                "name": "tickUpper",
-                "type": "int24",
-                "internalType": "int24"
               }
             ]
           }

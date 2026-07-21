@@ -40,31 +40,9 @@ export default function CreatePage() {
 
   const [selected, setSelected] = useState<SelectedPool[]>([]);
   const discovery = usePoolDiscovery(chainId, !advanced);
-  const { predictedAddress, create, hash, isPending, isConfirming, isConfirmed, createdAddress, error } =
-    useCreateManager(owner, chainId);
-
-  // Navigate to the new manager once the tx confirms (and the created address is decoded).
-  useOnConfirmed(isConfirmed && !!createdAddress, () => {
-    track("create_manager", { chain_id: chainId, pool_count: selected.length, manager: createdAddress });
-    router.push(`/manager/${chainId}/${createdAddress}`);
-  });
 
   const key = (p: { currency0: Address; currency1: Address; fee: number }) =>
     `${p.currency0.toLowerCase()}-${p.currency1.toLowerCase()}-${p.fee}`;
-
-  function addPool(p: PoolCandidate) {
-    if (selected.length >= MAX_POOLS) return;
-    if (selected.some((s) => key(s) === key(p))) return;
-    // Seed with the decimal-aware default; re-centered on the live tick once it's read (see effect).
-    setSelected([...selected, { ...p, ...defaultTickRange(p.tickSpacing, p.decimals0, p.decimals1), autoRange: true }]);
-  }
-  function removePool(i: number) {
-    setSelected(selected.filter((_, idx) => idx !== i));
-  }
-  function patch(i: number, field: "tickLower" | "tickUpper", v: number) {
-    // Hand-editing a tick opts this pool out of auto re-centering.
-    setSelected(selected.map((s, idx) => (idx === i ? { ...s, [field]: v, autoRange: false } : s)));
-  }
 
   // Center each auto pool's range on its live tick — the robust fix for cross-decimal / depegged
   // pools whose price sits far from tick 0 (e.g. DAI 18 / USDT 6 trades 1:1 near tick -276324).
@@ -93,6 +71,31 @@ export default function CreatePage() {
       })),
     [selected],
   );
+
+  // Universal-factory create: the predicted address binds keccak256(initData), so name + pools feed the
+  // hook (not the create() call) and the prediction updates as the selection changes.
+  const { predictedAddress, create, hash, isPending, isConfirming, isConfirmed, createdAddress, error } =
+    useCreateManager({ owner, chainId, name: encodeManagerName(name), pools });
+
+  // Navigate to the new manager once the tx confirms (and the created address is decoded).
+  useOnConfirmed(isConfirmed && !!createdAddress, () => {
+    track("create_manager", { chain_id: chainId, pool_count: selected.length, manager: createdAddress });
+    router.push(`/manager/${chainId}/${createdAddress}`);
+  });
+
+  function addPool(p: PoolCandidate) {
+    if (selected.length >= MAX_POOLS) return;
+    if (selected.some((s) => key(s) === key(p))) return;
+    // Seed with the decimal-aware default; re-centered on the live tick once it's read (see effect).
+    setSelected([...selected, { ...p, ...defaultTickRange(p.tickSpacing, p.decimals0, p.decimals1), autoRange: true }]);
+  }
+  function removePool(i: number) {
+    setSelected(selected.filter((_, idx) => idx !== i));
+  }
+  function patch(i: number, field: "tickLower" | "tickUpper", v: number) {
+    // Hand-editing a tick opts this pool out of auto re-centering.
+    setSelected(selected.map((s, idx) => (idx === i ? { ...s, [field]: v, autoRange: false } : s)));
+  }
 
   const canSubmit = !!owner && pools.length > 0 && !nameTooLong && !isPending && !isConfirming;
 
@@ -174,7 +177,7 @@ export default function CreatePage() {
           Predicted address:{" "}
           <span className="num text-fg">{predictedAddress ? predictedAddress : "…"}</span>
         </div>
-        <button className="btn btn-accent" disabled={!canSubmit} onClick={() => create({ owner: owner!, name: encodeManagerName(name), pools })}>
+        <button className="btn btn-accent" disabled={!canSubmit} onClick={() => create()}>
           {isPending ? "Confirm in wallet…" : isConfirming ? "Creating…" : "Create manager"}
         </button>
         {hash && <div className="num text-xs text-muted">tx: {hash}</div>}
