@@ -1,7 +1,7 @@
 import { type Address, type Hex, keccak256, encodeAbiParameters, getAddress } from "viem";
 import { exploreStatsUrl, EXPLORE_HEADERS } from "@config/discovery";
 import { stablecoinsFor } from "@config/stablecoins";
-import { feeAprPct, looksStable, type PoolCandidate } from "./pools";
+import { feeAprPct, isV4PoolId, looksStable, type PoolCandidate } from "./pools";
 
 // Pool discovery via the Uniswap "explore gateway" (the same Connect-RPC the uniswap.org Explore ›
 // Pools page calls). Server-side only. Returns hookless stable/stable V4 pools as PoolCandidates.
@@ -77,7 +77,8 @@ export async function fetchGatewayPools(
   const stableOnly = opts.stableOnly ?? true;
   const out: PoolCandidate[] = [];
   for (const p of pools) {
-    if (p.protocolVersion !== "V4") continue;
+    if (p.protocolVersion !== "V4") continue; // V4-only by protocol tag …
+    if (!isV4PoolId(p.id)) continue; // … and by the definitive marker: a V4 poolId is bytes32 (V2/V3 = 20-byte addr)
     if (p.hook?.address) continue; // hookless only ("" / absent)
     if (stableOnly && (!isStable(p.token0) || !isStable(p.token1))) continue;
     if ((p.totalLiquidity?.value ?? 0) < minTvl) continue;
