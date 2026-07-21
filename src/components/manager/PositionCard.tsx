@@ -9,6 +9,7 @@ import { CopyButton } from "@/components/CopyButton";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { fmtAmount, fmtUsd, inRange, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
 import { feeAprPct } from "@/lib/valuation";
+import { valueUsd } from "@/lib/pricing/usd";
 import type { PositionView } from "@/lib/types";
 
 const clamp = (n: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, n));
@@ -18,6 +19,7 @@ export function PositionCard({
   chainId,
   manager,
   get,
+  price,
   advanced,
   busy,
   onCollect,
@@ -26,6 +28,7 @@ export function PositionCard({
   chainId: number;
   manager: Address;
   get: (a: Address) => { symbol: string; decimals: number };
+  price?: (a: Address) => number | undefined; // real USD (Uniswap API → pool → oracle); $1-par fallback
   advanced: boolean;
   busy: boolean;
   onCollect: () => void;
@@ -36,8 +39,13 @@ export function PositionCard({
   const poolId = useMemo(() => poolIdOf(p.key), [p.key]);
   const { data: pool } = usePool(chainId, poolId);
 
-  const valueUsd = stableToUsd(p.amount0, t0.decimals) + stableToUsd(p.amount1, t1.decimals);
-  const feesUsd = stableToUsd(p.fees0, t0.decimals) + stableToUsd(p.fees1, t1.decimals);
+  // Real USD when the pricing service knows the token, else the legacy $1-par stable fallback.
+  const usd = (raw: bigint, token: Address, decimals: number): number => {
+    const px = price?.(token);
+    return px !== undefined ? valueUsd(raw, decimals, px) : stableToUsd(raw, decimals);
+  };
+  const totalUsd = usd(p.amount0, p.key.currency0, t0.decimals) + usd(p.amount1, p.key.currency1, t1.decimals);
+  const feesUsd = usd(p.fees0, p.key.currency0, t0.decimals) + usd(p.fees1, p.key.currency1, t1.decimals);
 
   const apr = feeAprPct(pool?.days, pool?.tvlUsd ?? 0);
 
@@ -71,7 +79,7 @@ export function PositionCard({
           {ok ? "in range" : "out of range"}
         </span>
         <div className="ml-auto text-right">
-          <div className="num font-display text-[20px] font-semibold">{fmtUsd(valueUsd)}</div>
+          <div className="num font-display text-[20px] font-semibold">{fmtUsd(totalUsd)}</div>
           <div className="num text-[13px] text-accent">{apr !== undefined ? `${apr.toFixed(2)}% APR` : "—"}</div>
         </div>
       </div>
@@ -81,14 +89,14 @@ export function PositionCard({
         <div className="rounded-[12px] border border-line bg-bg px-4 py-3.5">
           <div className="mb-2.5 text-[11px] text-tx3">Composition</div>
           {[
-            { amt: p.amount0, m: t0 },
-            { amt: p.amount1, m: t1 },
+            { amt: p.amount0, m: t0, addr: p.key.currency0 },
+            { amt: p.amount1, m: t1, addr: p.key.currency1 },
           ].map((r, i) => (
             <div key={i} className="mb-1.5 flex items-center justify-between last:mb-0">
               <span className="num text-[13.5px]">
                 {fmtAmount(r.amt, r.m.decimals, 4)} {r.m.symbol}
               </span>
-              <span className="num text-[12px] text-tx3">{fmtUsd(stableToUsd(r.amt, r.m.decimals))}</span>
+              <span className="num text-[12px] text-tx3">{fmtUsd(usd(r.amt, r.addr, r.m.decimals))}</span>
             </div>
           ))}
         </div>

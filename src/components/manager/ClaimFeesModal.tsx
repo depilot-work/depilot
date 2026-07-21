@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { Address } from "viem";
 import { Modal } from "@/components/ui/Modal";
 import { fmtAmount, fmtUsd, stableToUsd } from "@/lib/format";
+import { valueUsd } from "@/lib/pricing/usd";
 import type { PositionView } from "@/lib/types";
 
 type Mode = "collect" | "reinvest";
@@ -17,6 +18,7 @@ export function ClaimFeesModal({
   onClose,
   position,
   get,
+  price,
   protocolFeeBps,
   advanced,
   busy,
@@ -27,6 +29,7 @@ export function ClaimFeesModal({
   onClose: () => void;
   position: PositionView | null;
   get: (a: Address) => { symbol: string; decimals: number };
+  price?: (a: Address) => number | undefined; // real USD; $1-par fallback
   protocolFeeBps: number;
   advanced: boolean;
   busy: boolean;
@@ -50,7 +53,11 @@ export function ClaimFeesModal({
 
   const t0 = get(position.key.currency0);
   const t1 = get(position.key.currency1);
-  const feesUsd = stableToUsd(position.fees0, t0.decimals) + stableToUsd(position.fees1, t1.decimals);
+  const usd = (raw: bigint, token: Address, decimals: number): number => {
+    const px = price?.(token);
+    return px !== undefined ? valueUsd(raw, decimals, px) : stableToUsd(raw, decimals);
+  };
+  const feesUsd = usd(position.fees0, position.key.currency0, t0.decimals) + usd(position.fees1, position.key.currency1, t1.decimals);
   const noFees = position.fees0 === 0n && position.fees1 === 0n;
 
   const slippageBps = Number.parseInt(slippage, 10);

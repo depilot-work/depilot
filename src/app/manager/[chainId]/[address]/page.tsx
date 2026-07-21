@@ -35,7 +35,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const advanced = mode === "advanced";
   const toast = useToast();
 
-  const { info, positions, isOwner, idleUsd, tvl, get, product, refetch } = useManagerView(manager, chainId);
+  const { info, positions, isOwner, idleUsd, tvl, get, priceGet, product, refetch } = useManagerView(manager, chainId);
   const isVol = product === "volatile";
   const nft = useManagerNft(manager, chainId);
   const stableFees = useFeeActions(manager, chainId);
@@ -167,6 +167,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 chainId={chainId}
                 manager={manager}
                 get={get}
+                price={priceGet}
                 advanced={advanced}
                 busy={busy}
                 onCollect={() => setClaimTarget(p)}
@@ -184,6 +185,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
         onClose={() => setClaimTarget(null)}
         position={claimTarget}
         get={get}
+        price={priceGet}
         protocolFeeBps={info?.protocolFeeBps ?? 0}
         advanced={advanced}
         busy={busy}
