@@ -21,7 +21,10 @@ const POOL_KEY_ABI = [
   { type: "address" }, // hooks
 ] as const;
 
-type GwToken = { address: string; symbol?: string; price?: { value?: number } };
+type GwToken = { address: string; symbol?: string; decimals?: number; price?: { value?: number } };
+const NATIVE = "0x0000000000000000000000000000000000000000";
+// The gateway returns native ETH with an EMPTY address; V4 keys native as address(0).
+const addrOf = (t: GwToken): string => ((t.address || "").trim() === "" ? NATIVE : t.address);
 type GwPool = {
   id: string;
   feeTier?: number;
@@ -79,31 +82,42 @@ export async function fetchGatewayPools(
     if (stableOnly && (!isStable(p.token0) || !isStable(p.token1))) continue;
     if ((p.totalLiquidity?.value ?? 0) < minTvl) continue;
 
-    let c0 = getAddress(p.token0.address);
-    let c1 = getAddress(p.token1.address);
-    let s0 = p.token0.symbol;
-    let s1 = p.token1.symbol;
-    if (BigInt(c0) > BigInt(c1)) {
-      [c0, c1] = [c1, c0];
-      [s0, s1] = [s1, s0];
+    try {
+      const nat0 = (p.token0.address || "").trim() === "";
+      const nat1 = (p.token1.address || "").trim() === "";
+      let c0 = getAddress(addrOf(p.token0));
+      let c1 = getAddress(addrOf(p.token1));
+      let s0 = p.token0.symbol;
+      let s1 = p.token1.symbol;
+      let d0 = p.token0.decimals ?? (nat0 ? 18 : undefined);
+      let d1 = p.token1.decimals ?? (nat1 ? 18 : undefined);
+      if (BigInt(c0) > BigInt(c1)) {
+        [c0, c1] = [c1, c0];
+        [s0, s1] = [s1, s0];
+        [d0, d1] = [d1, d0];
+      }
+      const fee = Number(p.feeTier ?? 0);
+      const tvl = p.totalLiquidity?.value;
+      // Fee APR from 1-day volume: dailyFees = volume1Day * feeRate (fee is feeTier in 1e-6).
+      const aprPct = feeAprPct((p.volume1Day?.value ?? 0) * (fee / 1e6), tvl);
+      out.push({
+        poolId: p.id as Hex,
+        currency0: c0,
+        currency1: c1,
+        fee,
+        tickSpacing: resolveTickSpacing(p.id, c0, c1, fee),
+        hooks: ZERO_HOOKS,
+        symbol0: s0,
+        symbol1: s1,
+        decimals0: d0,
+        decimals1: d1,
+        tvlUsd: tvl,
+        aprPct,
+        source: "gateway",
+      });
+    } catch {
+      continue; // a pool with a malformed token address must not fail the whole discovery
     }
-    const fee = Number(p.feeTier ?? 0);
-    const tvl = p.totalLiquidity?.value;
-    // Fee APR from 1-day volume: dailyFees = volume1Day * feeRate (fee is feeTier in 1e-6).
-    const aprPct = feeAprPct((p.volume1Day?.value ?? 0) * (fee / 1e6), tvl);
-    out.push({
-      poolId: p.id as Hex,
-      currency0: c0,
-      currency1: c1,
-      fee,
-      tickSpacing: resolveTickSpacing(p.id, c0, c1, fee),
-      hooks: ZERO_HOOKS,
-      symbol0: s0,
-      symbol1: s1,
-      tvlUsd: tvl,
-      aprPct,
-      source: "gateway",
-    });
   }
 
   out.sort((a, b) => (b.tvlUsd ?? 0) - (a.tvlUsd ?? 0));
