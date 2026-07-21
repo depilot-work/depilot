@@ -25,12 +25,11 @@ export function usePoolDiscovery(chainId: number, stableOnly = true) {
     enabled: hasSource,
     staleTime: 5 * 60_000,
     queryFn: async () => {
-      const res = await fetch(`/api/pools/${chainId}`);
+      // Volatile discovery (stableOnly=false) requests any hookless pair; Stable keeps stable/stable.
+      const res = await fetch(`/api/pools/${chainId}?stableOnly=${stableOnly}`);
       if (!res.ok) throw new Error(`pools ${res.status}`);
       const json = (await res.json()) as PoolsResponse;
       if (json.error) throw new Error(json.error);
-      // The server already returns stable/stable hookless pools (the supported product surface),
-      // so `stableOnly` no longer changes the request; kept for call-site compatibility.
       return json.pools ?? [];
     },
   });
