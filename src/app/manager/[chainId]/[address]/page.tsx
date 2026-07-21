@@ -145,10 +145,17 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
           <h2 className="font-display text-[17px] font-semibold">
             Open positions {positions ? <span className="text-tx3">· {positions.length}</span> : null}
           </h2>
-          {isVol && !!positions?.length && (
-            <Link href={`${base}/recenter`} className="text-xs text-muted underline">
-              Recenter →
-            </Link>
+          {isVol && (
+            <div className="flex items-center gap-3">
+              {!!positions?.length && (
+                <Link href={`${base}/recenter`} className="text-xs text-muted underline">
+                  Recenter →
+                </Link>
+              )}
+              <Link href={`${base}/oracle`} className="text-xs text-muted underline">
+                Oracle →
+              </Link>
+            </div>
           )}
         </div>
         {positions?.length ? (
