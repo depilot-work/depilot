@@ -8,11 +8,15 @@ export type MetaGet = (a: Address) => { decimals: number };
 /** USD price per whole token, or `undefined` when unknown (Uniswap API → pool → oracle). */
 export type PriceGet = (a: Address) => number | undefined;
 
-// USD of a raw amount: real price when the pricing service knows it, else the $1-par stable fallback
-// (unchanged legacy behaviour when no `price` lookup is supplied).
+// USD of a raw amount. When a `price` lookup is supplied (the pricing service), use the real price and
+// treat an unknown token as 0 — never fake a volatile token at $1 (the service already floors known
+// stables at $1). With no `price` lookup, keep the legacy $1-par stable model (backwards compatible).
 function amountUsd(raw: bigint, token: Address, get: MetaGet, price?: PriceGet): number {
-  const p = price?.(token);
-  return p !== undefined ? valueUsd(raw, get(token).decimals, p) : stableToUsd(raw, get(token).decimals);
+  if (price) {
+    const p = price(token);
+    return p !== undefined ? valueUsd(raw, get(token).decimals, p) : 0;
+  }
+  return stableToUsd(raw, get(token).decimals);
 }
 
 /**
