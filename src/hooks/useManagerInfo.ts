@@ -1,25 +1,42 @@
 "use client";
 
 import { useMemo } from "react";
-import { useBalance, useReadContracts } from "wagmi";
+import { useBalance, useReadContract, useReadContracts } from "wagmi";
 import { erc20Abi, type Address } from "viem";
-import { StableLPManagerAbi } from "@abi/index";
+import { StableLPManagerAbi, UniLensAbi } from "@abi/index";
 import { stablecoinsFor } from "@config/stablecoins";
+import { deploymentAddresses } from "@/lib/contracts";
 import type { SupportedChainId } from "@config/chains";
-import { isNative, type ManagerView, type PoolKey } from "@/lib/types";
+import { isNative, type ManagerConfig, type ManagerView, type PoolKey } from "@/lib/types";
 import { assembleManagerView } from "@/lib/managerView";
 
-// Manager config + idle balances, read DIRECTLY from the manager contract (owner, protocol fee/treasury,
-// managed stables + per-stable idle, configured pools) instead of via UniLens.managerInfo. The deployed
-// lens is stale on some chains (arbitrum's reverts on volatile managers), so the aggregator can't be
-// trusted; every field here comes from selectors shared by StableLPManager and VolatileLPManager, so one
-// ABI reads both products. Also probes the chain's stablecoins for any UNMANAGED idle the user sent in
-// (a token in no pool → absent from managedStables) so it stays visible/recoverable (`idleExtra`).
+// Manager config + idle balances. PRIMARY path: one `UniLens.managerConfig(manager, extraTokens)` call
+// (owner/fee/treasury + managed stables with idle + configured pools + any unmanaged stray idle). FALLBACK
+// (if the lens is missing or reverts — e.g. a stale deployment on some chain): read the manager contract
+// directly in three multicall phases. This keeps the page resilient to a bad lens while collapsing the
+// happy path from ~4 round-trips to one. Selectors are shared by Stable/Volatile, so one ABI reads both.
+// Returns the mapped ManagerView plus the raw `config` (product tag, decimals/symbol, live pool prices)
+// for callers that want the richer fields without another read.
 export function useManagerInfo(manager?: Address, chainId?: number) {
   const cid = chainId as SupportedChainId | undefined;
-  const base = { address: manager, abi: StableLPManagerAbi, chainId: cid } as const;
+  const lens = chainId !== undefined ? deploymentAddresses(chainId).lens : undefined;
+  const extraTokens = useMemo(() => (stablecoinsFor(chainId ?? 0) ?? []) as readonly Address[], [chainId]);
 
-  // Phase 1 — scalars + array lengths (TOKEN_ID is the constant 1).
+  // ---- Primary: UniLens.managerConfig (one call) ----
+  const cfgQuery = useReadContract({
+    abi: UniLensAbi,
+    address: lens,
+    functionName: "managerConfig",
+    args: manager ? [manager, extraTokens] : undefined,
+    chainId: cid,
+    query: { enabled: !!lens && !!manager },
+  });
+  const config = cfgQuery.data as ManagerConfig | undefined;
+  // Only fall back to direct reads once the lens has actually failed (or there is no lens for the chain).
+  const useDirect = !lens || cfgQuery.isError;
+
+  // ---- Fallback: read the manager directly (3 phases), only when the lens can't serve ----
+  const base = { address: manager, abi: StableLPManagerAbi, chainId: cid } as const;
   const meta = useReadContracts({
     contracts: [
       { ...base, functionName: "ownerOf", args: [1n] },
@@ -28,34 +45,30 @@ export function useManagerInfo(manager?: Address, chainId?: number) {
       { ...base, functionName: "managedStablesCount" },
       { ...base, functionName: "poolCount" },
     ],
-    query: { enabled: !!manager },
+    query: { enabled: !!manager && useDirect },
   });
   const sCount = Number((meta.data?.[3]?.result as bigint | undefined) ?? 0n);
   const pCount = Number((meta.data?.[4]?.result as bigint | undefined) ?? 0n);
 
-  // Phase 2 — managedStables[i] and pools[i] (each `pools(i)` returns a PoolKey tuple).
   const lists = useReadContracts({
     contracts: [
       ...Array.from({ length: sCount }, (_, i) => ({ ...base, functionName: "managedStables", args: [BigInt(i)] })),
       ...Array.from({ length: pCount }, (_, i) => ({ ...base, functionName: "pools", args: [BigInt(i)] })),
     ],
-    query: { enabled: !!manager && meta.isSuccess && sCount + pCount > 0 },
+    query: { enabled: !!manager && useDirect && meta.isSuccess && sCount + pCount > 0 },
   });
   const managedStables = useMemo(
     () => (lists.data?.slice(0, sCount).map((r) => r.result as Address) ?? []).filter(Boolean),
     [lists.data, sCount],
   );
-  const pools = useMemo(
+  const dPools = useMemo(
     () => (lists.data?.slice(sCount, sCount + pCount).map((r) => r.result as unknown as PoolKey) ?? []).filter(Boolean),
     [lists.data, sCount, pCount],
   );
-
-  // Idle: ERC-20 balances via one multicall (native via useBalance). Probe managed stables + any chain
-  // stablecoin not already managed (surfaces stray idle like USDT the user sent into a USDC/ETH manager).
   const extras = useMemo(() => {
     const managed = new Set(managedStables.map((a) => a.toLowerCase()));
-    return (stablecoinsFor(chainId ?? 0) ?? []).filter((a) => !managed.has(a.toLowerCase()));
-  }, [managedStables, chainId]);
+    return extraTokens.filter((a) => !managed.has(a.toLowerCase()));
+  }, [managedStables, extraTokens]);
   const erc20Idle = useMemo(() => [...managedStables.filter((a) => !isNative(a)), ...extras], [managedStables, extras]);
   const hasNative = managedStables.some(isNative);
 
@@ -63,15 +76,26 @@ export function useManagerInfo(manager?: Address, chainId?: number) {
     contracts: erc20Idle.map(
       (address) => ({ abi: erc20Abi, address, functionName: "balanceOf", args: manager ? [manager] : undefined, chainId: cid }) as const,
     ),
-    query: { enabled: !!manager && lists.isSuccess && erc20Idle.length > 0 },
+    query: { enabled: !!manager && useDirect && lists.isSuccess && erc20Idle.length > 0 },
   });
-  const native = useBalance({ address: hasNative ? manager : undefined, chainId: cid });
+  const native = useBalance({ address: hasNative && useDirect ? manager : undefined, chainId: cid });
 
-  const configReady = meta.isSuccess && (sCount + pCount === 0 || lists.isSuccess);
-  const balReady = (erc20Idle.length === 0 || balances.isSuccess) && (!hasNative || native.isSuccess);
+  const directReady = useDirect && meta.isSuccess && (sCount + pCount === 0 || lists.isSuccess) && (erc20Idle.length === 0 || balances.isSuccess) && (!hasNative || native.isSuccess);
 
   const data = useMemo<ManagerView | undefined>(() => {
-    if (!configReady || !balReady || !meta.data) return undefined;
+    // Happy path: map the lens config to the ManagerView shape the pages already consume.
+    if (config) {
+      return {
+        owner: config.owner,
+        protocolFeeBps: config.protocolFeeBps,
+        treasury: config.treasury,
+        managedStables: config.managed.map((m) => m.currency),
+        idleBalances: config.managed.map((m) => m.idle),
+        pools: config.pools.map((p) => ({ key: p.key, tickLower: 0, tickUpper: 0 })),
+        idleExtra: config.extra.map((e) => ({ token: e.currency, balance: e.idle })),
+      };
+    }
+    if (!directReady || !meta.data) return undefined;
     const balMap = new Map<string, bigint>();
     erc20Idle.forEach((a, i) => balMap.set(a.toLowerCase(), (balances.data?.[i]?.result as bigint | undefined) ?? 0n));
     if (hasNative) balMap.set("0x0000000000000000000000000000000000000000", native.data?.value ?? 0n);
@@ -80,18 +104,21 @@ export function useManagerInfo(manager?: Address, chainId?: number) {
       protocolFeeBps: Number((meta.data[1].result as number | bigint | undefined) ?? 0),
       treasury: meta.data[2].result as Address,
       managedStables,
-      pools,
+      pools: dPools,
       balanceOf: (t) => balMap.get(t.toLowerCase()) ?? 0n,
       extraStables: extras,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [configReady, balReady, meta.data, lists.data, balances.data, native.data, managedStables, pools, extras, erc20Idle, hasNative]);
+  }, [config, directReady, meta.data, lists.data, balances.data, native.data, managedStables, dPools, extras, erc20Idle, hasNative]);
 
   const refetch = () => {
-    meta.refetch();
-    lists.refetch();
-    balances.refetch();
-    if (hasNative) native.refetch();
+    cfgQuery.refetch();
+    if (useDirect) {
+      meta.refetch();
+      lists.refetch();
+      balances.refetch();
+      if (hasNative) native.refetch();
+    }
   };
-  return { data, isLoading: meta.isLoading || lists.isLoading || balances.isLoading, isError: meta.isError, refetch };
+  return { data, config, isLoading: cfgQuery.isLoading || meta.isLoading || lists.isLoading, isError: cfgQuery.isError && meta.isError, refetch };
 }
