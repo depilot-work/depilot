@@ -1,0 +1,55 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { discoverPools } from "./discover";
+
+// Real hookless USDC/USDT0 V4 pool (Unichain) — its poolId lets tickSpacing be recovered to 1.
+const USDC = "0x078D782b760474a361dDA0AF3839290b0EF57AD6";
+const USDT0 = "0x9151434b16b9763660705744891fA906F660EcC5";
+const USDC_USDT0_ID = "0x77ea9d2be50eb3e82b62db928a1bcc573064dd2a14f5026847e755518c8659c9";
+
+const v4NodeId = (poolId: string) => btoa(`V4Pool:BASE_${poolId}`);
+
+// ExploreStats with NO V4 entries — the Base failure mode (top-N is all V2/V3).
+const EXPLORE_NO_V4 = { stats: { poolStats: [{ id: "0x" + "ab".repeat(20), protocolVersion: "V3" }] } };
+
+// topV4Pools returns the version-native V4 pool ExploreStats missed.
+const TOP_V4 = {
+  data: {
+    topV4Pools: [
+      {
+        id: v4NodeId(USDC_USDT0_ID),
+        feeTier: 100,
+        totalLiquidity: { value: 600_000 },
+        // symbols that pass the anchored stable regex on Base (whose allowlist lacks these Unichain
+        // addresses); tickSpacing recovery keys on the addresses, so relabelling is harmless.
+        token0: { address: USDC, symbol: "USDC", decimals: 6 },
+        token1: { address: USDT0, symbol: "USDT", decimals: 6 },
+      },
+    ],
+  },
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("discoverPools gateway fallback (Base)", () => {
+  it("falls back to topV4Pools when ExploreStats returns no V4", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) => {
+        const u = String(url);
+        if (u.includes("/v1/graphql")) return new Response(JSON.stringify(TOP_V4), { status: 200 });
+        return new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 }); // ExploreStats
+      }),
+    );
+
+    const { source, pools } = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
+
+    expect(source).toBe("gateway");
+    expect(pools).toHaveLength(1);
+    expect(pools[0].poolId).toBe(USDC_USDT0_ID);
+    expect(pools[0].tickSpacing).toBe(1);
+    // both surfaces were queried: ExploreStats first (empty), then the topV4Pools fallback
+    const calls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
+    expect(calls.some((u) => u.includes("ExploreStats"))).toBe(true);
+    expect(calls.some((u) => u.includes("/v1/graphql"))).toBe(true);
+  });
+});

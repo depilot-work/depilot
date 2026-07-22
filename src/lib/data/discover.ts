@@ -1,13 +1,18 @@
 import { v4SubgraphUrl } from "@config/subgraphs";
 import { GATEWAY_CHAINS } from "@config/discovery";
 import { fetchHooklessPools, type PoolCandidate } from "./pools";
-import { fetchGatewayPools } from "./exploreGateway";
+import { fetchGatewayPools, fetchTopV4Pools } from "./exploreGateway";
 
 // Single server-side entry point for hookless V4 pool discovery. Prefers the V4 subgraph (full data,
 // incl. tickSpacing/decimals) and falls back to the Uniswap explore gateway (no API key; covers the
 // mainnets whose analytics subgraph is unavailable). `stableOnly` narrows to stable/stable pairs (the
 // Stable product); false returns any hookless pair (Volatile). Returns the source so callers / the UI
 // can reason about data completeness.
+//
+// The explore gateway has two surfaces: ExploreStats (top-N across ALL protocol versions) and the
+// GraphQL `topV4Pools` (V4-only). We prefer ExploreStats (it also carries volume → fee APR) but fall
+// back to topV4Pools when it yields no V4 — the case on Base, whose V4 pools sit below ExploreStats'
+// cross-version TVL cutoff so it returns 0 V4. See src/lib/data/exploreGateway.ts.
 
 export type DiscoverySource = "subgraph" | "gateway" | "none";
 export type DiscoveryResult = { source: DiscoverySource; pools: PoolCandidate[] };
@@ -37,7 +42,10 @@ export async function discoverPools(
   }
   if (gatewayAvailable) {
     const pools = await fetchGatewayPools(chainId, { first, minTvlUsd, stableOnly });
-    return { source: "gateway", pools };
+    if (pools.length > 0) return { source: "gateway", pools };
+    // ExploreStats returned no V4 (its top-N spans all versions; on Base the V4 pools fall below that
+    // cutoff). Fall back to the version-native topV4Pools query so Base V4 pools surface here.
+    return { source: "gateway", pools: await fetchTopV4Pools(chainId, { first, minTvlUsd, stableOnly }) };
   }
   return { source: "none", pools: [] };
 }

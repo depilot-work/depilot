@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchGatewayStablePools } from "./exploreGateway";
+import { fetchGatewayStablePools, fetchTopV4Pools } from "./exploreGateway";
 
 // Real Unichain USDC/USDT0 V4 pool — used to verify tickSpacing is recovered from the poolId.
 const USDC = "0x078D782b760474a361dDA0AF3839290b0EF57AD6";
@@ -86,5 +86,72 @@ describe("fetchGatewayStablePools", () => {
     vi.stubGlobal("fetch", vi.fn());
     expect(await fetchGatewayStablePools(1301)).toEqual([]);
     expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock?.calls?.length ?? 0).toBe(0);
+  });
+});
+
+// topV4Pools ids are base64 "V4Pool:<CHAIN>_0x<poolId>". Encode fixtures the same way the gateway does.
+const v4NodeId = (poolId: string) => btoa(`V4Pool:UNICHAIN_${poolId}`);
+const gqlToken = (address: string, symbol: string, decimals = 6) => ({ address, symbol, decimals });
+
+const TOP_V4_FIXTURE = {
+  data: {
+    topV4Pools: [
+      {
+        // real hookless USDC/USDT0 pool → tickSpacing recovered to 1 from the poolId
+        id: v4NodeId(USDC_USDT0_ID),
+        feeTier: 100,
+        totalLiquidity: { value: 600_000 },
+        token0: gqlToken(USDC, "USDC"),
+        token1: gqlToken(USDT0, "USDT0"),
+      },
+      {
+        // hooked/exotic: poolId never matches keccak(key, hooks=0) → tickSpacing 0 → skipped
+        id: v4NodeId("0x" + "11".repeat(32)),
+        feeTier: 500,
+        totalLiquidity: { value: 9_000_000 },
+        token0: gqlToken(USDC, "USDC"),
+        token1: gqlToken(USDT0, "USDT0"),
+      },
+      {
+        // below minTvl → excluded
+        id: v4NodeId("0x" + "44".repeat(32)),
+        feeTier: 100,
+        totalLiquidity: { value: 100 },
+        token0: gqlToken(USDC, "USDC"),
+        token1: gqlToken(USDT0, "USDT0"),
+      },
+    ],
+  },
+};
+
+describe("fetchTopV4Pools", () => {
+  it("decodes the poolId, recovers tickSpacing, and keeps only hookless stable pools", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(TOP_V4_FIXTURE), { status: 200 })),
+    );
+
+    const pools = await fetchTopV4Pools(130, { minTvlUsd: 1_000, stableOnly: true });
+
+    expect(pools).toHaveLength(1);
+    const p = pools[0];
+    expect(p.poolId).toBe(USDC_USDT0_ID); // base64 node id decoded to bytes32
+    expect(p.source).toBe("gateway");
+    expect(p.hooks).toBe("0x0000000000000000000000000000000000000000");
+    expect(p.fee).toBe(100);
+    expect(p.tickSpacing).toBe(1); // recovered by matching the poolId
+    expect(p.aprPct).toBeUndefined(); // topV4Pools carries no volume
+    expect(BigInt(p.currency0) < BigInt(p.currency1)).toBe(true);
+  });
+
+  it("returns [] for a chain with no gateway Chain enum, without fetching", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    expect(await fetchTopV4Pools(1301)).toEqual([]);
+    expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock?.calls?.length ?? 0).toBe(0);
+  });
+
+  it("never throws — returns [] on an upstream error", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 502 })));
+    expect(await fetchTopV4Pools(8453)).toEqual([]);
   });
 });

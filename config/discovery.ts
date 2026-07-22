@@ -24,6 +24,20 @@ export function exploreStatsUrl(chainId: number): string | null {
   return `${EXPLORE_BASE}?connect=v1&encoding=json&message=${message}`;
 }
 
+/// Uniswap interface GraphQL endpoint (same host as ExploreStats, same headers, no key). Its
+/// `topV4Pools(chain, first)` query is *version-native* (returns only V4), unlike ExploreStats which
+/// returns the global top-N across V2/V3/V4 and therefore omits V4 entirely on chains whose V4 TVL is
+/// below that cutoff (observed: Base returns 0 V4). Used as the discovery fallback there.
+export const EXPLORE_GRAPHQL = "https://interface.gateway.uniswap.org/v1/graphql";
+
+/// chainId → Uniswap GraphQL `Chain!` enum, for the `topV4Pools` query.
+export const GATEWAY_CHAIN_ENUM: Record<number, string> = {
+  1: "ETHEREUM",
+  42161: "ARBITRUM",
+  8453: "BASE",
+  130: "UNICHAIN",
+};
+
 /// Headers the gateway requires (it 400/403s plain clients). No secret — just app identification.
 export const EXPLORE_HEADERS: Record<string, string> = {
   "x-request-source": "uniswap-web",

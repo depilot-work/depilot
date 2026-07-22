@@ -11,9 +11,11 @@ export const V4_SUBGRAPH_IDS: Record<number, string> = {
   // Ethereum (1), Arbitrum (42161), Base (8453): intentionally absent. The official Uniswap V4
   // *analytics* subgraphs for these chains are not currently served by a healthy indexer on The
   // Graph's decentralized network (probed: mainnet/arbitrum "indexer unavailable", base
-  // "bad response"; the old mainnet id 6XvRX3… is a minimal Initialize-only indexer with no
-  // TVL/feeTier/symbol, so discovery errored against it). Until a served analytics endpoint exists,
-  // these chains have no `hasSource` → the UI shows "coming soon" / manual pool add instead of erroring.
+  // "subgraph not found: no allocations"; the old mainnet id 6XvRX3… is a minimal Initialize-only
+  // indexer with no TVL/feeTier/symbol, so discovery errored against it). These chains discover via
+  // the explore gateway instead (they are in GATEWAY_CHAINS): Ethereum/Arbitrum through ExploreStats,
+  // and Base through the topV4Pools fallback (ExploreStats returns 0 V4 for Base). See
+  // config/discovery.ts + src/lib/data/{exploreGateway,discover}.ts.
 };
 
 export function v4SubgraphUrl(chainId: number): string | null {
