@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Address } from "viem";
 import { Modal } from "@/components/ui/Modal";
 import { Notice } from "@/components/ui/Notice";
+import { RangeSlider } from "@/components/manager/RangeSlider";
 import { useRecenter } from "@/hooks/useRecenter";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { defaultRecenterRange, planRecenter, recenterPreSwap } from "@/lib/planner/recenter";
@@ -11,9 +12,6 @@ import { fmtAmount, fmtUsd, tickFromSqrtPriceX96 } from "@/lib/format";
 import { valueUsd } from "@/lib/pricing/usd";
 import { friendlyError } from "@/lib/errors";
 import type { PositionView } from "@/lib/types";
-
-const snap = (t: number, s: number) => Math.round(t / s) * s;
-const clampPct = (n: number) => Math.max(0, Math.min(100, n));
 
 // Recenter a Volatile position to a new range in one tx (remove → balancing swap → re-add), opened from
 // the position card's "Recenter" button so the position is already chosen. The new range defaults to a
@@ -79,10 +77,6 @@ export function RecenterModal({
 
   // Slider domain: a generous band around the live price so the user can both re-center and re-width.
   const domainHalf = Math.max((position.tickUpper - position.tickLower) * 2, spacing * 50);
-  const dMin = snap(curTick - domainHalf, spacing);
-  const dMax = snap(curTick + domainHalf, spacing);
-  const pct = (tick: number) => clampPct(((tick - dMin) / (dMax - dMin || 1)) * 100);
-  const inRange = curTick >= lower && curTick < upper;
 
   const busy = isPending || isConfirming;
   const rangeValid = lower < upper;
@@ -108,47 +102,17 @@ export function RecenterModal({
       </div>
 
       <div className="space-y-5 p-6">
-        {/* Price-range bar (band + live-price marker), mirrors the Advanced position card */}
         <div className="rounded-[12px] border border-line2 bg-bg px-4 py-4">
-          <div className="mb-3 flex items-center justify-between text-[11px] text-tx3">
-            <span>New price range</span>
-            <span className={inRange ? "text-accent" : "text-warn"}>{inRange ? "covers live price" : "live price outside"}</span>
-          </div>
-          <div className="relative mx-0.5 h-2 rounded-[5px] bg-s3">
-            <div
-              className={`absolute inset-y-0 rounded-[5px] border ${inRange ? "border-accent-line bg-accent-soft" : "border-[rgba(255,199,107,.30)] bg-[rgba(255,199,107,.12)]"}`}
-              style={{ left: `${pct(lower)}%`, width: `${Math.max(0, pct(upper) - pct(lower))}%` }}
-            />
-            <div
-              className="absolute -inset-y-1 w-0.5 rounded-[2px]"
-              style={{ left: `${pct(curTick)}%`, background: inRange ? "#34E3AC" : "#FFC76B", boxShadow: `0 0 6px ${inRange ? "#34E3AC" : "#FFC76B"}` }}
-            />
-          </div>
-          <div className="mt-3 flex justify-between">
-            <Readout label="Min" price={fmtP(priceAt(lower))} tick={lower} />
-            <Readout label="Current" price={fmtP(priceAt(curTick))} tick={curTick} accent center />
-            <Readout label="Max" price={fmtP(priceAt(upper))} tick={upper} right />
-          </div>
-
-          {/* Dual sliders — lower/upper, snapped to tick spacing */}
-          <div className="mt-4 space-y-3">
-            <Slider
-              label="Lower"
-              value={lower}
-              min={dMin}
-              max={upper - spacing}
-              step={spacing}
-              onChange={(v) => setLower(Math.min(v, upper - spacing))}
-            />
-            <Slider
-              label="Upper"
-              value={upper}
-              min={lower + spacing}
-              max={dMax}
-              step={spacing}
-              onChange={(v) => setUpper(Math.max(v, lower + spacing))}
-            />
-          </div>
+          <RangeSlider
+            curTick={curTick}
+            tickSpacing={spacing}
+            lower={lower}
+            upper={upper}
+            onLower={setLower}
+            onUpper={setUpper}
+            priceAt={priceAt}
+            domainHalf={domainHalf}
+          />
         </div>
 
         <details className="rounded-[11px] border border-line2 bg-bg px-3.5 py-2.5">
@@ -198,48 +162,6 @@ export function RecenterModal({
         </button>
       </div>
     </Modal>
-  );
-}
-
-function Slider({
-  label,
-  value,
-  min,
-  max,
-  step,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  onChange: (v: number) => void;
-}) {
-  return (
-    <div className="flex items-center gap-3">
-      <span className="w-12 text-[11px] text-tx3">{label}</span>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={Math.min(Math.max(value, min), max)}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="h-1.5 flex-1 cursor-pointer accent-accent"
-      />
-      <span className="num w-16 text-right text-[11px] text-tx2">{value}</span>
-    </div>
-  );
-}
-
-function Readout({ label, price, tick, accent, center, right }: { label: string; price: string; tick: number; accent?: boolean; center?: boolean; right?: boolean }) {
-  return (
-    <div className={center ? "text-center" : right ? "text-right" : ""}>
-      <div className={`text-[10px] ${accent ? "text-accent" : "text-tx3"}`}>{label}</div>
-      <div className={`num text-[12px] ${accent ? "font-semibold text-accent" : ""}`}>{price}</div>
-      <div className="num text-[9.5px] text-tx3">{tick}</div>
-    </div>
   );
 }
 

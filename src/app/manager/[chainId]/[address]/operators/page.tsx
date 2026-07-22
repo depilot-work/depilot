@@ -12,6 +12,7 @@ import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useMode } from "@/mode/ModeProvider";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
+import { OracleSection } from "@/components/manager/OracleSection";
 import { CopyButton } from "@/components/CopyButton";
 import { Notice } from "@/components/ui/Notice";
 import { shortAddr } from "@/lib/format";
@@ -27,7 +28,8 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
   const advanced = mode === "advanced";
   const toast = useToast();
 
-  const { info, positions, isOwner } = useManagerView(manager, chainId);
+  const { info, positions, isOwner, product } = useManagerView(manager, chainId);
+  const isVol = product === "volatile";
   const { operators, isLoading, setOperator, isPending, isConfirming, error } = useOperators(manager, chainId);
   const burn = useNftTransfer(manager, chainId);
   const xfer = useNftTransfer(manager, chainId);
@@ -146,6 +148,8 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
       </div>
 
       {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+
+      {isVol && <OracleSection manager={manager} chainId={chainId} isOwner={isOwner} />}
 
       {advanced && (
         <div className="card space-y-4 border border-danger p-4">

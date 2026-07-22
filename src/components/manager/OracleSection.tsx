@@ -1,39 +1,31 @@
 "use client";
 
-import { use } from "react";
 import type { Address } from "viem";
 import { useReadContracts } from "wagmi";
-import { BackLink } from "@/components/BackLink";
-import { ManagerNav } from "@/components/ManagerNav";
 import { Notice } from "@/components/ui/Notice";
-import { useManagerView } from "@/hooks/useManagerView";
 import { useSetPriceOracle } from "@/hooks/useSetPriceOracle";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useToast } from "@/components/ui/Toast";
 import { deploymentAddresses } from "@/lib/contracts";
 import { ChainlinkPriceOracleAbi } from "@abi/index";
 import { shortAddr } from "@/lib/format";
+import { friendlyError } from "@/lib/errors";
 import type { SupportedChainId } from "@config/chains";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 
-export default function OraclePage(props: { params: Promise<{ chainId: string; address: string }> }) {
-  const params = use(props.params);
-  const chainId = Number(params.chainId);
-  const manager = params.address as Address;
-  const base = `/manager/${chainId}/${manager}`;
+// Price-oracle assignment for a Volatile manager, shown under the Operators tab. The oracle guards
+// OPERATOR swaps (allocate/recenter): an operator's swap is rejected unless the oracle vouches for its
+// realized price (owner swaps bypass it). Without a wired oracle, operators can't swap at all.
+export function OracleSection({ manager, chainId, isOwner }: { manager: Address; chainId: number; isOwner: boolean }) {
   const toast = useToast();
-
-  const { isOwner, product } = useManagerView(manager, chainId);
   const defaultOracle = deploymentAddresses(chainId).oracle;
-  const { current, refetchCurrent, setPriceOracle, isPending, isConfirming, isConfirmed, hash, error } =
-    useSetPriceOracle(manager, chainId);
+  const { current, refetchCurrent, setPriceOracle, isPending, isConfirming, isConfirmed, error } = useSetPriceOracle(manager, chainId);
   useOnConfirmed(isConfirmed, () => {
     toast("Price oracle set");
     refetchCurrent();
   });
 
-  // Read the default oracle's config (owner-set params) for a read-only status view.
   const cfg = useReadContracts({
     contracts: defaultOracle
       ? [
@@ -53,38 +45,30 @@ export default function OraclePage(props: { params: Promise<{ chainId: string; a
   const busy = isPending || isConfirming;
 
   return (
-    <div className="space-y-6">
-      <BackLink />
-      <ManagerNav base={base} />
-      <h1 className="text-lg font-semibold">Price oracle</h1>
+    <div className="card space-y-4 p-4">
+      <div>
+        <h2 className="font-display text-[15px] font-semibold">Price oracle</h2>
+        <p className="mt-1 text-[12.5px] text-tx2">
+          Guards <strong>operator</strong> swaps (allocate / recenter): an operator&apos;s swap is rejected unless
+          the oracle vouches for its price — owner swaps bypass it. Without a wired oracle, operators can&apos;t
+          swap at all (fail-closed).
+        </p>
+      </div>
 
-      <p className="text-[13px] text-tx2">
-        The price oracle guards <strong>operator</strong> swaps: an operator&apos;s allocate/recenter swap is
-        rejected unless the oracle vouches for its realized price (owner swaps bypass it). Without a wired
-        oracle, operators cannot swap at all (fail-closed).
-      </p>
-
-      {product && product !== "volatile" && (
-        <Notice>This Stable manager has no operator-callable principal swaps; the oracle mainly matters for Volatile.</Notice>
-      )}
-
-      <section className="panel space-y-2 p-4 text-sm">
+      <div className="space-y-2 rounded-[11px] border border-line bg-bg p-3.5 text-[13px]">
         <Row k="Wired oracle" v={wired ? `${shortAddr(wired, 8, 6)}${isDefault ? " (default)" : ""}` : "none — operators can't swap"} />
         <Row k="Default oracle" v={defaultOracle ? shortAddr(defaultOracle, 8, 6) : "not deployed on this chain"} />
         <Row k="Max deviation" v={maxDevBps !== undefined ? `${(maxDevBps / 100).toFixed(2)}%` : "…"} />
         <Row k="Sequencer feed" v={seqFeed && seqFeed !== ZERO ? `${shortAddr(seqFeed, 6, 4)} · grace ${grace ?? "…"}s` : "none (L1 / unsupported L2)"} />
-      </section>
+      </div>
 
       {isOwner && defaultOracle && !isDefault && (
-        <div className="panel space-y-2 p-4">
-          <button className="btn btn-accent" disabled={busy} onClick={() => setPriceOracle(defaultOracle)}>
-            {isPending ? "Confirm in wallet…" : isConfirming ? "Setting…" : "Use default oracle"}
-          </button>
-          {hash && <div className="num text-xs text-muted">tx: {hash}</div>}
-          {error && <div className="text-xs text-danger">{(error as Error).message}</div>}
-        </div>
+        <button className="btn-accent" disabled={busy} onClick={() => setPriceOracle(defaultOracle)}>
+          {isPending ? "Confirm in wallet…" : isConfirming ? "Setting…" : "Use default oracle"}
+        </button>
       )}
       {!isOwner && <Notice>Only the manager owner can wire the oracle.</Notice>}
+      {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
     </div>
   );
 }
@@ -92,8 +76,8 @@ export default function OraclePage(props: { params: Promise<{ chainId: string; a
 function Row({ k, v }: { k: string; v: string }) {
   return (
     <div className="flex items-center justify-between gap-3">
-      <span className="text-muted">{k}</span>
-      <span className="num text-fg">{v}</span>
+      <span className="text-tx3">{k}</span>
+      <span className="num text-tx">{v}</span>
     </div>
   );
 }

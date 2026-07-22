@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import { formatUnits, type Address } from "viem";
 import { Notice } from "@/components/ui/Notice";
 import { IdleSummary } from "@/components/manager/IdleSummary";
+import { RangeSlider } from "@/components/manager/RangeSlider";
 import { OptimizeChip } from "@/components/ai/OptimizeChip";
+import { useMode } from "@/mode/ModeProvider";
 import { usePoolSlot0 } from "@/hooks/usePoolSlot0";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { usePricesUsd } from "@/hooks/usePricesUsd";
@@ -46,6 +48,8 @@ export function VolatileAllocate({
   const sqrt = sqrtPriceX96 ?? 0n; // degrade gracefully (no hard block when StateView is absent)
   const { data: positions } = usePortfolio(manager, chainId);
   const { get: priceGet } = usePricesUsd(chainId);
+  const { mode } = useMode();
+  const advanced = mode === "advanced"; // the single global Lite/Advanced switch gates the range + slippage
 
   const idle = useMemo(() => {
     const m: Record<string, bigint> = {};
@@ -58,12 +62,10 @@ export function VolatileAllocate({
     () => (tick !== undefined && pool ? rangeAroundTick(pool.key.tickSpacing, tick) : undefined),
     [tick, pool],
   );
-  const [lower, setLower] = useState<string>("");
-  const [upper, setUpper] = useState<string>("");
-  const tl = Number.parseInt(lower, 10);
-  const tu = Number.parseInt(upper, 10);
-  const effLower = Number.isFinite(tl) ? tl : seed?.tickLower;
-  const effUpper = Number.isFinite(tu) ? tu : seed?.tickUpper;
+  const [lower, setLower] = useState<number | undefined>(undefined);
+  const [upper, setUpper] = useState<number | undefined>(undefined);
+  const effLower = lower ?? seed?.tickLower;
+  const effUpper = upper ?? seed?.tickUpper;
   const rangeValid = effLower !== undefined && effUpper !== undefined && effLower < effUpper;
 
   const [usd, setUsd] = useState("");
@@ -157,8 +159,8 @@ export function VolatileAllocate({
           value={poolIdx}
           onChange={(e) => {
             setPoolIdx(Number(e.target.value));
-            setLower("");
-            setUpper("");
+            setLower(undefined);
+            setUpper(undefined);
             setUsd("");
           }}
         >
@@ -198,23 +200,27 @@ export function VolatileAllocate({
         )}
       </div>
 
-      {/* Advanced: per-call range + swap slippage */}
-      <details className="rounded-[12px] border border-line2 bg-bg px-3.5 py-2.5">
-        <summary className="cursor-pointer text-[12.5px] text-tx2">Advanced — range &amp; slippage</summary>
-        <div className="mt-3 space-y-3">
-          <div>
-            <div className="mb-1 text-[11.5px] text-tx3">
-              Price range (ticks) · live tick {tick ?? "…"} · defaults center on it
-            </div>
-            <div className="flex items-center gap-3">
-              <Field label="lower" value={lower} placeholder={seed ? String(seed.tickLower) : "…"} onChange={setLower} />
-              <Field label="upper" value={upper} placeholder={seed ? String(seed.tickUpper) : "…"} onChange={setUpper} />
-            </div>
-            {!rangeValid && <p className="mt-1 text-[11px] text-danger">Enter ticks with lower &lt; upper.</p>}
-          </div>
+      {/* Advanced (the single global Lite/Advanced switch): tune the price range on a slider + slippage.
+          In Lite the range defaults to a band centered on the live price and slippage stays at 50 bps. */}
+      {advanced && (
+        <div className="space-y-3 rounded-[12px] border border-line2 bg-bg px-4 py-4">
+          {tick !== undefined && effLower !== undefined && effUpper !== undefined && pool ? (
+            <RangeSlider
+              curTick={tick}
+              tickSpacing={pool.key.tickSpacing}
+              lower={effLower}
+              upper={effUpper}
+              onLower={setLower}
+              onUpper={setUpper}
+              priceAt={(t) => 1.0001 ** t * 10 ** ((t0?.decimals ?? 18) - (t1?.decimals ?? 18))}
+              domainHalf={Math.max((seed ? seed.tickUpper - seed.tickLower : pool.key.tickSpacing * 200) * 2, pool.key.tickSpacing * 50)}
+            />
+          ) : (
+            <div className="text-[11.5px] text-tx3">Fetching live price for the range…</div>
+          )}
           <Field label="slippage (bps)" value={slippage} placeholder="50" onChange={setSlippage} />
         </div>
-      </details>
+      )}
 
       {/* Preview */}
       {usdNum > 0 && !pricesReady && <Notice tone="warn">Fetching live prices for this pair…</Notice>}
