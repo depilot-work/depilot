@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Address } from "viem";
 import { usePool } from "@/hooks/usePool";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { CopyButton } from "@/components/CopyButton";
 import { poolIdOf } from "@/lib/planner/allocate";
-import { fmtAmount, fmtUsd, inRange, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
+import { fmtAge, fmtAmount, fmtDateTime, fmtUsd, inRange, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
 import { feeAprPct } from "@/lib/valuation";
 import { valueUsd } from "@/lib/pricing/usd";
 import type { PositionView } from "@/lib/types";
@@ -60,12 +60,23 @@ export function PositionCard({
     { address: p.key.currency1, symbol: t1.symbol },
   ];
   const fmtP = (v: number) => (v >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 0 }) : v.toFixed(4));
+  const noFees = p.fees0 === 0n && p.fees1 === 0n;
+  const feesBreakdown = `${fmtAmount(p.fees0, t0.decimals, 4)} ${t0.symbol} + ${fmtAmount(p.fees1, t1.decimals, 4)} ${t1.symbol}`;
+  const openedSec = Number(p.openedAt);
+  // `now` is read on the client after mount (keeps render pure + avoids an SSR hydration mismatch); the
+  // "open for" label is a snapshot, it needn't tick every second.
+  const [nowSec, setNowSec] = useState(0);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot client clock read on mount
+    setNowSec(Math.floor(Date.now() / 1000));
+  }, []);
 
   return (
-    <div className="card p-5 transition hover:border-accent-line">
-      {/* header */}
-      <div className="flex flex-wrap items-center gap-3">
-        <TokenGlyphStack tokens={glyphs} chainId={chainId} size={28} />
+    <div className="card p-4 transition hover:border-accent-line">
+      {/* Top row — both modes: identity · value/APR · unclaimed fees · actions. In Lite this is the
+          whole card (compact); Advanced adds the charts/breakdowns + lifetime below. */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <TokenGlyphStack tokens={glyphs} chainId={chainId} size={26} />
         <span className="font-display text-[15px] font-semibold">
           {t0.symbol}/{t1.symbol}
         </span>
@@ -78,12 +89,29 @@ export function PositionCard({
           <span className={ok ? "dot-live" : "h-[7px] w-[7px] rounded-full bg-warn"} />
           {ok ? "in range" : "out of range"}
         </span>
-        <div className="ml-auto text-right">
-          <div className="num font-display text-[20px] font-semibold">{fmtUsd(totalUsd)}</div>
-          <div className="num text-[13px] text-accent">{apr !== undefined ? `${apr.toFixed(2)}% APR` : "—"}</div>
+
+        <div className="ml-auto flex flex-wrap items-center gap-x-5 gap-y-2.5">
+          <div className="text-right">
+            <div className="num font-display text-[18px] font-semibold leading-none">{fmtUsd(totalUsd)}</div>
+            <div className="num mt-1 text-[12px] text-accent leading-none">{apr !== undefined ? `${apr.toFixed(2)}% APR` : "—"}</div>
+          </div>
+          <div className="text-right" title={`Unclaimed fees: ${feesBreakdown}`}>
+            <div className="text-[10.5px] text-tx3">Unclaimed fees</div>
+            <div className="num mt-1 text-[13px] font-semibold leading-none text-accent">{fmtUsd(feesUsd)}</div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button className="btn-soft" disabled={busy || noFees} onClick={onCollect}>
+              Collect fees
+            </button>
+            <Link href={`/position/${chainId}/${manager}/${p.salt}`} className="btn" target="_blank">
+              Manage
+            </Link>
+          </div>
         </div>
       </div>
 
+      {!advanced ? null : (
+      <>
       {/* body: composition + range */}
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <div className="rounded-[12px] border border-line bg-bg px-4 py-3.5">
@@ -129,35 +157,28 @@ export function PositionCard({
         </div>
       </div>
 
-      {/* footer: fees + actions */}
-      <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-4">
-        <div>
-          <div className="text-[11px] text-tx3">Unclaimed fees</div>
-          <div className="num text-[13px] text-accent">
-            {fmtUsd(feesUsd)}{" "}
-            <span className="text-[11.5px] text-tx3">
-              ({fmtAmount(p.fees0, t0.decimals, 4)} {t0.symbol} + {fmtAmount(p.fees1, t1.decimals, 4)} {t1.symbol})
-            </span>
-          </div>
-        </div>
-        <div className="ml-auto flex items-center gap-2">
-          <button className="btn-soft" disabled={busy || (p.fees0 === 0n && p.fees1 === 0n)} onClick={onCollect}>
-            Collect fees
-          </button>
-          <Link href={`/position/${chainId}/${manager}/${p.salt}`} className="btn" target="_blank">
-            Manage
-          </Link>
-        </div>
+      {/* details: lifetime + fee breakdown + technical fields */}
+      <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 border-t border-line pt-4 text-[11.5px] sm:grid-cols-3">
+        <Field
+          label="Open for"
+          value={
+            openedSec > 0 ? (
+              <span className="num cursor-help" title={`Opened ${fmtDateTime(openedSec)}`}>
+                {nowSec > 0 ? fmtAge(openedSec, nowSec) : "…"}
+              </span>
+            ) : (
+              <span className="text-tx3">—</span>
+            )
+          }
+        />
+        <Field label="Unclaimed fees" value={<span className="num">{feesBreakdown}</span>} />
+        <Field label="Position salt" value={<span className="num">{shortAddr(p.salt, 8, 6)}</span>} />
+        <Field label="Pool ID" value={<span className="num inline-flex items-center gap-1">{shortAddr(poolId, 8, 6)}<CopyButton value={poolId} /></span>} />
+        <Field label="Liquidity" value={<span className="num">{p.liquidity.toString()}</span>} />
+        <Field label="Tick range" value={<span className="num">{p.tickLower} … {p.tickUpper}</span>} />
+        <Field label="sqrtPriceX96" value={<span className="num">{shortAddr(p.sqrtPriceX96.toString(), 8, 4)}</span>} />
       </div>
-
-      {advanced && (
-        <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 border-t border-line pt-4 text-[11.5px] sm:grid-cols-3">
-          <Field label="Position salt" value={<span className="num">{shortAddr(p.salt, 8, 6)}</span>} />
-          <Field label="Pool ID" value={<span className="num inline-flex items-center gap-1">{shortAddr(poolId, 8, 6)}<CopyButton value={poolId} /></span>} />
-          <Field label="Liquidity" value={<span className="num">{p.liquidity.toString()}</span>} />
-          <Field label="Tick range" value={<span className="num">{p.tickLower} … {p.tickUpper}</span>} />
-          <Field label="sqrtPriceX96" value={<span className="num">{shortAddr(p.sqrtPriceX96.toString(), 8, 4)}</span>} />
-        </div>
+      </>
       )}
     </div>
   );

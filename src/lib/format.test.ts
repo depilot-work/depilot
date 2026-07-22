@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fmtAmount, stableToUsd, fmtUsd, fmtBps, fmtFeePct, shortAddr, fmtDate, tickFromSqrtPriceX96, inRange } from "./format";
+import { fmtAmount, stableToUsd, fmtUsd, fmtBps, fmtFeePct, shortAddr, fmtDate, fmtAge, tickFromSqrtPriceX96, inRange } from "./format";
 
 const Q96 = 1n << 96n;
 
@@ -22,6 +22,19 @@ describe("fmtAmount — trailing-zero trim + dp clamp", () => {
     [0n, 6, 4, "0"],
     [1_000_000_000_000_000_000n, 18, 4, "1"],
   ])("(%s,%d) → %s", (raw, dec, frac, out) => expect(fmtAmount(raw, dec, frac)).toBe(out));
+});
+
+describe("fmtAge — compact time-since", () => {
+  const now = 1_000_000_000;
+  it("formats sub-minute, minutes, hours, and days", () => {
+    expect(fmtAge(now - 30, now)).toBe("just now");
+    expect(fmtAge(now - 42 * 60, now)).toBe("42m");
+    expect(fmtAge(now - (5 * 3600 + 12 * 60), now)).toBe("5h 12m");
+    expect(fmtAge(now - (3 * 86400 + 4 * 3600), now)).toBe("3d 4h");
+  });
+  it("clamps a future timestamp to 'just now'", () => {
+    expect(fmtAge(now + 500, now)).toBe("just now");
+  });
 });
 
 describe("stableToUsd ($1 par)", () => {

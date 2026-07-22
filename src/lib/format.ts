@@ -39,6 +39,24 @@ export function fmtDate(tsSeconds: number): string {
   return new Date(tsSeconds * 1000).toISOString().slice(0, 10);
 }
 
+// Unix seconds -> "YYYY-MM-DD HH:MM UTC" (for hover hints).
+export function fmtDateTime(tsSeconds: number): string {
+  return `${new Date(tsSeconds * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+}
+
+// Compact "time since" between two unix-second timestamps: "just now", "42m", "5h 12m", "3d 4h".
+// Pure (takes `now` explicitly) so it stays testable and SSR-safe.
+export function fmtAge(sinceSeconds: number, nowSeconds: number): string {
+  const s = Math.max(0, Math.floor(nowSeconds - sinceSeconds));
+  if (s < 60) return "just now";
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
 export function explorerAddrUrl(base: string | undefined, addr: Address): string | undefined {
   return base ? `${base}/address/${addr}` : undefined;
 }
