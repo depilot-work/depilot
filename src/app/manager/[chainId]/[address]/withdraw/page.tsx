@@ -51,6 +51,12 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
   // USDT into a USDC/ETH manager) are selectable and recoverable via the idle-withdraw escape hatch.
   const idle = useMemo(() => idleView(info), [info]);
   const stables = idle.tokens;
+  // Split the idle union for the token picker: pool currencies vs. "recoverable" tokens the user sent
+  // in that belong to no pool (idleExtra). Both withdraw the same way (idle escape hatch), but the
+  // recoverable ones have no positions to unwind, so we label them so the choice is clear.
+  const managedStables = info?.managedStables ?? [];
+  const extraTokens = useMemo(() => (info?.idleExtra ?? []).map((e) => e.token), [info]);
+  const isUnmanaged = (a?: Address) => !!a && extraTokens.some((t) => t.toLowerCase() === a.toLowerCase());
   const allPositions = useMemo(() => positions ?? [], [positions]);
 
   const currencies = useMemo(() => {
@@ -257,16 +263,34 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
                   </button>
                 )}
                 <select className="btn num cursor-pointer py-1.5" value={requested ?? ""} onChange={(e) => setRequested(e.target.value as Address)}>
-                  {stables?.map((c) => (
-                    <option key={c} value={c}>
-                      {meta(c).symbol}
-                    </option>
-                  ))}
+                  {managedStables.length > 0 && (
+                    <optgroup label="In your pools">
+                      {managedStables.map((c) => (
+                        <option key={c} value={c}>
+                          {meta(c).symbol}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {extraTokens.length > 0 && (
+                    <optgroup label="Recoverable (no pool)">
+                      {extraTokens.map((c) => (
+                        <option key={c} value={c}>
+                          {meta(c).symbol}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </div>
-              {m && available > 0n && (
+              {m && available > 0n && !isUnmanaged(requested) && (
                 <div className="num mt-2 px-1 text-[11px] text-tx3">
                   idle {fmtAmount(useIdle ? idleReq : 0n, m.decimals, 2)} · in positions {fmtAmount(positionsValueS, m.decimals, 2)}
+                </div>
+              )}
+              {isUnmanaged(requested) && m && (
+                <div className="mt-2 px-1 text-[11px] text-tx3">
+                  {m.symbol} isn&apos;t in any pool — it&apos;s sent straight to you, nothing is unwound.
                 </div>
               )}
             </div>
