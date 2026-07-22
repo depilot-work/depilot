@@ -35,7 +35,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const advanced = mode === "advanced";
   const toast = useToast();
 
-  const { info, positions, isOwner, idleUsd, tvl, get, priceGet, product, refetch } = useManagerView(manager, chainId);
+  const { info, positions, idle, isOwner, idleUsd, tvl, get, priceGet, product, refetch } = useManagerView(manager, chainId);
   const isVol = product === "volatile";
   const nft = useManagerNft(manager, chainId);
   const stableFees = useFeeActions(manager, chainId);
@@ -48,7 +48,6 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const descriptorStale =
     nft.hasDescriptor && !!appDescriptor && nft.descriptor?.toLowerCase() !== appDescriptor.toLowerCase();
 
-  const currencies = info?.managedStables ?? [];
 
   useOnConfirmed(fees.isConfirmed, () => {
     toast(!isVol && stableFees.pendingFn === "reinvest" ? "Reinvested" : "Fees collected");
@@ -136,7 +135,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
         />
       )}
 
-      <IdleSummary stables={currencies} idleBalances={info?.idleBalances ?? []} chainId={chainId} get={get} withdrawBase={base} />
+      <IdleSummary stables={idle.tokens} idleBalances={idle.balances} chainId={chainId} get={get} withdrawBase={base} />
 
       <AvailablePools pools={info?.pools ?? []} chainId={chainId} get={get} />
 

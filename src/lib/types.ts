@@ -32,7 +32,12 @@ export type PositionView = {
   fees1: bigint;
 };
 
-// UniLens.ManagerView
+// An unmanaged stablecoin sitting idle on the manager — a token the user sent in that is NOT part of
+// any configured pool (so it is absent from `managedStables`). Surfaced so it stays visible and
+// recoverable via the idle-withdraw escape hatch, but kept out of deposit/allocate (it funds no pool).
+export type IdleToken = { token: Address; balance: bigint };
+
+// UniLens.ManagerView — reconstructed from direct manager reads (see useManagerInfo), plus `idleExtra`.
 export type ManagerView = {
   owner: Address;
   protocolFeeBps: number;
@@ -40,6 +45,7 @@ export type ManagerView = {
   managedStables: readonly Address[];
   idleBalances: readonly bigint[];
   pools: readonly PoolConfig[];
+  idleExtra: readonly IdleToken[]; // unmanaged stablecoins with a non-zero idle balance
 };
 
 export type TokenMeta = {

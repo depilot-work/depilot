@@ -10,6 +10,7 @@ import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { useWithdrawFlow, type WithdrawSeqStep } from "@/hooks/useWithdrawFlow";
+import { idleView } from "@/lib/managerView";
 import { useMode } from "@/mode/ModeProvider";
 import { ManagerNav } from "@/components/ManagerNav";
 import { OptimizeChip } from "@/components/ai/OptimizeChip";
@@ -46,7 +47,10 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
 
   const { data: info } = useManagerInfo(manager, chainId);
   const { data: positions } = usePortfolio(manager, chainId);
-  const stables = info?.managedStables;
+  // Idle union: managed stables + unmanaged idle (idleExtra) — so stray tokens the user sent in (e.g.
+  // USDT into a USDC/ETH manager) are selectable and recoverable via the idle-withdraw escape hatch.
+  const idle = useMemo(() => idleView(info), [info]);
+  const stables = idle.tokens;
   const allPositions = useMemo(() => positions ?? [], [positions]);
 
   const currencies = useMemo(() => {
@@ -101,8 +105,8 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
   const useIdle = advanced ? idleSource : idleFirst;
 
   const idleReq =
-    requested && stables
-      ? info?.idleBalances[stables.findIndex((s) => s.toLowerCase() === requested.toLowerCase())] ?? 0n
+    requested && stables.length
+      ? idle.balances[idle.tokens.findIndex((s) => s.toLowerCase() === requested.toLowerCase())] ?? 0n
       : 0n;
 
   const positionsValueS = useMemo(() => valueInRequested(effPositions, requested), [effPositions, requested]);
@@ -143,7 +147,7 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
   }
 
   // Everything the manager can send out: any open position OR any non-zero idle balance.
-  const hasIdle = (info?.idleBalances ?? []).some((b) => b > 0n);
+  const hasIdle = idle.balances.some((b) => b > 0n);
   const hasAnything = allPositions.length > 0 || hasIdle;
 
   // Withdraw all: close every position (deliver requested-side) then sweep all idle (incl. freed
@@ -153,8 +157,8 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
     const recip = recipient as Address;
 
     if (allPositions.length === 0) {
-      // Idle-only manager: sweep every managed stable's current idle balance in one batch tx.
-      const sweep = (stables ?? []).map((s, i) => ({ stable: s, amount: info?.idleBalances[i] ?? 0n }));
+      // Idle-only manager: sweep every idle balance (managed + unmanaged) in one batch tx.
+      const sweep = idle.tokens.map((s, i) => ({ stable: s, amount: idle.balances[i] ?? 0n }));
       flow.startSteps([{ kind: "idle", items: sweep, recipient: recip }], { kind: "all" });
       return;
     }
@@ -162,9 +166,9 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
     if (!requested) return;
     const close = planCloseAll({ positions: allPositions, requestedStable: requested, recipient: recip });
     if (!close.params) return;
-    const sweep = (stables ?? []).map((s, i) => {
+    const sweep = idle.tokens.map((s, i) => {
       const sideSum = sumSide(allPositions, s);
-      const cur = info?.idleBalances[i] ?? 0n;
+      const cur = idle.balances[i] ?? 0n;
       const delivered = s.toLowerCase() === requested.toLowerCase() ? close.params!.amount : 0n;
       // current idle + freed position side − delivered (safe lower bound; fee dust stays behind)
       const amt = cur + sideSum - delivered;
