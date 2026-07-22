@@ -25,6 +25,10 @@ ENV NEXT_PUBLIC_THEGRAPH_API_KEY=$NEXT_PUBLIC_THEGRAPH_API_KEY
 ENV NEXT_PUBLIC_DEFAULT_CHAIN_ID=$NEXT_PUBLIC_DEFAULT_CHAIN_ID
 ENV NEXT_PUBLIC_GTM_ID=$NEXT_PUBLIC_GTM_ID
 
+# Emit the standalone server bundle (.next/standalone) the runner stage copies below. Gated by this
+# flag so local/CI builds stay non-standalone and `next start` (the visual harness) serves correctly.
+ENV NEXT_STANDALONE=1
+
 RUN npm run build
 
 # ---- runner: minimal runtime (standalone server) ----
