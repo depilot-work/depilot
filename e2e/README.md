@@ -39,3 +39,18 @@ First-time setup on a fresh machine: `npx playwright install chromium`.
   mutate that manager while working the audit tasks**, or point the harness at a dedicated stable one
   (edit `MANAGER`/`POOL_ID` in `visual.spec.ts`).
 - Requires `MAINNET_RPC_URL` in `.env` (the `/api/rpc/1` proxy target).
+
+## Ad-hoc screenshots (`e2e/shot.mjs`)
+
+For eyeballing UI work on any screen (not a pixel diff — that's `visual.spec.ts`). Since the standalone
+output is now gated (Docker only), `next start` serves a local build correctly:
+
+```bash
+npm run build:e2e && npm run start:e2e     # terminal 1 (server on :3210)
+npm run shot -- /manager/42161/0xMANAGER   # terminal 2 → PNG in e2e/shots/ (gitignored)
+npm run shot -- / /create /manager/…/withdraw   # several routes at once
+```
+
+The helper auto-connects the E2E mock owner wallet so owner-gated screens (deposit/allocate/withdraw/
+operators) render. Reads are live from chain, so `.env` RPC keys must be set. Override the target with
+`SHOT_BASE=http://host:port`.
