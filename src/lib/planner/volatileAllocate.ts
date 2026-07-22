@@ -1,4 +1,4 @@
-import { encodeAbiParameters, keccak256, type Hex } from "viem";
+import { encodeAbiParameters, keccak256, parseUnits, type Hex } from "viem";
 import type { PoolKey, PositionView } from "@/lib/types";
 import { poolIdOf, getSqrtRatioAtTick, getLiquidityForAmounts, swapPriceLimit } from "./allocate";
 
@@ -89,6 +89,100 @@ export function planVolatileAllocLeg(p: VolatileAllocInput): VolatileAllocLeg {
     amount1Desired: p.amount1Desired,
     minLiquidity,
   };
+}
+
+// ---- Single-USD row sizing (mirrors Stable's buildAllocLeg, but priced) ----
+// Volatile pairs aren't $1-par, so a USD budget is split into HALF-VALUE per side using live USD prices,
+// then, if idle is short on one side, the other side is pre-swapped in-pool to fund it (the stable
+// short-side heuristic, value-corrected). Returns null until a USD amount and both token prices are known.
+
+// parseUnits needs a bounded decimal string.
+function trimDec(s: string): string {
+  const [i, f = ""] = s.split(".");
+  return f ? `${i}.${f.slice(0, 6)}` : i;
+}
+
+export type VolatileRowInput = {
+  key: PoolKey;
+  tickLower: number;
+  tickUpper: number;
+  sqrtPriceX96: bigint; // 0n when no price source (minLiquidity/limit then left 0)
+  usd: number; // total USD to deploy into this pool
+  dec0: number;
+  dec1: number;
+  sym0: string;
+  sym1: string;
+  price0?: number; // USD per whole token0 (undefined ⇒ can't size)
+  price1?: number;
+  idle0: bigint;
+  idle1: bigint;
+  slippageBps?: number; // default 50
+  salt?: Hex;
+};
+
+export type VolatileRowResult = {
+  leg: VolatileAllocLeg;
+  swapUsd: number; // USD value of the balancing pre-swap (0 when balanced)
+  swapShort: string; // symbol the pre-swap produces
+  used0: bigint; // total currency0 the leg consumes (LP side + pre-swap input if zeroForOne)
+  used1: bigint;
+  lp0: bigint;
+  lp1: bigint;
+};
+
+export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | null {
+  if (p.usd <= 0 || !p.price0 || !p.price1) return null;
+  const half = p.usd / 2;
+  const need0 = parseUnits(trimDec((half / p.price0).toString()), p.dec0);
+  const need1 = parseUnits(trimDec((half / p.price1).toString()), p.dec1);
+  const lp0 = (need0 * 97n) / 100n; // LP at 97% to leave a settle buffer
+  const lp1 = (need1 * 97n) / 100n;
+
+  // Value-balanced halves ⇒ funding the short side entirely from the other means swapping the FROM
+  // side's own LP-need worth (need0 to make need1, or need1 to make need0).
+  let zeroForOne = false;
+  let swapAmountIn = 0n;
+  let swapUsd = 0;
+  let preSwap: VolatileAllocInput["preSwap"];
+  if (p.idle1 < need1 && p.idle0 >= need0 + need0) {
+    zeroForOne = true; // short token1 → swap token0 → token1
+    swapAmountIn = need0;
+    swapUsd = half;
+    preSwap = { zeroForOne, swapAmountIn };
+  } else if (p.idle0 < need0 && p.idle1 >= need1 + need1) {
+    zeroForOne = false; // short token0 → swap token1 → token0
+    swapAmountIn = need1;
+    swapUsd = half;
+    preSwap = { zeroForOne, swapAmountIn };
+  }
+
+  const leg = planVolatileAllocLeg({
+    key: p.key,
+    tickLower: p.tickLower,
+    tickUpper: p.tickUpper,
+    sqrtPriceX96: p.sqrtPriceX96,
+    amount0Desired: lp0,
+    amount1Desired: lp1,
+    slippageBps: p.slippageBps,
+    salt: p.salt,
+    preSwap,
+  });
+  // Net idle each side must cover. With a balancing swap, the OTHER side's LP is funded by the swap
+  // output (≥ its LP need, since swap-out ≈ the swapped half minus fee > the 97% LP need), so only the
+  // FROM side is drawn from idle: (swap input + its own LP). Without a swap, each side pays its own LP.
+  let used0: bigint;
+  let used1: bigint;
+  if (swapAmountIn === 0n) {
+    used0 = lp0;
+    used1 = lp1;
+  } else if (zeroForOne) {
+    used0 = swapAmountIn + lp0; // spend token0 on the swap AND its LP side
+    used1 = 0n; // token1 LP side comes from the swap output
+  } else {
+    used1 = swapAmountIn + lp1;
+    used0 = 0n;
+  }
+  return { leg, swapUsd, swapShort: swapUsd > 0 ? (zeroForOne ? p.sym1 : p.sym0) : "", used0, used1, lp0, lp1 };
 }
 
 // Client-side pre-check of VolatileLPManager's RangeMismatch rule: topping up an existing salt must

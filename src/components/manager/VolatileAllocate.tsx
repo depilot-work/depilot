@@ -2,21 +2,28 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { parseUnits, type Address } from "viem";
+import { formatUnits, type Address } from "viem";
 import { Notice } from "@/components/ui/Notice";
+import { IdleSummary } from "@/components/manager/IdleSummary";
+import { OptimizeChip } from "@/components/ai/OptimizeChip";
 import { usePoolSlot0 } from "@/hooks/usePoolSlot0";
 import { usePortfolio } from "@/hooks/usePortfolio";
+import { usePricesUsd } from "@/hooks/usePricesUsd";
 import { useVolatileAllocate } from "@/hooks/useVolatileAllocate";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { poolIdOf } from "@/lib/planner/allocate";
-import { planVolatileAllocLeg, saltForRange, rangeMatchesPosition } from "@/lib/planner/volatileAllocate";
+import { buildVolatileAllocRow, saltForRange, rangeMatchesPosition } from "@/lib/planner/volatileAllocate";
 import { rangeAroundTick } from "@/lib/data/pools";
-import { fmtAmount } from "@/lib/format";
+import { fmtAmount, fmtUsd } from "@/lib/format";
+import { friendlyError } from "@/lib/errors";
 import type { ManagerView, PoolConfig } from "@/lib/types";
 
-// Volatile allocate: pick a configured pool, choose a per-call tick range, and deploy desired amounts
-// from idle. Sizing uses the live pool price (StateView). Single-leg for v1 (one pool/range per tx);
-// the salt is deterministic per (pool, range) so re-allocating the same range tops up the position.
+// Volatile allocate — mirrors the Stable allocate UX: enter ONE USD figure, the planner splits it
+// half/half by value at live prices and pre-swaps the short side in-pool when idle is single-sided
+// (so you can deploy even holding just one token). The per-call price range (volatile-only) defaults to
+// a band centered on the live tick and is tweakable under Advanced, alongside swap slippage. Idle summary
+// + Optimize match Stable. Single leg per tx; the salt is deterministic per (pool, range) → same range
+// tops up the existing position.
 export function VolatileAllocate({
   manager,
   chainId,
@@ -36,7 +43,9 @@ export function VolatileAllocate({
   const pool: PoolConfig | undefined = pools[poolIdx];
   const poolId = pool ? poolIdOf(pool.key) : undefined;
   const { sqrtPriceX96, tick } = usePoolSlot0(poolId, chainId);
+  const sqrt = sqrtPriceX96 ?? 0n; // degrade gracefully (no hard block when StateView is absent)
   const { data: positions } = usePortfolio(manager, chainId);
+  const { get: priceGet } = usePricesUsd(chainId);
 
   const idle = useMemo(() => {
     const m: Record<string, bigint> = {};
@@ -44,7 +53,7 @@ export function VolatileAllocate({
     return m;
   }, [info]);
 
-  // Range seeded around the live tick (editable). Reset when the pool or live tick changes.
+  // Per-call range, seeded around the live tick (editable under Advanced). Reset when the pool changes.
   const seed = useMemo(
     () => (tick !== undefined && pool ? rangeAroundTick(pool.key.tickSpacing, tick) : undefined),
     [tick, pool],
@@ -57,60 +66,100 @@ export function VolatileAllocate({
   const effUpper = Number.isFinite(tu) ? tu : seed?.tickUpper;
   const rangeValid = effLower !== undefined && effUpper !== undefined && effLower < effUpper;
 
-  const [amt0, setAmt0] = useState("");
-  const [amt1, setAmt1] = useState("");
+  const [usd, setUsd] = useState("");
+  const [slippage, setSlippage] = useState("50");
+  const usdNum = Number(usd) || 0;
+  const slippageBps = Number(slippage) || 50;
+
   const t0 = pool ? get(pool.key.currency0) : undefined;
   const t1 = pool ? get(pool.key.currency1) : undefined;
-  const a0 = pool && t0 ? safeParse(amt0, t0.decimals) : 0n;
-  const a1 = pool && t1 ? safeParse(amt1, t1.decimals) : 0n;
+  const price0 = pool ? priceGet(pool.key.currency0) : undefined;
+  const price1 = pool ? priceGet(pool.key.currency1) : undefined;
+  const idle0 = pool ? (idle[pool.key.currency0.toLowerCase()] ?? 0n) : 0n;
+  const idle1 = pool ? (idle[pool.key.currency1.toLowerCase()] ?? 0n) : 0n;
 
   const { allocate, isPending, isConfirming, isConfirmed, hash, error } = useVolatileAllocate(manager, chainId);
   useOnConfirmed(isConfirmed, () => router.push(base));
 
-  const leg = useMemo(() => {
-    if (!pool || !rangeValid || sqrtPriceX96 === undefined || (a0 === 0n && a1 === 0n)) return undefined;
-    return planVolatileAllocLeg({
+  const row = useMemo(() => {
+    if (!pool || !t0 || !t1 || !rangeValid || effLower === undefined || effUpper === undefined) return null;
+    return buildVolatileAllocRow({
       key: pool.key,
-      tickLower: effLower!,
-      tickUpper: effUpper!,
-      sqrtPriceX96,
-      amount0Desired: a0,
-      amount1Desired: a1,
+      tickLower: effLower,
+      tickUpper: effUpper,
+      sqrtPriceX96: sqrt,
+      usd: usdNum,
+      dec0: t0.decimals,
+      dec1: t1.decimals,
+      sym0: t0.symbol,
+      sym1: t1.symbol,
+      price0,
+      price1,
+      idle0,
+      idle1,
+      slippageBps,
     });
-  }, [pool, effLower, effUpper, sqrtPriceX96, a0, a1, rangeValid]);
+  }, [pool, t0, t1, rangeValid, effLower, effUpper, sqrt, usdNum, price0, price1, idle0, idle1, slippageBps]);
+  const leg = row?.leg;
 
-  // Top-up detection: does an open position already hold this exact (pool, range)?
+  // Total idle value in this pool's two tokens — the deploy ceiling (a single side can fully fund a
+  // position via the balancing swap), used for MAX and the Optimize auto-fill.
+  const maxUsd = useMemo(() => {
+    const v0 = price0 && t0 ? Number(formatUnits(idle0, t0.decimals)) * price0 : 0;
+    const v1 = price1 && t1 ? Number(formatUnits(idle1, t1.decimals)) * price1 : 0;
+    return v0 + v1;
+  }, [idle0, idle1, price0, price1, t0, t1]);
+
+  const over0 = !!row && row.used0 > idle0;
+  const over1 = !!row && row.used1 > idle1;
+  const over = [...(over0 && pool ? [pool.key.currency0] : []), ...(over1 && pool ? [pool.key.currency1] : [])] as Address[];
   const topup = useMemo(
     () => !!poolId && !!positions?.some((p) => p.liquidity > 0n && rangeMatchesPosition(p, poolId, effLower ?? 0, effUpper ?? 0)),
     [positions, poolId, effLower, effUpper],
   );
 
-  const over0 = pool ? a0 > (idle[pool.key.currency0.toLowerCase()] ?? 0n) : false;
-  const over1 = pool ? a1 > (idle[pool.key.currency1.toLowerCase()] ?? 0n) : false;
+  const pricesReady = !!price0 && !!price1;
   const busy = isPending || isConfirming;
-  const submittable = !!leg && !over0 && !over1 && !busy;
+  const submittable = !!leg && usdNum > 0 && !over0 && !over1 && !busy;
 
   if (pools.length === 0) return <Notice>No configured pools on this manager.</Notice>;
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="font-display text-[20px] font-semibold">Allocate (volatile)</h1>
-        <p className="mt-1 text-[13px] text-tx2">
-          Deploy idle balances into a pool at a price range you choose. Many positions per pool are allowed;
-          the same range tops up an existing one.
-        </p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="font-display text-[20px] font-semibold">Allocate</h1>
+          <p className="mt-1 text-[13px] text-tx2">
+            Deploy idle into a pool. Enter one amount — it&apos;s split across the pair and, if you hold only
+            one side, the other is swapped in-pool automatically. Same range tops up an existing position.
+          </p>
+        </div>
+        <OptimizeChip
+          context="allocate"
+          className="shrink-0"
+          ready={!!pool && maxUsd > 0}
+          onOptimize={() => setUsd(String(Math.floor(maxUsd * 100) / 100))}
+        />
       </div>
 
+      <IdleSummary
+        stables={info?.managedStables ?? []}
+        idleBalances={info?.idleBalances ?? []}
+        chainId={chainId}
+        get={get}
+        over={over}
+      />
+
       <section className="space-y-2">
-        <label className="text-sm font-semibold text-muted">Pool</label>
+        <label className="text-[12.5px] font-semibold text-tx2">Pool</label>
         <select
-          className="w-full rounded-md border border-border bg-panel-2 p-2 text-sm"
+          className="w-full rounded-[11px] border border-line2 bg-bg p-2.5 text-sm"
           value={poolIdx}
           onChange={(e) => {
             setPoolIdx(Number(e.target.value));
             setLower("");
             setUpper("");
+            setUsd("");
           }}
         >
           {pools.map((pc, i) => (
@@ -121,111 +170,97 @@ export function VolatileAllocate({
         </select>
       </section>
 
-      <section className="space-y-2">
-        <label className="text-sm font-semibold text-muted">Range (ticks)</label>
-        <div className="flex items-center gap-3">
-          <Field label="lower" value={lower} placeholder={seed ? String(seed.tickLower) : "…"} onChange={setLower} />
-          <Field label="upper" value={upper} placeholder={seed ? String(seed.tickUpper) : "…"} onChange={setUpper} />
-          <span className="text-xs text-muted">live tick {tick ?? "…"}</span>
+      {/* Amount (USD) */}
+      <div className="rounded-[12px] border border-line2 bg-bg p-3.5">
+        <div className="mb-2 flex items-center justify-between text-[11.5px] text-tx3">
+          <span>Amount to deploy</span>
+          {maxUsd > 0 && <span className="num">Idle available: {fmtUsd(maxUsd)}</span>}
         </div>
-        {!rangeValid && <p className="text-xs text-danger">Enter ticks with lower &lt; upper (defaults center on the live tick).</p>}
-      </section>
-
-      <section className="space-y-2">
-        <label className="text-sm font-semibold text-muted">Amounts</label>
-        <AmountRow
-          sym={t0?.symbol ?? "?"}
-          value={amt0}
-          onChange={setAmt0}
-          idle={pool ? (idle[pool.key.currency0.toLowerCase()] ?? 0n) : 0n}
-          decimals={t0?.decimals ?? 18}
-          over={over0}
-        />
-        <AmountRow
-          sym={t1?.symbol ?? "?"}
-          value={amt1}
-          onChange={setAmt1}
-          idle={pool ? (idle[pool.key.currency1.toLowerCase()] ?? 0n) : 0n}
-          decimals={t1?.decimals ?? 18}
-          over={over1}
-        />
-      </section>
-
-      <div className="panel space-y-2 p-4 text-sm">
-        <div className="text-muted">
-          {topup ? "Tops up an existing position at this range." : "Opens a new position."}
-          {leg && <span className="num ml-2 text-tx3">salt {leg.salt.slice(0, 10)}…</span>}
+        <div className="flex items-center gap-2">
+          <span className="text-[22px] text-tx3">$</span>
+          <input
+            inputMode="decimal"
+            className="num min-w-0 flex-1 bg-transparent text-[22px] outline-none placeholder:text-tx3"
+            placeholder="0.00"
+            value={usd}
+            onChange={(e) => setUsd(e.target.value)}
+          />
+          {maxUsd > 0 && (
+            <button className="btn px-2.5 py-1.5 text-[11px]" onClick={() => setUsd(String(Math.floor(maxUsd * 100) / 100))}>
+              MAX
+            </button>
+          )}
         </div>
-        {leg && (
-          <div className="text-muted">
-            min liquidity: <span className="num text-fg">{leg.minLiquidity.toString()}</span>
+        {row && row.swapUsd > 0 && (
+          <div className="mt-2 inline-flex items-center gap-1 rounded-[8px] border border-accent-line bg-accent-soft px-2 py-1 text-[11px] text-accent">
+            ⇄ Swap ~{fmtUsd(row.swapUsd)} → {row.swapShort}
           </div>
         )}
-        {(over0 || over1) && <div className="text-xs text-danger">Amount exceeds idle balance.</div>}
-        <button className="btn btn-accent" disabled={!submittable} onClick={() => leg && allocate([leg])}>
-          {isPending ? "Confirm in wallet…" : isConfirming ? "Allocating…" : "Allocate"}
-        </button>
-        {hash && <div className="num text-xs text-muted">tx: {hash}</div>}
-        {error && <div className="text-xs text-danger">{(error as Error).message}</div>}
       </div>
 
-      {/* salt shown for transparency (deterministic per pool+range) */}
+      {/* Advanced: per-call range + swap slippage */}
+      <details className="rounded-[12px] border border-line2 bg-bg px-3.5 py-2.5">
+        <summary className="cursor-pointer text-[12.5px] text-tx2">Advanced — range &amp; slippage</summary>
+        <div className="mt-3 space-y-3">
+          <div>
+            <div className="mb-1 text-[11.5px] text-tx3">
+              Price range (ticks) · live tick {tick ?? "…"} · defaults center on it
+            </div>
+            <div className="flex items-center gap-3">
+              <Field label="lower" value={lower} placeholder={seed ? String(seed.tickLower) : "…"} onChange={setLower} />
+              <Field label="upper" value={upper} placeholder={seed ? String(seed.tickUpper) : "…"} onChange={setUpper} />
+            </div>
+            {!rangeValid && <p className="mt-1 text-[11px] text-danger">Enter ticks with lower &lt; upper.</p>}
+          </div>
+          <Field label="slippage (bps)" value={slippage} placeholder="50" onChange={setSlippage} />
+        </div>
+      </details>
+
+      {/* Preview */}
+      {usdNum > 0 && !pricesReady && <Notice tone="warn">Fetching live prices for this pair…</Notice>}
+      {row && (
+        <div className="space-y-1 rounded-[11px] border border-line bg-s1 px-3.5 py-3 text-[12px] text-tx2">
+          <div className="text-[11px] uppercase tracking-[.06em] text-tx3">Preview</div>
+          <PreviewRow k="Deploy" v={`${fmtAmount(row.lp0, t0?.decimals ?? 18, 4)} ${t0?.symbol ?? ""} + ${fmtAmount(row.lp1, t1?.decimals ?? 18, 4)} ${t1?.symbol ?? ""}`} />
+          {row.swapUsd > 0 && <PreviewRow k="Balancing swap" v={`~${fmtUsd(row.swapUsd)} → ${row.swapShort}`} />}
+          <PreviewRow k="Position" v={topup ? "tops up existing (same range)" : "opens new"} />
+          <PreviewRow k="Min liquidity" v={<span className="num">{leg!.minLiquidity.toString()}</span>} />
+        </div>
+      )}
+
+      {over.length > 0 && <Notice tone="danger">Amount exceeds idle available for this pool.</Notice>}
+      {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+
+      <button className="btn-accent w-full" disabled={!submittable} onClick={() => leg && allocate([leg])}>
+        {isPending ? "Confirm in wallet…" : isConfirming ? "Allocating…" : "Allocate"}
+      </button>
+
       {leg && (
         <p className="num text-[11px] text-tx3">
-          poolId {leg.poolId.slice(0, 10)}… · range salt {saltForRange(leg.poolId, leg.tickLower, leg.tickUpper).slice(0, 10)}…
+          poolId {leg.poolId.slice(0, 10)}… · salt {saltForRange(leg.poolId, leg.tickLower, leg.tickUpper).slice(0, 10)}…
         </p>
       )}
+      {hash && <p className="num text-[11px] text-tx3">tx: {hash}</p>}
     </div>
   );
 }
 
-function safeParse(v: string, decimals: number): bigint {
-  try {
-    return v.trim() ? parseUnits(v.trim(), decimals) : 0n;
-  } catch {
-    return 0n;
-  }
-}
-
-function AmountRow({
-  sym,
-  value,
-  onChange,
-  idle,
-  decimals,
-  over,
-}: {
-  sym: string;
-  value: string;
-  onChange: (v: string) => void;
-  idle: bigint;
-  decimals: number;
-  over: boolean;
-}) {
+function PreviewRow({ k, v }: { k: string; v: React.ReactNode }) {
   return (
-    <div className={`panel flex items-center gap-2 p-2 ${over ? "border-danger" : ""}`}>
-      <span className="w-16 text-xs text-muted">{sym}</span>
-      <input
-        inputMode="decimal"
-        className="flex-1 bg-transparent num text-sm outline-none"
-        placeholder="0.0"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      <button className="text-xs text-muted underline" onClick={() => onChange(fmtAmount(idle, decimals, 8))}>
-        max {fmtAmount(idle, decimals, 4)}
-      </button>
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-tx3">{k}</span>
+      <span className="text-tx1">{v}</span>
     </div>
   );
 }
 
 function Field({ label, value, placeholder, onChange }: { label: string; value: string; placeholder?: string; onChange: (v: string) => void }) {
   return (
-    <label className="flex items-center gap-1 text-xs text-muted">
+    <label className="flex items-center gap-1.5 text-[11.5px] text-tx3">
       {label}
       <input
         inputMode="numeric"
-        className="w-24 rounded-md border border-border bg-panel-2 p-1.5 num"
+        className="num w-24 rounded-[9px] border border-line2 bg-bg p-1.5"
         value={value}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}

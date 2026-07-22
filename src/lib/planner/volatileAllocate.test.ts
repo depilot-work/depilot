@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { planVolatileAllocLeg, saltForRange, estimateSwapOut, rangeMatchesPosition } from "./volatileAllocate";
+import {
+  planVolatileAllocLeg,
+  saltForRange,
+  estimateSwapOut,
+  rangeMatchesPosition,
+  buildVolatileAllocRow,
+} from "./volatileAllocate";
 import { poolIdOf } from "./allocate";
 import type { PoolKey, PositionView } from "@/lib/types";
 
@@ -66,6 +72,57 @@ describe("planVolatileAllocLeg", () => {
   it("honours an explicit override salt (second position at the same range)", () => {
     const s = ("0x" + "12".repeat(32)) as `0x${string}`;
     expect(planVolatileAllocLeg({ ...base, salt: s }).salt).toBe(s);
+  });
+});
+
+describe("buildVolatileAllocRow (single-USD sizing + balancing pre-swap)", () => {
+  // ETH(18, $2500) / USDC(6, $1) pool.
+  const ethUsdc: PoolKey = { currency0: A, currency1: B, fee: 500, tickSpacing: 10, hooks: ZERO };
+  const rowBase = {
+    key: ethUsdc,
+    tickLower: -100,
+    tickUpper: 100,
+    sqrtPriceX96: Q96,
+    usd: 1000,
+    dec0: 18,
+    dec1: 6,
+    sym0: "ETH",
+    sym1: "USDC",
+    price0: 2500,
+    price1: 1,
+  };
+
+  it("returns null without a USD amount or a price", () => {
+    expect(buildVolatileAllocRow({ ...rowBase, usd: 0, idle0: 0n, idle1: 0n })).toBeNull();
+    expect(buildVolatileAllocRow({ ...rowBase, price0: undefined, idle0: 10n ** 18n, idle1: 0n })).toBeNull();
+  });
+
+  it("no pre-swap when both sides are already funded", () => {
+    const r = buildVolatileAllocRow({ ...rowBase, idle0: 10n ** 18n, idle1: 2_000_000_000n });
+    expect(r).not.toBeNull();
+    expect(r!.swapUsd).toBe(0);
+    expect(r!.leg.swapAmountIn).toBe(0n);
+  });
+
+  it("single-sided token0 (ETH only) → swaps token0 → token1", () => {
+    // need0 = (500/2500) ETH = 0.2e18; needs idle0 >= 2*need0 = 0.4e18
+    const r = buildVolatileAllocRow({ ...rowBase, idle0: 10n ** 18n, idle1: 0n });
+    expect(r).not.toBeNull();
+    expect(r!.leg.zeroForOne).toBe(true);
+    expect(r!.swapShort).toBe("USDC");
+    expect(r!.leg.swapAmountIn).toBe(200_000_000_000_000_000n); // 0.2 ETH
+    expect(r!.used1).toBe(0n); // token1 LP side is funded by the swap output, not idle
+    expect(r!.used0).toBe(r!.leg.swapAmountIn + r!.lp0); // token0 pays the swap + its LP side
+  });
+
+  it("single-sided token1 (USDC only) → swaps token1 → token0", () => {
+    // need1 = 500 USDC = 5e8; needs idle1 >= 2*need1 = 1e9
+    const r = buildVolatileAllocRow({ ...rowBase, idle0: 0n, idle1: 2_000_000_000n });
+    expect(r).not.toBeNull();
+    expect(r!.leg.zeroForOne).toBe(false);
+    expect(r!.swapShort).toBe("ETH");
+    expect(r!.leg.swapAmountIn).toBe(500_000_000n); // 500 USDC
+    expect(r!.leg.minAmountOut).toBeGreaterThan(0n); // swap is protected
   });
 });
 
