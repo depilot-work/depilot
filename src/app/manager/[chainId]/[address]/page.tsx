@@ -14,6 +14,7 @@ import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { PositionCard } from "@/components/manager/PositionCard";
 import { ClaimFeesModal } from "@/components/manager/ClaimFeesModal";
+import { RecenterModal } from "@/components/manager/RecenterModal";
 import { DescriptorNotice } from "@/components/manager/DescriptorNotice";
 import { IdleSummary } from "@/components/manager/IdleSummary";
 import { AvailablePools } from "@/components/manager/AvailablePools";
@@ -42,6 +43,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const volFees = useVolatileFeeActions(manager, chainId);
   const fees = isVol ? volFees : stableFees; // shared surface: isPending/isConfirming/isConfirmed/error
   const [claimTarget, setClaimTarget] = useState<PositionView | null>(null);
+  const [recenterTarget, setRecenterTarget] = useState<PositionView | null>(null);
 
   // Descriptor health: missing, or pointing at an older descriptor than the app's current one.
   const appDescriptor = deploymentAddresses(chainId).descriptor;
@@ -145,16 +147,9 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
             Open positions {positions ? <span className="text-tx3">· {positions.length}</span> : null}
           </h2>
           {isVol && (
-            <div className="flex items-center gap-3">
-              {!!positions?.length && (
-                <Link href={`${base}/recenter`} className="text-xs text-muted underline">
-                  Recenter →
-                </Link>
-              )}
-              <Link href={`${base}/oracle`} className="text-xs text-muted underline">
-                Oracle →
-              </Link>
-            </div>
+            <Link href={`${base}/oracle`} className="text-xs text-muted underline">
+              Oracle →
+            </Link>
           )}
         </div>
         {positions?.length ? (
@@ -170,6 +165,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 advanced={advanced}
                 busy={busy}
                 onCollect={() => setClaimTarget(p)}
+                onRecenter={isVol ? () => setRecenterTarget(p) : undefined}
               />
             ))}
           </div>
@@ -190,6 +186,17 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
         busy={busy}
         onConfirm={confirmClaim}
         canReinvest={!isVol}
+      />
+
+      <RecenterModal
+        open={!!recenterTarget}
+        onClose={() => setRecenterTarget(null)}
+        position={recenterTarget}
+        manager={manager}
+        chainId={chainId}
+        get={get}
+        price={priceGet}
+        onRecentered={refetch}
       />
     </div>
   );

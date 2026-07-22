@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { planRecenter } from "./recenter";
+import { planRecenter, defaultRecenterRange, recenterPreSwap } from "./recenter";
 import { estimateSwapOut } from "./volatileAllocate";
 import type { PoolKey, PositionView } from "@/lib/types";
 
@@ -9,6 +9,41 @@ const B = "0xbbbb000000000000000000000000000000000000" as const;
 const key: PoolKey = { currency0: A, currency1: B, fee: 3000, tickSpacing: 60, hooks: ZERO };
 const Q96 = 1n << 96n;
 const SALT = ("0x" + "07".repeat(32)) as `0x${string}`;
+
+describe("defaultRecenterRange", () => {
+  it("centers on the current tick and keeps the width (snapped to spacing)", () => {
+    // old range [-600, 600] (width 1200), current tick 300, spacing 60
+    const r = defaultRecenterRange(300, -600, 600, 60);
+    expect(r.upper - r.lower).toBe(1200); // width preserved
+    expect((r.lower + r.upper) / 2).toBe(300); // centered on current tick
+    expect(r.lower % 60 === 0).toBe(true);
+    expect(r.upper % 60 === 0).toBe(true);
+  });
+  it("snaps an off-grid current tick to spacing", () => {
+    const r = defaultRecenterRange(317, -600, 600, 60);
+    expect((r.lower + r.upper) / 2).toBe(300); // 317 snaps to 300
+  });
+});
+
+describe("recenterPreSwap", () => {
+  const Q = 1n << 96n; // sqrtPriceX96 at price 1 (tick ~0)
+  it("no swap when the new range is symmetric around the current price and holdings are balanced", () => {
+    // price 1, balanced holdings, symmetric range → already ~50/50 → no swap
+    const s = recenterPreSwap({ amount0: 1_000_000n, amount1: 1_000_000n, sqrtPriceX96: Q }, -600, 600);
+    expect(s).toBeUndefined();
+  });
+  it("single-sided token0 into a symmetric range → swaps token0 → token1", () => {
+    const s = recenterPreSwap({ amount0: 1_000_000n, amount1: 0n, sqrtPriceX96: Q }, -600, 600);
+    expect(s?.zeroForOne).toBe(true);
+    expect(s!.swapAmountIn).toBeGreaterThan(0n);
+    expect(s!.swapAmountIn).toBeLessThan(1_000_000n);
+  });
+  it("a range entirely ABOVE the current price wants all token0 → swaps token1 → token0", () => {
+    const s = recenterPreSwap({ amount0: 0n, amount1: 1_000_000n, sqrtPriceX96: Q }, 600, 1200);
+    expect(s?.zeroForOne).toBe(false);
+    expect(s!.swapAmountIn).toBeGreaterThan(0n);
+  });
+});
 
 const pos = (over: Partial<PositionView> = {}): PositionView => ({
   salt: SALT,

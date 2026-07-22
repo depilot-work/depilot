@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { Address } from "viem";
 import { usePool } from "@/hooks/usePool";
@@ -23,6 +22,7 @@ export function PositionCard({
   advanced,
   busy,
   onCollect,
+  onRecenter,
 }: {
   p: PositionView;
   chainId: number;
@@ -32,6 +32,7 @@ export function PositionCard({
   advanced: boolean;
   busy: boolean;
   onCollect: () => void;
+  onRecenter?: () => void; // volatile only — opens the Recenter modal (undefined ⇒ button hidden)
 }) {
   const t0 = get(p.key.currency0);
   const t1 = get(p.key.currency1);
@@ -103,9 +104,11 @@ export function PositionCard({
             <button className="btn-soft" disabled={busy || noFees} onClick={onCollect}>
               Collect fees
             </button>
-            <Link href={`/position/${chainId}/${manager}/${p.salt}`} className="btn" target="_blank">
-              Manage
-            </Link>
+            {onRecenter && (
+              <button className="btn" disabled={busy} onClick={onRecenter}>
+                Recenter
+              </button>
+            )}
           </div>
         </div>
       </div>

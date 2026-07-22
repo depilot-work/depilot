@@ -20,6 +20,64 @@ export type RecenterParams = {
 
 export type RecenterInput = Pick<PositionView, "salt" | "key" | "amount0" | "amount1" | "sqrtPriceX96">;
 
+// Snap a tick to the pool's spacing.
+const snap = (tick: number, spacing: number) => Math.round(tick / spacing) * spacing;
+
+// Default new range for a recenter: symmetric around the CURRENT price, keeping the position's current
+// width (snapped to spacing). This re-centers a drifted position without changing how wide it is.
+export function defaultRecenterRange(
+  curTick: number,
+  tickLower: number,
+  tickUpper: number,
+  tickSpacing: number,
+): { lower: number; upper: number } {
+  const width = Math.max(tickSpacing, tickUpper - tickLower);
+  const half = Math.max(tickSpacing, snap(width / 2, tickSpacing));
+  const center = snap(curTick, tickSpacing);
+  return { lower: center - half, upper: center + half };
+}
+
+// Balancing pre-swap for a recenter: after the old position is removed the manager holds its freed
+// principal (amount0, amount1); the NEW range at the live price wants a different token ratio, so we
+// swap the surplus side into the short one. Value is compared in token1 terms via the POOL price (no
+// external USD feed needed). Returns undefined when no meaningful swap is needed (already balanced, or
+// float dust). Amounts use JS numbers — approximate by design; the contract floors the result with
+// minAmountOut/minLiquidity.
+export function recenterPreSwap(
+  freed: { amount0: bigint; amount1: bigint; sqrtPriceX96: bigint },
+  newLower: number,
+  newUpper: number,
+): { zeroForOne: boolean; swapAmountIn: bigint } | undefined {
+  const sp = Number(freed.sqrtPriceX96) / 2 ** 96; // sqrt(price)
+  if (!(sp > 0)) return undefined;
+  const price = sp * sp; // token1 per token0 (raw)
+  const sqrtA = 1.0001 ** (newLower / 2);
+  const sqrtB = 1.0001 ** (newUpper / 2);
+  const spc = Math.min(Math.max(sp, sqrtA), sqrtB); // clamp into the range for the ratio
+  // Per-unit-liquidity token shapes for [A,B] at the (clamped) price — the geometric ratio the add wants.
+  const shape0 = sqrtB > spc ? (sqrtB - spc) / (spc * sqrtB) : 0;
+  const shape1 = spc > sqrtA ? spc - sqrtA : 0;
+  const sv0 = shape0 * price;
+  const svTotal = sv0 + shape1;
+  if (svTotal <= 0) return undefined;
+  const r0 = sv0 / svTotal; // fraction of the position's value that should sit in token0
+
+  const a0 = Number(freed.amount0);
+  const a1 = Number(freed.amount1);
+  const value = a1 + a0 * price; // total freed value, in token1 terms
+  const need0 = (value * r0) / price; // token0 raw the new range wants
+  const need1 = value * (1 - r0);
+
+  // Swap the surplus side; ignore sub-0.5% dust (avoids a pointless micro-swap + its fee).
+  if (a0 - need0 > 0 && a0 - need0 > a0 * 0.005) {
+    return { zeroForOne: true, swapAmountIn: BigInt(Math.floor(a0 - need0)) };
+  }
+  if (a1 - need1 > 0 && a1 - need1 > a1 * 0.005) {
+    return { zeroForOne: false, swapAmountIn: BigInt(Math.floor(a1 - need1)) };
+  }
+  return undefined;
+}
+
 export function planRecenter(
   position: RecenterInput,
   newTickLower: number,
