@@ -19,6 +19,8 @@ import { DescriptorNotice } from "@/components/manager/DescriptorNotice";
 import { IdleSummary } from "@/components/manager/IdleSummary";
 import { AvailablePools } from "@/components/manager/AvailablePools";
 import { CopyButton } from "@/components/CopyButton";
+import { ChainIcon } from "@/components/ChainIcon";
+import { useAvgApr } from "@/hooks/useAvgApr";
 import { deploymentAddresses, isChainDeployed } from "@/lib/contracts";
 import { chainShort } from "@config/chainMeta";
 import { fmtUsd, inRange, shortAddr } from "@/lib/format";
@@ -44,6 +46,8 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const fees = isVol ? volFees : stableFees; // shared surface: isPending/isConfirming/isConfirmed/error
   const [claimTarget, setClaimTarget] = useState<PositionView | null>(null);
   const [recenterTarget, setRecenterTarget] = useState<PositionView | null>(null);
+  // Position-value-weighted mean fee APR for the hero tile (undefined off Unichain — subgraph-only).
+  const avgApr = useAvgApr(positions, chainId, get, priceGet);
 
   // Descriptor health: missing, or pointing at an older descriptor than the app's current one.
   const appDescriptor = deploymentAddresses(chainId).descriptor;
@@ -103,13 +107,23 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
             <div>
               <div className="mb-2 flex items-center gap-2.5">
                 <span className="font-display text-[15px] font-semibold">{nft.name ?? "Manager"}</span>
-                <span className="pill">{chainShort(chainId)}</span>
+                <span className="pill inline-flex items-center gap-1.5">
+                  <ChainIcon id={chainId} size={14} />
+                  {chainShort(chainId)}
+                </span>
                 {product && <span className="pill">{isVol ? "Volatile" : "Stable"}</span>}
               </div>
               <div className="num flex items-center gap-2 text-[13px] text-tx2">
                 {advanced ? manager : shortAddr(manager, 6, 4)}
                 <CopyButton value={manager} />
               </div>
+              {info && (
+                <div className="mt-1.5 flex items-center gap-1.5 text-[12px] text-tx3">
+                  <span>Owner</span>
+                  <span className="num text-tx2">{advanced ? info.owner : shortAddr(info.owner, 6, 4)}</span>
+                  <CopyButton value={info.owner} />
+                </div>
+              )}
             </div>
 
             <div>
@@ -120,8 +134,8 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
             <div className="grid max-w-[460px] grid-cols-2 gap-2.5 sm:grid-cols-4">
               <HeroStat label="Pools" value={String(info?.pools.length ?? 0)} />
               <HeroStat label="In range" value={`${inRangeCount}/${positions?.length ?? 0}`} />
-              <HeroStat label="Avg APR" value="—" accent />
-              <HeroStat label="Owner" value={info ? shortAddr(info.owner) : "—"} mono />
+              <HeroStat label="Avg APR" value={avgApr !== undefined ? `${avgApr.toFixed(2)}%` : "—"} accent />
+              <HeroStat label="Positions" value={String(positions?.length ?? 0)} />
             </div>
           </div>
         </div>

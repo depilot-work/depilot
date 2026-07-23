@@ -163,7 +163,9 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
     const recip = recipient as Address;
 
     if (allPositions.length === 0) {
-      // Idle-only manager: sweep every idle balance (managed + unmanaged) in one batch tx.
+      // Idle-only manager: sweep every idle balance (managed + unmanaged) in one batch tx. When the
+      // target IS the manager, idle is already there ⇒ nothing to do.
+      if (sameAsManager) return;
       const sweep = idle.tokens.map((s, i) => ({ stable: s, amount: idle.balances[i] ?? 0n }));
       flow.startSteps([{ kind: "idle", items: sweep, recipient: recip }], { kind: "all" });
       return;
@@ -172,15 +174,21 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
     if (!requested) return;
     const close = planCloseAll({ positions: allPositions, requestedStable: requested, recipient: recip });
     if (!close.params) return;
-    const sweep = idle.tokens.map((s, i) => {
-      const sideSum = sumSide(allPositions, s);
-      const cur = idle.balances[i] ?? 0n;
-      const delivered = s.toLowerCase() === requested.toLowerCase() ? close.params!.amount : 0n;
-      // current idle + freed position side − delivered (safe lower bound; fee dust stays behind)
-      const amt = cur + sideSum - delivered;
-      return { stable: s, amount: amt > 0n ? amt : 0n };
-    });
-    flow.startSteps([{ kind: "positions", params: close.params }, { kind: "idle", items: sweep, recipient: recip }], { kind: "all" });
+    // Close every position across all pools. Sweep idle (current + freed sides) to the recipient only
+    // when the target isn't the manager — a self-transfer of idle back to the manager is a no-op.
+    const steps: WithdrawSeqStep[] = [{ kind: "positions", params: close.params }];
+    if (!sameAsManager) {
+      const sweep = idle.tokens.map((s, i) => {
+        const sideSum = sumSide(allPositions, s);
+        const cur = idle.balances[i] ?? 0n;
+        const delivered = s.toLowerCase() === requested.toLowerCase() ? close.params!.amount : 0n;
+        // current idle + freed position side − delivered (safe lower bound; fee dust stays behind)
+        const amt = cur + sideSum - delivered;
+        return { stable: s, amount: amt > 0n ? amt : 0n };
+      });
+      steps.push({ kind: "idle", items: sweep, recipient: recip });
+    }
+    flow.startSteps(steps, { kind: "all" });
   }
 
   const destLabel = dest === "wallet" ? "my wallet" : dest === "manager" ? "Manager" : shortAddr(recipient || "0x", 6, 4);
@@ -367,7 +375,7 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
               <div className="space-y-2 border-t border-line pt-4">
                 <button
                   className="btn-secondary w-full"
-                  disabled={busy || !recipientValid || !hasAnything}
+                  disabled={busy || !recipientValid || !hasAnything || (sameAsManager && allPositions.length === 0)}
                   onClick={executeAll}
                 >
                   Withdraw all to {destLabel}
@@ -378,8 +386,12 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
                 </label>
                 <p className="text-[11px] text-tx3">
                   {allPositions.length === 0
-                    ? "Sends every idle stablecoin to the destination in one transaction."
-                    : "Closes every position and sends all idle + freed stablecoins to the destination (2 transactions)."}
+                    ? sameAsManager
+                      ? "Idle is already on the manager — nothing to withdraw."
+                      : "Sends every idle stablecoin to the destination in one transaction."
+                    : sameAsManager
+                      ? "Closes every position; proceeds stay on the manager (idle is not swept)."
+                      : "Closes every position and sends all idle + freed stablecoins to the destination (2 transactions)."}
                 </p>
               </div>
             )}

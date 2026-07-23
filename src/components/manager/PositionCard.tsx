@@ -45,7 +45,9 @@ export function PositionCard({
     const px = price?.(token);
     return px !== undefined ? valueUsd(raw, decimals, px) : stableToUsd(raw, decimals);
   };
-  const totalUsd = usd(p.amount0, p.key.currency0, t0.decimals) + usd(p.amount1, p.key.currency1, t1.decimals);
+  const usd0 = usd(p.amount0, p.key.currency0, t0.decimals);
+  const usd1 = usd(p.amount1, p.key.currency1, t1.decimals);
+  const totalUsd = usd0 + usd1;
   const feesUsd = usd(p.fees0, p.key.currency0, t0.decimals) + usd(p.fees1, p.key.currency1, t1.decimals);
 
   const apr = feeAprPct(pool?.days, pool?.tvlUsd ?? 0);
@@ -56,6 +58,17 @@ export function PositionCard({
   const curTick = tickFromSqrtPriceX96(p.sqrtPriceX96);
   const span = p.tickUpper - p.tickLower || 1;
   const markerPct = clamp(((curTick - p.tickLower) / span) * 100);
+
+  // Trader metrics (decimal-independent: the 10**dec factor cancels in the ratios below).
+  const pLower = priceAt(p.tickLower);
+  const pUpper = priceAt(p.tickUpper);
+  const pCur = priceAt(curTick);
+  const downPct = pCur > 0 ? (1 - pLower / pCur) * 100 : 0; // headroom to the lower bound
+  const upPct = pCur > 0 ? (pUpper / pCur - 1) * 100 : 0; // headroom to the upper bound
+  // Concentration vs full-range v2: 1 / (1 − (Pa/Pb)^¼) (Uniswap v3 whitepaper capital-efficiency).
+  const boundRatio = pUpper > 0 ? pLower / pUpper : 0;
+  const capEff = boundRatio > 0 && boundRatio < 1 ? 1 / (1 - Math.pow(boundRatio, 0.25)) : undefined;
+  const pct0 = totalUsd > 0 ? (usd0 / totalUsd) * 100 : undefined; // token0 share of position value
   const glyphs = [
     { address: p.key.currency0, symbol: t0.symbol },
     { address: p.key.currency1, symbol: t1.symbol },
@@ -94,7 +107,12 @@ export function PositionCard({
         <div className="ml-auto flex flex-wrap items-center gap-x-5 gap-y-2.5">
           <div className="text-right">
             <div className="num font-display text-[18px] font-semibold leading-none">{fmtUsd(totalUsd)}</div>
-            <div className="num mt-1 text-[12px] text-accent leading-none">{apr !== undefined ? `${apr.toFixed(2)}% APR` : "—"}</div>
+            <div
+              className={`num mt-1 text-[12px] leading-none ${apr !== undefined ? "text-accent" : "cursor-help text-tx3"}`}
+              title={apr === undefined ? "Fee APR needs pool analytics — not available on this network" : undefined}
+            >
+              {apr !== undefined ? `${apr.toFixed(2)}% APR` : "APR —"}
+            </div>
           </div>
           <div className="text-right" title={`Unclaimed fees: ${feesBreakdown}`}>
             <div className="text-[10.5px] text-tx3">Unclaimed fees</div>
@@ -180,6 +198,30 @@ export function PositionCard({
         <Field label="Liquidity" value={<span className="num">{p.liquidity.toString()}</span>} />
         <Field label="Tick range" value={<span className="num">{p.tickLower} … {p.tickUpper}</span>} />
         <Field label="sqrtPriceX96" value={<span className="num">{shortAddr(p.sqrtPriceX96.toString(), 8, 4)}</span>} />
+        <Field
+          label="Range width"
+          value={
+            <span className="num" title="Headroom from the current price to each range bound">
+              −{downPct.toFixed(1)}% / +{upPct.toFixed(1)}%
+            </span>
+          }
+        />
+        <Field
+          label="Capital efficiency"
+          value={
+            <span className="num" title="Concentration vs a full-range position">
+              {capEff !== undefined ? `~${capEff.toFixed(0)}×` : "—"}
+            </span>
+          }
+        />
+        <Field
+          label="Value split"
+          value={
+            <span className="num">
+              {pct0 !== undefined ? `${pct0.toFixed(0)}% ${t0.symbol} / ${(100 - pct0).toFixed(0)}% ${t1.symbol}` : "—"}
+            </span>
+          }
+        />
       </div>
       </>
       )}

@@ -4,27 +4,7 @@ import { useState } from "react";
 import { useChainId, useSwitchChain } from "wagmi";
 import { SUPPORTED_CHAINS, type SupportedChainId } from "@config/chains";
 import { isChainDeployed } from "@/lib/contracts";
-import { chainColor, chainLogo, chainShort } from "@config/chainMeta";
-
-/** Chain brand mark; falls back to a colored circle with initials if the SVG is missing. */
-function ChainIcon({ id, size = 18 }: { id: number; size?: number }) {
-  const [broken, setBroken] = useState(false);
-  const logo = chainLogo(id);
-  if (!logo || broken) {
-    return (
-      <span
-        className="inline-flex shrink-0 items-center justify-center rounded-full text-[8px] font-bold text-white"
-        style={{ width: size, height: size, background: chainColor(id) }}
-      >
-        {chainShort(id).slice(0, 2)}
-      </span>
-    );
-  }
-  // Remote CDN chain logo (arbitrary host) with an onError → letter-badge fallback; raw <img> avoids
-  // next/image remote-domain config and lets the fallback fire. Not a bundleable static asset.
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img src={logo} alt="" width={size} height={size} className="shrink-0 rounded-full" onError={() => setBroken(true)} />;
-}
+import { ChainIcon } from "@/components/ChainIcon";
 
 /**
  * Header network selector (ported from uhi9-token-launch-hook/web). Lists every supported chain;
