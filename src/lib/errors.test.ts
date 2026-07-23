@@ -25,6 +25,26 @@ describe("friendlyError — maps raw reverts to calm copy", () => {
     );
   });
 
+  it("digs the decoded custom-error name out of the viem cause tree (NotAuthorized)", () => {
+    // Shape mirrors viem: top-level ContractFunctionExecutionError with a generic message, the decoded
+    // error name only on a nested ContractFunctionRevertedError cause.
+    const err = {
+      shortMessage: 'The contract function "allocate" reverted.',
+      message: 'The contract function "allocate" reverted.',
+      cause: { name: "ContractFunctionRevertedError", data: { errorName: "NotAuthorized" }, reason: undefined },
+    };
+    expect(friendlyError(err)).toMatch(/not authorized/i);
+  });
+
+  it("maps RangeMismatch / SaltCollision from a nested cause", () => {
+    expect(friendlyError({ shortMessage: "reverted", cause: { data: { errorName: "RangeMismatch" } } })).toMatch(/doesn't match the existing position/i);
+    expect(friendlyError({ shortMessage: "reverted", cause: { data: { errorName: "SaltCollision" } } })).toMatch(/already exists/i);
+  });
+
+  it("finds the error name in metaMessages", () => {
+    expect(friendlyError({ shortMessage: "reverted", metaMessages: ['Error: MinLiquidityNotMet()'] })).toMatch(/slippage/i);
+  });
+
   it("never leaks an unknown raw string", () => {
     const out = friendlyError(new Error("0xdeadbeef custom revert blah"));
     expect(out).toBe("Something went wrong. Please try again.");
