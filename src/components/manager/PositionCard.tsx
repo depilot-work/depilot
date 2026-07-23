@@ -3,12 +3,14 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Address } from "viem";
 import { usePool } from "@/hooks/usePool";
+import { usePositionHistory } from "@/hooks/usePositionHistory";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { CopyButton } from "@/components/CopyButton";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { fmtAge, fmtAmount, fmtDateTime, fmtUsd, inRange, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
 import { feeAprPct } from "@/lib/valuation";
 import { valueUsd } from "@/lib/pricing/usd";
+import { impermanentLoss } from "@/lib/data/positionHistory";
 import type { PositionView } from "@/lib/types";
 
 const clamp = (n: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, n));
@@ -69,6 +71,23 @@ export function PositionCard({
   const boundRatio = pUpper > 0 ? pLower / pUpper : 0;
   const capEff = boundRatio > 0 && boundRatio < 1 ? 1 / (1 - Math.pow(boundRatio, 0.25)) : undefined;
   const pct0 = totalUsd > 0 ? (usd0 / totalUsd) * 100 : undefined; // token0 share of position value
+
+  // On-demand history + IL (no RPC until the user clicks "Load history").
+  const history = usePositionHistory(manager, chainId, p.salt, p.openedAt);
+  const il = useMemo(() => {
+    const entry = history.data?.entry;
+    if (!entry) return undefined;
+    return impermanentLoss({
+      entry0: entry.amount0,
+      entry1: entry.amount1,
+      now0: p.amount0,
+      now1: p.amount1,
+      dec0: t0.decimals,
+      dec1: t1.decimals,
+      price0: price?.(p.key.currency0),
+      price1: price?.(p.key.currency1),
+    });
+  }, [history.data, p.amount0, p.amount1, p.key.currency0, p.key.currency1, t0.decimals, t1.decimals, price]);
   const glyphs = [
     { address: p.key.currency0, symbol: t0.symbol },
     { address: p.key.currency1, symbol: t1.symbol },
@@ -223,10 +242,84 @@ export function PositionCard({
           }
         />
       </div>
+
+      {/* On-demand history + impermanent loss — fetched only when the user asks (spares RPC). */}
+      <div className="mt-4 border-t border-line pt-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="text-[11.5px] font-semibold text-tx2">History &amp; impermanent loss</span>
+          {!history.loaded && (
+            <button className="btn-soft px-2.5 py-1 text-[11px]" disabled={history.loading} onClick={history.load}>
+              {history.loading ? "Loading…" : "Load history"}
+            </button>
+          )}
+          {history.loaded && il !== undefined && (
+            <span
+              className={`num text-[12px] font-semibold ${il < 0 ? "text-warn" : "text-accent"}`}
+              title="Position value vs holding the deposited tokens, at current prices (approximate; excludes fees)"
+            >
+              ≈ IL {il >= 0 ? "+" : ""}
+              {(il * 100).toFixed(2)}%
+            </span>
+          )}
+        </div>
+
+        {history.error && <div className="mt-2 text-[11px] text-danger">Couldn&apos;t load history — {history.error.message}</div>}
+
+        {history.loaded && history.data && (
+          <div className="mt-2.5 space-y-1.5">
+            {(history.data.lifetimeFees0 > 0n || history.data.lifetimeFees1 > 0n) && (
+              <div className="text-[11.5px] text-tx3">
+                Fees collected to date:{" "}
+                <span className="num text-tx2">
+                  {fmtAmount(history.data.lifetimeFees0, t0.decimals, 4)} {t0.symbol} + {fmtAmount(history.data.lifetimeFees1, t1.decimals, 4)} {t1.symbol}
+                </span>
+              </div>
+            )}
+            {history.data.events.length === 0 ? (
+              <div className="text-[11.5px] text-tx3">No on-chain events recorded for this position yet.</div>
+            ) : (
+              <ul className="space-y-1">
+                {history.data.events.map((e, i) => (
+                  <li key={i} className="flex items-baseline gap-2 text-[11.5px]">
+                    <span className="num w-[128px] shrink-0 text-tx3">{e.time ? fmtDateTime(e.time) : "—"}</span>
+                    <span className="text-tx2">{historyLabel(e, t0, t1)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {history.data.truncated && (
+              <div className="text-[11px] text-tx3">Some earlier history may be omitted (scan window capped).</div>
+            )}
+            {il === undefined && (
+              <div className="text-[11px] text-tx3">Impermanent loss needs the entry deposit + live prices — unavailable for this position.</div>
+            )}
+          </div>
+        )}
+      </div>
       </>
       )}
     </div>
   );
+}
+
+type Meta = { symbol: string; decimals: number };
+function historyLabel(
+  e: { kind: string; fees0?: bigint; fees1?: bigint; tickLower?: number; tickUpper?: number },
+  t0: Meta,
+  t1: Meta,
+): string {
+  switch (e.kind) {
+    case "open":
+      return "Opened";
+    case "fees":
+      return `Collected fees · ${fmtAmount(e.fees0 ?? 0n, t0.decimals, 4)} ${t0.symbol} + ${fmtAmount(e.fees1 ?? 0n, t1.decimals, 4)} ${t1.symbol}`;
+    case "reinvest":
+      return "Reinvested fees";
+    case "recenter":
+      return `Recentered → ticks ${e.tickLower} … ${e.tickUpper}`;
+    default:
+      return e.kind;
+  }
 }
 
 function Field({ label, value }: { label: string; value: React.ReactNode }) {

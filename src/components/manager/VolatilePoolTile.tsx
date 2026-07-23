@@ -1,0 +1,157 @@
+"use client";
+
+import { useMemo } from "react";
+import type { Address, Hex } from "viem";
+import { usePoolSlot0 } from "@/hooks/usePoolSlot0";
+import { RangeSlider } from "@/components/manager/RangeSlider";
+import { VolatileAllocRow } from "@/components/manager/VolatileAllocRow";
+import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
+import { rangeAroundTick } from "@/lib/data/pools";
+import { shortAddr } from "@/lib/format";
+import type { VolatileRowState } from "@/lib/planner/volatileAllocPlan";
+import type { PoolConfig, PositionView } from "@/lib/types";
+
+// One pool group in the Volatile allocate flow: the pool header, a Top-up row per existing in-range
+// position sharing this poolId (range pinned to the position, salt = pos.salt), and one editable
+// Open-new row. Fetches the pool's live price once (usePoolSlot0) and passes it down to every row.
+export function VolatilePoolTile({
+  pc,
+  poolId,
+  chainId,
+  positions,
+  idle0,
+  idle1,
+  get,
+  price0,
+  price1,
+  slippageBps,
+  advanced,
+  range,
+  onRange,
+  amounts,
+  optimizeRun,
+  onAmt,
+  onRowChange,
+}: {
+  pc: PoolConfig;
+  poolId: Hex;
+  chainId: number;
+  positions: readonly PositionView[]; // already filtered to this pool, liquidity > 0
+  idle0: bigint;
+  idle1: bigint;
+  get: (a: Address) => { symbol: string; decimals: number };
+  price0?: number;
+  price1?: number;
+  slippageBps: number;
+  advanced: boolean;
+  range: { lower?: number; upper?: number };
+  onRange: (r: { lower?: number; upper?: number }) => void;
+  amounts: Record<string, string>;
+  optimizeRun: number;
+  onAmt: (rowId: string, v: string) => void;
+  onRowChange: (rowId: string, state: VolatileRowState | null) => void;
+}) {
+  const { sqrtPriceX96, tick } = usePoolSlot0(poolId, chainId);
+  const sqrt = sqrtPriceX96 ?? 0n;
+  const t0 = get(pc.key.currency0);
+  const t1 = get(pc.key.currency1);
+  const dec = t0.decimals - t1.decimals;
+  const priceAt = (t: number) => 1.0001 ** t * 10 ** dec;
+
+  // Open-new range: user override, else a band seeded around the live tick. Reset when the pool moves.
+  const seed = useMemo(
+    () => (tick !== undefined ? rangeAroundTick(pc.key.tickSpacing, tick) : undefined),
+    [tick, pc.key.tickSpacing],
+  );
+  const effLower = range.lower ?? seed?.tickLower;
+  const effUpper = range.upper ?? seed?.tickUpper;
+
+  const newRowId = `${poolId}:new`;
+  const rowProps = {
+    poolKey: pc.key,
+    sqrtPriceX96: sqrt,
+    tick,
+    dec0: t0.decimals,
+    dec1: t1.decimals,
+    sym0: t0.symbol,
+    sym1: t1.symbol,
+    price0,
+    price1,
+    idle0,
+    idle1,
+    slippageBps,
+    priceAt,
+    optimizeRun,
+  };
+
+  return (
+    <div className="space-y-2.5 rounded-[14px] border border-line bg-s1 p-4">
+      <div className="flex items-center gap-3">
+        <TokenGlyphStack
+          tokens={[
+            { address: pc.key.currency0, symbol: t0.symbol },
+            { address: pc.key.currency1, symbol: t1.symbol },
+          ]}
+          chainId={chainId}
+          size={26}
+        />
+        <div className="font-display text-[14.5px] font-semibold">
+          {t0.symbol}/{t1.symbol} <span className="num text-[11px] text-tx3">{pc.key.fee / 10000}%</span>
+        </div>
+        {positions.length > 0 && (
+          <span className="num ml-auto text-[11px] text-tx3">
+            {positions.length} position{positions.length === 1 ? "" : "s"}
+          </span>
+        )}
+      </div>
+
+      {/* Top-up rows: one per existing position in this pool (range pinned, salt = pos.salt). */}
+      {positions.map((p) => (
+        <VolatileAllocRow
+          key={p.salt}
+          {...rowProps}
+          tickLower={p.tickLower}
+          tickUpper={p.tickUpper}
+          salt={p.salt}
+          topup
+          positionLabel={`#${shortAddr(p.salt, 4, 4)}`}
+          value={amounts[p.salt] ?? ""}
+          onAmt={(v) => onAmt(p.salt, v)}
+          onChange={(s) => onRowChange(p.salt, s)}
+        />
+      ))}
+
+      {/* Open-new row (editable range under Advanced). */}
+      {effLower !== undefined && effUpper !== undefined && effLower < effUpper ? (
+        <VolatileAllocRow
+          {...rowProps}
+          tickLower={effLower}
+          tickUpper={effUpper}
+          topup={false}
+          value={amounts[newRowId] ?? ""}
+          onAmt={(v) => onAmt(newRowId, v)}
+          onChange={(s) => onRowChange(newRowId, s)}
+        />
+      ) : (
+        <div className="rounded-[12px] border border-line bg-bg px-3.5 py-3 text-[11.5px] text-tx3">
+          Fetching live price to seed a new-position range…
+        </div>
+      )}
+
+      {advanced && tick !== undefined && effLower !== undefined && effUpper !== undefined && (
+        <div className="rounded-[12px] border border-line2 bg-bg px-4 py-3.5">
+          <RangeSlider
+            curTick={tick}
+            tickSpacing={pc.key.tickSpacing}
+            lower={effLower}
+            upper={effUpper}
+            onLower={(v) => onRange({ lower: v, upper: effUpper })}
+            onUpper={(v) => onRange({ lower: effLower, upper: v })}
+            priceAt={priceAt}
+            domainHalf={Math.max((seed ? seed.tickUpper - seed.tickLower : pc.key.tickSpacing * 200) * 2, pc.key.tickSpacing * 50)}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

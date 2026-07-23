@@ -1,0 +1,217 @@
+import { decodeEventLog, decodeFunctionData, formatUnits, parseAbiItem, type Address, type Hex } from "viem";
+import { VolatileLPManagerAbi } from "@abi/index";
+
+// On-demand position history for a Volatile manager. Only three events are salt-keyed
+// (FeesCollected/Reinvested/Recentered) — the open (`Allocated`) carries no salt, so the entry basket
+// is recovered by decoding the `allocate` calldata of the txs in the position's block window. IL is
+// then computed from the entry basket vs current amounts at CURRENT prices (no archival read needed).
+// Everything is bounded to [openBlock..latest] (openBlock from the position's openedAt) so a click
+// doesn't scan from genesis. See usePositionHistory for the wiring.
+
+export const FEES_COLLECTED = parseAbiItem("event FeesCollected(bytes32 indexed salt, uint256 fees0, uint256 fees1)");
+export const REINVESTED = parseAbiItem("event Reinvested(bytes32 indexed salt, uint128 addedLiquidity)");
+export const RECENTERED = parseAbiItem("event Recentered(bytes32 indexed salt, int24 newTickLower, int24 newTickUpper, uint128 liquidity)");
+export const ALLOCATED = parseAbiItem("event Allocated(uint256 legs)");
+
+const MAX_CHUNKS = 200; // safety cap for the chunked fallback (topic-filtered queries usually skip it)
+const CHUNK = 10_000n;
+const MAX_OPEN_TXS = 25; // cap on allocate txs decoded for the entry basket
+
+// Structural client (dodges viem's OP-stack PublicClient generic union, per operators.ts/managers.ts).
+export type HistoryClient = {
+  getBlockNumber(): Promise<bigint>;
+  getBlock(args: { blockNumber: bigint }): Promise<{ timestamp: bigint }>;
+  getLogs(args: unknown): Promise<unknown[]>;
+  getTransaction(args: { hash: Hex }): Promise<{ input: Hex }>;
+};
+
+export type HistoryEvent = {
+  kind: "open" | "fees" | "reinvest" | "recenter";
+  block: bigint;
+  time?: number; // unix seconds (block timestamp)
+  tx?: Hex;
+  // kind-specific:
+  fees0?: bigint;
+  fees1?: bigint;
+  addedLiquidity?: bigint;
+  tickLower?: number;
+  tickUpper?: number;
+  liquidity?: bigint;
+};
+
+export type PositionHistory = {
+  events: HistoryEvent[]; // chronological
+  entry?: { amount0: bigint; amount1: bigint; block: bigint };
+  lifetimeFees0: bigint;
+  lifetimeFees1: bigint;
+  truncated: boolean; // some history may be omitted (hit a scan cap)
+};
+
+type RawLog = { data: Hex; topics: [Hex, ...Hex[]]; blockNumber: bigint; transactionHash: Hex };
+
+// Smallest block whose timestamp ≥ target (binary search; ~log2(latest) getBlock calls).
+async function blockAtTime(client: HistoryClient, target: bigint, latest: bigint): Promise<bigint> {
+  let lo = 0n;
+  let hi = latest;
+  while (lo < hi) {
+    const mid = (lo + hi) / 2n;
+    const { timestamp } = await client.getBlock({ blockNumber: mid });
+    if (timestamp < target) lo = mid + 1n;
+    else hi = mid;
+  }
+  return lo;
+}
+
+// Single full-range query first; chunk only if the provider rejects the span (Base's 10k cap).
+async function scanLogs(
+  client: HistoryClient,
+  args: { address: Address; event: ReturnType<typeof parseAbiItem>; salt?: Hex },
+  from: bigint,
+  latest: bigint,
+): Promise<{ logs: unknown[]; truncated: boolean }> {
+  const q = (lo: bigint, hi: bigint) =>
+    client.getLogs({ address: args.address, event: args.event, args: args.salt ? { salt: args.salt } : undefined, fromBlock: lo, toBlock: hi });
+  try {
+    return { logs: await q(from, latest), truncated: false };
+  } catch {
+    const logs: unknown[] = [];
+    let chunks = 0;
+    for (let lo = from; lo <= latest; lo += CHUNK) {
+      if (chunks++ >= MAX_CHUNKS) return { logs, truncated: true };
+      const hi = lo + CHUNK - 1n > latest ? latest : lo + CHUNK - 1n;
+      logs.push(...(await q(lo, hi)));
+    }
+    return { logs, truncated: false };
+  }
+}
+
+export async function fetchPositionHistory(
+  client: HistoryClient,
+  manager: Address,
+  salt: Hex,
+  openedAt: bigint,
+): Promise<PositionHistory> {
+  const latest = await client.getBlockNumber();
+  // Bound the scan to the position's lifetime. A small margin (a few blocks) catches the open tx.
+  const openBlock = openedAt > 0n ? await blockAtTime(client, openedAt, latest) : 0n;
+  const from = openBlock > 8n ? openBlock - 8n : 0n;
+
+  const [fees, reinvest, recenter] = await Promise.all([
+    scanLogs(client, { address: manager, event: FEES_COLLECTED, salt }, from, latest),
+    scanLogs(client, { address: manager, event: REINVESTED, salt }, from, latest),
+    scanLogs(client, { address: manager, event: RECENTERED, salt }, from, latest),
+  ]);
+  let truncated = fees.truncated || reinvest.truncated || recenter.truncated;
+
+  const events: HistoryEvent[] = [];
+  let lifetimeFees0 = 0n;
+  let lifetimeFees1 = 0n;
+
+  for (const l of fees.logs) {
+    const d = safeDecode(l, FEES_COLLECTED);
+    if (!d) continue;
+    const a = d.args as { fees0: bigint; fees1: bigint };
+    lifetimeFees0 += a.fees0;
+    lifetimeFees1 += a.fees1;
+    events.push({ kind: "fees", block: (l as RawLog).blockNumber, tx: (l as RawLog).transactionHash, fees0: a.fees0, fees1: a.fees1 });
+  }
+  for (const l of reinvest.logs) {
+    const d = safeDecode(l, REINVESTED);
+    if (!d) continue;
+    const a = d.args as { addedLiquidity: bigint };
+    events.push({ kind: "reinvest", block: (l as RawLog).blockNumber, tx: (l as RawLog).transactionHash, addedLiquidity: a.addedLiquidity });
+  }
+  for (const l of recenter.logs) {
+    const d = safeDecode(l, RECENTERED);
+    if (!d) continue;
+    const a = d.args as { newTickLower: number; newTickUpper: number; liquidity: bigint };
+    events.push({
+      kind: "recenter",
+      block: (l as RawLog).blockNumber,
+      tx: (l as RawLog).transactionHash,
+      tickLower: a.newTickLower,
+      tickUpper: a.newTickUpper,
+      liquidity: a.liquidity,
+    });
+  }
+
+  // Entry basket: sum the allocate-leg desired amounts for this salt across the position's allocate txs.
+  const alloc = await scanLogs(client, { address: manager, event: ALLOCATED }, from, latest);
+  truncated = truncated || alloc.truncated;
+  const txHashes = [...new Set((alloc.logs as RawLog[]).map((l) => l.transactionHash))].slice(0, MAX_OPEN_TXS);
+  if ((alloc.logs as RawLog[]).length > MAX_OPEN_TXS) truncated = true;
+  let entry: PositionHistory["entry"];
+  let openBlockSeen: bigint | undefined;
+  for (const hash of txHashes) {
+    const tx = await client.getTransaction({ hash }).catch(() => undefined);
+    if (!tx) continue;
+    const legs = decodeAllocateLegs(tx.input);
+    for (const leg of legs) {
+      if (leg.salt.toLowerCase() !== salt.toLowerCase()) continue;
+      entry = {
+        amount0: (entry?.amount0 ?? 0n) + leg.amount0Desired,
+        amount1: (entry?.amount1 ?? 0n) + leg.amount1Desired,
+        block: entry?.block ?? (alloc.logs as RawLog[]).find((l) => l.transactionHash === hash)!.blockNumber,
+      };
+      openBlockSeen = openBlockSeen ?? entry.block;
+    }
+  }
+  if (entry) events.push({ kind: "open", block: entry.block });
+
+  // Resolve block timestamps (dedupe blocks).
+  const blocks = [...new Set(events.map((e) => e.block.toString()))];
+  const times = new Map<string, number>();
+  await Promise.all(
+    blocks.map(async (b) => {
+      const { timestamp } = await client.getBlock({ blockNumber: BigInt(b) }).catch(() => ({ timestamp: 0n }));
+      times.set(b, Number(timestamp));
+    }),
+  );
+  events.forEach((e) => (e.time = times.get(e.block.toString())));
+  events.sort((a, b) => (a.block === b.block ? 0 : a.block < b.block ? -1 : 1));
+
+  return { events, entry, lifetimeFees0, lifetimeFees1, truncated };
+}
+
+function safeDecode(l: unknown, event: ReturnType<typeof parseAbiItem>) {
+  try {
+    const { data, topics } = l as RawLog;
+    return decodeEventLog({ abi: [event], data, topics });
+  } catch {
+    return undefined;
+  }
+}
+
+type DecodedLeg = { salt: Hex; amount0Desired: bigint; amount1Desired: bigint };
+function decodeAllocateLegs(input: Hex): DecodedLeg[] {
+  try {
+    const { functionName, args } = decodeFunctionData({ abi: VolatileLPManagerAbi, data: input });
+    if (functionName !== "allocate") return [];
+    const legs = args?.[0] as readonly DecodedLeg[] | undefined;
+    return legs ? legs.map((l) => ({ salt: l.salt, amount0Desired: l.amount0Desired, amount1Desired: l.amount1Desired })) : [];
+  } catch {
+    return [];
+  }
+}
+
+// IL vs HODL of the entry basket, at CURRENT prices: LP value now / value of holding the deposited
+// tokens now − 1 (negative = the position underperformed simply holding). Approximate: entry uses the
+// allocate `*Desired` amounts (ignores the settle buffer / partial withdrawals). Excludes fees earned.
+export function impermanentLoss(args: {
+  entry0: bigint;
+  entry1: bigint;
+  now0: bigint;
+  now1: bigint;
+  dec0: number;
+  dec1: number;
+  price0?: number;
+  price1?: number;
+}): number | undefined {
+  const { entry0, entry1, now0, now1, dec0, dec1, price0, price1 } = args;
+  if (price0 === undefined || price1 === undefined) return undefined;
+  const v = (raw: bigint, dec: number, px: number) => Number(formatUnits(raw, dec)) * px;
+  const hodl = v(entry0, dec0, price0) + v(entry1, dec1, price1);
+  const lp = v(now0, dec0, price0) + v(now1, dec1, price1);
+  if (hodl <= 0) return undefined;
+  return lp / hodl - 1;
+}

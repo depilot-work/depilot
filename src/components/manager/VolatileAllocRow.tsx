@@ -1,0 +1,189 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Address, Hex } from "viem";
+import { buildVolatileAllocRow } from "@/lib/planner/volatileAllocate";
+import { fmtAmount, fmtUsd } from "@/lib/format";
+import type { VolatileRowState } from "@/lib/planner/volatileAllocPlan";
+import type { PoolKey } from "@/lib/types";
+
+// One VolatileLPManager leg row (volatile analogue of AllocRow). Sizing lives in buildVolatileAllocRow;
+// this row owns only the USD input + fill-flash and reports a VolatileRowState up. A top-up row is pinned
+// to an existing position's range + salt (RangeMismatch-safe); an open-new row takes the tile's editable
+// range and lets the planner derive the salt.
+export function VolatileAllocRow({
+  poolKey,
+  sqrtPriceX96,
+  tick,
+  tickLower,
+  tickUpper,
+  salt,
+  topup,
+  positionLabel,
+  dec0,
+  dec1,
+  sym0,
+  sym1,
+  price0,
+  price1,
+  idle0,
+  idle1,
+  slippageBps,
+  priceAt,
+  value,
+  optimizeRun = 0,
+  onAmt,
+  onChange,
+}: {
+  poolKey: PoolKey;
+  sqrtPriceX96: bigint;
+  tick: number | undefined;
+  tickLower: number;
+  tickUpper: number;
+  salt?: Hex; // top-up: the position's salt; open-new: undefined ⇒ planner derives saltForRange
+  topup: boolean;
+  positionLabel?: string;
+  dec0: number;
+  dec1: number;
+  sym0: string;
+  sym1: string;
+  price0?: number;
+  price1?: number;
+  idle0: bigint;
+  idle1: bigint;
+  slippageBps: number;
+  priceAt: (tick: number) => number;
+  value: string;
+  optimizeRun?: number;
+  onAmt: (v: string) => void;
+  onChange: (state: VolatileRowState | null) => void;
+}) {
+  // A two-sided deposit only balances when the live price is inside the row's range.
+  const inRange = tick === undefined ? true : tick >= tickLower && tick < tickUpper;
+
+  // One-shot highlight when Optimize fills this row (copied from AllocRow).
+  const [flash, setFlash] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true;
+      return;
+    }
+    if (!(Number(value) > 0)) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- restart the one-shot fill highlight on Optimize
+    setFlash(false);
+    const raf = requestAnimationFrame(() => setFlash(true));
+    const t = setTimeout(() => setFlash(false), 1200);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t);
+    };
+  }, [optimizeRun]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const usd = Number(value) || 0;
+  const row = useMemo(() => {
+    if (usd <= 0 || !inRange) return null;
+    return buildVolatileAllocRow({
+      key: poolKey,
+      tickLower,
+      tickUpper,
+      sqrtPriceX96,
+      usd,
+      dec0,
+      dec1,
+      sym0,
+      sym1,
+      price0,
+      price1,
+      idle0,
+      idle1,
+      slippageBps,
+      salt,
+    });
+  }, [usd, inRange, poolKey, tickLower, tickUpper, sqrtPriceX96, price0, price1, idle0, idle1, slippageBps, salt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    onChange(
+      row
+        ? {
+            leg: row.leg,
+            deployUsd: usd,
+            swapUsd: row.swapUsd,
+            topup,
+            salt: row.leg.salt,
+            c0: poolKey.currency0 as Address,
+            c1: poolKey.currency1 as Address,
+            used0: row.used0,
+            used1: row.used1,
+          }
+        : null,
+    );
+  }, [row, usd, topup]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Per-row deploy ceiling: value of both idle sides (a single side can fully fund via the pre-swap).
+  const maxUsd = useMemo(() => {
+    const v0 = price0 ? Number(fmtAmount(idle0, dec0, 6)) * price0 : 0;
+    const v1 = price1 ? Number(fmtAmount(idle1, dec1, 6)) * price1 : 0;
+    return v0 + v1;
+  }, [idle0, idle1, price0, price1, dec0, dec1]);
+
+  const included = usd > 0;
+  const rangeText = `${fmtPrice(priceAt(tickLower))} – ${fmtPrice(priceAt(tickUpper))}`;
+
+  return (
+    <div className={`rounded-[12px] border bg-bg px-3.5 py-3 transition ${included ? "border-accent-line" : "border-line"} ${flash ? "optimize-flash" : ""}`}>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-[150px] flex-1">
+          <div className={`text-[12.5px] font-semibold ${topup ? "text-accent" : "text-tx2"}`}>
+            {topup ? `Top up · ${positionLabel ?? ""}` : "Open new position"}
+          </div>
+          <div className="num mt-0.5 text-[11px] text-tx3" title={`ticks ${tickLower} … ${tickUpper}`}>
+            range {rangeText}
+          </div>
+        </div>
+        <div className={`flex items-center gap-2 ${inRange ? "" : "opacity-45"}`}>
+          <div className="flex items-center gap-1.5 rounded-[10px] border border-line2 bg-s1 px-3 py-2">
+            <span className="num text-[13px] text-tx3">$</span>
+            <input
+              className="num w-20 bg-transparent text-right text-[13px] outline-none placeholder:text-tx3 disabled:cursor-not-allowed"
+              placeholder="0.00"
+              inputMode="decimal"
+              value={inRange ? value : ""}
+              disabled={!inRange}
+              onChange={(e) => onAmt(e.target.value)}
+            />
+          </div>
+          <button
+            className="btn px-2.5 py-2 text-[11px] disabled:cursor-not-allowed disabled:opacity-45"
+            disabled={!inRange || maxUsd <= 0}
+            onClick={() => onAmt(String(Math.floor(maxUsd * 100) / 100))}
+          >
+            MAX
+          </button>
+        </div>
+      </div>
+
+      {!inRange && (
+        <div className="mt-2 text-[11px] font-semibold text-warn">
+          ⚠ Live price is outside this range — a two-sided {topup ? "top-up" : "deposit"} isn&apos;t possible.
+        </div>
+      )}
+
+      {row && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11.5px] text-tx3">
+          <span>You deploy</span>
+          <span className="num text-tx2">
+            {fmtAmount(row.lp0, dec0, 2)} {sym0} + {fmtAmount(row.lp1, dec1, 2)} {sym1}
+          </span>
+          {row.swapUsd > 0 && (
+            <span className="ml-auto inline-flex items-center gap-1.5 rounded-[8px] border border-accent-line bg-accent-soft px-2 py-1 text-[11px] text-accent">
+              ⇄ Swap ~{fmtUsd(row.swapUsd)} → {row.swapShort}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const fmtPrice = (v: number) => (v >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 0 }) : v.toFixed(4));
