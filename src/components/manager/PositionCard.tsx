@@ -5,6 +5,7 @@ import type { Address } from "viem";
 import { usePool } from "@/hooks/usePool";
 import { usePositionHistory } from "@/hooks/usePositionHistory";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
+import { Spinner } from "@/components/ui/Spinner";
 import { CopyButton } from "@/components/CopyButton";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { fmtAge, fmtAmount, fmtDateTime, fmtUsd, inRange, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
@@ -249,7 +250,13 @@ export function PositionCard({
           <span className="text-[11.5px] font-semibold text-tx2">History &amp; impermanent loss</span>
           {!history.loaded && (
             <button className="btn-soft px-2.5 py-1 text-[11px]" disabled={history.loading} onClick={history.load}>
-              {history.loading ? "Loading…" : "Load history"}
+              {history.loading ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <Spinner size={11} /> Loading…
+                </span>
+              ) : (
+                "Load history"
+              )}
             </button>
           )}
           {history.loaded && il !== undefined && (
