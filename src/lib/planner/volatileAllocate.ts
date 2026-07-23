@@ -1,4 +1,4 @@
-import { encodeAbiParameters, keccak256, parseUnits, type Hex } from "viem";
+import { encodeAbiParameters, formatUnits, keccak256, parseUnits, type Hex } from "viem";
 import type { PoolKey, PositionView } from "@/lib/types";
 import { poolIdOf, getSqrtRatioAtTick, getLiquidityForAmounts, swapPriceLimit } from "./allocate";
 
@@ -138,21 +138,29 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
   const lp0 = (need0 * 97n) / 100n; // LP at 97% to leave a settle buffer
   const lp1 = (need1 * 97n) / 100n;
 
-  // Value-balanced halves ⇒ funding the short side entirely from the other means swapping the FROM
-  // side's own LP-need worth (need0 to make need1, or need1 to make need0).
+  // Balancing pre-swap. Value each idle side (USD) against the target half. When one side has less than
+  // half and the other has a surplus, swap the surplus side's excess into the short side to rebalance —
+  // NOT only when a side is fully empty. This is what lets MAX (deploy ~all idle value) work for a mixed
+  // idle balance (e.g. mostly USDC with a little ETH), where each side alone is short of the half.
+  const val0 = p.price0 * Number(formatUnits(p.idle0, p.dec0));
+  const val1 = p.price1 * Number(formatUnits(p.idle1, p.dec1));
+  const EPS = 1e-9;
+
   let zeroForOne = false;
   let swapAmountIn = 0n;
   let swapUsd = 0;
   let preSwap: VolatileAllocInput["preSwap"];
-  if (p.idle1 < need1 && p.idle0 >= need0 + need0) {
-    zeroForOne = true; // short token1 → swap token0 → token1
-    swapAmountIn = need0;
-    swapUsd = half;
+  if (val1 + EPS < half && val0 > half + EPS) {
+    // token1 short → swap surplus token0 into token1, covering the deficit (capped by the surplus).
+    zeroForOne = true;
+    swapUsd = Math.min(half - val1, val0 - half);
+    swapAmountIn = parseUnits(trimDec((swapUsd / p.price0).toString()), p.dec0);
     preSwap = { zeroForOne, swapAmountIn };
-  } else if (p.idle0 < need0 && p.idle1 >= need1 + need1) {
-    zeroForOne = false; // short token0 → swap token1 → token0
-    swapAmountIn = need1;
-    swapUsd = half;
+  } else if (val0 + EPS < half && val1 > half + EPS) {
+    // token0 short → swap surplus token1 into token0.
+    zeroForOne = false;
+    swapUsd = Math.min(half - val0, val1 - half);
+    swapAmountIn = parseUnits(trimDec((swapUsd / p.price1).toString()), p.dec1);
     preSwap = { zeroForOne, swapAmountIn };
   }
 
@@ -167,20 +175,20 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
     salt: p.salt,
     preSwap,
   });
-  // Net idle each side must cover. With a balancing swap, the OTHER side's LP is funded by the swap
-  // output (≥ its LP need, since swap-out ≈ the swapped half minus fee > the 97% LP need), so only the
-  // FROM side is drawn from idle: (swap input + its own LP). Without a swap, each side pays its own LP.
+  // Idle consumed per side. No swap: each side pays its own LP (both sides had ≥ half). With a
+  // rebalancing swap, the SURPLUS side pays its LP plus the swap input, and the DEFICIT side contributes
+  // all of its idle (the swap output tops it up to the LP need).
   let used0: bigint;
   let used1: bigint;
   if (swapAmountIn === 0n) {
     used0 = lp0;
     used1 = lp1;
   } else if (zeroForOne) {
-    used0 = swapAmountIn + lp0; // spend token0 on the swap AND its LP side
-    used1 = 0n; // token1 LP side comes from the swap output
+    used0 = swapAmountIn + lp0; // surplus side: swap input + its own LP
+    used1 = p.idle1; // deficit side: all its idle is consumed (swap output covers the rest)
   } else {
     used1 = swapAmountIn + lp1;
-    used0 = 0n;
+    used0 = p.idle0;
   }
   return { leg, swapUsd, swapShort: swapUsd > 0 ? (zeroForOne ? p.sym1 : p.sym0) : "", used0, used1, lp0, lp1 };
 }

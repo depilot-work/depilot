@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { parseUnits } from "viem";
 import {
   planVolatileAllocLeg,
   saltForRange,
@@ -123,6 +124,27 @@ describe("buildVolatileAllocRow (single-USD sizing + balancing pre-swap)", () =>
     expect(r!.swapShort).toBe("ETH");
     expect(r!.leg.swapAmountIn).toBe(500_000_000n); // 500 USDC
     expect(r!.leg.minAmountOut).toBeGreaterThan(0n); // swap is protected
+  });
+
+  // Regression: MIXED idle (both sides funded but imbalanced) at MAX. Previously neither pure
+  // swap-branch fired, so it LP'd both sides and over-drew the smaller side → "exceeds idle".
+  it("mixed idle at MAX rebalances instead of over-drawing a side", () => {
+    // $2500 total: mostly USDC ($2000) + a little ETH ($500 = 0.2 ETH). MAX deploys ~all of it.
+    const idle0 = parseUnits("0.2", 18); // $500 of ETH
+    const idle1 = 2_000_000_000n; // $2000 USDC
+    const r = buildVolatileAllocRow({ ...rowBase, usd: 2500, idle0, idle1 })!;
+    expect(r.swapUsd).toBeGreaterThan(0); // it rebalances
+    expect(r.used0 <= idle0).toBe(true); // ETH side never over-drawn
+    expect(r.used1 <= idle1).toBe(true); // USDC side never over-drawn
+  });
+
+  it("mixed idle, ETH-heavy, at MAX", () => {
+    const idle0 = parseUnits("0.9", 18); // $2250 of ETH
+    const idle1 = 250_000_000n; // $250 USDC → total $2500
+    const r = buildVolatileAllocRow({ ...rowBase, usd: 2500, idle0, idle1 })!;
+    expect(r.swapUsd).toBeGreaterThan(0);
+    expect(r.used0 <= idle0).toBe(true);
+    expect(r.used1 <= idle1).toBe(true);
   });
 });
 
