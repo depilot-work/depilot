@@ -22,10 +22,10 @@ import {
   recenterPreSwap,
   type RecenterParams,
 } from "@/lib/planner/recenter";
-import { rangeAroundTick } from "@/lib/data/pools";
+import { rangeAroundTick } from "./ticks.js";
 import type { PoolKey } from "@/lib/types";
 import type { Clients } from "./chain.js";
-import type { McpConfig, ManagerEntry, ManagerType } from "./config.js";
+import type { ChainConfig, ManagerEntry, ManagerType } from "./config.js";
 import { PolicyError, PolicyGuard, sumSpendByToken } from "./policy.js";
 import { Reader } from "./reads.js";
 import { computeIntentId, IntentStore, type Intent } from "./intents.js";
@@ -89,7 +89,7 @@ export class Writer {
   constructor(
     private clients: Clients,
     private reader: Reader,
-    private cfg: McpConfig,
+    private cfg: ChainConfig,
     private store: IntentStore,
     private policy: PolicyGuard,
   ) {}

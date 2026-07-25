@@ -1,7 +1,7 @@
 import type { Address, Hex, PublicClient } from "viem";
 import { UniLensAbi, StableLPManagerAbi, ChainlinkPriceOracleAbi } from "@abi/index";
 import { StateViewAbi } from "@/lib/abi/stateView";
-import { deploymentAddresses, factoryFromBlock } from "@/lib/contracts";
+import type { ChainAddresses } from "./addresses.js";
 import { fetchOperators } from "@/lib/data/operators";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { stablecoinsFor } from "@config/stablecoins";
@@ -13,16 +13,14 @@ export class Reader {
   constructor(
     private client: PublicClient,
     private chainId: number,
+    // Resolved once per chain: baked deployment addresses + optional config override (addresses.ts).
+    private addrs: ChainAddresses,
   ) {}
-
-  private addrs() {
-    return deploymentAddresses(this.chainId);
-  }
 
   // UniLens.positions(manager) — every open position, valued live (principal + accrued fees + price).
   async portfolio(manager: Address): Promise<readonly PositionView[]> {
-    const lens = this.addrs().lens;
-    if (!lens) throw new Error(`No UniLens deployed for chain ${this.chainId}`);
+    const lens = this.addrs.lens;
+    if (!lens) throw new Error(`No UniLens address for chain ${this.chainId} — set chains.${this.chainId}.addresses.lens in the config.`);
     return (await this.client.readContract({
       address: lens,
       abi: UniLensAbi,
@@ -35,8 +33,8 @@ export class Reader {
   // stables (with idle) + configured pools (with live price). `extraTokens` probes the chain's known
   // stablecoins for stray idle, exactly like useManagerInfo.
   async managerConfig(manager: Address): Promise<ManagerConfig> {
-    const lens = this.addrs().lens;
-    if (!lens) throw new Error(`No UniLens deployed for chain ${this.chainId}`);
+    const lens = this.addrs.lens;
+    if (!lens) throw new Error(`No UniLens address for chain ${this.chainId} — set chains.${this.chainId}.addresses.lens in the config.`);
     const extra = (stablecoinsFor(this.chainId) ?? []) as readonly Address[];
     return (await this.client.readContract({
       address: lens,
@@ -73,7 +71,7 @@ export class Reader {
 
   // Live pool price via StateView.getSlot0(poolId). hasSource=false when the chain has no StateView.
   async poolPrice(key: PoolKey) {
-    const stateView = this.addrs().stateView;
+    const stateView = this.addrs.stateView;
     const poolId = poolIdOf(key);
     if (!stateView) return { poolId, hasSource: false as const, sqrtPriceX96: 0n, tick: 0, lpFee: 0 };
     const [sqrtPriceX96, tick, , lpFee] = (await this.client.readContract({
@@ -114,6 +112,6 @@ export class Reader {
 
   // Current operator set (folded from OperatorSet logs), reusing the frontend's fetchOperators.
   async operators(manager: Address): Promise<Address[]> {
-    return fetchOperators(this.client, manager, { fromBlock: factoryFromBlock(this.chainId) });
+    return fetchOperators(this.client, manager, { fromBlock: this.addrs.fromBlock });
   }
 }

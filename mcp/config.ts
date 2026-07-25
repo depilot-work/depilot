@@ -1,15 +1,17 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 import { getAddress, type Address } from "viem";
 import { RPC_ENV_BY_CHAIN_ID } from "@config/chains";
-import { isChainDeployed } from "@/lib/contracts";
 
-// ---- Config schema (mcp.config.json) ----
-// Everything the operator server needs that ISN'T a secret. Secrets (the operator key, RPC URLs) come
-// from env so the config file can be checked in / shared. Validated with zod at startup so a typo is a
-// loud error, not a silent misfire mid-trade.
+// ---- Config schema ----
+// ONE file describes every chain the server operates. Everything in here is user-specific and stays
+// OUT of the published bundle: RPC URLs (the provider key sits inside the URL), manager addresses (the
+// user creates those proxies), and the keystore + its password. Infrastructure addresses (UniLens,
+// StateView, impls, factory fromBlock) are baked into the build from config/deployments.json, with an
+// optional per-chain override here for a chain deployed after the package was published.
 
 const AddressSchema = z
   .string()
@@ -36,92 +38,237 @@ const PolicySchema = z.object({
 });
 
 const WalletSchema = z.object({
-  // Directory holding Web3 Secret Storage (v3) keystore files. Relative paths resolve against mcp/.
-  // Gitignored: it holds encrypted operator keys.
-  dir: z.string().default("./keystore"),
-  // Which keystore in `dir` to unlock at startup. Optional: wallet.state.json (written by use_wallet)
-  // wins, and a directory with exactly one keystore needs no pointer at all.
+  // Directory holding Web3 Secret Storage (v3) keystores. Relative paths resolve against the CONFIG
+  // file's directory (the package itself lives in node_modules and must never be written to).
+  // Default: ~/.foundry/keystores when Foundry is installed, else ~/.config/envelop-mcp-lp/keystore.
+  dir: z.string().optional(),
+  // Which keystore to unlock. Optional: <dir>/active.state (written by use_wallet) wins, and a
+  // directory with exactly one MANAGED keystore needs no pointer at all.
   active: z.string().optional(),
-  // Password precedence: OPERATOR_KEYSTORE_PASSWORD (env) → passwordFile → this. The inline form is
-  // what the operator asked for; it means the password sits on disk next to the keystore, so the only
-  // protection left is file permissions (chmod 600). The server warns loudly when it uses this path.
+  // Password precedence: OPERATOR_KEYSTORE_PASSWORD (env) → passwordFile → this. "" means "no
+  // passphrase" — a deliberate, supported choice (see wallet.ts).
   password: z.string().optional(),
   passwordFile: z.string().optional(),
-  // scrypt cost for keystores WE generate. r=8, p=1 are fixed (geth standard) and deliberately not
-  // configurable — see wallet.ts. n=262144 ≈ 1.3-2.6 s per unlock; 8192 is `cast wallet`'s cheap default.
+  // scrypt cost for keystores WE generate. r=8, p=1 are fixed (geth standard); see wallet.ts.
   scrypt: z.object({ n: z.number().int().positive().default(262_144) }).prefault({}),
 });
 
-const ConfigSchema = z.object({
-  chainId: z.number().int().positive(),
-  // Optional explicit RPC URL; otherwise the per-chain env var (RPC_ENV_BY_CHAIN_ID) is used.
+// Per-chain infrastructure override. Only needed for a chain (or redeploy) newer than this build.
+const AddressOverrideSchema = z.object({
+  lens: AddressSchema.optional(),
+  stateView: AddressSchema.optional(),
+  fromBlock: z.number().int().nonnegative().optional(),
+});
+
+const ChainSchema = z.object({
+  // The provider URL usually embeds a secret key, so it is never baked in. `rpcUrlEnv` keeps it in the
+  // MCP client's env instead of this file; as a last resort the chain's conventional env var is used.
   rpcUrl: z.string().url().optional(),
-  managers: z.array(ManagerEntrySchema).min(1),
-  // prefault (not default): when `policy` is absent, feed `{}` THROUGH the schema so each field's
-  // own default is applied. zod v4's .default({}) would short-circuit to a literal {} with every
-  // field undefined at runtime — a silent hole in the policy guard.
-  policy: PolicySchema.prefault({}),
-  // Encrypted-keystore operator wallets. Absent ⇒ the server falls back to OPERATOR_PRIVATE_KEY and
-  // behaves exactly as before; the wallet_* tools then report the env source and refuse to switch.
-  wallet: WalletSchema.optional(),
-  // A proposed intent is only executable within this many blocks of the block it was simulated at
-  // (price/tick drift past that ⇒ re-propose). execute is re-simulated regardless.
-  // 200 blocks: on fast chains a block is sub-second (Arbitrum ~0.25 s ⇒ 20 blocks was ~5 s, which
-  // expired between propose and execute), while re-simulation at execute is what actually guards price.
-  intentTtlBlocks: z.number().int().positive().default(200),
-  // Master switch: false ⇒ propose/read only (execute_* refuse). A safe default for first bring-up.
+  rpcUrlEnv: z.string().optional(),
   execute: z.boolean().default(false),
+  managers: z.array(ManagerEntrySchema).default([]),
+  addresses: AddressOverrideSchema.optional(),
+  // Display-only, for chains this build has no metadata for.
+  nativeSymbol: z.string().optional(),
+});
+
+const ConfigSchema = z.object({
+  wallet: WalletSchema.optional(),
+  // prefault (not default): feed `{}` THROUGH the schema so each field's own default applies. zod v4's
+  // .default({}) would short-circuit to a literal {} with every field undefined — a silent hole.
+  policy: PolicySchema.prefault({}),
+  // A proposed intent is only executable within this many blocks of the block it was simulated at.
+  // 200: a block is sub-second on L2s (Arbitrum ~0.25 s, so 20 blocks was ~5 s and expired between
+  // propose and execute); re-simulation at execute time is what actually guards against price drift.
+  intentTtlBlocks: z.number().int().positive().default(200),
+  // Optional, ADVISORY-ONLY data source: the stablelp-ui deployment (pool discovery, USD prices, token
+  // metadata — it holds the subgraph key). It NEVER supplies calldata: transactions are built and
+  // simulated locally, so a compromised frontend cannot decide what this server signs.
+  frontend: z
+    .object({ origin: z.string().url(), enabled: z.boolean().default(false) })
+    .optional(),
+  chains: z.record(z.string(), ChainSchema).default({}),
 });
 
 export type ManagerType = z.infer<typeof ManagerEntrySchema>["type"];
 export type ManagerEntry = z.infer<typeof ManagerEntrySchema>;
 export type PolicyConfig = z.infer<typeof PolicySchema>;
 export type WalletConfig = z.infer<typeof WalletSchema>;
-export type McpConfig = z.infer<typeof ConfigSchema> & { rpcUrl: string };
+export type AddressOverride = z.infer<typeof AddressOverrideSchema>;
 
-// The package directory (mcp/). Relative paths in the config resolve against it, not against the
-// caller's cwd — an MCP client spawns this server from wherever it likes.
+/**
+ * A single chain's operating context. Shaped so PolicyGuard/Writer can keep treating it as "the
+ * config" — they only ever read chainId / managers / policy / intentTtlBlocks / execute.
+ */
+export type ChainConfig = {
+  chainId: number;
+  rpcUrl?: string;
+  rpcUrlEnv?: string;
+  execute: boolean;
+  managers: ManagerEntry[];
+  addresses?: AddressOverride;
+  nativeSymbol?: string;
+  policy: PolicyConfig;
+  intentTtlBlocks: number;
+};
+
+export type McpConfig = {
+  /** Absolute path of the file this came from; every relative path in it resolves against its dir. */
+  configPath: string;
+  wallet?: WalletConfig;
+  policy: PolicyConfig;
+  intentTtlBlocks: number;
+  frontend?: { origin: string; enabled: boolean };
+  chains: Record<number, ChainConfig>;
+};
+
+// The package directory. Only used for reading files that ship WITH the package — never for user data.
 export function here() {
   return dirname(fileURLToPath(import.meta.url));
 }
 
-export function loadConfig(): McpConfig {
-  const path = process.env.MCP_CONFIG
-    ? resolve(process.env.MCP_CONFIG)
-    : resolve(here(), "mcp.config.json");
+export function expandHome(p: string): string {
+  return p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p;
+}
+
+/** Resolve a user-supplied path: `~` expands, relative paths are relative to the config file's dir. */
+export function resolveUserPath(cfg: McpConfig, p: string): string {
+  const expanded = expandHome(p);
+  return isAbsolute(expanded) ? expanded : resolve(dirname(cfg.configPath), expanded);
+}
+
+export function xdgConfigDir(): string {
+  const base = process.env.XDG_CONFIG_HOME?.trim();
+  return join(base && isAbsolute(base) ? base : join(homedir(), ".config"), "envelop-mcp-lp");
+}
+
+/**
+ * Where the config lives, in order: $MCP_CONFIG → `--config <path>` → ./envelop-mcp-lp.json in the
+ * CWD → $XDG_CONFIG_HOME/envelop-mcp-lp/config.json. Returns the first EXISTING candidate, or the
+ * last one as the place to create (setup_write_config writes there).
+ */
+export function findConfigPath(argv: readonly string[] = process.argv.slice(2)): {
+  path: string;
+  exists: boolean;
+  searched: string[];
+} {
+  const flagIdx = argv.findIndex((a) => a === "--config" || a === "-c");
+  const fromFlag = flagIdx >= 0 ? argv[flagIdx + 1] : argv.find((a) => a.startsWith("--config="))?.split("=", 2)[1];
+
+  const candidates = [
+    process.env.MCP_CONFIG?.trim(),
+    fromFlag?.trim(),
+    join(process.cwd(), "envelop-mcp-lp.json"),
+    join(xdgConfigDir(), "config.json"),
+  ]
+    .filter((p): p is string => !!p)
+    .map((p) => resolve(expandHome(p)));
+
+  const found = candidates.find((p) => existsSync(p));
+  return { path: found ?? candidates[candidates.length - 1], exists: !!found, searched: candidates };
+}
+
+/**
+ * Read + validate the config. Returns null when no config file exists yet — the server then boots in
+ * unconfigured mode and exposes only the setup tools (a fresh `npx` install must not dead-end).
+ * Throws only when a file exists but is broken, so a typo is loud instead of silently ignored.
+ */
+export function loadConfig(argv?: readonly string[]): McpConfig | null {
+  const { path, exists } = findConfigPath(argv);
+  if (!exists) return null;
 
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(path, "utf8"));
   } catch (e) {
-    throw new Error(`Cannot read MCP config at ${path}: ${(e as Error).message}. Copy mcp.config.example.json to mcp.config.json.`);
+    throw new Error(`Cannot parse config at ${path}: ${(e as Error).message}`);
   }
 
-  const parsed = ConfigSchema.safeParse(raw);
-  if (!parsed.success) {
-    throw new Error(`Invalid mcp.config.json:\n${z.prettifyError(parsed.error)}`);
-  }
-  const cfg = parsed.data;
+  const parsed = ConfigSchema.safeParse(normalizeLegacy(raw));
+  if (!parsed.success) throw new Error(`Invalid config at ${path}:\n${z.prettifyError(parsed.error)}`);
+  const data = parsed.data;
 
-  if (!isChainDeployed(cfg.chainId)) {
-    throw new Error(`chainId ${cfg.chainId} has no deployment in config/deployments.json (factory+lens required).`);
+  const chains: Record<number, ChainConfig> = {};
+  for (const [key, chain] of Object.entries(data.chains)) {
+    const chainId = Number(key);
+    if (!Number.isInteger(chainId) || chainId <= 0) {
+      throw new Error(`Invalid chain key "${key}" in ${path}: expected a numeric chain id.`);
+    }
+    chains[chainId] = { chainId, ...chain, policy: data.policy, intentTtlBlocks: data.intentTtlBlocks };
   }
-
-  // Resolve the RPC URL: explicit config wins, else the per-chain env var. The UI's /api/rpc proxy
-  // (config/chains.ts default) is browser-only and useless to a headless process, so we require a real one.
-  const envName = RPC_ENV_BY_CHAIN_ID[cfg.chainId];
-  const rpcUrl = cfg.rpcUrl ?? (envName ? process.env[envName] : undefined);
-  if (!rpcUrl) {
-    throw new Error(
-      `No RPC URL for chain ${cfg.chainId}. Set "rpcUrl" in mcp.config.json or the ${envName ?? "chain's RPC"} env var.`,
-    );
+  if (Object.keys(chains).length === 0) {
+    throw new Error(`No chains configured in ${path}. Add a "chains" entry (see the README) or run setup_from_manager_url.`);
   }
 
-  return { ...cfg, rpcUrl };
+  return {
+    configPath: path,
+    wallet: data.wallet,
+    policy: data.policy,
+    intentTtlBlocks: data.intentTtlBlocks,
+    frontend: data.frontend,
+    chains,
+  };
 }
 
-// Find a whitelisted manager by address (case-insensitive). Returns undefined for anything not in config.
-export function findManager(cfg: McpConfig, address: string): ManagerEntry | undefined {
+/**
+ * Accept the pre-multichain layout (`chainId`/`rpcUrl`/`managers`/`execute` at the top level) by
+ * folding it into `chains`, so an existing single-chain install keeps working after an upgrade.
+ */
+function normalizeLegacy(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object") return raw;
+  const o = raw as Record<string, unknown>;
+  if (o.chains || typeof o.chainId !== "number") return raw;
+
+  const { chainId, rpcUrl, rpcUrlEnv, managers, execute, addresses, nativeSymbol, ...rest } = o;
+  return {
+    ...rest,
+    chains: {
+      [String(chainId)]: {
+        ...(rpcUrl !== undefined ? { rpcUrl } : {}),
+        ...(rpcUrlEnv !== undefined ? { rpcUrlEnv } : {}),
+        ...(managers !== undefined ? { managers } : {}),
+        ...(execute !== undefined ? { execute } : {}),
+        ...(addresses !== undefined ? { addresses } : {}),
+        ...(nativeSymbol !== undefined ? { nativeSymbol } : {}),
+      },
+    },
+  };
+}
+
+/**
+ * The RPC endpoint for a chain: explicit URL → the env var the user named → the chain's conventional
+ * env var. Resolved lazily (on first use of that chain), so one missing URL cannot block startup for
+ * the chains that are fine.
+ */
+export function resolveRpcUrl(chain: ChainConfig): string {
+  if (chain.rpcUrl) return chain.rpcUrl;
+
+  const named = chain.rpcUrlEnv ? process.env[chain.rpcUrlEnv] : undefined;
+  if (named) return named;
+
+  const conventional = RPC_ENV_BY_CHAIN_ID[chain.chainId];
+  const fromEnv = conventional ? process.env[conventional] : undefined;
+  if (fromEnv) return fromEnv;
+
+  throw new Error(
+    `No RPC URL for chain ${chain.chainId}. Set "rpcUrl" for it in the config, or "rpcUrlEnv": "<VAR>"` +
+      (conventional ? `, or export ${conventional}.` : ".") +
+      " The URL usually contains a provider key, so it is never bundled with the server.",
+  );
+}
+
+/** Find a whitelisted manager on a chain (case-insensitive). Undefined ⇒ not whitelisted. */
+export function findManager(chain: ChainConfig, address: string): ManagerEntry | undefined {
   const a = address.toLowerCase();
-  return cfg.managers.find((m) => m.address.toLowerCase() === a);
+  return chain.managers.find((m) => m.address.toLowerCase() === a);
+}
+
+/** The chain, or a PolicyError-shaped complaint the agent can act on. */
+export function requireChainConfig(cfg: McpConfig, chainId: number): ChainConfig {
+  const chain = cfg.chains[chainId];
+  if (!chain) {
+    const known = Object.keys(cfg.chains).join(", ") || "(none)";
+    throw new Error(`Chain ${chainId} is not configured in ${cfg.configPath}. Configured chains: ${known}.`);
+  }
+  return chain;
 }

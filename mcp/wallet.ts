@@ -1,9 +1,10 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import * as Keystore from "ox/Keystore";
 import { generatePrivateKey, nonceManager, privateKeyToAccount } from "viem/accounts";
 import { formatEther, getAddress, type Account, type Address, type Hex, type PublicClient } from "viem";
-import { here, type McpConfig, type WalletConfig } from "./config.js";
+import { resolveUserPath, xdgConfigDir, type McpConfig, type WalletConfig } from "./config.js";
 
 // ---------------------------------------------------------------------------------------------
 // Encrypted operator wallets (Web3 Secret Storage / keystore v3).
@@ -32,6 +33,11 @@ const SCRYPT_P = 1;
 // recenter (remove → swap → re-add) measured 393k, so 400k is one representative worst-case op.
 const OPS_GAS_ESTIMATE = 400_000n;
 
+// Every keystore this server creates carries this prefix. The default directory may be Foundry's
+// shared `~/.foundry/keystores`, which also holds wallets that have nothing to do with LP operating —
+// the prefix is what separates "ours" from "the user's other keys", so we never silently activate one.
+const MANAGED_PREFIX = "envelop-mcp-lp-";
+
 export type WalletSource = { kind: "keystore"; file: string } | { kind: "env" };
 
 export function describeSource(source: WalletSource): string {
@@ -40,14 +46,30 @@ export function describeSource(source: WalletSource): string {
 
 // ---- paths ----
 
-export function walletDir(wallet: WalletConfig): string {
-  return isAbsolute(wallet.dir) ? wallet.dir : resolve(here(), wallet.dir);
+/** The wallet config with defaults applied (a missing `wallet` section is fine). */
+export function walletConfig(cfg: McpConfig): WalletConfig {
+  return cfg.wallet ?? { scrypt: { n: 262_144 } };
+}
+
+/**
+ * Where keystores live: the configured dir, else Foundry's shared keystore dir when Foundry is
+ * installed (so `cast wallet ls` and this server see the same wallets), else our own XDG dir.
+ */
+export function walletDir(cfg: McpConfig): string {
+  const configured = walletConfig(cfg).dir;
+  if (configured) return resolveUserPath(cfg, configured);
+  return defaultWalletDir();
+}
+
+export function defaultWalletDir(): string {
+  const foundry = join(homedir(), ".foundry");
+  return existsSync(foundry) ? join(foundry, "keystores") : join(xdgConfigDir(), "keystore");
 }
 
 // Lives INSIDE the keystore dir (so two configs pointing at different dirs keep separate state) and is
-// deliberately not named *.json — listWallets() would otherwise pick it up as a keystore.
-function statePath(wallet: WalletConfig): string {
-  return join(walletDir(wallet), "active.state");
+// deliberately not a keystore-shaped file — listWallets() skips anything that doesn't parse as v3.
+function statePath(dir: string): string {
+  return join(dir, "envelop-mcp-lp.active");
 }
 
 // ---- password resolution ----
@@ -63,12 +85,13 @@ function statePath(wallet: WalletConfig): string {
  * "unset" instead, so a stray `OPERATOR_KEYSTORE_PASSWORD=` in a .env cannot silently downgrade a
  * password-protected keystore into an unopenable one.
  */
-export function resolvePassword(wallet: WalletConfig): { password: string; warning?: string } {
+export function resolvePassword(cfg: McpConfig): { password: string; warning?: string } {
+  const wallet = walletConfig(cfg);
   const fromEnv = process.env.OPERATOR_KEYSTORE_PASSWORD;
   if (fromEnv) return { password: fromEnv };
 
   if (wallet.passwordFile) {
-    const path = isAbsolute(wallet.passwordFile) ? wallet.passwordFile : resolve(here(), wallet.passwordFile);
+    const path = resolveUserPath(cfg, wallet.passwordFile);
     const password = readFileSync(path, "utf8").replace(/\r?\n$/, "");
     if (!password) throw new Error(`wallet.passwordFile ${path} is empty.`);
     return { password };
@@ -79,7 +102,7 @@ export function resolvePassword(wallet: WalletConfig): { password: string; warni
       password: "",
       warning:
         "keystore password is EMPTY by configuration — the key is recoverable by anyone who can read " +
-        `${walletDir(wallet)}, so the file mode (0600) is the only protection. Set a password via ` +
+        `${walletDir(cfg)}, so the file mode (0600) is the only protection. Set a password via ` +
         "OPERATOR_KEYSTORE_PASSWORD / wallet.passwordFile to fix that.",
     };
   }
@@ -88,14 +111,14 @@ export function resolvePassword(wallet: WalletConfig): { password: string; warni
     return {
       password: wallet.password,
       warning:
-        'using the inline "password" from mcp.config.json — it sits on disk beside the keystore, so file ' +
+        'using the inline "password" from the config — it sits on disk beside the keystore, so file ' +
         "permissions are the only protection left. chmod 600 the config, or move the password to the " +
         "OPERATOR_KEYSTORE_PASSWORD env var / wallet.passwordFile.",
     };
   }
 
   throw new Error(
-    'No keystore password. Set OPERATOR_KEYSTORE_PASSWORD, or wallet.passwordFile, or wallet.password in mcp.config.json ("" is allowed and means no password).',
+    'No keystore password. Set OPERATOR_KEYSTORE_PASSWORD, or wallet.passwordFile, or wallet.password in the config ("" is allowed and means no password).',
   );
 }
 
@@ -106,44 +129,66 @@ export function resolvePassword(wallet: WalletConfig): { password: string; warni
 // files, and so list_wallets can show addresses WITHOUT decrypting anything.
 type KeystoreFile = Keystore.Keystore & { address?: string };
 
-function readKeystore(path: string): KeystoreFile {
-  let parsed: unknown;
+function parseKeystore(path: string): KeystoreFile | null {
   try {
-    parsed = JSON.parse(readFileSync(path, "utf8"));
-  } catch (e) {
-    throw new Error(`Cannot read keystore ${path}: ${(e as Error).message}`);
+    if (!statSync(path).isFile()) return null;
+    const ks = JSON.parse(readFileSync(path, "utf8")) as KeystoreFile;
+    if (!ks || typeof ks !== "object" || ks.version !== 3 || !ks.crypto?.ciphertext) return null;
+    return ks;
+  } catch {
+    return null; // not JSON, not a keystore, unreadable — simply not ours to list
   }
-  const ks = parsed as KeystoreFile;
-  if (!ks || typeof ks !== "object" || ks.version !== 3 || !ks.crypto?.ciphertext) {
-    throw new Error(`${path} is not a Web3 Secret Storage v3 keystore (expected {"version":3,"crypto":{...}}).`);
+}
+
+function readKeystore(path: string): KeystoreFile {
+  const ks = parseKeystore(path);
+  if (!ks) {
+    throw new Error(`${path} is not a readable Web3 Secret Storage v3 keystore (expected {"version":3,"crypto":{…}}).`);
   }
   return ks;
 }
 
-export type WalletListEntry = { file: string; address: Address | null; active: boolean };
-
-/** Every keystore in the wallet dir. Addresses come from the file's `address` field — no unlocking. */
-export function listWallets(wallet: WalletConfig, activeFile?: string): WalletListEntry[] {
-  const dir = walletDir(wallet);
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((f) => f.endsWith(".json"))
-    .sort()
-    .map((file) => {
-      let address: Address | null = null;
-      try {
-        const raw = readKeystore(join(dir, file)).address;
-        address = raw ? getAddress(raw.startsWith("0x") ? raw : `0x${raw}`) : null;
-      } catch {
-        address = null; // unreadable/foreign file: listed, but flagged with a null address
-      }
-      return { file, address, active: file === activeFile };
-    });
+function addressOf(ks: KeystoreFile): Address | null {
+  const raw = ks.address;
+  if (!raw) return null;
+  try {
+    return getAddress(raw.startsWith("0x") ? raw : `0x${raw}`);
+  } catch {
+    return null;
+  }
 }
 
-/** Decrypt a keystore into a viem account. The private key never leaves this function's caller chain. */
-export function unlockFile(wallet: WalletConfig, file: string, password: string): Account {
-  const path = join(walletDir(wallet), file);
+export type WalletListEntry = {
+  file: string;
+  address: Address | null;
+  /** Created by this server (name prefix). Foreign keys in a shared dir are listed but never auto-used. */
+  managed: boolean;
+  active: boolean;
+};
+
+/**
+ * Every keystore in the wallet dir. Foundry names its files by label with no extension, so files are
+ * detected by CONTENT, not by a `.json` suffix. Nothing is decrypted — addresses come from the file's
+ * own `address` field.
+ */
+export function listWallets(cfg: McpConfig, activeFile?: string): WalletListEntry[] {
+  const dir = walletDir(cfg);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .sort()
+    .map((file) => ({ file, ks: parseKeystore(join(dir, file)) }))
+    .filter((e): e is { file: string; ks: KeystoreFile } => e.ks !== null)
+    .map(({ file, ks }) => ({
+      file,
+      address: addressOf(ks),
+      managed: file.startsWith(MANAGED_PREFIX),
+      active: file === activeFile,
+    }));
+}
+
+/** Decrypt a keystore into a viem account. The private key never leaves this call chain. */
+export function unlockFile(cfg: McpConfig, file: string, password: string): Account {
+  const path = join(walletDir(cfg), file);
   const ks = readKeystore(path);
   let privateKey: Hex;
   try {
@@ -155,7 +200,7 @@ export function unlockFile(wallet: WalletConfig, file: string, password: string)
   }
   const account = privateKeyToAccount(privateKey, { nonceManager });
 
-  const claimed = ks.address ? getAddress(ks.address.startsWith("0x") ? ks.address : `0x${ks.address}`) : undefined;
+  const claimed = addressOf(ks);
   if (claimed && claimed !== account.address) {
     throw new Error(`${file} claims address ${claimed} but decrypts to ${account.address} — refusing to use it.`);
   }
@@ -164,21 +209,15 @@ export function unlockFile(wallet: WalletConfig, file: string, password: string)
 
 function fileNameFor(address: Address, label?: string): string {
   const slug = label?.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-|-$/g, "");
-  return `${slug ? `${slug}-` : "op-"}${address.toLowerCase()}.json`;
+  return `${MANAGED_PREFIX}${slug ? `${slug}-` : ""}${address.toLowerCase()}.json`;
 }
 
 /** Encrypt a private key into the wallet dir under the server's password. Returns the file name. */
-function writeKeystore(
-  wallet: WalletConfig,
-  privateKey: Hex,
-  password: string,
-  address: Address,
-  label?: string,
-): string {
-  const dir = walletDir(wallet);
+function writeKeystore(cfg: McpConfig, privateKey: Hex, password: string, address: Address, label?: string): string {
+  const dir = walletDir(cfg);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
 
-  const [key, opts] = Keystore.scrypt({ password, n: wallet.scrypt.n, r: SCRYPT_R, p: SCRYPT_P });
+  const [key, opts] = Keystore.scrypt({ password, n: walletConfig(cfg).scrypt.n, r: SCRYPT_R, p: SCRYPT_P });
   const ks = Keystore.encrypt(privateKey, key, opts);
   // `address` (lowercase, no 0x) is the geth convention; ox does not write it.
   const payload: KeystoreFile = { ...ks, address: address.toLowerCase().slice(2) };
@@ -192,25 +231,24 @@ function writeKeystore(
 }
 
 /** Fresh random operator wallet. The private key is written encrypted and NEVER returned. */
-export function generateWallet(wallet: WalletConfig, password: string, label?: string): { address: Address; file: string } {
+export function generateWallet(cfg: McpConfig, password: string, label?: string): { address: Address; file: string } {
   const privateKey = generatePrivateKey();
   const address = privateKeyToAccount(privateKey).address;
-  return { address, file: writeKeystore(wallet, privateKey, password, address, label) };
+  return { address, file: writeKeystore(cfg, privateKey, password, address, label) };
 }
 
 /**
  * Import a foreign keystore: decrypt once with ITS password, then re-encrypt under the server's own
- * password so every file in the dir opens with one password.
+ * password so every managed file in the dir opens with one password.
  */
 export function importKeystore(
-  wallet: WalletConfig,
+  cfg: McpConfig,
   serverPassword: string,
   input: { keystoreJson?: string; keystorePath?: string; password?: string; label?: string },
 ): { address: Address; file: string } {
   let raw: string;
   if (input.keystorePath) {
-    const path = isAbsolute(input.keystorePath) ? input.keystorePath : resolve(here(), input.keystorePath);
-    raw = readFileSync(path, "utf8");
+    raw = readFileSync(resolveUserPath(cfg, input.keystorePath), "utf8");
   } else if (input.keystoreJson) {
     raw = input.keystoreJson;
   } else {
@@ -224,7 +262,7 @@ export function importKeystore(
     throw new Error(`keystoreJson is not valid JSON: ${(e as Error).message}`);
   }
   if (ks?.version !== 3 || !ks.crypto?.ciphertext) {
-    throw new Error('Not a Web3 Secret Storage v3 keystore (expected {"version":3,"crypto":{...}}).');
+    throw new Error('Not a Web3 Secret Storage v3 keystore (expected {"version":3,"crypto":{…}}).');
   }
 
   const password = input.password ?? serverPassword;
@@ -238,26 +276,26 @@ export function importKeystore(
     );
   }
   const address = privateKeyToAccount(privateKey).address;
-  return { address, file: writeKeystore(wallet, privateKey, serverPassword, address, input.label) };
+  return { address, file: writeKeystore(cfg, privateKey, serverPassword, address, input.label) };
 }
 
 /** Import a raw private key (migration path off OPERATOR_PRIVATE_KEY). Never echoed back. */
 export function importPrivateKey(
-  wallet: WalletConfig,
+  cfg: McpConfig,
   password: string,
   privateKey: Hex,
   label?: string,
 ): { address: Address; file: string } {
   const address = privateKeyToAccount(privateKey).address;
-  return { address, file: writeKeystore(wallet, privateKey, password, address, label) };
+  return { address, file: writeKeystore(cfg, privateKey, password, address, label) };
 }
 
 // ---- active-wallet state (survives a restart without rewriting the user's config) ----
 
 type WalletState = { activeKeystore: string; address: Address; updatedAt: string };
 
-export function readState(wallet: WalletConfig): WalletState | undefined {
-  const path = statePath(wallet);
+export function readState(cfg: McpConfig): WalletState | undefined {
+  const path = statePath(walletDir(cfg));
   if (!existsSync(path)) return undefined;
   try {
     const s = JSON.parse(readFileSync(path, "utf8")) as WalletState;
@@ -267,36 +305,46 @@ export function readState(wallet: WalletConfig): WalletState | undefined {
   }
 }
 
-export function writeState(wallet: WalletConfig, file: string, address: Address): void {
+export function writeState(cfg: McpConfig, file: string, address: Address): void {
+  const dir = walletDir(cfg);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
   writeFileSync(
-    statePath(wallet),
+    statePath(dir),
     `${JSON.stringify({ activeKeystore: file, address, updatedAt: new Date().toISOString() }, null, 2)}\n`,
     { mode: 0o600 },
   );
 }
 
 /**
- * Which keystore should be active: persisted state → wallet.active → the only file in the dir.
- * Undefined means "no keystore to use" (the caller falls back to OPERATOR_PRIVATE_KEY).
+ * Which keystore should be active: persisted state → wallet.active → the only MANAGED keystore in the
+ * dir. Undefined means "nothing to use" (the caller falls back to OPERATOR_PRIVATE_KEY). A shared
+ * Foundry dir full of unrelated wallets therefore never gets picked up by accident.
  */
-export function pickActiveFile(wallet: WalletConfig): string | undefined {
-  const dir = walletDir(wallet);
-  const present = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : [];
-  if (present.length === 0) return undefined;
+export function pickActiveFile(cfg: McpConfig): string | undefined {
+  const entries = listWallets(cfg);
+  if (entries.length === 0) return undefined;
+  const names = entries.map((e) => e.file);
 
-  const state = readState(wallet);
-  if (state && present.includes(state.activeKeystore)) return state.activeKeystore;
-  if (wallet.active) {
-    if (!present.includes(wallet.active)) {
-      throw new Error(`wallet.active "${wallet.active}" is not in ${dir}. Present: ${present.join(", ") || "(none)"}`);
+  const state = readState(cfg);
+  if (state && names.includes(state.activeKeystore)) return state.activeKeystore;
+
+  const configured = walletConfig(cfg).active;
+  if (configured) {
+    if (!names.includes(configured)) {
+      throw new Error(`wallet.active "${configured}" is not in ${walletDir(cfg)}. Present: ${names.join(", ")}`);
     }
-    return wallet.active;
+    return configured;
   }
-  if (present.length === 1) return present[0];
-  throw new Error(
-    `${present.length} keystores in ${dir} and no active one selected. Set "active" in the wallet config ` +
-      `or call use_wallet. Present: ${present.join(", ")}`,
-  );
+
+  const managed = entries.filter((e) => e.managed);
+  if (managed.length === 1) return managed[0].file;
+  if (managed.length > 1) {
+    throw new Error(
+      `${managed.length} managed keystores in ${walletDir(cfg)} and none selected. Set "wallet.active" or ` +
+        `call use_wallet. Present: ${managed.map((e) => e.file).join(", ")}`,
+    );
+  }
+  return undefined; // only foreign keys here — do not touch them
 }
 
 // ---- gas balance ----
@@ -329,13 +377,8 @@ export async function nativeBalance(
   };
 }
 
-/** The wallet config, or a clear error explaining that only the env key is in play. */
-export function requireWalletConfig(cfg: McpConfig): WalletConfig {
-  if (!cfg.wallet) {
-    throw new Error(
-      'No "wallet" section in mcp.config.json — this server runs on the legacy OPERATOR_PRIVATE_KEY env key, ' +
-        "which cannot be switched at runtime. Add a wallet section (see mcp/README.md) to manage keystores.",
-    );
-  }
-  return cfg.wallet;
+/** Absolute path of a keystore file, for messages that tell the user where to look. */
+export function keystorePath(cfg: McpConfig, file: string): string {
+  const dir = walletDir(cfg);
+  return isAbsolute(file) ? file : resolve(dir, file);
 }
