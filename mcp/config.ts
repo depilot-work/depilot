@@ -40,7 +40,10 @@ const ConfigSchema = z.object({
   // Optional explicit RPC URL; otherwise the per-chain env var (RPC_ENV_BY_CHAIN_ID) is used.
   rpcUrl: z.string().url().optional(),
   managers: z.array(ManagerEntrySchema).min(1),
-  policy: PolicySchema.default({}),
+  // prefault (not default): when `policy` is absent, feed `{}` THROUGH the schema so each field's
+  // own default is applied. zod v4's .default({}) would short-circuit to a literal {} with every
+  // field undefined at runtime — a silent hole in the policy guard.
+  policy: PolicySchema.prefault({}),
   // A proposed intent is only executable within this many blocks of the block it was simulated at
   // (price/tick drift past that ⇒ re-propose). execute is re-simulated regardless.
   intentTtlBlocks: z.number().int().positive().default(20),

@@ -9,6 +9,7 @@
 
 stages:
   - test
+  - mcp
   - deploy
 
 variables:
@@ -24,6 +25,7 @@ variables:
   - "abi/**/*"           # typechecked / imported by src
   - "public/**/*"        # served static assets (chains svg, envelop.svg, llms*.txt)
   - "scripts/**/*"       # *.mjs is linted by `eslint .`
+  - "mcp/**/*"           # standalone MCP operator package — typechecked by the mcp-typecheck job
   - "e2e/**/*.ts"        # visual.spec.ts is typechecked (NOT the *.png snapshots beside it)
   - "*.ts"               # root: next-env.d.ts, tailwind/vitest/playwright configs (all typechecked)
   - "*.mjs"              # root: next.config, postcss.config, eslint.config
@@ -53,6 +55,29 @@ test:
       -v "$CI_PROJECT_DIR":/app -w /app
       node:20-alpine
       sh -c "npm ci && npm run lint && npm run typecheck && npm run test:run && npm run coverage"
+
+# Typecheck the standalone MCP operator package (mcp/). It's a separate npm package with its own
+# deps (@modelcontextprotocol/sdk, zod v4) and tsconfig, deliberately EXCLUDED from the root tsconfig
+# so `npm run typecheck` above doesn't try to compile it without its deps. Its files resolve zod v4
+# from mcp/node_modules while the reused ../src/lib/planner resolves viem/zod v3 from the repo root —
+# hence both installs. Own stage (not a second job in `test`) so it never races the `test` job over
+# the shared $CI_PROJECT_DIR node_modules on the shell runner.
+mcp-typecheck:
+  stage: mcp
+  tags:
+    - envshell-ha
+  rules:
+    - if: '$CI_COMMIT_BRANCH'
+      changes:
+        paths: *ci_paths
+  script:
+    - >
+      docker run --rm
+      -u "$(id -u):$(id -g)"
+      -e HOME=/tmp -e npm_config_cache=/tmp/.npm
+      -v "$CI_PROJECT_DIR":/app -w /app
+      node:20-alpine
+      sh -c "npm ci && cd mcp && npm ci && npm run typecheck"
 
 deploy:
   stage: deploy
