@@ -1,0 +1,419 @@
+import {
+  BaseError,
+  ContractFunctionRevertedError,
+  parseEventLogs,
+  type Abi,
+  type Address,
+  type Hex,
+} from "viem";
+import { StableLPManagerAbi, VolatileLPManagerAbi } from "@abi/index";
+import { friendlyError } from "@/lib/errors";
+import {
+  planAllocLeg,
+  planReinvestLeg,
+  poolIdOf,
+  swapPriceLimit,
+  type AllocLeg,
+} from "@/lib/planner/allocate";
+import { planVolatileAllocLeg, type VolatileAllocLeg } from "@/lib/planner/volatileAllocate";
+import {
+  defaultRecenterRange,
+  planRecenter,
+  recenterPreSwap,
+  type RecenterParams,
+} from "@/lib/planner/recenter";
+import { rangeAroundTick } from "@/lib/data/pools";
+import type { PoolKey } from "@/lib/types";
+import type { Clients } from "./chain.js";
+import type { McpConfig, ManagerEntry, ManagerType } from "./config.js";
+import { PolicyError, PolicyGuard, sumSpendByToken } from "./policy.js";
+import { Reader } from "./reads.js";
+import { computeIntentId, IntentStore, type Intent } from "./intents.js";
+
+const ZERO: Address = "0x0000000000000000000000000000000000000000";
+
+// Raised when an on-chain simulation reverts. Carries the decoded custom-error name (e.g.
+// OperatorSwapGuardRequired, MinLiquidityNotMet) so the agent gets a machine-readable cause, not a stack.
+export class SimulateError extends Error {
+  constructor(
+    public errorName: string | undefined,
+    public friendly: string,
+  ) {
+    super(friendly);
+    this.name = "SimulateError";
+  }
+}
+
+// Pull the decoded custom-error name out of a viem revert (it lives on the nested
+// ContractFunctionRevertedError, not the top-level message — see src/lib/errors.ts task_017).
+function decodeRevert(err: unknown): { errorName?: string; friendly: string } {
+  let errorName: string | undefined;
+  if (err instanceof BaseError) {
+    const revert = err.walk((e) => e instanceof ContractFunctionRevertedError);
+    if (revert instanceof ContractFunctionRevertedError) {
+      errorName = revert.data?.errorName ?? (typeof revert.reason === "string" ? revert.reason : undefined);
+    }
+  }
+  return { errorName, friendly: friendlyError(err) };
+}
+
+// One allocate leg as the agent supplies it. Amounts are RAW base units (bigint); get_manager_config
+// exposes each token's decimals so the agent can size them. Ticks default to a spacing-aligned band
+// around the live price when omitted.
+export interface AllocLegInput {
+  currency0: Address;
+  currency1: Address;
+  fee: number;
+  tickSpacing: number;
+  hooks?: Address;
+  tickLower?: number;
+  tickUpper?: number;
+  amount0Desired: bigint;
+  amount1Desired: bigint;
+  slippageBps?: number;
+  salt?: Hex; // volatile only: override the deterministic range salt to open a second same-range position
+  preSwap?: { zeroForOne: boolean; swapAmountIn: bigint };
+}
+
+type BuiltLeg = {
+  leg: AllocLeg | VolatileAllocLeg;
+  currency0: Address;
+  currency1: Address;
+  poolId: Hex;
+  tickLower: number;
+  tickUpper: number;
+  sqrtPriceX96: bigint;
+};
+
+export class Writer {
+  constructor(
+    private clients: Clients,
+    private reader: Reader,
+    private cfg: McpConfig,
+    private store: IntentStore,
+    private policy: PolicyGuard,
+  ) {}
+
+  private abiFor(type: ManagerType): Abi {
+    return (type === "stable" ? StableLPManagerAbi : VolatileLPManagerAbi) as Abi;
+  }
+
+  private get account() {
+    return this.clients.walletClient.account!;
+  }
+
+  // ---- propose_allocate (stable & volatile) ----
+  async proposeAllocate(input: { manager: Address; legs: AllocLegInput[]; from?: { stable: Address; amount: bigint } }) {
+    const entry = this.policy.requireManager(input.manager);
+    this.policy.requireLegCount(input.legs.length);
+    if (input.from && entry.type !== "stable") {
+      throw new PolicyError("no_allocate_from", "allocateFrom is Stable-only; Volatile draws from idle balances.");
+    }
+
+    const built: BuiltLeg[] = [];
+    for (const li of input.legs) built.push(await this.buildLeg(entry.type, li));
+
+    const legs = built.map((b) => b.leg);
+    const functionName = input.from && entry.type === "stable" ? "allocateFrom" : "allocate";
+    const args: readonly unknown[] =
+      functionName === "allocateFrom" ? [input.from!.stable, input.from!.amount, legs] : [legs];
+
+    // Amount cap on the real per-token outflow (LP desired + pre-swap input).
+    const spend = sumSpendByToken(
+      built.map((b) => ({
+        currency0: b.currency0,
+        currency1: b.currency1,
+        amount0Desired: b.leg.amount0Desired,
+        amount1Desired: b.leg.amount1Desired,
+        zeroForOne: b.leg.zeroForOne,
+        swapAmountIn: b.leg.swapAmountIn,
+      })),
+    );
+    this.policy.requireAmountsWithinCap(spend);
+
+    const summaryLegs = built.map((b) => ({
+      poolId: b.poolId,
+      currency0: b.currency0,
+      currency1: b.currency1,
+      tickLower: b.tickLower,
+      tickUpper: b.tickUpper,
+      sqrtPriceX96: b.sqrtPriceX96,
+      amount0Desired: b.leg.amount0Desired,
+      amount1Desired: b.leg.amount1Desired,
+      minLiquidity: b.leg.minLiquidity,
+      zeroForOne: b.leg.zeroForOne,
+      swapAmountIn: b.leg.swapAmountIn,
+      swapPriceLimit: b.leg.swapPriceLimit,
+    }));
+
+    return this.finalize(entry, "allocate", functionName, args, spend, { legs: summaryLegs, from: input.from ?? null });
+  }
+
+  // ---- propose_recenter (volatile only) ----
+  async proposeRecenter(input: {
+    manager: Address;
+    salt: Hex;
+    newTickLower?: number;
+    newTickUpper?: number;
+    slippageBps?: number;
+    autoBalance?: boolean;
+    preSwap?: { zeroForOne: boolean; swapAmountIn: bigint };
+  }) {
+    const entry = this.policy.requireManager(input.manager);
+    if (entry.type !== "volatile") {
+      throw new PolicyError("recenter_volatile_only", "recenter is only available on Volatile managers.");
+    }
+    const pos = await this.reader.findPosition(input.manager, input.salt);
+    if (!pos) throw new PolicyError("position_not_found", `No open position with salt ${input.salt}.`);
+
+    const spacing = pos.key.tickSpacing;
+    const price = await this.reader.poolPrice(pos.key);
+    const curTick = price.hasSource ? price.tick : Math.round((pos.tickLower + pos.tickUpper) / 2);
+    const range =
+      input.newTickLower !== undefined && input.newTickUpper !== undefined
+        ? { lower: input.newTickLower, upper: input.newTickUpper }
+        : defaultRecenterRange(curTick, pos.tickLower, pos.tickUpper, spacing);
+
+    let preSwap = input.preSwap;
+    if (!preSwap && input.autoBalance) {
+      preSwap = recenterPreSwap(
+        { amount0: pos.amount0, amount1: pos.amount1, sqrtPriceX96: pos.sqrtPriceX96 },
+        range.lower,
+        range.upper,
+      );
+    }
+
+    const params: RecenterParams = planRecenter(pos, range.lower, range.upper, {
+      slippageBps: input.slippageBps ?? this.cfg.policy.defaultSlippageBps,
+      preSwap,
+    });
+
+    return this.finalize(entry, "recenter", "recenter", [params], new Map(), {
+      salt: pos.salt,
+      oldRange: { tickLower: pos.tickLower, tickUpper: pos.tickUpper },
+      newRange: { tickLower: params.newTickLower, tickUpper: params.newTickUpper },
+      params,
+    });
+  }
+
+  // ---- propose_claim_fees (stable & volatile) ----
+  async proposeClaimFees(input: { manager: Address; salt: Hex }) {
+    const entry = this.policy.requireManager(input.manager);
+    const pos = await this.reader.findPosition(input.manager, input.salt);
+    if (!pos) throw new PolicyError("position_not_found", `No open position with salt ${input.salt}.`);
+    return this.finalize(entry, "claim_fees", "claimFees", [input.salt], new Map(), {
+      salt: input.salt,
+      fees0: pos.fees0,
+      fees1: pos.fees1,
+    });
+  }
+
+  // ---- propose_reinvest (stable only) ----
+  async proposeReinvest(input: { manager: Address; salt: Hex; slippageBps?: number }) {
+    const entry = this.policy.requireManager(input.manager);
+    if (entry.type !== "stable") {
+      throw new PolicyError("reinvest_stable_only", "reinvest is Stable-only; on Volatile, compound via allocate.");
+    }
+    const pos = await this.reader.findPosition(input.manager, input.salt);
+    if (!pos) throw new PolicyError("position_not_found", `No open position with salt ${input.salt}.`);
+    const cfg = await this.reader.managerConfig(input.manager);
+    const leg = planReinvestLeg(pos, cfg.protocolFeeBps, input.slippageBps ?? this.cfg.policy.defaultSlippageBps);
+    return this.finalize(entry, "reinvest", "reinvest", [leg], new Map(), { salt: pos.salt, protocolFeeBps: cfg.protocolFeeBps, leg });
+  }
+
+  // ---- execute_<op>(intentId) ----
+  async execute(intentId: string, expectedOp?: string) {
+    const intent = this.store.get(intentId);
+    if (!intent) throw new PolicyError("intent_not_found", `No proposed intent ${intentId}. Propose again.`);
+    if (expectedOp && intent.op !== expectedOp) {
+      throw new PolicyError("intent_op_mismatch", `Intent ${intentId} is a "${intent.op}" plan, not "${expectedOp}".`);
+    }
+    this.policy.requireExecuteEnabled();
+    this.policy.requireManager(intent.manager);
+    this.policy.requireChain(intent.chainId);
+
+    const currentBlock = await this.clients.publicClient.getBlockNumber();
+    if (this.store.isExpired(intent, currentBlock, this.cfg.intentTtlBlocks)) {
+      this.store.delete(intent.id);
+      throw new PolicyError(
+        "intent_expired",
+        `Intent simulated at block ${intent.createdBlock}; now ${currentBlock} (TTL ${this.cfg.intentTtlBlocks}). Re-propose.`,
+      );
+    }
+
+    // Re-check the amount cap and rate limit against live limits, then re-simulate at the current block.
+    const spend = new Map(Object.entries(intent.spendByToken).map(([k, v]) => [k, BigInt(v)] as const));
+    this.policy.requireAmountsWithinCap(spend);
+    this.policy.requireRateLimit(Date.now());
+    await this.simulate(intent.manager, intent.abi, intent.functionName, intent.args);
+
+    const hash = await this.clients.walletClient.writeContract({
+      address: intent.manager,
+      abi: intent.abi,
+      functionName: intent.functionName,
+      args: intent.args as unknown[],
+      chain: this.clients.chain,
+      account: this.account,
+    });
+    this.policy.recordOp(Date.now());
+    this.store.delete(intent.id);
+
+    // Best-effort confirmation + event decode.
+    let receiptInfo: Record<string, unknown> = { status: "submitted" };
+    try {
+      const receipt = await this.clients.publicClient.waitForTransactionReceipt({ hash, timeout: 120_000 });
+      const events = parseEventLogs({ abi: intent.abi, logs: receipt.logs })
+        .map((e) => ({ event: (e as { eventName?: string }).eventName }))
+        .filter((e) => e.event);
+      receiptInfo = { status: receipt.status, blockNumber: receipt.blockNumber, gasUsed: receipt.gasUsed, events };
+    } catch {
+      receiptInfo = { status: "pending", note: "Broadcast; receipt not confirmed within timeout." };
+    }
+
+    return { op: intent.op, manager: intent.manager, txHash: hash, ...receiptInfo };
+  }
+
+  // ---- internals ----
+
+  private async buildLeg(type: ManagerType, li: AllocLegInput): Promise<BuiltLeg> {
+    const key: PoolKey = {
+      currency0: li.currency0,
+      currency1: li.currency1,
+      fee: li.fee,
+      tickSpacing: li.tickSpacing,
+      hooks: li.hooks ?? ZERO,
+    };
+    const price = await this.reader.poolPrice(key);
+    if (!price.hasSource || price.sqrtPriceX96 === 0n) {
+      throw new PolicyError(
+        "no_price_source",
+        `No StateView price for pool ${price.poolId} on chain ${this.cfg.chainId} — cannot size minLiquidity. Provide ticks/amounts against a chain with StateView configured.`,
+      );
+    }
+    const slippageBps = li.slippageBps ?? this.cfg.policy.defaultSlippageBps;
+    const band = rangeAroundTick(li.tickSpacing, price.tick);
+    const tickLower = li.tickLower ?? band.tickLower;
+    const tickUpper = li.tickUpper ?? band.tickUpper;
+
+    if (type === "volatile") {
+      const leg = planVolatileAllocLeg({
+        key,
+        tickLower,
+        tickUpper,
+        sqrtPriceX96: price.sqrtPriceX96,
+        amount0Desired: li.amount0Desired,
+        amount1Desired: li.amount1Desired,
+        slippageBps,
+        salt: li.salt,
+        preSwap: li.preSwap,
+      });
+      return { leg, currency0: li.currency0, currency1: li.currency1, poolId: price.poolId, tickLower, tickUpper, sqrtPriceX96: price.sqrtPriceX96 };
+    }
+
+    // Stable AllocLeg: poolId-keyed, ticks feed only the minLiquidity estimate. A pre-swap mirrors the
+    // UI's allocateRow (drop minLiquidity to 0 since the post-swap split is unknown).
+    let leg: AllocLeg = planAllocLeg({
+      key,
+      tickLower,
+      tickUpper,
+      sqrtPriceX96: price.sqrtPriceX96,
+      amount0Desired: li.amount0Desired,
+      amount1Desired: li.amount1Desired,
+      slippageBps,
+    });
+    if (li.preSwap && li.preSwap.swapAmountIn > 0n) {
+      leg = {
+        ...leg,
+        zeroForOne: li.preSwap.zeroForOne,
+        swapAmountIn: li.preSwap.swapAmountIn,
+        swapPriceLimit: swapPriceLimit(price.sqrtPriceX96, li.preSwap.zeroForOne, slippageBps),
+        minLiquidity: 0n,
+      };
+    }
+    return { leg, currency0: li.currency0, currency1: li.currency1, poolId: price.poolId, tickLower, tickUpper, sqrtPriceX96: price.sqrtPriceX96 };
+  }
+
+  // Simulate (eth_call) + gas estimate. Throws SimulateError with the decoded custom-error name on revert.
+  private async simulate(manager: Address, abi: Abi, functionName: string, args: readonly unknown[]) {
+    try {
+      await this.clients.publicClient.simulateContract({
+        address: manager,
+        abi,
+        functionName,
+        args: args as unknown[],
+        account: this.account,
+      });
+    } catch (err) {
+      const { errorName, friendly } = decodeRevert(err);
+      throw new SimulateError(errorName, friendly);
+    }
+    let gas: bigint | undefined;
+    try {
+      gas = await this.clients.publicClient.estimateContractGas({
+        address: manager,
+        abi,
+        functionName,
+        args: args as unknown[],
+        account: this.account,
+      });
+    } catch {
+      gas = undefined;
+    }
+    return { gas };
+  }
+
+  // Shared tail for every propose_*: simulate, stamp an intent at the current block, store it, return the
+  // decoded plan + intentId for the matching execute_* call.
+  private async finalize(
+    entry: ManagerEntry,
+    op: string,
+    functionName: string,
+    args: readonly unknown[],
+    spend: Map<string, bigint>,
+    plan: Record<string, unknown>,
+  ) {
+    const abi = this.abiFor(entry.type);
+    const { gas } = await this.simulate(entry.address, abi, functionName, args);
+    const createdBlock = await this.clients.publicClient.getBlockNumber();
+    const id = computeIntentId({
+      chainId: this.cfg.chainId,
+      manager: entry.address,
+      abi,
+      functionName,
+      callArgs: args,
+      blockNumber: createdBlock,
+    });
+    const spendByToken = Object.fromEntries([...spend].map(([k, v]) => [k, v.toString()]));
+    const intent: Intent = {
+      id,
+      op,
+      manager: entry.address,
+      managerType: entry.type,
+      chainId: this.cfg.chainId,
+      functionName,
+      args,
+      abi,
+      createdBlock,
+      spendByToken,
+      summary: plan,
+    };
+    this.store.put(intent);
+    return {
+      intentId: id,
+      op,
+      manager: entry.address,
+      managerType: entry.type,
+      functionName,
+      estimatedGas: gas ?? null,
+      simulated: true,
+      createdBlock,
+      ttlBlocks: this.cfg.intentTtlBlocks,
+      executeEnabled: this.cfg.execute,
+      plan,
+      spendByToken,
+      next: this.cfg.execute
+        ? `Call execute_${op} with intentId to broadcast (re-simulated first).`
+        : `Execution is disabled; set "execute": true in mcp.config.json to broadcast.`,
+    };
+  }
+}
