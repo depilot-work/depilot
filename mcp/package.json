@@ -1,0 +1,25 @@
+{
+  "name": "lp-operator-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local MCP operator server for StableLPManager / VolatileLPManager LP positions (stablelp-ui).",
+  "bin": {
+    "lp-operator-mcp": "./server.ts"
+  },
+  "scripts": {
+    "start": "tsx --tsconfig ./tsconfig.json server.ts",
+    "typecheck": "tsc --noEmit -p ./tsconfig.json"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "zod": "^4.4.3"
+  },
+  "peerDependencies": {
+    "viem": "^2.21.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.1"
+  },
+  "comment": "viem is a peerDependency provided by the parent repo — the reused planner/contracts modules under ../src resolve it from the repo-root node_modules (Node walks up from src/). Install the runtime deps at the repo ROOT so both the planner and this server share one resolution root (see mcp/README.md)."
+}

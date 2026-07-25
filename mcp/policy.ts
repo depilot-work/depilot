@@ -1,0 +1,95 @@
+import type { Address } from "viem";
+import type { McpConfig, ManagerEntry } from "./config.js";
+import { findManager } from "./config.js";
+
+// A guard failure the agent should see and correct (not a server crash). `reason` is machine-readable.
+export class PolicyError extends Error {
+  constructor(
+    public reason: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "PolicyError";
+  }
+}
+
+// Default-deny guard between the LLM and gas. The contract already bounds WHAT an operator can do
+// (allocate/recenter/claim/reinvest, guarded swaps); this bounds HOW MUCH and HOW OFTEN, on limits the
+// operator owns — the model cannot argue past them because they're checked on typed values, not prose.
+export class PolicyGuard {
+  private opTimestamps: number[] = [];
+
+  constructor(private cfg: McpConfig) {}
+
+  // Manager must be explicitly whitelisted in mcp.config.json.
+  requireManager(address: string): ManagerEntry {
+    const m = findManager(this.cfg, address);
+    if (!m) throw new PolicyError("manager_not_whitelisted", `Manager ${address} is not in mcp.config.json.`);
+    return m;
+  }
+
+  // The server is single-chain; reject anything else outright.
+  requireChain(chainId: number): void {
+    if (chainId !== this.cfg.chainId) {
+      throw new PolicyError("wrong_chain", `This server operates chain ${this.cfg.chainId}, not ${chainId}.`);
+    }
+  }
+
+  requireLegCount(n: number): void {
+    if (n < 1) throw new PolicyError("no_legs", "At least one leg is required.");
+    if (n > this.cfg.policy.maxLegsPerCall) {
+      throw new PolicyError("too_many_legs", `Max ${this.cfg.policy.maxLegsPerCall} legs per call (got ${n}).`);
+    }
+  }
+
+  // Per-token base-unit cap. `amounts` is the total each token would spend in this tx (LP desired +
+  // any pre-swap input). No-op for tokens without a configured cap.
+  requireAmountsWithinCap(amounts: Map<string, bigint>): void {
+    const caps = this.cfg.policy.maxAmountPerTx;
+    for (const [token, amount] of amounts) {
+      const cap = caps[token.toLowerCase()];
+      if (cap !== undefined && amount > BigInt(cap)) {
+        throw new PolicyError(
+          "amount_exceeds_cap",
+          `Token ${token} amount ${amount} exceeds cap ${cap} (base units) for a single tx.`,
+        );
+      }
+    }
+  }
+
+  // Rolling 1-hour rate limit across ALL executed writes.
+  requireRateLimit(nowMs: number): void {
+    const windowStart = nowMs - 3_600_000;
+    this.opTimestamps = this.opTimestamps.filter((t) => t >= windowStart);
+    if (this.opTimestamps.length >= this.cfg.policy.maxOpsPerHour) {
+      throw new PolicyError(
+        "rate_limited",
+        `Rate limit: ${this.cfg.policy.maxOpsPerHour} ops/hour reached. Try again later.`,
+      );
+    }
+  }
+
+  recordOp(nowMs: number): void {
+    this.opTimestamps.push(nowMs);
+  }
+
+  requireExecuteEnabled(): void {
+    if (!this.cfg.execute) {
+      throw new PolicyError("execute_disabled", 'Execution is disabled (set "execute": true in mcp.config.json).');
+    }
+  }
+}
+
+// Sum an allocate leg-set's total spend per token (currency0/1 desired + pre-swap input on the sold
+// side) so the amount cap sees the real outflow. `legs` carry the pool key + raw desired amounts.
+export function sumSpendByToken(
+  legs: { currency0: Address; currency1: Address; amount0Desired: bigint; amount1Desired: bigint; zeroForOne: boolean; swapAmountIn: bigint }[],
+): Map<string, bigint> {
+  const spend = new Map<string, bigint>();
+  const add = (t: Address, v: bigint) => spend.set(t.toLowerCase(), (spend.get(t.toLowerCase()) ?? 0n) + v);
+  for (const l of legs) {
+    add(l.currency0, l.amount0Desired + (l.zeroForOne ? l.swapAmountIn : 0n));
+    add(l.currency1, l.amount1Desired + (!l.zeroForOne ? l.swapAmountIn : 0n));
+  }
+  return spend;
+}

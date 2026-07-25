@@ -3,6 +3,11 @@
 /.pnp
 .pnp.*
 
+# lp-operator-mcp — local secrets + machine-specific config. NEVER commit.
+mcp/.env
+mcp/mcp.config.json
+mcp/node_modules/
+
 # next.js
 /.next/
 /out/
@@ -41,3 +46,9 @@ coverage/
 
 # Ad-hoc screenshots (e2e/shot.mjs)
 e2e/shots/
+
+# SEO/analytics ops — local secrets + tooling (service-account key, runbook). NEVER commit.
+.seo-ops/
+.sa-key.json
+scratch-*.mjs
+scratch-*.py
