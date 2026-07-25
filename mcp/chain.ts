@@ -4,14 +4,19 @@ import { CHAIN_BY_ID } from "@config/chains";
 // Build viem clients bound to a REAL RPC URL. We reuse the frontend's chain objects for id/name/explorer
 // but override rpcUrls — those default to the browser-only "/api/rpc/<id>" proxy, which a headless
 // process cannot use. A chain not in CHAIN_BY_ID falls back to a minimal EVM chain definition.
-export function makeClients(chainId: number, rpcUrl: string, account: Account) {
+export function makeClients(chainId: number, rpcUrl: string, account: Account, nativeSymbol?: string) {
   const known = CHAIN_BY_ID[chainId];
   const chain: Chain = known
-    ? { ...known, rpcUrls: { default: { http: [rpcUrl] } } }
+    ? {
+        ...known,
+        rpcUrls: { default: { http: [rpcUrl] } },
+        ...(nativeSymbol ? { nativeCurrency: { ...known.nativeCurrency, symbol: nativeSymbol } } : {}),
+      }
     : defineChain({
         id: chainId,
         name: `chain-${chainId}`,
-        nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+        // Unknown chain: the symbol only labels balances, so let the config say what it is.
+        nativeCurrency: { name: nativeSymbol ?? "Ether", symbol: nativeSymbol ?? "ETH", decimals: 18 },
         rpcUrls: { default: { http: [rpcUrl] } },
       });
 

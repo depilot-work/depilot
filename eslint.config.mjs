@@ -13,6 +13,7 @@ const config = [
       "analytics/",
       "e2e/",
       "abi/",
+      "mcp/dist/", // generated esbuild bundle (inlined third-party code)
     ],
   },
   ...nextCoreWebVitals,

@@ -2,7 +2,7 @@ import { privateKeyToAccount, nonceManager } from "viem/accounts";
 import type { Account, Hex, PublicClient } from "viem";
 import { StableLPManagerAbi } from "@abi/index";
 import type { ManagerEntry, McpConfig } from "./config.js";
-import { pickActiveFile, resolvePassword, unlockFile, type WalletSource } from "./wallet.js";
+import { pickActiveFile, resolvePassword, unlockFile, walletDir, type WalletSource } from "./wallet.js";
 
 // The operator key lives ONLY in memory — decrypted from a keystore or read from env, never logged and
 // never written back out in the clear. Use a DEDICATED low-value key: on-chain, an operator can only
@@ -27,9 +27,10 @@ export function loadEnvAccount(): Account {
 }
 
 /**
- * Resolve the operator account at startup: an encrypted keystore if the wallet section is configured
- * and holds one, otherwise the legacy OPERATOR_PRIVATE_KEY env var. Warnings (weak password source,
- * env fallback) are returned rather than printed so the caller owns the stderr channel.
+ * Resolve the operator account at startup: an encrypted keystore from the wallet dir if one is
+ * available, otherwise the legacy OPERATOR_PRIVATE_KEY env var. One account serves every configured
+ * chain (same EOA everywhere). Warnings (weak password source, env fallback) are returned rather than
+ * printed so the caller owns the stderr channel.
  */
 export function resolveOperatorAccount(cfg: McpConfig): {
   account: Account;
@@ -38,20 +39,32 @@ export function resolveOperatorAccount(cfg: McpConfig): {
 } {
   const warnings: string[] = [];
 
-  if (cfg.wallet) {
-    const file = pickActiveFile(cfg.wallet);
-    if (file) {
-      const { password, warning } = resolvePassword(cfg.wallet);
+  const file = pickActiveFile(cfg);
+  if (file) {
+    try {
+      const { password, warning } = resolvePassword(cfg);
       if (warning) warnings.push(warning);
-      return { account: unlockFile(cfg.wallet, file, password), source: { kind: "keystore", file }, warnings };
+      return { account: unlockFile(cfg, file, password), source: { kind: "keystore", file }, warnings };
+    } catch (e) {
+      // A keystore that cannot be opened (no password configured, wrong password) must not hide an
+      // otherwise working env key — report why and carry on, so the agent can explain the fix.
+      if (!process.env.OPERATOR_PRIVATE_KEY) throw e;
+      warnings.push(`Keystore ${file} unusable (${(e as Error).message}) — falling back to OPERATOR_PRIVATE_KEY.`);
     }
-    warnings.push(
-      "wallet section is configured but its keystore dir is empty — falling back to OPERATOR_PRIVATE_KEY. " +
-        "Call generate_wallet (or import_wallet) to move onto an encrypted keystore.",
-    );
   }
 
-  return { account: loadEnvAccount(), source: { kind: "env" }, warnings };
+  if (process.env.OPERATOR_PRIVATE_KEY) {
+    warnings.push(
+      `No managed keystore in ${walletDir(cfg)} — using the legacy OPERATOR_PRIVATE_KEY env key. ` +
+        "Call generate_wallet (or import_wallet with fromEnv) to move onto an encrypted keystore.",
+    );
+    return { account: loadEnvAccount(), source: { kind: "env" }, warnings };
+  }
+
+  throw new Error(
+    `No operator wallet. Expected a keystore in ${walletDir(cfg)} (create one with generate_wallet, or ` +
+      "import an existing keystore with import_wallet), or OPERATOR_PRIVATE_KEY in the environment.",
+  );
 }
 
 export type OperatorStatus = { manager: string; label?: string; type: string; authorized: boolean };

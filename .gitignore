@@ -7,8 +7,11 @@
 mcp/.env
 mcp/mcp.config.json
 mcp/mcp.config.*.json
-!mcp/mcp.config.example.json
+mcp/envelop-mcp-lp.json
+mcp/envelop-mcp-lp.*.json
+!mcp/envelop-mcp-lp.example.json
 mcp/node_modules/
+mcp/dist/
 # encrypted operator keystores (v3) + the active-wallet pointer. A trailing comment on the SAME line
 # would become part of the pattern (git only treats a leading # as a comment) and match nothing.
 mcp/keystore/

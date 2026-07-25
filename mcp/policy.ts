@@ -1,5 +1,5 @@
 import type { Address } from "viem";
-import type { McpConfig, ManagerEntry } from "./config.js";
+import type { ChainConfig, ManagerEntry } from "./config.js";
 import { findManager } from "./config.js";
 
 // A guard failure the agent should see and correct (not a server crash). `reason` is machine-readable.
@@ -19,19 +19,19 @@ export class PolicyError extends Error {
 export class PolicyGuard {
   private opTimestamps: number[] = [];
 
-  constructor(private cfg: McpConfig) {}
+  constructor(private cfg: ChainConfig) {}
 
   // Manager must be explicitly whitelisted in mcp.config.json.
   requireManager(address: string): ManagerEntry {
     const m = findManager(this.cfg, address);
-    if (!m) throw new PolicyError("manager_not_whitelisted", `Manager ${address} is not in mcp.config.json.`);
+    if (!m) throw new PolicyError("manager_not_whitelisted", `Manager ${address} is not whitelisted for chain ${this.cfg.chainId} in the config.`);
     return m;
   }
 
-  // The server is single-chain; reject anything else outright.
+  // Each chain runtime only ever handles its own chain; this catches a stale intent from another one.
   requireChain(chainId: number): void {
     if (chainId !== this.cfg.chainId) {
-      throw new PolicyError("wrong_chain", `This server operates chain ${this.cfg.chainId}, not ${chainId}.`);
+      throw new PolicyError("wrong_chain", `That intent belongs to chain ${chainId}, not ${this.cfg.chainId}.`);
     }
   }
 
@@ -75,7 +75,7 @@ export class PolicyGuard {
 
   requireExecuteEnabled(): void {
     if (!this.cfg.execute) {
-      throw new PolicyError("execute_disabled", 'Execution is disabled (set "execute": true in mcp.config.json).');
+      throw new PolicyError("execute_disabled", `Execution is disabled for chain ${this.cfg.chainId} (set "execute": true for it in the config).`);
     }
   }
 }

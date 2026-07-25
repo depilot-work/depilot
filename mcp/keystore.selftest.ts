@@ -5,7 +5,24 @@ import * as Keystore from "ox/Keystore";
 import { privateKeyToAccount } from "viem/accounts";
 import type { Hex } from "viem";
 import { generateWallet, listWallets, unlockFile } from "./wallet.js";
-import type { WalletConfig } from "./config.js";
+import type { McpConfig } from "./config.js";
+
+// Minimal McpConfig standing in for a real one: the wallet layer only reads `wallet` + `configPath`
+// (relative paths resolve against the config's directory, and here the dir is absolute anyway).
+const cfgFor = (dir: string, n: number): McpConfig =>
+  ({
+    configPath: join(dir, "config.json"),
+    wallet: { dir, scrypt: { n } },
+    policy: {
+      maxOpsPerHour: 20,
+      maxLegsPerCall: 8,
+      defaultSlippageBps: 50,
+      maxAmountPerTx: {},
+      requireSimulate: true,
+    },
+    intentTtlBlocks: 200,
+    chains: {},
+  }) satisfies McpConfig;
 
 // Standalone check for the keystore layer — `npx tsx keystore.selftest.ts`. NOT part of CI: the scrypt
 // vectors below burn ~2 s of CPU each by design, and the package has no test runner.
@@ -98,7 +115,7 @@ check("wrong password fails loudly instead of yielding garbage", () => {
 check("generate → list → unlock round-trips (cheap n, geth r=8 p=1)", () => {
   const dir = mkdtempSync(join(tmpdir(), "lp-operator-keystore-"));
   try {
-    const wallet: WalletConfig = { dir, scrypt: { n: 8192 } };
+    const wallet = cfgFor(dir, 8192);
     const { address, file } = generateWallet(wallet, "hunter2", "selftest");
 
     const listed = listWallets(wallet, file);
@@ -122,7 +139,7 @@ check("generate → list → unlock round-trips (cheap n, geth r=8 p=1)", () => 
 check('empty password ("" — no passphrase) round-trips', () => {
   const dir = mkdtempSync(join(tmpdir(), "lp-operator-keystore-"));
   try {
-    const wallet: WalletConfig = { dir, scrypt: { n: 8192 } };
+    const wallet = cfgFor(dir, 8192);
     const { address, file } = generateWallet(wallet, "", "nopass");
     assertEq(unlockFile(wallet, file, "").address, address, "unlocked address");
   } finally {
@@ -133,7 +150,7 @@ check('empty password ("" — no passphrase) round-trips', () => {
 check("a generated key is a valid secp256k1 private key", () => {
   const dir = mkdtempSync(join(tmpdir(), "lp-operator-keystore-"));
   try {
-    const wallet: WalletConfig = { dir, scrypt: { n: 8192 } };
+    const wallet = cfgFor(dir, 8192);
     const { address, file } = generateWallet(wallet, "hunter2");
     const account = unlockFile(wallet, file, "hunter2");
     // Re-derive from the decrypted key the same way viem would for signing.

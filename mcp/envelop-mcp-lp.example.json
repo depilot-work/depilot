@@ -1,0 +1,40 @@
+{
+  "_comment": "Copy to envelop-mcp-lp.json (next to this file, in your CWD, or ~/.config/envelop-mcp-lp/config.json) and edit. Everything here is user-specific: RPC endpoints, manager addresses, and the keystore. Infrastructure addresses (UniLens, StateView, factory block) ship with the package — you only need chains.<id>.addresses if you use a chain newer than your installed version. chmod 600 this file: it can hold an RPC key and a keystore password.",
+
+  "wallet": {
+    "dir": "~/.foundry/keystores",
+    "password": "",
+    "scrypt": { "n": 262144 }
+  },
+
+  "policy": {
+    "maxOpsPerHour": 20,
+    "maxLegsPerCall": 8,
+    "defaultSlippageBps": 50,
+    "maxAmountPerTx": {
+      "0x0000000000000000000000000000000000000000": "1000000000"
+    },
+    "requireSimulate": true
+  },
+
+  "intentTtlBlocks": 200,
+
+  "frontend": {
+    "_comment": "Optional, advisory only (pool discovery / USD prices / token metadata). Never a source of calldata. Off by default.",
+    "origin": "https://unisafe.envelop.is",
+    "enabled": false
+  },
+
+  "chains": {
+    "42161": {
+      "rpcUrl": "https://arb-mainnet.example/v2/YOUR_KEY",
+      "execute": false,
+      "managers": [{ "address": "0x0000000000000000000000000000000000000000", "type": "volatile", "label": "arb-vol" }]
+    },
+    "1": {
+      "rpcUrlEnv": "MAINNET_RPC_URL",
+      "execute": false,
+      "managers": []
+    }
+  }
+}
