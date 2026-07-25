@@ -79,7 +79,13 @@ ever contains the private key.
 
 Password precedence: **`OPERATOR_KEYSTORE_PASSWORD` → `wallet.passwordFile` → `wallet.password`.**
 The inline form is convenient and the server accepts it, but the password then lives on disk next to
-the keystore — the server prints a warning and you should `chmod 600` both files.
+the keystore — the server prints a warning and you should `chmod 600` both files. An **empty** env var
+counts as unset, so a stray `OPERATOR_KEYSTORE_PASSWORD=` cannot lock you out of a real keystore.
+
+`"password": ""` is supported and means **no passphrase**: still a valid v3 file (`cast --password ""`
+opens it), but the key is recoverable by anyone who can read it, so the file mode (0600, enforced on
+write) is the entire defence — the same exposure as a plaintext key, minus the accidental shoulder-surf.
+The server warns about it at every startup.
 
 With the wallet section in place, start the server once and ask the agent to create a wallet:
 

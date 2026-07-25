@@ -54,7 +54,14 @@ function statePath(wallet: WalletConfig): string {
 
 /**
  * Password precedence: env → passwordFile → inline config. Returns the password plus a warning to
- * surface on stderr when the weakest (inline) source was used.
+ * surface on stderr when a weak source was used.
+ *
+ * `"password": ""` in the config is a deliberate, supported choice: the keystore is still a valid v3
+ * file (and still opens with `cast --password ""`), but an empty passphrase means anyone who can READ
+ * the file can extract the key — no better than a plaintext key, just less obvious. File permissions
+ * (0600 file / 0700 dir, enforced on write) become the whole defence. An EMPTY env var is treated as
+ * "unset" instead, so a stray `OPERATOR_KEYSTORE_PASSWORD=` in a .env cannot silently downgrade a
+ * password-protected keystore into an unopenable one.
  */
 export function resolvePassword(wallet: WalletConfig): { password: string; warning?: string } {
   const fromEnv = process.env.OPERATOR_KEYSTORE_PASSWORD;
@@ -65,6 +72,16 @@ export function resolvePassword(wallet: WalletConfig): { password: string; warni
     const password = readFileSync(path, "utf8").replace(/\r?\n$/, "");
     if (!password) throw new Error(`wallet.passwordFile ${path} is empty.`);
     return { password };
+  }
+
+  if (wallet.password === "") {
+    return {
+      password: "",
+      warning:
+        "keystore password is EMPTY by configuration — the key is recoverable by anyone who can read " +
+        `${walletDir(wallet)}, so the file mode (0600) is the only protection. Set a password via ` +
+        "OPERATOR_KEYSTORE_PASSWORD / wallet.passwordFile to fix that.",
+    };
   }
 
   if (wallet.password) {
@@ -78,7 +95,7 @@ export function resolvePassword(wallet: WalletConfig): { password: string; warni
   }
 
   throw new Error(
-    "No keystore password. Set OPERATOR_KEYSTORE_PASSWORD, or wallet.passwordFile, or wallet.password in mcp.config.json.",
+    'No keystore password. Set OPERATOR_KEYSTORE_PASSWORD, or wallet.passwordFile, or wallet.password in mcp.config.json ("" is allowed and means no password).',
   );
 }
 

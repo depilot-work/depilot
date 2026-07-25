@@ -119,6 +119,17 @@ check("generate → list → unlock round-trips (cheap n, geth r=8 p=1)", () => 
   }
 });
 
+check('empty password ("" — no passphrase) round-trips', () => {
+  const dir = mkdtempSync(join(tmpdir(), "lp-operator-keystore-"));
+  try {
+    const wallet: WalletConfig = { dir, scrypt: { n: 8192 } };
+    const { address, file } = generateWallet(wallet, "", "nopass");
+    assertEq(unlockFile(wallet, file, "").address, address, "unlocked address");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 check("a generated key is a valid secp256k1 private key", () => {
   const dir = mkdtempSync(join(tmpdir(), "lp-operator-keystore-"));
   try {
