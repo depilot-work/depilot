@@ -7,6 +7,7 @@
 mcp/.env
 mcp/mcp.config.json
 mcp/node_modules/
+mcp/keystore/           # encrypted operator keystores (v3) + the active-wallet pointer
 
 # next.js
 /.next/

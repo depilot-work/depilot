@@ -52,33 +52,110 @@ npm install --no-save @modelcontextprotocol/sdk@^1.29 zod@^4 tsx@^4   # server-o
 
 ```bash
 cd mcp
-cp mcp.config.example.json mcp.config.json    # set chainId + your manager addresses + policy limits
-cp .env.example .env                          # set OPERATOR_PRIVATE_KEY + the chain's RPC URL
+cp mcp.config.example.json mcp.config.json    # chainId + manager addresses + policy limits + wallet
+cp .env.example .env                          # keystore password (or legacy key) + the chain's RPC URL
+chmod 600 mcp.config.json .env
 ```
 
 Leave `"execute": false` for first bring-up (propose/read only). Flip to `true` when ready to broadcast.
 
-### 4. Connect to an MCP client
+Node **20+ is required** (`tsx` uses `Array.toReversed`; on Node 18 the server dies at startup).
+
+### 4. Create the operator wallet
+
+The server signs with an **encrypted keystore** (Web3 Secret Storage v3) in `mcp/keystore/`, unlocked
+with the password from `wallet` in the config. Nothing in the repo, and nothing in the agent's context,
+ever contains the private key.
+
+```jsonc
+// mcp.config.json
+"wallet": {
+  "dir": "./keystore",          // gitignored; relative paths resolve against mcp/
+  "active": "op-0xabc….json",   // optional — only needed when the dir holds several keystores
+  "password": "…",              // or OPERATOR_KEYSTORE_PASSWORD / "passwordFile": "/abs/path"
+  "scrypt": { "n": 262144 }     // geth-standard cost; 8192 is faster but weaker
+}
+```
+
+Password precedence: **`OPERATOR_KEYSTORE_PASSWORD` → `wallet.passwordFile` → `wallet.password`.**
+The inline form is convenient and the server accepts it, but the password then lives on disk next to
+the keystore — the server prints a warning and you should `chmod 600` both files.
+
+With the wallet section in place, start the server once and ask the agent to create a wallet:
+
+| Goal | Tool call |
+|---|---|
+| brand-new operator wallet | `generate_wallet({ label: "arb-ops", activate: true })` |
+| adopt an existing keystore (e.g. from `cast wallet import`) | `import_wallet({ keystorePath: "/abs/UTC--…", password: "<its own password>", activate: true })` |
+| migrate off a legacy plaintext `OPERATOR_PRIVATE_KEY` | `import_wallet({ fromEnv: true, activate: true })` |
+
+Then, from the **owner** wallet (stablelp-ui → manager → Operators):
+
+1. `setOperator(<new address>, true)`
+2. send the address some native token for gas (`get_wallet` reports `estimatedOps` — how many ~400k-gas
+   operations the balance covers)
+
+`use_wallet({ address })` switches wallets later **without a restart**: the signer is rebuilt, pending
+intents are dropped (they were simulated from the old operator), authorization is re-checked, and the
+choice is remembered in `<wallet.dir>/active.state`. To rotate a key: `generate_wallet` →
+`setOperator(new,true)` → fund → `use_wallet` → verify one operation → `setOperator(old,false)`.
+
+Resolution order at startup: `<wallet.dir>/active.state` → `wallet.active` → the only keystore in `dir` →
+`OPERATOR_PRIVATE_KEY` (legacy env fallback, still fully supported) → a startup error.
+
+Sanity-check the keystore layer any time with `npm run selftest` (official spec vectors + a
+generate/unlock round-trip). Files are geth-compatible:
+`cast wallet address --keystore mcp/keystore/op-0x….json` prints the same address.
+
+### 5. Connect to an MCP client
+
+Both clients spawn the server over **stdio**. The recommended shape is a tiny launcher script, so the
+Node version, the RPC URL and the password live in one place instead of being duplicated per client:
+
+```bash
+# ~/.local/bin/lp-operator-launch.sh   (chmod 700)
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH"   # Node 20+ for tsx
+cd /ABSOLUTE/PATH/repo/mcp
+export ARBITRUM_RPC_URL="$(grep -E '^ARBITRUM_RPC_URL=' ../.env | cut -d= -f2-)"
+export OPERATOR_KEYSTORE_PASSWORD="…"                       # or rely on wallet.passwordFile
+exec ./node_modules/.bin/tsx --tsconfig ./tsconfig.json server.ts
+```
 
 **Claude Code:**
 
 ```bash
-claude mcp add lp-operator -- npx tsx /ABSOLUTE/PATH/repo/mcp/server.ts
+claude mcp add lp-operator -- bash /ABSOLUTE/PATH/lp-operator-launch.sh
+claude mcp list                      # lp-operator ✓ connected
 ```
 
-**Codex / generic MCP config:**
+In-session: `/mcp` lists the server and reconnects it after you edit the code or config (no need to
+restart Claude Code). Startup diagnostics go to stderr — chain, operator, key source, and per-manager
+`authorized=true|false`.
+
+**Codex** (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.lp-operator]
+command = "bash"
+args = ["/ABSOLUTE/PATH/lp-operator-launch.sh"]
+
+# Or inline, without a launcher:
+# command = "/home/you/.nvm/versions/node/v20.20.2/bin/npx"
+# args = ["tsx", "/ABSOLUTE/PATH/repo/mcp/server.ts"]
+# env = { ARBITRUM_RPC_URL = "https://…", OPERATOR_KEYSTORE_PASSWORD = "…", MCP_CONFIG = "/ABSOLUTE/PATH/repo/mcp/mcp.config.json" }
+```
+
+**Any other MCP client** (generic JSON form):
 
 ```json
 {
   "mcpServers": {
     "lp-operator": {
-      "command": "npx",
-      "args": ["tsx", "/ABSOLUTE/PATH/repo/mcp/server.ts"],
-      "env": {
-        "OPERATOR_PRIVATE_KEY": "0x...",
-        "UNICHAIN_RPC_URL": "https://...",
-        "MCP_CONFIG": "/ABSOLUTE/PATH/repo/mcp/mcp.config.json"
-      }
+      "command": "bash",
+      "args": ["/ABSOLUTE/PATH/lp-operator-launch.sh"],
+      "env": { "MCP_CONFIG": "/ABSOLUTE/PATH/repo/mcp/mcp.config.json" }
     }
   }
 }
@@ -88,11 +165,28 @@ Then just talk to the agent: *"Show my positions on Unichain and recenter the on
 range."* The agent calls `get_portfolio` → `propose_recenter` (shows the simulated plan) → after you
 confirm → `execute_recenter`.
 
+### 6. Install the agent skill (recommended)
+
+`mcp/skill/SKILL.md` is the operating manual for the agent itself: read-before-write order, raw base
+units, intent TTL, oracle-failure diagnosis, and the wallet rules (never accept a private key in chat,
+never switch wallets unasked). It is versioned with the server, so install it by symlink:
+
+```bash
+mkdir -p ~/.claude/skills ~/.codex/skills
+ln -sfn /ABSOLUTE/PATH/repo/mcp/skill ~/.claude/skills/lp-operator
+ln -sfn /ABSOLUTE/PATH/repo/mcp/skill ~/.codex/skills/lp-operator
+```
+
 ## Tools
 
 | Tool | Guard | What it does |
 |---|---|---|
-| `get_status` | read | Chain, operator address, execute flag, per-manager authorization |
+| `get_status` | read | Chain, operator address + key source, gas balance, execute flag, per-manager authorization |
+| `get_wallet` | read | Active wallet: address, source, native balance, gas price, affordable ops |
+| `list_wallets` | read | Keystores in `wallet.dir` (addresses read from the files, nothing decrypted) |
+| `generate_wallet` | wallet | New encrypted keystore; returns the **address only**, never the key |
+| `import_wallet` | wallet | Adopt a v3 keystore (path/JSON) or migrate `OPERATOR_PRIVATE_KEY` (`fromEnv`) |
+| `use_wallet` | wallet | Hot-swap the signer: rebuild, drop pending intents, re-check authorization |
 | `get_portfolio` | read | All open positions (UniLens.positions) |
 | `get_manager_config` | read | Owner/fee/treasury, managed stables (decimals+idle), pools+prices |
 | `list_positions` | read | Compact salt-keyed list (inputs for recenter/claim/reinvest) |
@@ -110,6 +204,11 @@ A proposed intent expires after `intentTtlBlocks` blocks; execute re-simulates b
 
 ## Notes / limits (v1)
 
+- **Keystore crypto** lives in `wallet.ts` and uses `ox/Keystore` (ox ships inside viem — zero new
+  dependencies, one copy of the `@noble/*` primitives). Only the **synchronous** API is used:
+  `toKeyAsync`/`scryptAsync` in ox 0.14.x ignore the keystore's `r`/`p` and reject geth-standard files
+  as "corrupt keystore". Generated keystores always use `r=8, p=1`; unlocking costs ~1.5 s of CPU at
+  `n=262144` (boot and explicit wallet tools only, never a hot path).
 - One chain per server instance (`chainId` in config); run several instances for several chains.
 - Sizing needs a `StateView` address for the chain (see `config/deployments.json`); Unichain Sepolia
   (`1301`) currently has none, so use a chain where `stateView` is set.

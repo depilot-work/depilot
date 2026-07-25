@@ -9,17 +9,20 @@
   },
   "scripts": {
     "start": "tsx --tsconfig ./tsconfig.json server.ts",
-    "typecheck": "tsc --noEmit -p ./tsconfig.json"
+    "typecheck": "tsc --noEmit -p ./tsconfig.json",
+    "selftest": "tsx --tsconfig ./tsconfig.json keystore.selftest.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
     "zod": "^4.4.3"
   },
   "peerDependencies": {
-    "viem": "^2.21.0"
+    "viem": "^2.21.0",
+    "ox": ">=0.14.29"
   },
   "devDependencies": {
     "tsx": "^4.23.1"
   },
+  "comment_ox": "ox is viem's own dependency (viem -> ox), used ONLY for Web3 Secret Storage keystore encrypt/decrypt in wallet.ts. Declared as a peer (never installed here, thanks to .npmrc omit=peer) so exactly one copy of the @noble/* primitives exists — the same one viem uses.",
   "comment": "viem is a peerDependency provided by the parent repo — the reused planner/contracts modules under ../src resolve it from the repo-root node_modules (Node walks up from src/). Install the runtime deps at the repo ROOT so both the planner and this server share one resolution root (see mcp/README.md)."
 }

@@ -54,6 +54,14 @@ export class IntentStore {
     this.map.delete(id.toLowerCase());
   }
 
+  // Every stored intent was simulated FROM a specific operator account, so a wallet switch invalidates
+  // all of them (a new operator may not even be authorized). Returns how many were dropped.
+  clear(): number {
+    const n = this.map.size;
+    this.map.clear();
+    return n;
+  }
+
   // A plan is stale once the chain has advanced past its TTL — force a re-propose so sizing/limits are
   // re-derived from a fresh price.
   isExpired(intent: Intent, currentBlock: bigint, ttlBlocks: number): boolean {

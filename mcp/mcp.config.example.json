@@ -13,6 +13,11 @@
     },
     "requireSimulate": true
   },
-  "intentTtlBlocks": 20,
+  "wallet": {
+    "dir": "./keystore",
+    "password": "change-me — or drop this line and export OPERATOR_KEYSTORE_PASSWORD instead",
+    "scrypt": { "n": 262144 }
+  },
+  "intentTtlBlocks": 200,
   "execute": false
 }
