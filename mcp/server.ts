@@ -30,8 +30,11 @@ import {
   type ConfigDraft,
 } from "./setup.js";
 import { ok, fail } from "./json.js";
+import pkg from "./package.json";
 
-const VERSION = "0.2.0";
+// Single source of truth for the version, kept in step with the web app's package.json by convention.
+// esbuild inlines it into the bundle; tsx resolves it from disk when running from source.
+const VERSION = pkg.version;
 
 // ---- reusable zod pieces ----
 const zAddress = z

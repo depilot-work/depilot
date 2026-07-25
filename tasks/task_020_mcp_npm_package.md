@@ -27,7 +27,7 @@ revert", not "is a good trade"), breaking offline/fork runs and introducing sile
 | File | Purpose |
 |---|---|
 | `mcp/build.mjs` **(new)** | esbuild → `dist/server.mjs` (ESM, node20, shebang, sourcemap, `--legal-comments=external`, no minify) + a **secret scan** of the artifact that fails the build |
-| `mcp/package.json` | `@envelop/mcp-lp`, `bin: envelop-mcp-lp`, `files` allowlist, exact-pinned devDeps, viem/ox as *optional peers* (built from the repo root, never installed twice) |
+| `mcp/package.json` | `@envelop/mcp-lp` (version tracks the web app: **0.3.0**), `bin: envelop-mcp-lp`, `files` allowlist, exact-pinned devDeps, viem/ox as *optional peers* (built from the repo root, never installed twice) |
 | `mcp/ci-publish.sh` **(new)** | tag↔version gate, typecheck+selftest+build, `.npmrc` from `CI_JOB_TOKEN`, `npm publish` |
 | `.gitlab-ci.yml` | `mcp-typecheck` now also builds (artifact `mcp/dist/`); new `mcp-publish` on `mcp-v*` tags |
 | `mcp/config.ts` | **multi-chain schema** (`chains: { <id>: { rpcUrl/rpcUrlEnv, execute, managers, addresses? } }`), config discovery (`$MCP_CONFIG` → `--config` → `./envelop-mcp-lp.json` → XDG), paths resolved against the config's dir, legacy flat config folded in |
