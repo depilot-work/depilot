@@ -35,6 +35,23 @@ const PolicySchema = z.object({
   requireSimulate: z.boolean().default(true),
 });
 
+const WalletSchema = z.object({
+  // Directory holding Web3 Secret Storage (v3) keystore files. Relative paths resolve against mcp/.
+  // Gitignored: it holds encrypted operator keys.
+  dir: z.string().default("./keystore"),
+  // Which keystore in `dir` to unlock at startup. Optional: wallet.state.json (written by use_wallet)
+  // wins, and a directory with exactly one keystore needs no pointer at all.
+  active: z.string().optional(),
+  // Password precedence: OPERATOR_KEYSTORE_PASSWORD (env) → passwordFile → this. The inline form is
+  // what the operator asked for; it means the password sits on disk next to the keystore, so the only
+  // protection left is file permissions (chmod 600). The server warns loudly when it uses this path.
+  password: z.string().optional(),
+  passwordFile: z.string().optional(),
+  // scrypt cost for keystores WE generate. r=8, p=1 are fixed (geth standard) and deliberately not
+  // configurable — see wallet.ts. n=262144 ≈ 1.3-2.6 s per unlock; 8192 is `cast wallet`'s cheap default.
+  scrypt: z.object({ n: z.number().int().positive().default(262_144) }).prefault({}),
+});
+
 const ConfigSchema = z.object({
   chainId: z.number().int().positive(),
   // Optional explicit RPC URL; otherwise the per-chain env var (RPC_ENV_BY_CHAIN_ID) is used.
@@ -44,9 +61,14 @@ const ConfigSchema = z.object({
   // own default is applied. zod v4's .default({}) would short-circuit to a literal {} with every
   // field undefined at runtime — a silent hole in the policy guard.
   policy: PolicySchema.prefault({}),
+  // Encrypted-keystore operator wallets. Absent ⇒ the server falls back to OPERATOR_PRIVATE_KEY and
+  // behaves exactly as before; the wallet_* tools then report the env source and refuse to switch.
+  wallet: WalletSchema.optional(),
   // A proposed intent is only executable within this many blocks of the block it was simulated at
   // (price/tick drift past that ⇒ re-propose). execute is re-simulated regardless.
-  intentTtlBlocks: z.number().int().positive().default(20),
+  // 200 blocks: on fast chains a block is sub-second (Arbitrum ~0.25 s ⇒ 20 blocks was ~5 s, which
+  // expired between propose and execute), while re-simulation at execute is what actually guards price.
+  intentTtlBlocks: z.number().int().positive().default(200),
   // Master switch: false ⇒ propose/read only (execute_* refuse). A safe default for first bring-up.
   execute: z.boolean().default(false),
 });
@@ -54,9 +76,12 @@ const ConfigSchema = z.object({
 export type ManagerType = z.infer<typeof ManagerEntrySchema>["type"];
 export type ManagerEntry = z.infer<typeof ManagerEntrySchema>;
 export type PolicyConfig = z.infer<typeof PolicySchema>;
+export type WalletConfig = z.infer<typeof WalletSchema>;
 export type McpConfig = z.infer<typeof ConfigSchema> & { rpcUrl: string };
 
-function here() {
+// The package directory (mcp/). Relative paths in the config resolve against it, not against the
+// caller's cwd — an MCP client spawns this server from wherever it likes.
+export function here() {
   return dirname(fileURLToPath(import.meta.url));
 }
 

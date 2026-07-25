@@ -15,12 +15,17 @@ export function makeClients(chainId: number, rpcUrl: string, account: Account) {
         rpcUrls: { default: { http: [rpcUrl] } },
       });
 
-  const transport = http(rpcUrl);
-  const publicClient = createPublicClient({ chain, transport });
-  // nonceManager on the account serializes nonces across back-to-back writes (the server executes
-  // intents one at a time, but this keeps retries/parallel reads from colliding).
-  const walletClient = createWalletClient({ chain, account, transport });
-  return { publicClient, walletClient, chain };
+  const publicClient = createPublicClient({ chain, transport: http(rpcUrl) });
+  return { publicClient, walletClient: makeWalletClient(chain, rpcUrl, account), chain };
+}
+
+// Split out so a wallet switch can rebuild ONLY the signing client (same chain, same RPC) and assign it
+// back onto the live Clients object — the Writer reads its account through
+// `clients.walletClient.account`, so replacing the client in place is all a hot swap needs.
+// nonceManager on the account serializes nonces across back-to-back writes (the server executes intents
+// one at a time, but this keeps retries/parallel reads from colliding).
+export function makeWalletClient(chain: Chain, rpcUrl: string, account: Account) {
+  return createWalletClient({ chain, account, transport: http(rpcUrl) });
 }
 
 export type Clients = ReturnType<typeof makeClients>;
