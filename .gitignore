@@ -6,6 +6,8 @@
 # lp-operator-mcp — local secrets + machine-specific config. NEVER commit.
 mcp/.env
 mcp/mcp.config.json
+mcp/mcp.config.*.json
+!mcp/mcp.config.example.json
 mcp/node_modules/
 # encrypted operator keystores (v3) + the active-wallet pointer. A trailing comment on the SAME line
 # would become part of the pattern (git only treats a leading # as a comment) and match nothing.

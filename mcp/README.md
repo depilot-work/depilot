@@ -113,44 +113,55 @@ Sanity-check the keystore layer any time with `npm run selftest` (official spec 
 generate/unlock round-trip). Files are geth-compatible:
 `cast wallet address --keystore mcp/keystore/op-0x….json` prints the same address.
 
-### 5. Connect to an MCP client
+### 5. Connect to an MCP client — one server per chain
 
-Both clients spawn the server over **stdio**. The recommended shape is a tiny launcher script, so the
-Node version, the RPC URL and the password live in one place instead of being duplicated per client:
+A process serves exactly **one chain**, so run one instance per chain: a config file each, one launcher
+that takes the chain as an argument, and one registration each. Tool names are identical across
+instances; the client namespaces them (`mcp__lp-operator-arb__get_status`), so name servers after chains.
+
+**Where the RPC comes from:** `rpcUrl` in the config if present, otherwise the chain's env var from
+`config/chains.ts` — 1 `MAINNET_RPC_URL`, 130 `UNICHAIN_RPC_URL`, 1301 `UNICHAIN_SEPOLIA_RPC_URL`,
+8453 `BASE_RPC_URL`, 42161 `ARBITRUM_RPC_URL`. The launcher below exports all of them from
+`stablelp-ui/.env`; each server takes the one matching its `chainId`. (The UI's `/api/rpc/<id>` proxy is
+browser-only and useless here.)
 
 ```bash
-# ~/.local/bin/lp-operator-launch.sh   (chmod 700)
+# ~/.claude/lp-operator-launch.sh <chain>     (chmod 700)
 #!/usr/bin/env bash
 set -euo pipefail
+chain="${1:?usage: lp-operator-launch.sh <chain>}"
 export PATH="$HOME/.nvm/versions/node/v20.20.2/bin:$PATH"   # Node 20+ for tsx
 cd /ABSOLUTE/PATH/repo/mcp
-export ARBITRUM_RPC_URL="$(grep -E '^ARBITRUM_RPC_URL=' ../.env | cut -d= -f2-)"
-export OPERATOR_KEYSTORE_PASSWORD="…"                       # or rely on wallet.passwordFile
+export MCP_CONFIG="$PWD/mcp.config.$chain.json"
+set -a; . <(grep -E '^[A-Z0-9_]+_RPC_URL=' ../.env); set +a
 exec ./node_modules/.bin/tsx --tsconfig ./tsconfig.json server.ts
 ```
 
-**Claude Code:**
+No key and no password in the launcher: the keystore + `wallet` config cover both.
+
+**Claude Code** — note that servers are registered **per project scope**, so run this from the directory
+you actually work in, or the server won't show up there:
 
 ```bash
-claude mcp add lp-operator -- bash /ABSOLUTE/PATH/lp-operator-launch.sh
-claude mcp list                      # lp-operator ✓ connected
+claude mcp add lp-operator-arb -- bash ~/.claude/lp-operator-launch.sh arbitrum
+claude mcp add lp-operator-eth -- bash ~/.claude/lp-operator-launch.sh mainnet
+claude mcp list                      # ✔ Connected for each
 ```
 
-In-session: `/mcp` lists the server and reconnects it after you edit the code or config (no need to
-restart Claude Code). Startup diagnostics go to stderr — chain, operator, key source, and per-manager
+In-session, `/mcp` lists the servers and reconnects one after you edit the code or a config (no client
+restart). Startup diagnostics go to stderr — chain, operator, key source, per-manager
 `authorized=true|false`.
 
 **Codex** (`~/.codex/config.toml`):
 
 ```toml
-[mcp_servers.lp-operator]
+[mcp_servers.lp-operator-arb]
 command = "bash"
-args = ["/ABSOLUTE/PATH/lp-operator-launch.sh"]
+args = ["/ABSOLUTE/PATH/lp-operator-launch.sh", "arbitrum"]
 
-# Or inline, without a launcher:
-# command = "/home/you/.nvm/versions/node/v20.20.2/bin/npx"
-# args = ["tsx", "/ABSOLUTE/PATH/repo/mcp/server.ts"]
-# env = { ARBITRUM_RPC_URL = "https://…", OPERATOR_KEYSTORE_PASSWORD = "…", MCP_CONFIG = "/ABSOLUTE/PATH/repo/mcp/mcp.config.json" }
+[mcp_servers.lp-operator-eth]
+command = "bash"
+args = ["/ABSOLUTE/PATH/lp-operator-launch.sh", "mainnet"]
 ```
 
 **Any other MCP client** (generic JSON form):
@@ -158,14 +169,20 @@ args = ["/ABSOLUTE/PATH/lp-operator-launch.sh"]
 ```json
 {
   "mcpServers": {
-    "lp-operator": {
+    "lp-operator-arb": {
       "command": "bash",
-      "args": ["/ABSOLUTE/PATH/lp-operator-launch.sh"],
-      "env": { "MCP_CONFIG": "/ABSOLUTE/PATH/repo/mcp/mcp.config.json" }
+      "args": ["/ABSOLUTE/PATH/lp-operator-launch.sh", "arbitrum"]
     }
   }
 }
 ```
+
+**Across chains:** the operator is the same EOA everywhere, so sharing `wallet.dir` is intended — but
+each chain needs its own `setOperator(op,true)`, its own gas, and its own oracle + feeds.
+`<wallet.dir>/active.state` is shared, so a `use_wallet` in one instance changes which keystore the
+others load on their next start (running signers are untouched); give each config its own `dir` if you
+want per-chain wallets. `policy`, the rate limiter, the intent store and `execute` are per process —
+independent budgets, and an `intentId` from one server means nothing to another.
 
 Then just talk to the agent: *"Show my positions on Unichain and recenter the one that drifted out of
 range."* The agent calls `get_portfolio` → `propose_recenter` (shows the simulated plan) → after you
