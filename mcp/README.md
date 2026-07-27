@@ -5,11 +5,32 @@ act as the **operator** of your Envelop Uniswap v4 LP managers (`StableLPManager
 The agent reads your portfolio and proposes/executes `allocate` · `recenter` · `claimFees` · `reinvest`
 through named tools — it never sees your private key.
 
-One process serves **every chain** you configure. Install it from npm; nothing is cloned or compiled.
+One process serves **every chain** you configure. Install it from the package registry; nothing is cloned
+or compiled.
+
+It is published to the **GitLab npm Package Registry of this project** — *not* to npmjs.org — so point the
+`@envelop` scope at it once. The project is public: no token, no `npm login`.
 
 ```bash
+npm config set @envelop:registry https://gitlab.com/api/v4/projects/83757781/packages/npm/
 npx -y @envelop/mcp-lp        # or: npm i -g @envelop/mcp-lp && envelop-mcp-lp
 ```
+
+Package page: [`@envelop/mcp-lp`](https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages).
+`npm view @envelop/mcp-lp version` (once the scope is set) reports the latest published version.
+
+Prefer not to touch your global npm config? Put the same line in an `.npmrc` next to the project you work
+in — same effect, local scope:
+
+```bash
+echo '@envelop:registry=https://gitlab.com/api/v4/projects/83757781/packages/npm/' >> .npmrc
+```
+
+> **Scope it — don't override the whole registry.** `npx --registry=<gitlab url> @envelop/mcp-lp` looks
+> equivalent and is not: it redirects *every* package to GitLab, and while GitLab forwards metadata for
+> unknown packages to npmjs.org it hands back its own tarball URLs, so the install dies on
+> `404 '@scure/base@https://gitlab.com/.../@scure/base/-/base-2.2.0.tgz' is not in this registry`. The
+> `@envelop:`-scoped form sends only this one scope to GitLab and leaves everything else on npmjs.
 
 ## Why this is safe
 
@@ -33,9 +54,11 @@ LLM agent ──stdio(MCP)──► envelop-mcp-lp ──viem──► your RPC 
                            in this process)
 ```
 
-The published binary is a single self-contained file (~2 MB, zero dependencies): the planner/liquidity
-math and ABIs it shares with the stablelp-ui frontend are compiled in, so the transactions it builds are
-byte-identical to what the app sends via wagmi.
+The published binary is a single self-contained file (`dist/server.mjs`, ~2 MB, no `dependencies` of its
+own): the planner/liquidity math and ABIs it shares with the stablelp-ui frontend are compiled in, so the
+transactions it builds are byte-identical to what the app sends via wagmi. (`viem`/`ox` are declared as
+*optional peers* for the from-source build; npm still materialises them on install, so you will see ~20
+packages appear — the running server does not load any of them.)
 
 ## What ships with the package and what you provide
 
@@ -131,6 +154,10 @@ file → `wallet.active` → the only managed keystore → `OPERATOR_PRIVATE_KEY
 
 ### 5. Connect an MCP client
 
+Every command below resolves `@envelop/mcp-lp` through npm, so the `@envelop:registry` line from the top
+of this README must already be in place — otherwise the client starts the server, `npx` 404s, and the
+connection just fails.
+
 **Claude Code** — note that servers are registered **per project scope**, so run this from the directory
 you work in:
 
@@ -212,7 +239,12 @@ npm start                   # run from source via tsx (Node 20+: tsx needs Array
 npm pack                    # what CI publishes on a mcp-v* tag
 ```
 
-Publishing happens in GitLab CI on a `mcp-v<version>` tag, into the project's npm Package Registry.
+Publishing happens in GitLab CI on a `mcp-v<version>` tag (`ci-publish.sh`), into this project's npm
+Package Registry — `https://gitlab.com/api/v4/projects/83757781/packages/npm/`, browsable under
+[Deploy → Package Registry](https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages). GitLab accepts
+publishes only through the **project-level** endpoint, and the scope must be the root namespace
+(`@envelop`) so consumers can install without overriding their default registry for everything else.
+The tag must match `package.json`'s `version` or the job fails.
 
 ## Notes / limits
 

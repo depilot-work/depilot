@@ -1,10 +1,13 @@
 ---
 name: envelop-mcp-lp
-description: Use when operating Envelop Uniswap v4 LP managers through the envelop-mcp-lp MCP server (StableLPManager / VolatileLPManager) — reading a portfolio, allocating idle balance, recentering a drifted position, claiming or reinvesting fees, diagnosing a failed operator swap, setting the server up for the first time, or managing its operator wallet. Trigger on "recenter", "allocate", "claim fees", "reinvest", "LP position", "unisafe manager", or any envelop-mcp-lp tool call.
-version: 2.0.0
+description: Use when operating Envelop Uniswap v4 LP managers through the envelop-mcp-lp MCP server (StableLPManager / VolatileLPManager) — reading a portfolio, allocating idle balance, recentering a drifted position, claiming or reinvesting fees, diagnosing a failed operator swap, installing/connecting the server or setting it up for the first time, or managing its operator wallet. Trigger on "recenter", "allocate", "claim fees", "reinvest", "LP position", "unisafe manager", or any envelop-mcp-lp tool call.
+version: 2.1.0
 metadata:
   audience: agents operating live on-chain LP positions
   server: envelop-mcp-lp (@envelop/mcp-lp)
+  package: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
+  registry: https://gitlab.com/api/v4/projects/83757781/packages/npm/
+  source: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp
 ---
 
 # Operating LP positions via envelop-mcp-lp
@@ -14,6 +17,41 @@ real funds inside a manager. Read this before the first tool call of a session.
 
 One server process serves **every configured chain**, so nearly every tool takes a `chainId`. Start with
 `get_status` / `list_chains` and always tell the human which chain you acted on.
+
+## Where the server comes from (when its tools aren't there at all)
+
+If no `envelop-mcp-lp` tool is available in the session, the server isn't connected yet — that's an
+install step for the **human**, not something you can fix with a tool call.
+
+It ships as **`@envelop/mcp-lp`** in the stablelp-ui project's **GitLab npm Package Registry** — it is
+**not on npmjs.org**, so a bare `npx -y @envelop/mcp-lp` 404s. The `@envelop` scope has to be pointed at
+that registry once. The project is public: no token, no `npm login`.
+
+```bash
+npm config set @envelop:registry https://gitlab.com/api/v4/projects/83757781/packages/npm/
+claude mcp add envelop-mcp-lp -- npx -y @envelop/mcp-lp   # per project scope; run it where you work
+claude mcp list                                            # ✔ Connected
+```
+
+Codex (`~/.codex/config.toml`) — same registry line first, then:
+
+```toml
+[mcp_servers.envelop-mcp-lp]
+command = "npx"
+args = ["-y", "@envelop/mcp-lp"]
+```
+
+Use the **`@envelop:`-scoped** form above. Don't suggest `npx --registry=<gitlab url>` as a shortcut: it
+points every package at GitLab and the install dies fetching a transitive dep's tarball (`404 … is not in
+this registry`).
+
+- Package page — https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
+- Source + full README — https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp
+- Released on a `mcp-v<version>` tag by CI; `npm view @envelop/mcp-lp version` (with the scope configured)
+  tells you what the latest published version is.
+
+The published binary is a single self-contained file with zero runtime dependencies — only Node ≥20.9 is
+required, nothing is cloned or compiled. After the client reconnects, continue at **First run** below.
 
 ## What you can and cannot do
 
