@@ -5,7 +5,7 @@ import { encodeFunctionData, type Address, type Hex } from "viem";
 import { VolatileLPManagerAbi } from "@abi/index";
 import { deploymentAddresses } from "@/lib/contracts";
 import { useCreateManagerBase } from "@/hooks/useCreateManagerBase";
-import type { PoolKey } from "@/lib/types";
+import { isValidPoolKey, type PoolKey } from "@/lib/types";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 
@@ -22,8 +22,10 @@ export function useCreateVolatileManager(args: {
   const impl = chainId !== undefined ? deploymentAddresses(chainId).volatileImpl : undefined;
   const desc = descriptor ?? (chainId !== undefined ? deploymentAddresses(chainId).descriptor : undefined) ?? ZERO;
 
+  // Same guard as the Stable hook: a pool key with an unresolved (0) or non-integer tickSpacing
+  // cannot be ABI-encoded, and this memo runs on every render — bail instead of throwing.
   const initData = useMemo<Hex | undefined>(() => {
-    if (!owner || pools.length === 0) return undefined;
+    if (!owner || pools.length === 0 || !pools.every(isValidPoolKey)) return undefined;
     return encodeFunctionData({
       abi: VolatileLPManagerAbi,
       functionName: "initialize",

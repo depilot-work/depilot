@@ -54,15 +54,29 @@ const TICKS_PER_DECADE = Math.log(10) / Math.log(1.0001);
 
 // tickSpacing-aligned tick of the 1:1 real-value price, accounting for the decimal gap between the
 // two currencies. Zero when decimals match (or are unknown).
+// A tickSpacing we can actually snap to: a finite positive integer. Anything else (0 from an
+// unresolved gateway poolId, NaN from `Number(undefined)` on a malformed API row, a hand-typed
+// blank field) would silently turn every tick below into NaN, and NaN reaches viem's int24 encoder
+// as `BigInt(NaN)` — a RangeError thrown mid-render. Reject it here instead.
+function usableSpacing(tickSpacing: number): boolean {
+  return Number.isInteger(tickSpacing) && tickSpacing > 0;
+}
+
 export function parityTick(tickSpacing: number, decimals0?: number, decimals1?: number): number {
-  if (decimals0 == null || decimals1 == null || decimals0 === decimals1) return 0;
+  if (!usableSpacing(tickSpacing)) return 0;
+  if (decimals0 == null || decimals1 == null || !Number.isFinite(decimals0) || !Number.isFinite(decimals1)) return 0;
+  if (decimals0 === decimals1) return 0;
   const raw = (decimals1 - decimals0) * TICKS_PER_DECADE;
   return Math.round(raw / tickSpacing) * tickSpacing;
 }
 
 // Symmetric, tickSpacing-aligned range of ±(spacing*100) centered on a given tick (snapped to
 // spacing). Use with the pool's live tick for a range that's guaranteed to contain the price.
+// Returns the degenerate {0, 0} when the inputs cannot produce a real range (unusable spacing, or a
+// non-finite tick). That is deliberately *not* a valid range — `isValidPoolConfig` rejects it, so the
+// caller blocks the pool instead of encoding NaN into calldata.
 export function rangeAroundTick(tickSpacing: number, tick: number): { tickLower: number; tickUpper: number } {
+  if (!usableSpacing(tickSpacing) || !Number.isFinite(tick)) return { tickLower: 0, tickUpper: 0 };
   const half = tickSpacing * 100;
   const center = Math.round(tick / tickSpacing) * tickSpacing;
   return { tickLower: center - half, tickUpper: center + half };

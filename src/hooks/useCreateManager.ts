@@ -5,7 +5,7 @@ import { encodeFunctionData, type Address, type Hex } from "viem";
 import { StableLPManagerAbi } from "@abi/index";
 import { deploymentAddresses } from "@/lib/contracts";
 import { useCreateManagerBase } from "@/hooks/useCreateManagerBase";
-import type { PoolConfig } from "@/lib/types";
+import { isValidPoolConfig, type PoolConfig } from "@/lib/types";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 
@@ -23,8 +23,11 @@ export function useCreateManager(args: {
   const impl = chainId !== undefined ? deploymentAddresses(chainId).impl : undefined;
   const desc = descriptor ?? (chainId !== undefined ? deploymentAddresses(chainId).descriptor : undefined) ?? ZERO;
 
+  // Encoding runs on every render, so an unencodable pool (NaN tick from a half-typed field, a pool
+  // whose spacing never resolved) would throw a RangeError out of render and blank the page. Bail to
+  // `undefined` instead: the caller shows "…" for the predicted address and keeps Create disabled.
   const initData = useMemo<Hex | undefined>(() => {
-    if (!owner || pools.length === 0) return undefined;
+    if (!owner || pools.length === 0 || !pools.every(isValidPoolConfig)) return undefined;
     return encodeFunctionData({
       abi: StableLPManagerAbi,
       functionName: "initialize",

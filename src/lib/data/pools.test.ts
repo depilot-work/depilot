@@ -119,6 +119,14 @@ describe("parityTick", () => {
   it("snaps to tickSpacing", () => {
     expect(Math.abs(parityTick(60, 18, 6) % 60)).toBe(0);
   });
+  // `Number(undefined)` on a malformed API row yields NaN, which is not `== null` — it used to slip
+  // past the decimals guard and poison the arithmetic.
+  it("0 for an unusable tickSpacing or NaN decimals", () => {
+    expect(parityTick(0, 18, 6)).toBe(0);
+    expect(parityTick(NaN, 18, 6)).toBe(0);
+    expect(parityTick(1, NaN, 6)).toBe(0);
+    expect(parityTick(1, 18, NaN)).toBe(0);
+  });
 });
 
 describe("rangeAroundTick", () => {
@@ -129,6 +137,24 @@ describe("rangeAroundTick", () => {
   it("snaps the center to tickSpacing", () => {
     // tick 57 with spacing 10 → center 60 → [ -940, 1060 ]
     expect(rangeAroundTick(10, 57)).toEqual({ tickLower: -940, tickUpper: 1060 });
+  });
+
+  // Regression: a gateway pool whose tickSpacing could not be recovered from its poolId arrives as
+  // 0, and `Math.round(tick / 0) * 0` is NaN. That NaN used to reach viem's int24 encoder and throw
+  // `RangeError: The number NaN cannot be converted to a BigInt` out of a render, blanking the page.
+  it("never returns NaN for an unusable tickSpacing", () => {
+    for (const spacing of [0, NaN, -60, 1.5, Infinity]) {
+      const r = rangeAroundTick(spacing, 57);
+      expect(Number.isFinite(r.tickLower)).toBe(true);
+      expect(Number.isFinite(r.tickUpper)).toBe(true);
+    }
+    // The degenerate range is deliberately invalid, so isValidPoolConfig rejects the pool.
+    expect(rangeAroundTick(0, 57)).toEqual({ tickLower: 0, tickUpper: 0 });
+  });
+
+  it("never returns NaN for a non-finite tick", () => {
+    expect(rangeAroundTick(10, NaN)).toEqual({ tickLower: 0, tickUpper: 0 });
+    expect(rangeAroundTick(10, Infinity)).toEqual({ tickLower: 0, tickUpper: 0 });
   });
 });
 

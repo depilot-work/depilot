@@ -104,6 +104,8 @@ export async function fetchGatewayPools(
         [d0, d1] = [d1, d0];
       }
       const fee = Number(p.feeTier ?? 0);
+      const tickSpacing = resolveTickSpacing(p.id, c0, c1, fee);
+      if (tickSpacing === 0) continue; // no hooks=0 poolId match → hooked or exotic spacing; not usable
       const tvl = p.totalLiquidity?.value;
       // Fee APR from 1-day volume: dailyFees = volume1Day * feeRate (fee is feeTier in 1e-6).
       const aprPct = feeAprPct((p.volume1Day?.value ?? 0) * (fee / 1e6), tvl);
@@ -112,7 +114,7 @@ export async function fetchGatewayPools(
         currency0: c0,
         currency1: c1,
         fee,
-        tickSpacing: resolveTickSpacing(p.id, c0, c1, fee),
+        tickSpacing,
         hooks: ZERO_HOOKS,
         symbol0: s0,
         symbol1: s1,

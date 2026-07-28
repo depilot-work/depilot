@@ -215,7 +215,15 @@ function ManualPoolForm({ onAdd }: { onAdd: (p: PoolCandidate) => void }) {
   const [c1, setC1] = useState("");
   const [fee, setFee] = useState("3000");
   const [spacing, setSpacing] = useState("60");
-  const valid = isAddress(c0) && isAddress(c1) && c0.toLowerCase() !== c1.toLowerCase();
+  // A blank fee/spacing parses to 0 and produces a pool key that cannot be encoded — block it here.
+  const valid =
+    isAddress(c0) &&
+    isAddress(c1) &&
+    c0.toLowerCase() !== c1.toLowerCase() &&
+    Number.isInteger(Number(fee)) &&
+    Number(fee) > 0 &&
+    Number.isInteger(Number(spacing)) &&
+    Number(spacing) > 0;
 
   function submit() {
     if (!valid) return;

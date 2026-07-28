@@ -24,7 +24,7 @@ import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
 import { fmtFeePct } from "@/lib/format";
 import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
-import type { PoolConfig, PoolKey } from "@/lib/types";
+import { isValidPoolConfig, isValidPoolKey, type PoolConfig, type PoolKey } from "@/lib/types";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 const PRESETS = [
@@ -108,13 +108,16 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
   // salt binds keccak256(initData), so name + selection feed the hook reactively (prediction stays live).
   const impl = isStable ? deploymentAddresses(chainId).impl : deploymentAddresses(chainId).volatileImpl;
   const descriptor = deploymentAddresses(chainId).descriptor ?? ZERO;
+  // A pool whose numbers cannot be encoded (unresolved tickSpacing from discovery, and therefore a
+  // degenerate range) must never reach encodeFunctionData — it would throw mid-render.
+  const poolsEncodable = isStable ? pools.every(isValidPoolConfig) : poolKeys.every(isValidPoolKey);
   const initData = useMemo<Hex | undefined>(() => {
-    if (!address || count === 0 || nameTooLong) return undefined;
+    if (!address || count === 0 || nameTooLong || !poolsEncodable) return undefined;
     const nm = encodeManagerName(name);
     return isStable
       ? encodeFunctionData({ abi: StableLPManagerAbi, functionName: "initialize", args: [{ owner: address, name: nm, descriptor, pools }] })
       : encodeFunctionData({ abi: VolatileLPManagerAbi, functionName: "initialize", args: [{ owner: address, name: nm, descriptor, pools: poolKeys }] });
-  }, [isStable, address, name, nameTooLong, count, pools, poolKeys, descriptor]);
+  }, [isStable, address, name, nameTooLong, count, pools, poolKeys, descriptor, poolsEncodable]);
 
   const { create, isPending, isConfirming, isConfirmed, createdAddress, error, reset } = useCreateManagerBase({
     impl,
@@ -153,7 +156,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
   const removeManualPool = (k: string) => setManualPools((prev) => prev.filter((p) => poolCandidateKey(p) !== k));
 
   function deploy() {
-    if (!address || count === 0 || nameTooLong) return;
+    if (!address || count === 0 || nameTooLong || !poolsEncodable) return;
     create();
   }
 
@@ -353,12 +356,20 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
               <Row k="Pools" v={String(count)} />
               <Row k="Deploy cost" v="~ gas only" />
             </div>
+            {!poolsEncodable && (
+              <Notice tone="warn">
+                One of the selected pools is missing its tick spacing, so its range cannot be computed.
+                Go back and pick a different pool, or add it from the Manual tab.
+              </Notice>
+            )}
             {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
             <div className="flex justify-between pt-1">
               <button className="btn-secondary" onClick={() => setStep(2)}>Back</button>
               <button
                 className="btn-accent"
-                disabled={isPending || isConfirming || count === 0 || nameTooLong || (isStable && ticksLoading)}
+                disabled={
+                  isPending || isConfirming || count === 0 || nameTooLong || !poolsEncodable || (isStable && ticksLoading)
+                }
                 onClick={deploy}
               >
                 {isPending

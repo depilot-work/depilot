@@ -58,6 +58,18 @@ const FIXTURE = {
         token0: gwToken(USDC, "USDC"),
         token1: gwToken(USDT0, "USDT0"),
       },
+      {
+        // Hookless, stable/stable, plenty of TVL — but the poolId matches no tickSpacing in range, so
+        // resolveTickSpacing returns 0. Shipping it would hand the create flow a pool whose default
+        // range computes to NaN. Must be dropped here, exactly as fetchTopV4Pools already does.
+        id: "0x" + "55".repeat(32),
+        protocolVersion: "V4",
+        feeTier: 100,
+        hook: { address: "" },
+        totalLiquidity: { value: 7_000_000 },
+        token0: gwToken(USDC, "USDC"),
+        token1: gwToken(USDT0, "USDT0"),
+      },
     ],
   },
 };
@@ -70,7 +82,9 @@ describe("fetchGatewayStablePools", () => {
 
     const pools = await fetchGatewayStablePools(130, { minTvlUsd: 1_000 });
 
+    // Only the resolvable pool survives — never a candidate with tickSpacing 0.
     expect(pools).toHaveLength(1);
+    expect(pools.every((x) => Number.isInteger(x.tickSpacing) && x.tickSpacing > 0)).toBe(true);
     const p = pools[0];
     expect(p.poolId).toBe(USDC_USDT0_ID);
     expect(p.source).toBe("gateway");

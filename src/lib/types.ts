@@ -17,6 +17,24 @@ export type PoolConfig = {
   tickUpper: number;
 };
 
+// Last line of defence before ABI encoding. Every numeric field here lands in an int24/uint24, and
+// viem encodes those via BigInt(): a NaN or a fractional value throws
+// `RangeError: The number NaN cannot be converted to a BigInt` from inside a render, which takes the
+// whole page down through the root error boundary. Bad values do reach this point in practice —
+// discovery sources can hand back an unresolved tickSpacing, and hand-typed fields pass through
+// intermediate states like "-" — so callers must refuse to encode rather than trust the input.
+export function isValidPoolKey(k: PoolKey): boolean {
+  return Number.isInteger(k.fee) && k.fee >= 0 && Number.isInteger(k.tickSpacing) && k.tickSpacing > 0;
+}
+
+export function isValidPoolConfig(p: PoolConfig): boolean {
+  if (!isValidPoolKey(p.key)) return false;
+  if (!Number.isInteger(p.tickLower) || !Number.isInteger(p.tickUpper)) return false;
+  if (p.tickLower >= p.tickUpper) return false;
+  // The pool only accepts ticks on its spacing grid; an unaligned range reverts on-chain.
+  return p.tickLower % p.key.tickSpacing === 0 && p.tickUpper % p.key.tickSpacing === 0;
+}
+
 // UniLens.PositionView
 export type PositionView = {
   salt: Hex;

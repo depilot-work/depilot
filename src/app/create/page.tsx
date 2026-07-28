@@ -16,6 +16,7 @@ import { poolIdOf } from "@/lib/planner/allocate";
 import { track } from "@/lib/analytics";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { Notice } from "@/components/ui/Notice";
+import { IntegerInput } from "@/components/ui/IntegerInput";
 import { fmtUsd, shortAddr } from "@/lib/format";
 import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import type { PoolConfig } from "@/lib/types";
@@ -251,7 +252,16 @@ function ManualPoolForm({ onAdd }: { onAdd: (p: PoolCandidate) => void }) {
   const [c1, setC1] = useState("");
   const [fee, setFee] = useState("500");
   const [spacing, setSpacing] = useState("10");
-  const valid = isAddress(c0) && isAddress(c1) && c0.toLowerCase() !== c1.toLowerCase();
+  // fee/spacing are as load-bearing as the addresses: a blank spacing is Number("") === 0, which makes
+  // the pool's default range NaN (see rangeAroundTick). Same guard as ManualPoolEntry.
+  const valid =
+    isAddress(c0) &&
+    isAddress(c1) &&
+    c0.toLowerCase() !== c1.toLowerCase() &&
+    Number.isInteger(Number(fee)) &&
+    Number(fee) > 0 &&
+    Number.isInteger(Number(spacing)) &&
+    Number(spacing) > 0;
 
   function submit() {
     if (!valid) return;
@@ -288,10 +298,11 @@ function TickInput({ label, value, onChange }: { label: string; value: number; o
   return (
     <label className="flex items-center gap-1 text-xs text-muted">
       {label}
-      <input
+      <IntegerInput
         className="w-20 rounded-md border border-border bg-panel-2 p-1 num"
+        aria-label={label}
         value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
+        onChange={onChange}
       />
     </label>
   );
