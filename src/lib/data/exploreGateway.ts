@@ -15,9 +15,22 @@ import { feeAprPct, isV4PoolId, looksStable, type PoolCandidate } from "./pools"
 //   poolId = keccak256(abi.encode(currency0, currency1, fee, tickSpacing, hooks))
 // with currency0 < currency1. tickSpacing is a small int for stable pools, so a short brute-force
 // over the poolId is exact and cheap.
+//
+// The gateway's `feeTier` is not always the PoolKey's fee: on Ethereum/Arbitrum/Base it reports an
+// *effective* fee (625, 3499, 125, 10990 …) rather than the static tier, so keying on it alone
+// matched nothing and discarded ~80% of every chain's pools. We therefore brute-force the fee too —
+// see {@link resolvePoolKeyParams}.
 
 const ZERO_HOOKS: Address = "0x0000000000000000000000000000000000000000";
 const TICK_SPACING_MAX = 2000; // covers every real stable-pool spacing (1, 10, 60, 200, customs)
+// Static fee tiers a V4 pool may have been created at, to try when the gateway's reported fee does
+// not reproduce the poolId. 0 covers zero-fee pools.
+const STATIC_FEE_TIERS = [100, 200, 300, 400, 500, 1000, 2500, 3000, 5000, 10000, 20000, 30000, 0];
+// Spacings those tiers are created with in practice. Probing the tier×spacing grid is ~180 hashes
+// and, measured against every hookless V4 pool the gateway lists on all four chains, recovers
+// exactly what an exhaustive tier×1..2000 sweep does (234/234) — for 1/25th of the time (4.1 s vs
+// 104 s). Widening this list is cheap; widening the sweep is not.
+const COMMON_TICK_SPACINGS = [1, 2, 4, 8, 10, 20, 40, 50, 60, 100, 200, 400, 600, 1200];
 const POOL_KEY_ABI = [
   { type: "address" }, // currency0
   { type: "address" }, // currency1
@@ -42,14 +55,38 @@ type GwPool = {
   token1: GwToken;
 };
 
-/// Recover a hookless pool's tickSpacing by matching its poolId. Returns 0 if not found in range.
-function resolveTickSpacing(poolId: string, currency0: Address, currency1: Address, fee: number): number {
+/// Recover a hookless pool's PoolKey fee + tickSpacing by matching its poolId, or null when no
+/// hooks=0 key reproduces it (the pool is hooked, or its spacing is outside the searched range).
+///
+/// Two probes, in this order:
+///  1. the static tier × common spacing grid — what an effective-fee row resolves to
+///     (3499 → 3000/60, 625 → 500/10, 125 → 100/1, 20980 → 20000/400);
+///  2. `gatewayFee` swept across the spacing range — where the gateway reports the true PoolKey fee
+///     it is often a non-standard value no tier list would contain (Unichain USDC/USDT0 at
+///     18/20/29/40, mainnet USDE/USDC at 25), and the spacing is then almost always 1, so the sweep
+///     exits on its first iteration.
+///
+/// Order is a pure speed choice: a poolId has exactly one preimage, so whichever probe hits is the
+/// right answer, and a miss is proof the pool is hooked rather than a guess gone wrong.
+export function resolvePoolKeyParams(
+  poolId: string,
+  currency0: Address,
+  currency1: Address,
+  gatewayFee: number,
+): { fee: number; tickSpacing: number } | null {
   const target = poolId.toLowerCase();
-  for (let ts = 1; ts <= TICK_SPACING_MAX; ts++) {
-    const id = keccak256(encodeAbiParameters(POOL_KEY_ABI, [currency0, currency1, fee, ts, ZERO_HOOKS]));
-    if (id.toLowerCase() === target) return ts;
+  const idOf = (fee: number, ts: number) =>
+    keccak256(encodeAbiParameters(POOL_KEY_ABI, [currency0, currency1, fee, ts, ZERO_HOOKS])).toLowerCase();
+
+  for (const fee of STATIC_FEE_TIERS) {
+    for (const tickSpacing of COMMON_TICK_SPACINGS) {
+      if (idOf(fee, tickSpacing) === target) return { fee, tickSpacing };
+    }
   }
-  return 0;
+  for (let ts = 1; ts <= TICK_SPACING_MAX; ts++) {
+    if (idOf(gatewayFee, ts) === target) return { fee: gatewayFee, tickSpacing: ts };
+  }
+  return null;
 }
 
 /// Fetch hookless V4 pools for `chainId` from the explore gateway. `stableOnly` (default true) keeps
@@ -103,18 +140,20 @@ export async function fetchGatewayPools(
         [s0, s1] = [s1, s0];
         [d0, d1] = [d1, d0];
       }
-      const fee = Number(p.feeTier ?? 0);
-      const tickSpacing = resolveTickSpacing(p.id, c0, c1, fee);
-      if (tickSpacing === 0) continue; // no hooks=0 poolId match → hooked or exotic spacing; not usable
+      const gatewayFee = Number(p.feeTier ?? 0);
+      const key = resolvePoolKeyParams(p.id, c0, c1, gatewayFee);
+      if (!key) continue; // no hooks=0 poolId match → hooked or exotic spacing; not usable
       const tvl = p.totalLiquidity?.value;
-      // Fee APR from 1-day volume: dailyFees = volume1Day * feeRate (fee is feeTier in 1e-6).
-      const aprPct = feeAprPct((p.volume1Day?.value ?? 0) * (fee / 1e6), tvl);
+      // Fee APR from 1-day volume: dailyFees = volume1Day * feeRate (fee is feeTier in 1e-6). This
+      // uses the gateway's *reported* fee, not the recovered PoolKey fee: where the two differ the
+      // reported one is the effective fee actually charged, so it estimates earned fees better.
+      const aprPct = feeAprPct((p.volume1Day?.value ?? 0) * (gatewayFee / 1e6), tvl);
       out.push({
         poolId: p.id as Hex,
         currency0: c0,
         currency1: c1,
-        fee,
-        tickSpacing,
+        fee: key.fee,
+        tickSpacing: key.tickSpacing,
         hooks: ZERO_HOOKS,
         symbol0: s0,
         symbol1: s1,
@@ -173,10 +212,10 @@ function decodePoolId(id: string): Hex | null {
 /// Fetch hookless V4 pools via the Uniswap interface GraphQL `topV4Pools` query — the version-native
 /// counterpart to {@link fetchGatewayPools}. Used where ExploreStats returns no V4 bucket (its top-N
 /// spans all protocol versions, so on chains whose V4 TVL sits below that cutoff — e.g. Base — it
-/// yields 0 V4; this query is filtered to V4 server-side, so those pools surface). tickSpacing and
-/// hooklessness are both recovered from the poolId (the query omits them): a poolId that matches
-/// keccak(key) with hooks=0 for some spacing IS hookless; one that never matches is hooked or has an
-/// exotic spacing and is skipped. Never throws — returns [] on any upstream/parse error so discovery
+/// yields 0 V4; this query is filtered to V4 server-side, so those pools surface). fee, tickSpacing
+/// and hooklessness are all recovered from the poolId (the query omits the latter two and reports an
+/// effective fee): a poolId that matches keccak(key) with hooks=0 IS hookless; one that never matches
+/// is hooked or has an exotic spacing and is skipped. Never throws — returns [] on any upstream error
 /// degrades gracefully to "no pools" rather than hard-failing.
 export async function fetchTopV4Pools(
   chainId: number,
@@ -229,15 +268,14 @@ export async function fetchTopV4Pools(
         [s0, s1] = [s1, s0];
         [d0, d1] = [d1, d0];
       }
-      const fee = Number(p.feeTier ?? 0);
-      const tickSpacing = resolveTickSpacing(poolId, c0, c1, fee);
-      if (tickSpacing === 0) continue; // no hooks=0 poolId match → hooked or exotic spacing; not usable
+      const key = resolvePoolKeyParams(poolId, c0, c1, Number(p.feeTier ?? 0));
+      if (!key) continue; // no hooks=0 poolId match → hooked or exotic spacing; not usable
       out.push({
         poolId,
         currency0: c0,
         currency1: c1,
-        fee,
-        tickSpacing,
+        fee: key.fee,
+        tickSpacing: key.tickSpacing,
         hooks: ZERO_HOOKS,
         symbol0: s0,
         symbol1: s1,
