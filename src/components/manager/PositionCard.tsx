@@ -6,7 +6,9 @@ import { usePool } from "@/hooks/usePool";
 import { usePositionHistory } from "@/hooks/usePositionHistory";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { Spinner } from "@/components/ui/Spinner";
+import { InfoHint, type HintAlign } from "@/components/ui/InfoHint";
 import { CopyButton } from "@/components/CopyButton";
+import { POSITION_HINTS } from "@/components/manager/positionHints";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { fmtAge, fmtAmount, fmtDateTime, fmtUsd, inRange, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
 import { feeAprPct } from "@/lib/valuation";
@@ -156,7 +158,10 @@ export function PositionCard({
       {/* body: composition + range */}
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <div className="rounded-[12px] border border-line bg-bg px-4 py-3.5">
-          <div className="mb-2.5 text-[11px] text-tx3">Composition</div>
+          <div className="mb-2.5 flex items-center gap-1.5 text-[11px] text-tx3">
+            Composition
+            <InfoHint label="Composition" text={POSITION_HINTS.composition} />
+          </div>
           {[
             { amt: p.amount0, m: t0, addr: p.key.currency0 },
             { amt: p.amount1, m: t1, addr: p.key.currency1 },
@@ -170,7 +175,10 @@ export function PositionCard({
           ))}
         </div>
         <div className="rounded-[12px] border border-line bg-bg px-4 py-3.5">
-          <div className="mb-3.5 text-[11px] text-tx3">Price range</div>
+          <div className="mb-3.5 flex items-center gap-1.5 text-[11px] text-tx3">
+            Price range
+            <InfoHint label="Price range" text={POSITION_HINTS.priceRange} />
+          </div>
           <div className="relative mx-0.5 h-1.5 rounded-[5px] bg-s3">
             <div
               className={`absolute inset-y-0 rounded-[5px] border ${ok ? "border-accent-line bg-accent-soft" : "border-[rgba(255,199,107,.30)] bg-[rgba(255,199,107,.12)]"}`}
@@ -202,6 +210,7 @@ export function PositionCard({
       <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 border-t border-line pt-4 text-[11.5px] sm:grid-cols-3">
         <Field
           label="Open for"
+          hint={POSITION_HINTS.openFor}
           value={
             openedSec > 0 ? (
               <span className="num cursor-help" title={`Opened ${fmtDateTime(openedSec)}`}>
@@ -212,30 +221,37 @@ export function PositionCard({
             )
           }
         />
-        <Field label="Unclaimed fees" value={<span className="num">{feesBreakdown}</span>} />
-        <Field label="Position salt" value={<span className="num">{shortAddr(p.salt, 8, 6)}</span>} />
-        <Field label="Pool ID" value={<span className="num inline-flex items-center gap-1">{shortAddr(poolId, 8, 6)}<CopyButton value={poolId} /></span>} />
-        <Field label="Liquidity" value={<span className="num">{p.liquidity.toString()}</span>} />
-        <Field label="Tick range" value={<span className="num">{p.tickLower} … {p.tickUpper}</span>} />
-        <Field label="sqrtPriceX96" value={<span className="num">{shortAddr(p.sqrtPriceX96.toString(), 8, 4)}</span>} />
+        <Field label="Unclaimed fees" hint={POSITION_HINTS.unclaimedFees} hintAlign="end-sm-start" value={<span className="num">{feesBreakdown}</span>} />
+        <Field
+          label="Position salt"
+          hint={POSITION_HINTS.positionSalt}
+          hintAlign="start-sm-end"
+          value={<span className="num inline-flex items-center gap-1">{shortAddr(p.salt, 8, 6)}<CopyButton value={p.salt} /></span>}
+        />
+        <Field label="Pool ID" hint={POSITION_HINTS.poolId} hintAlign="end-sm-start" value={<span className="num inline-flex items-center gap-1">{shortAddr(poolId, 8, 6)}<CopyButton value={poolId} /></span>} />
+        <Field label="Liquidity" hint={POSITION_HINTS.liquidity} value={<span className="num">{p.liquidity.toString()}</span>} />
+        <Field label="Tick range" hint={POSITION_HINTS.tickRange} hintAlign="end" value={<span className="num">{p.tickLower} … {p.tickUpper}</span>} />
+        <Field label="sqrtPriceX96" hint={POSITION_HINTS.sqrtPriceX96} value={<span className="num">{shortAddr(p.sqrtPriceX96.toString(), 8, 4)}</span>} />
         <Field
           label="Range width"
+          hint={POSITION_HINTS.rangeWidth}
+          hintAlign="end-sm-start"
           value={
-            <span className="num" title="Headroom from the current price to each range bound">
+            <span className="num">
               −{downPct.toFixed(1)}% / +{upPct.toFixed(1)}%
             </span>
           }
         />
         <Field
           label="Capital efficiency"
-          value={
-            <span className="num" title="Concentration vs a full-range position">
-              {capEff !== undefined ? `~${capEff.toFixed(0)}×` : "—"}
-            </span>
-          }
+          hint={POSITION_HINTS.capitalEfficiency}
+          hintAlign="start-sm-end"
+          value={<span className="num">{capEff !== undefined ? `~${capEff.toFixed(0)}×` : "—"}</span>}
         />
         <Field
           label="Value split"
+          hint={POSITION_HINTS.valueSplit}
+          hintAlign="end-sm-start"
           value={
             <span className="num">
               {pct0 !== undefined ? `${pct0.toFixed(0)}% ${t0.symbol} / ${(100 - pct0).toFixed(0)}% ${t1.symbol}` : "—"}
@@ -247,7 +263,10 @@ export function PositionCard({
       {/* On-demand history + impermanent loss — fetched only when the user asks (spares RPC). */}
       <div className="mt-4 border-t border-line pt-3">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-[11.5px] font-semibold text-tx2">History &amp; impermanent loss</span>
+          <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-tx2">
+            History &amp; impermanent loss
+            <InfoHint label="History &amp; impermanent loss" text={POSITION_HINTS.history} />
+          </span>
           {!history.loaded && (
             <button className="btn-soft px-2.5 py-1 text-[11px]" disabled={history.loading} onClick={history.load}>
               {history.loading ? (
@@ -329,10 +348,25 @@ function historyLabel(
   }
 }
 
-function Field({ label, value }: { label: string; value: React.ReactNode }) {
+// `hint` adds the "?" toggletip after the label. `hintAlign="end"` is for the right-hand grid
+// column, where a left-anchored popup would hang off the card.
+function Field({
+  label,
+  value,
+  hint,
+  hintAlign,
+}: {
+  label: string;
+  value: React.ReactNode;
+  hint?: string;
+  hintAlign?: HintAlign;
+}) {
   return (
     <div>
-      <div className="text-tx3">{label}</div>
+      <div className="flex items-center gap-1.5 text-tx3">
+        {label}
+        {hint && <InfoHint label={label} text={hint} align={hintAlign} />}
+      </div>
       <div className="mt-0.5 text-tx">{value}</div>
     </div>
   );
