@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchGatewayStablePools, fetchTopV4Pools } from "./exploreGateway";
+import type { Address } from "viem";
+import { fetchGatewayStablePools, fetchTopV4Pools, resolvePoolKeyParams } from "./exploreGateway";
 
 // Real Unichain USDC/USDT0 V4 pool — used to verify tickSpacing is recovered from the poolId.
 const USDC = "0x078D782b760474a361dDA0AF3839290b0EF57AD6";
@@ -167,5 +168,96 @@ describe("fetchTopV4Pools", () => {
   it("never throws — returns [] on an upstream error", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 502 })));
     expect(await fetchTopV4Pools(8453)).toEqual([]);
+  });
+});
+
+// Real ExploreStats rows captured 2026-07-28. `gatewayFee` is what the endpoint reported; the
+// expectation is the PoolKey that actually hashes to the poolId. On Ethereum/Arbitrum/Base the two
+// diverge — the gateway reports an *effective* fee — which is what used to drop ~80% of the pools
+// on those chains, leaving Arbitrum Stable and Base Stable empty in the create wizard.
+const NATIVE: Address = "0x0000000000000000000000000000000000000000";
+const USDC_MAINNET: Address = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+const USDC_ARBITRUM: Address = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831";
+
+describe("resolvePoolKeyParams", () => {
+  it("recovers the static tier when the gateway reports an effective fee", () => {
+    // mainnet ETH/USDC, ~$34M TVL — reported as 3499, actually the 0.30% tier
+    expect(
+      resolvePoolKeyParams(
+        "0xdce6394339af00981949f5f3baf27e3610c76326a700af57e4b3e3ae4977f78d",
+        NATIVE,
+        USDC_MAINNET,
+        3499,
+      ),
+    ).toEqual({ fee: 3000, tickSpacing: 60 });
+
+    // Arbitrum ETH/USDC, ~$3.9M TVL — reported as 625, actually the 0.05% tier
+    expect(
+      resolvePoolKeyParams(
+        "0x864abca0a6202dba5b8868772308da953ff125b0f95015adbf89aaf579e903a8",
+        NATIVE,
+        USDC_ARBITRUM,
+        625,
+      ),
+    ).toEqual({ fee: 500, tickSpacing: 10 });
+
+    // mainnet ETH/USDT — reported as 20980, actually a 2% pool at spacing 400. Not a fee/spacing
+    // pair any "canonical tier" shortcut would produce; it needs the full tier × spacing grid.
+    expect(
+      resolvePoolKeyParams(
+        "0x6423caccdb2b6b9913b9c488ae9b0fba2440e0ddc14d2bc5de45e3ce4df57c2e",
+        NATIVE,
+        "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+        20980,
+      ),
+    ).toEqual({ fee: 20000, tickSpacing: 400 });
+
+    // Arbitrum USDC/DAI — reported as 125, actually the 0.01% tier. This is why Arbitrum's Stable
+    // list was empty: every stable pair there reports an effective fee.
+    expect(
+      resolvePoolKeyParams(
+        "0x11a15ef8f07ae3fa4d725eef7a0cbf90643f6d08af7ed5e1c86725fedfe6bb89",
+        USDC_ARBITRUM,
+        "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1",
+        125,
+      ),
+    ).toEqual({ fee: 100, tickSpacing: 1 });
+  });
+
+  it("keeps a non-standard gateway fee that is already the PoolKey fee", () => {
+    // mainnet USDE/USDC really is a fee-25 pool — no static tier would match it, so the gateway's
+    // own value has to be tried first, ahead of the fallback sweep.
+    expect(
+      resolvePoolKeyParams(
+        "0x56fc29b86900aa0afa6e20b020429bffba1105cfb45070492c67529b46eb48c1",
+        "0x4c9EDD5852cd905f086C759E8383e09bff1E68B3",
+        USDC_MAINNET,
+        25,
+      ),
+    ).toEqual({ fee: 25, tickSpacing: 1 });
+  });
+
+  it("returns null for a hooked pool", () => {
+    // mainnet PYUSD/USDS, ~$100M TVL, but hook-managed: no hooks=0 key reproduces its poolId, and
+    // this product only operates hookless pools. Widening the fee search must not invent a match.
+    expect(
+      resolvePoolKeyParams(
+        "0xe63e32b2ae40601662f760d6bf5d771057324fbd97784fe1d3717069f7b75d45",
+        "0x6c3ea9036406852006290770BEdFcAbA0e23A0e8",
+        "0xdC035D45d973E3EC169d2276DDab16f1e407384F",
+        6,
+      ),
+    ).toBeNull();
+  });
+
+  it("returns null when the currencies do not belong to the pool", () => {
+    expect(
+      resolvePoolKeyParams(
+        "0x864abca0a6202dba5b8868772308da953ff125b0f95015adbf89aaf579e903a8",
+        NATIVE,
+        USDC_MAINNET,
+        625,
+      ),
+    ).toBeNull();
   });
 });

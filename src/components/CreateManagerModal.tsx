@@ -27,20 +27,15 @@ import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import { isValidPoolConfig, isValidPoolKey, type PoolConfig, type PoolKey } from "@/lib/types";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
+// Presets are parked: the cards stay visible as a roadmap but select nothing. They used to be a
+// blind "top-N of whatever discovery returned", which on a thin or momentarily empty chain read as
+// three identical (or three empty) rows with no way to tell curation from a failed fetch.
 const PRESETS = [
-  { key: "conservative", label: "Conservative", n: 1 },
-  { key: "balanced", label: "Balanced", n: 2 },
-  { key: "aggressive", label: "Aggressive", n: 3 },
+  { key: "conservative", label: "Conservative", blurb: "One deep, low-fee pool" },
+  { key: "balanced", label: "Balanced", blurb: "A pair of complementary pools" },
+  { key: "aggressive", label: "Aggressive", blurb: "Several pools, higher fee tiers" },
 ] as const;
 type Mode = "presets" | "select" | "manual";
-
-// TVL-weighted average fee APR (%) across a preset's pools; undefined if none carry APR data.
-function presetAprPct(pools: PoolCandidate[]): number | undefined {
-  const withApr = pools.filter((p) => p.aprPct != null && (p.tvlUsd ?? 0) > 0);
-  const totTvl = withApr.reduce((s, p) => s + (p.tvlUsd ?? 0), 0);
-  if (totTvl <= 0) return undefined;
-  return withApr.reduce((s, p) => s + p.aprPct! * (p.tvlUsd ?? 0), 0) / totTvl;
-}
 
 export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; chainId: number; onClose: () => void }) {
   const router = useRouter();
@@ -52,28 +47,24 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
   const volCapable = isVolatileCapable(chainId);
   // Stable → discovered stable pools; Volatile → top-TVL V4 pools (the Uniswap Explore source).
   const discovery = usePoolDiscovery(chainId, isStable);
-  // No served pool-discovery subgraph on this chain (e.g. Ethereum/Arbitrum/Base): Presets and
-  // Select-pools are "coming soon"; only Unichain is live. Users add pools manually via /create.
+  // No discovery source at all on this chain (testnets — the mainnets are covered by the explore
+  // gateway even where no subgraph is served): Select-pools is "coming soon" and only Manual works.
   const comingSoon = !discovery.hasSource;
   const candidates = useMemo(() => discovery.data ?? [], [discovery.data]);
   const { tokens } = useTokenList(chainId); // Manual tab symbol search
 
   const [step, setStep] = useState(1);
   const [name, setName] = useState("");
-  const [mode, setMode] = useState<Mode>("presets");
-  const [preset, setPreset] = useState<(typeof PRESETS)[number]["key"]>("balanced");
+  const [mode, setMode] = useState<Mode>("select");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [manualPools, setManualPools] = useState<PoolCandidate[]>([]);
 
   // Declared before the create hook / confirm callback so the reference is not a forward one.
   const selected: PoolCandidate[] = useMemo(() => {
     if (mode === "manual") return manualPools;
-    if (mode === "presets") {
-      const n = PRESETS.find((p) => p.key === preset)?.n ?? 1;
-      return candidates.slice(0, n);
-    }
+    if (mode === "presets") return []; // parked — a preset picks no pools
     return candidates.filter((c) => picked.has(poolCandidateKey(c)));
-  }, [mode, preset, picked, manualPools, candidates]);
+  }, [mode, picked, manualPools, candidates]);
 
   const count = selected.length;
 
@@ -133,8 +124,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
       setStep(1);
       setName("");
       setProduct("stable");
-      setMode(comingSoon ? "manual" : "presets");
-      setPreset("balanced");
+      setMode(comingSoon ? "manual" : "select");
       setPicked(new Set());
       setManualPools([]);
       reset();
@@ -286,29 +276,32 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
               </Notice>
             ) : mode === "presets" ? (
               <div className="space-y-2">
-                {PRESETS.map((p) => {
-                  const apr = presetAprPct(candidates.slice(0, p.n));
-                  return (
-                    <button
-                      key={p.key}
-                      onClick={() => setPreset(p.key)}
-                      className={`flex w-full items-center justify-between rounded-[12px] border px-4 py-3 text-left transition ${
-                        preset === p.key ? "border-accent-line bg-accent-soft" : "border-line bg-bg hover:border-line2"
-                      }`}
-                    >
-                      <div>
-                        <div className="text-[14px] font-semibold">{p.label}</div>
-                        <div className="text-[11.5px] text-tx3">
-                          {Math.min(p.n, candidates.length)} pools · {apr != null ? `${apr.toFixed(2)}% APR` : "— APR"}
-                        </div>
-                      </div>
-                      <span className={`text-[13px] ${preset === p.key ? "text-accent" : "text-transparent"}`}>●</span>
-                    </button>
-                  );
-                })}
+                <Notice>
+                  Curated presets are coming soon. Pick your pools on <b>Select pools</b>, or add one by
+                  its tokens &amp; fee on <b>Manual</b>.
+                </Notice>
+                {PRESETS.map((p) => (
+                  <div
+                    key={p.key}
+                    aria-disabled
+                    className="flex w-full cursor-not-allowed items-center justify-between rounded-[12px] border border-line bg-bg px-4 py-3 text-left opacity-60"
+                  >
+                    <div>
+                      <div className="text-[14px] font-semibold">{p.label}</div>
+                      <div className="text-[11.5px] text-tx3">{p.blurb}</div>
+                    </div>
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-tx3">Coming soon</span>
+                  </div>
+                ))}
               </div>
             ) : (
               <div className="max-h-[260px] space-y-1.5 overflow-y-auto">
+                {discovery.stale && !discovery.isLoading && (
+                  <Notice tone="warn">
+                    Showing the last list we could fetch — Uniswap&apos;s pool data source is
+                    temporarily unavailable, so a pool may be missing.
+                  </Notice>
+                )}
                 {discovery.isLoading ? (
                   <Notice>Discovering pools…</Notice>
                 ) : discovery.isError ? (

@@ -12,15 +12,17 @@ import { hasPoolDiscovery } from "@config/discovery";
 
 type PoolsResponse = {
   chainId: number;
-  source: "subgraph" | "gateway" | "none" | "error";
+  source: "subgraph" | "gateway" | "none" | "empty" | "error";
   updatedAt?: number;
   pools: PoolCandidate[];
+  // The upstream had nothing (or failed) and the route served its last good snapshot instead.
+  stale?: boolean;
   error?: string;
 };
 
 export function usePoolDiscovery(chainId: number, stableOnly = true) {
   const hasSource = hasPoolDiscovery(chainId);
-  const q = useQuery<PoolCandidate[]>({
+  const q = useQuery<PoolsResponse>({
     queryKey: ["pools", chainId, stableOnly],
     enabled: hasSource,
     staleTime: 5 * 60_000,
@@ -30,8 +32,9 @@ export function usePoolDiscovery(chainId: number, stableOnly = true) {
       if (!res.ok) throw new Error(`pools ${res.status}`);
       const json = (await res.json()) as PoolsResponse;
       if (json.error) throw new Error(json.error);
-      return json.pools ?? [];
+      return { ...json, pools: json.pools ?? [] };
     },
   });
-  return { ...q, hasSource };
+  // `data` stays the candidate list (what every caller renders); freshness travels alongside it.
+  return { ...q, data: q.data?.pools, stale: q.data?.stale ?? false, hasSource };
 }

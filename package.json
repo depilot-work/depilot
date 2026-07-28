@@ -12,6 +12,7 @@
     "test": "vitest",
     "test:run": "vitest run",
     "coverage": "vitest run --coverage",
+    "check:pools": "node scripts/check-pools.mjs",
     "sync-abi": "node scripts/sync-abi.mjs",
     "sync-deployments": "node scripts/sync-deployments.mjs",
     "analytics:ga4": "node analytics/apply-ga4.mjs",
