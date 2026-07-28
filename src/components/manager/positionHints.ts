@@ -1,0 +1,74 @@
+// Explanations for the Advanced-mode fields of PositionCard, surfaced through the "?" InfoHint next
+// to each label. Each one says what the number *is* and how to read it here — the fields are raw
+// Uniswap v4 internals (salt, L, sqrtPriceX96) that mean nothing without that context.
+//
+// Sourced from developers.uniswap.org — quoted definitions kept faithful:
+//   · a tick is "a boundary between discrete price points"; one tick is a 0.01% price step, and a
+//     price range is "any interval between two ticks"
+//   · v4 "introduces an optional salt parameter when creating liquidity to distinguish positions of
+//     the same range on the same pool" (in v3 such positions shared one slot of state)
+//   · "Accrued fees act like a credit when modifying liquidity" — increasing liquidity converts them
+//     into the position, decreasing forces their withdrawal
+//   · impermanent loss is "the opportunity cost experienced by liquidity providers when token prices
+//     change relative to simply holding the tokens"
+//   · as price crosses a range, "LPs gain more of one asset as swappers demand the other, until
+//     their entire position consists of a single asset"
+// The capital-efficiency formula is the v3 whitepaper's, mirrored in PositionCard's `capEff`.
+
+export const POSITION_HINTS = {
+  // — section headings —
+  composition:
+    "The two token amounts this position holds right now, and what each is worth. A concentrated " +
+    "position holds both tokens only while the price sits inside its range: as the price moves " +
+    "toward one bound, swappers buy one token out of it and the position converts into the other.",
+  priceRange:
+    "The price band this position provides liquidity in, quoted as the second token per unit of the " +
+    "first. It earns swap fees only while the market price is inside the band; the marker shows " +
+    "where the price sits between the bounds.",
+  history:
+    "Loads this position's on-chain history and compares it against simply having held the tokens " +
+    "you opened with. That gap is impermanent loss — the opportunity cost of providing liquidity " +
+    "while prices move. Fees earned are what offsets it, so read the two together.",
+
+  // — parameter grid —
+  openFor:
+    "How long the position has been open, counted from the block that created it. Both fee income " +
+    "and impermanent loss accumulate over this window, so it is the yardstick for judging whether " +
+    "the position is earning its keep. Hover the value for the exact opening time.",
+  unclaimedFees:
+    "Swap fees this position has earned but not yet withdrawn, split per token. In v4 accrued fees " +
+    "act like a credit on the position: collecting pays them out, while adding liquidity folds them " +
+    "back in rather than sending them to you.",
+  positionSalt:
+    "A 32-byte tag that lets one owner hold several separate positions on the same pool and the same " +
+    "tick range. Uniswap v4 keys a position by owner, lower tick, upper tick and salt — without " +
+    "distinct salts those positions would share a single slot of state, as they did in v3.",
+  poolId:
+    "The identifier of the v4 pool this position sits in: the hash of the pool key — both currencies, " +
+    "the fee, the tick spacing and the hook address. v4 keeps every pool inside one singleton " +
+    "PoolManager, so a pool is identified by this hash rather than by its own contract address.",
+  liquidity:
+    "The position's liquidity L — the raw depth constant the pool stores, not a token balance. It " +
+    "stays put while the price moves; the token amounts shown above are derived from L together with " +
+    "the current price and the two bounds. Use it to compare depth between positions, not as a value.",
+  tickRange:
+    "The lower and upper tick that bound the position. A tick is a boundary between discrete price " +
+    "points, and one tick is a 0.01% step in price, so these two integers are the exact on-chain " +
+    "form of the Min and Max prices shown above.",
+  sqrtPriceX96:
+    "The pool's current price as a square root in Q64.96 fixed-point — the form the contracts store " +
+    "it in. Uniswap tracks the square root of the price because it keeps the swap math exact in " +
+    "integer arithmetic; the human-readable price above is derived from this number.",
+  rangeWidth:
+    "How far the price can travel before the position falls out of range, in percent to the lower " +
+    "and upper bound. A wider band goes out of range less often but spreads the same capital over " +
+    "more price space, so it captures a smaller share of the fees on each swap.",
+  capitalEfficiency:
+    "How much deeper this position's liquidity is than the same capital spread across the whole price " +
+    "curve. A 50x position earns fees like 50x the money would in a full-range pool — but only while " +
+    "the price stays inside its range, which is the trade concentration asks you to make.",
+  valueSplit:
+    "The share of the position's USD value currently sitting in each token. It drifts as the price " +
+    "moves through the range, tilting toward whichever token is getting cheaper; reaching 100%/0% " +
+    "means the price has left the range entirely and the position has stopped earning.",
+} as const;
