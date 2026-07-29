@@ -2,7 +2,7 @@
 
 import type { Address } from "viem";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
-import type { PoolConfig } from "@/lib/types";
+import type { ManagerPool } from "@/lib/types";
 
 // The manager's CONFIGURED pools (allowed at initialization) — what Allocate can target.
 // Low-emphasis compact chips. (Not pool discovery; that's only for the Create flow.)
@@ -11,7 +11,7 @@ export function AvailablePools({
   chainId,
   get,
 }: {
-  pools: readonly PoolConfig[];
+  pools: readonly ManagerPool[];
   chainId: number;
   get: (a: Address) => { symbol: string; decimals: number };
 }) {

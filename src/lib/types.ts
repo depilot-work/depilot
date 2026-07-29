@@ -59,6 +59,25 @@ export type IdleToken = { token: Address; balance: bigint };
 export type StableInfo = { currency: Address; decimals: number; symbol: string; idle: bigint };
 // UniLens.PoolInfo — a configured pool with its live price + total liquidity.
 export type PoolInfo = { key: PoolKey; sqrtPriceX96: bigint; liquidity: bigint };
+
+// A pool as a *manager* exposes it.
+//
+// The range the manager holds its position at is deliberately OPTIONAL. A pool has no range of its
+// own — a range belongs to a position — and the one a stable manager uses is a product policy it
+// keeps in an internal mapping with no getter, so it is only knowable once a position exists (via
+// UniLens.positions). Never substitute a placeholder: comparing a live tick against a fabricated
+// 0/0 range is exactly what made Allocate reject every healthy pool (task_023).
+//
+// `sqrtPriceX96`/`liquidity` are carried straight from UniLens.PoolInfo — the same read that
+// produced the pool list already knows the price, so it serves as the fallback for chains where
+// StateView is absent (or while its multicall is in flight).
+export type ManagerPool = {
+  key: PoolKey;
+  tickLower?: number;
+  tickUpper?: number;
+  sqrtPriceX96?: bigint;
+  liquidity?: bigint;
+};
 // UniLens.ManagerConfig — the rich single-call read (owner/fee/treasury + product + descriptor/oracle +
 // name + managed/extra stables with metadata/idle + configured pools with live price).
 export type ManagerConfig = {
@@ -81,7 +100,7 @@ export type ManagerView = {
   treasury: Address;
   managedStables: readonly Address[];
   idleBalances: readonly bigint[];
-  pools: readonly PoolConfig[];
+  pools: readonly ManagerPool[];
   idleExtra: readonly IdleToken[]; // unmanaged stablecoins with a non-zero idle balance
 };
 

@@ -22,8 +22,9 @@ import { OptimizeChip } from "@/components/ai/OptimizeChip";
 import { Notice } from "@/components/ui/Notice";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { deriveAllocationPlan, type RowState } from "@/lib/planner/allocatePlan";
+import { isTickOutsideRange, positionRanges } from "@/lib/planner/rangeGuard";
 import { optimizeAllocate } from "@/lib/planner/optimizeAllocate";
-import { fmtUsd, stableToUsd } from "@/lib/format";
+import { fmtUsd, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
 
 export default function AllocatePage(props: { params: Promise<{ chainId: string; address: string }> }) {
@@ -71,18 +72,34 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
 
   // On-chain pool depth + current tick for the Optimize weighting / range guard (batched multicall).
   const poolIds = useMemo(() => pools.map((pc) => poolIdOf(pc.key)), [pools]);
-  const { liquidity, ticks, hasSource: hasLiquidity } = usePoolsLiquidity(poolIds, chainId);
+  const { liquidity, ticks, hasSource: hasStateView } = usePoolsLiquidity(poolIds, chainId);
 
-  // A pool whose live price sits outside its configured tick range can only take a single-sided
-  // deposit — flag it so we never auto-fill or submit a (broken) two-sided leg into it.
+  // StateView is the live source, but it is not deployed on every chain and individual calls can
+  // revert. The lens already returned a price and depth per pool in the same read that produced
+  // `pools`, so fall back to that instead of treating the pool as unknown.
+  const poolState = useMemo(() => {
+    const m: Record<string, { tick?: number; liquidity: bigint }> = {};
+    pools.forEach((pc) => {
+      const id = poolIdOf(pc.key).toLowerCase();
+      const fallbackTick = pc.sqrtPriceX96 ? tickFromSqrtPriceX96(pc.sqrtPriceX96) : undefined;
+      m[id] = { tick: ticks[id] ?? fallbackTick, liquidity: liquidity[id] ?? pc.liquidity ?? 0n };
+    });
+    return m;
+  }, [pools, ticks, liquidity]);
+  const hasLiquidity = hasStateView || pools.some((pc) => pc.liquidity !== undefined);
+
+  // A position whose live price has left its range can only take a single-sided deposit — flag it so
+  // we never auto-fill or submit a (broken) two-sided leg into it. Only pools whose range we actually
+  // know are judged; see planner/rangeGuard.ts for why an unknown range must stay silent.
+  const ranges = useMemo(() => positionRanges(positions), [positions]);
   const outOfRange = useMemo(() => {
     const set = new Set<string>();
     pools.forEach((pc) => {
-      const t = ticks[poolIdOf(pc.key).toLowerCase()];
-      if (t !== undefined && (t < pc.tickLower || t > pc.tickUpper)) set.add(poolIdOf(pc.key));
+      const id = poolIdOf(pc.key);
+      if (isTickOutsideRange(poolState[id.toLowerCase()]?.tick, ranges.get(id.toLowerCase()))) set.add(id);
     });
     return set;
-  }, [pools, ticks]);
+  }, [pools, poolState, ranges]);
 
   const { active, legs, opens, topups, totalDeploy, totalSwap, sourceUsed, over, spendList } = deriveAllocationPlan({
     rows,
@@ -108,7 +125,7 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
       poolId: poolIdOf(pc.key),
       currency0: pc.key.currency0,
       currency1: pc.key.currency1,
-      liquidity: liquidity[poolIdOf(pc.key).toLowerCase()] ?? 0n,
+      liquidity: poolState[poolIdOf(pc.key).toLowerCase()]?.liquidity ?? 0n,
       inRange: !outOfRange.has(poolIdOf(pc.key)),
     }));
     const result = optimizeAllocate({ pools: optPools, idleUsd, source, hasLiquidity });
@@ -253,10 +270,11 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
 
       {outOfRange.size > 0 && (
         <Notice tone="warn">
-          {outOfRange.size} pool{outOfRange.size === 1 ? "" : "s"} {outOfRange.size === 1 ? "has" : "have"} a price
-          outside their configured tick range, so a two-sided deposit isn&apos;t possible — they&apos;re disabled
-          here. This usually means the range was set without accounting for the tokens&apos; decimals; recreate the
-          pool with a decimal-aware range.
+          The price has moved outside the range this manager holds {outOfRange.size === 1 ? "its" : "their"}{" "}
+          position{outOfRange.size === 1 ? "" : "s"} at in {outOfRange.size} pool
+          {outOfRange.size === 1 ? "" : "s"}, so a two-sided deposit isn&apos;t possible —{" "}
+          {outOfRange.size === 1 ? "it is" : "they are"} disabled here. A stable manager&apos;s range is fixed
+          when the manager is created, so this clears on its own once the price comes back inside.
         </Notice>
       )}
       {over.length > 0 && (

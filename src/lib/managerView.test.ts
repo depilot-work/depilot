@@ -42,7 +42,10 @@ describe("assembleManagerView", () => {
     expect(v.idleBalances).toEqual([5n, 0n, 7n]); // index-aligned to managedStables
     expect(v.pools).toHaveLength(2);
     expect(v.pools[0].key.fee).toBe(500);
-    expect(v.pools[0].tickLower).toBe(0); // identity-only config
+    // Identity-only config: the manager exposes no range, so it must stay undefined rather than be
+    // filled with a placeholder the guard would then compare a live tick against.
+    expect(v.pools[0].tickLower).toBeUndefined();
+    expect(v.pools[0].tickUpper).toBeUndefined();
     // idleExtra: only unmanaged tokens with a non-zero balance (USDC filtered as managed)
     expect(v.idleExtra).toEqual([{ token: USDT, balance: 25n }]);
   });

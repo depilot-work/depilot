@@ -1,5 +1,5 @@
 import type { Address } from "viem";
-import type { ManagerView, PoolConfig, PoolKey } from "@/lib/types";
+import type { ManagerPool, ManagerView, PoolKey } from "@/lib/types";
 
 // Pure assembly of a ManagerView from raw manager reads. Mirrors the on-chain UniLens.managerInfo, but
 // built from direct reads so the portfolio survives a stale/incompatible deployed lens (the arbitrum
@@ -19,8 +19,10 @@ export function assembleManagerView(args: {
 }): ManagerView {
   const managed = new Set(args.managedStables.map((a) => a.toLowerCase()));
   const idleBalances = args.managedStables.map((a) => args.balanceOf(a));
-  // On-chain PoolConfig is identity-only (no stored range); consumers read `key` only.
-  const pools: PoolConfig[] = args.pools.map((key) => ({ key, tickLower: 0, tickUpper: 0 }));
+  // `pools(uint256)` is identity-only: it returns the PoolKey and nothing else. The range the
+  // manager holds its position at stays unknown here, and is left undefined rather than filled with
+  // a placeholder — see ManagerPool. This path also has no price (the lens path does).
+  const pools: ManagerPool[] = args.pools.map((key) => ({ key }));
   const idleExtra = (args.extraStables ?? [])
     .filter((a) => !managed.has(a.toLowerCase()))
     .map((token) => ({ token, balance: args.balanceOf(token) }))
