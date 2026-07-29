@@ -154,6 +154,12 @@ file → `wallet.active` → the only managed keystore → `OPERATOR_PRIVATE_KEY
 
 ### 5. Connect an MCP client
 
+This is a **local stdio server**, so the client has to be able to launch a process on the machine where
+your keystore and RPC endpoint live: Linux, macOS or Windows with Node ≥ 20.9. Clients that can only
+reach remote (HTTP) MCP servers — phone apps, and cloud sandboxes that run somewhere other than your
+machine — cannot run it at all. On Windows note that file modes are not enforced, so the empty-keystore-
+password option protects nothing there: give the keystore a real password.
+
 Every command below resolves `@envelop/mcp-lp` through npm, so the `@envelop:registry` line from the top
 of this README must already be in place — otherwise the client starts the server, `npx` 404s, and the
 connection just fails.
@@ -191,8 +197,11 @@ to stderr (stdout is the protocol channel): chains, operator address, key source
 short always-loaded part (what the operator may do, read-before-write order, raw base units, the
 propose→execute loop and its TTL, the hard rules), and it points at `references/` for the depth —
 `errors.md` (every policy `reason` and revert `errorName`, and the fix for each), `tools.md` (parameters,
-defaults, result shapes), `setup.md` (install, first run, config shape), `wallet.md` (keystores,
-rotation). Install the **whole directory** — a lone SKILL.md loses the references:
+defaults, result shapes), `setup.md` (install, where the server can run, first run, config shape),
+`wallet.md` (keystores, rotation) and `product.md` (what a manager is, the lifecycle, roles, fees, and
+the deep links for everything only the owner can do in the browser — so the skill is still useful to
+someone meeting unisafe for the first time, or on a client where the server cannot run). Install the
+**whole directory** — a lone SKILL.md loses the references:
 
 ```bash
 mkdir -p ~/.claude/skills ~/.codex/skills

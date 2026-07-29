@@ -1,7 +1,7 @@
 ---
 name: envelop-mcp-lp
-description: Use when operating Envelop Uniswap v4 LP managers through the envelop-mcp-lp MCP server (StableLPManager / VolatileLPManager) — reading a portfolio, allocating idle balance, recentering a drifted position, claiming or reinvesting fees, diagnosing a failed operator swap, installing/connecting the server or setting it up for the first time, or managing its operator wallet. Trigger on "recenter", "allocate", "claim fees", "reinvest", "LP position", "unisafe manager", or any envelop-mcp-lp tool call.
-version: 3.0.0
+description: Use for Envelop unisafe (unisafe.envelop.is) Uniswap v4 LP managers — both explaining the product to someone meeting it for the first time (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through the envelop-mcp-lp MCP server (StableLPManager / VolatileLPManager) — reading a portfolio, allocating idle balance, recentering a drifted position, claiming or reinvesting fees, diagnosing a failed operator swap, installing/connecting the server, or managing its operator wallet. Trigger on "unisafe", "manager NFT", "what is a manager", "recenter", "allocate", "claim fees", "reinvest", "LP position", or any envelop-mcp-lp tool call.
+version: 3.1.0
 metadata:
   audience: agents operating live on-chain LP positions
   server: envelop-mcp-lp (@envelop/mcp-lp)
@@ -10,13 +10,34 @@ metadata:
   source: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp
 ---
 
-# Operating LP positions via envelop-mcp-lp
+# unisafe LP managers, and operating one via envelop-mcp-lp
 
-You are the **operator** of someone's live liquidity. Every `execute_*` call spends real gas and moves
-real funds inside a manager. Read this before the first tool call of a session.
+When there are tools, you are the **operator** of someone's live liquidity: every `execute_*` call spends
+real gas and moves real funds inside a manager. Read this before the first tool call of a session.
 
 One server process serves **every configured chain**, so nearly every tool takes a `chainId`. Start with
 `get_status` / `list_chains` and always tell the human which chain you acted on.
+
+## If this is their first contact with the product
+
+You may well be the first place someone meets unisafe (https://unisafe.envelop.is) — because they asked
+what it is, or because they have a manager and no idea what an operator is. Read
+[references/product.md](references/product.md) and answer from it; the short version:
+
+- A **Manager** is a smart-contract wallet that is itself a single NFT. Whoever holds that NFT controls
+  the tokens and positions inside it. Non-custodial, no admin, no shared vault.
+- It provides liquidity to a fixed list of hookless Uniswap v4 pools and earns trading fees. No deposit
+  or withdrawal fee; 10% of *earned fees* goes to the protocol; creating one costs only gas.
+- **Stable** = one frozen range per pool, low-touch. **Volatile** = you pick ranges and can recenter.
+- **You are at most an operator**: you can allocate, recenter, claim and reinvest — and only after the
+  owner authorizes your address. Creating a manager, funding it, withdrawing, adding operators and
+  wiring the oracle are the owner's own actions **in the browser**. Say which of you does the next step
+  and hand over the link.
+
+**No envelop-mcp-lp tools in this session?** That's not a dead end. It usually means the server isn't
+connected (or can't run at all — some clients cannot launch a local process; see
+[references/setup.md](references/setup.md)). You can still explain the product, read the app with the
+human, and walk them through the browser. Never offer to make up for it by asking for a private key.
 
 ## Read before you act
 
@@ -25,9 +46,10 @@ matches what you are about to do, don't guess from memory:
 
 | Read | Before you |
 |---|---|
+| [references/product.md](references/product.md) | explain the product, or ask the human to do something in the browser — what a manager is, the lifecycle, roles, fees, deep links |
 | [references/errors.md](references/errors.md) | triage **any** failure — the `reason` and `errorName` vocabularies, and the fix for each |
 | [references/tools.md](references/tools.md) | pass a parameter you haven't passed this session — exact names, defaults, result shapes, traps |
-| [references/setup.md](references/setup.md) | install or connect the server, or set up a first manager/chain |
+| [references/setup.md](references/setup.md) | install or connect the server, check whether it can run on their machine at all, or set up a first manager/chain |
 | [references/wallet.md](references/wallet.md) | generate, import, or switch the operator wallet |
 
 ## What you can and cannot do

@@ -1,0 +1,115 @@
+# What unisafe managers are, and the life of one
+
+Read this when the human is meeting the product for the first time, when they ask what any of these
+words mean, or when the thing they want is something **only they can do in the browser**. The app is
+https://unisafe.envelop.is.
+
+## The one-paragraph version
+
+A **Manager** is a smart-contract wallet deployed just for its owner, which is itself a singleton ERC-721
+— one NFT, token id 1. Whoever holds that NFT controls the wallet: every token sitting on it and every
+open Uniswap v4 position. (The marketing speaks of stablecoins because that is the Stable product; a
+Volatile manager holds whatever its pools trade — ETH, WBTC, USDC.) It is non-custodial in the strict sense: no admin, no shared vault, no
+one else who can move the funds. It holds an allow-list of hookless Uniswap v4 pools, provides liquidity
+to them, and earns trading fees. A 10% protocol fee is taken **only from the fees earned** — there is no
+deposit or withdrawal fee, and creating a manager costs nothing but gas.
+
+## Two products, chosen at creation and never changed
+
+The kind is on-chain (`ORACLE_TYPE()`: `3000` = Stable, `3001` = Volatile), not a naming convention —
+`get_manager_config` reports it as `oracleType`.
+
+| | **Stable** | **Volatile** |
+|---|---|---|
+| For | Pegged pairs (USDC/USDT…) | Any v4 pair (ETH/USDC…) |
+| Range | One fixed range per pool, set when the manager is created | Chosen per allocation; several ranges per pool are fine |
+| Positions | One per pool | Salt = `keccak256(poolId, tickLower, tickUpper)` — same range tops up, a different range opens a new position |
+| Compounding | `reinvest` | none — compound by allocating the claimed fees |
+| Repositioning | none — the range is frozen | `recenter` |
+| Feel | Lower-touch, steady fees | More control, more active |
+
+A Stable manager whose price has left its fixed range simply can't allocate to that pool until the price
+comes back. That is by design, not a fault — and it is the single biggest reason to reach for Volatile.
+
+## The life of a manager
+
+Ownership is the dividing line: **owner** does everything, an **operator** (which is what this server
+is) may only move liquidity around inside the manager. Steps marked *browser* cannot be done through any
+tool here — hand the human the link.
+
+| Step | Where | What happens | Who may |
+|---|---|---|---|
+| **Create** | *browser* — `/app` → Create, or `/create` (Stable) / `/create/volatile` | Picks type, name, chain and up to **8 pools**; the factory deploys a clone at a predicted address and mints the NFT to the owner. Cost: gas only | anyone (the NFT goes to the chosen owner) |
+| **Fund** | *browser* — `/manager/<chainId>/<address>/deposit` | A plain ERC-20 `transfer` onto the manager. No approval step; the balance sits **idle** until allocated | anyone can send funds in |
+| **Allocate** | `/manager/<chainId>/<address>/allocate`, or `propose_allocate` here | Turns idle balance into positions — one **leg** per pool, all in a single transaction. A leg may pre-swap one side into the other so a single token can fund both | owner **or operator** |
+| **Monitor** | `/manager/<chainId>/<address>`, or `get_portfolio` / `list_positions` | Total value managed, how many positions are in range, average APR, per-position fees, and on demand the impermanent loss versus having simply held | anyone (it is public chain data) |
+| **Collect / compound** | position card → Collect fees, or `propose_claim_fees` / `propose_reinvest` | `claimFees` moves earned fees to idle; `reinvest` (Stable) puts ~90% of them straight back into the same position | owner **or operator** |
+| **Recenter** | position card → Recenter, or `propose_recenter` | Volatile only: remove → optional balancing swap → re-add at a new range, in one transaction | owner **or operator** |
+| **Withdraw** | *browser* — `/manager/<chainId>/<address>/withdraw` | Idle goes out directly; positions are unwound and the other side swapped into the token they choose. To any address | **owner only** |
+| **Hand over / retire** | *browser* — `/manager/<chainId>/<address>/operators`, Advanced mode, Danger zone | Transferring the NFT transfers the funds and the positions with it, and clears the operators. "Burn" is a transfer to the dead address and is only allowed once the manager is completely empty | **owner only** |
+
+## Roles
+
+- **Owner** — holds the NFT. Withdraws, sets operators, wires the price oracle, sets the NFT artwork
+  descriptor, transfers or retires the manager. Everything an operator can do, they can do too.
+- **Operator** — addresses the owner authorizes with `setOperator(addr, true)` from
+  `/manager/<chainId>/<address>/operators`. May `allocate` / `allocateFrom` / `reinvest` / `claimFees` /
+  `recenter`. May **not** withdraw funds, add operators, change the oracle, or move the NFT. One owner
+  transaction revokes them. **This server is an operator** — that is the whole trust model, and it is
+  why letting an agent drive is a bounded risk rather than an act of faith.
+- **Treasury** — the protocol address that receives the 10% cut of earned fees. Fixed in the
+  implementation; nobody sets it per manager.
+
+## The price oracle (why an operator's swap can be refused)
+
+Operator swaps are fail-closed. An operator's swap inside `allocate` or `recenter` is rejected unless the
+manager's oracle vouches for the price; the **owner's** own swaps bypass it. So a Volatile manager
+intended for operator use needs the owner to wire an oracle (`setPriceOracle`, on the Operators page)
+and the protocol to have a fresh feed for **both** currencies of the pair. Without that, the operator
+cannot swap at all. Triage for the three refusals is in [errors.md](errors.md).
+
+## Money, and the three different APRs
+
+- No deposit fee, no withdrawal fee. Creating a manager costs gas only.
+- **10%** of *earned trading fees* goes to the protocol treasury at claim or reinvest time; the other 90%
+  stays in the manager. The live number is the manager's `protocolFeeBps` — quote that, not this line, if
+  they ask about their specific manager.
+- Users routinely conflate three APR numbers that are computed differently and are *supposed* to differ:
+  1. **Pool APR** — the pool's trailing fees over its TVL, annualized. The trailing window depends on the
+     data source and is printed next to the number in the app.
+  2. **Avg APR** on the manager page — the position-value-weighted average of those pool APRs.
+  3. **APR inside the NFT artwork** — computed on-chain from *uncollected* fees, annualized over each
+     position's age and divided by the principal, counting every stablecoin as one dollar. A freshly
+     opened position can read a wild number until it matures.
+  If they ask why two numbers disagree, this is the answer — none of them is broken.
+
+## What a newcomer runs into
+
+- **Chains**: Ethereum, Unichain, Arbitrum One and Base in production, plus Unichain Sepolia for testing.
+  Funds must already be on the manager's chain — nothing here bridges.
+- **The pool list is frozen at creation** (max 8, hookless only). There is no add-a-pool flow; a manager
+  that needs another pool is a new manager.
+- **A Stable manager's range is frozen too** — see above.
+- **Tokens sent that belong to no configured pool** are not lost: they show up as recoverable idle and go
+  out directly on withdrawal.
+- **On testnets there is no pool discovery**, so pools have to be entered manually at creation.
+- **Retiring a manager requires it to be empty**, and the NFT can never be sent to the zero address.
+- **Lite vs Advanced mode** in the app changes only how much is shown — never what is called. The danger
+  zone, raw ticks and per-position withdrawal sources exist only in Advanced.
+
+## Handing over to the browser
+
+Deep links, with `<chainId>` and `<address>` from `get_status` / the manager page:
+
+```
+https://unisafe.envelop.is/app                                          all managers this wallet owns
+https://unisafe.envelop.is/manager/<chainId>/<address>                  the manager itself
+https://unisafe.envelop.is/manager/<chainId>/<address>/deposit          fund it
+https://unisafe.envelop.is/manager/<chainId>/<address>/allocate         allocate by hand
+https://unisafe.envelop.is/manager/<chainId>/<address>/withdraw         withdraw (owner only)
+https://unisafe.envelop.is/manager/<chainId>/<address>/operators        operators, oracle, danger zone
+```
+
+Say plainly which of the two of you does the next step. "I can allocate that once you've authorized this
+operator address on the Operators page" is the shape of a good answer; quietly failing at something only
+the owner can do is not.

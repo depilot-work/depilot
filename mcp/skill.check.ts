@@ -64,7 +64,38 @@ for (const reason of [...reasons].sort()) {
   check(mentions(errors, reason), `PolicyError reason "${reason}" is thrown but missing from skill/references/errors.md`);
 }
 
-// 3. Links out of SKILL.md ---------------------------------------------------------------------
+// 3. App routes quoted in product.md ------------------------------------------------------------
+// The product reference hands the human deep links for everything an operator may not do itself
+// (create, deposit, withdraw, operators). A renamed or dropped page must break here rather than leave
+// the agent sending people to a 404.
+const product = read("skill/references/product.md");
+const routes = new Set<string>();
+for (const m of product.matchAll(/unisafe\.envelop\.is(\/[a-z<>/\][a-zA-Z]*)/g)) {
+  const segments = m[1]
+    .split("/")
+    .filter(Boolean)
+    .map((s) => (s.startsWith("<") ? "[param]" : s));
+  if (segments.length) routes.add(segments.join("/"));
+}
+
+check(routes.size > 3, `only ${routes.size} app routes scraped from product.md — the regex has rotted`);
+
+for (const route of [...routes].sort()) {
+  // src/app/manager/[chainId]/[address]/withdraw ← manager/[param]/[param]/withdraw
+  const dir = route
+    .split("/")
+    .map((s) => (s === "[param]" ? "*" : s))
+    .join("/");
+  const candidates = dir.includes("*")
+    ? [join(here, "../src/app", dir.replace("*/*", "[chainId]/[address]"))]
+    : [join(here, "../src/app", dir)];
+  check(
+    candidates.some((c) => existsSync(c)),
+    `product.md links /${route}, but there is no such page under src/app (looked for ${candidates.join(", ")})`,
+  );
+}
+
+// 4. Links out of SKILL.md ---------------------------------------------------------------------
 for (const m of skill.matchAll(/\(references\/([a-z]+\.md)\)/g)) {
   check(existsSync(join(here, "skill/references", m[1])), `SKILL.md links references/${m[1]}, which does not exist`);
 }
@@ -74,4 +105,6 @@ if (failures.length) {
   console.error(`skill.check: ${failures.length} problem(s)\n${failures.map((f) => `  - ${f}`).join("\n")}`);
   process.exit(1);
 }
-console.log(`skill.check: ok — ${registered.size} tools, ${reasons.size} policy reasons documented`);
+console.log(
+  `skill.check: ok — ${registered.size} tools, ${reasons.size} policy reasons, ${routes.size} app routes documented`,
+);

@@ -1,5 +1,28 @@
 # Installing, connecting and configuring the server
 
+## Where this can run at all
+
+The server is a **local process speaking stdio** — not a hosted service. Three things have to be true on
+the machine the human is talking to you from:
+
+1. the client can start a local process for an MCP server (not only reach remote HTTP ones);
+2. Node ≥ 20.9 is installed;
+3. the operator keystore and the RPC endpoint are reachable **from that same machine**.
+
+- **Linux, macOS, Windows** — all fine, desktop or CLI clients; `npx` works on Windows through npm's
+  shims. Windows specifics worth knowing: the default config lands in
+  `%USERPROFILE%\.config\envelop-mcp-lp\config.json` and keystores in `%USERPROFILE%\.foundry\keystores`
+  — and **file modes do not apply on Windows**. The server writes keystores and configs `0600`, but NTFS
+  ignores that, so the "an empty keystore password is fine, the file permissions protect it" reasoning
+  is **false there**: on Windows, give the keystore a real password.
+- **Phones and tablets, or any client that can only connect to remote MCP servers** — this server cannot
+  run there, so its tools will simply not exist. That is a property of the client, not a fault to debug.
+  Fall back to guiding the human through the app (see [product.md](product.md)); never suggest working
+  around it by sending you a private key.
+- **Cloud IDEs and sandboxes** — the process would start *inside the sandbox*, where the human's config,
+  keystore and RPC env do not exist, so it boots unconfigured. Don't upload an operator key into a
+  sandbox to make it work; run the server where the key already lives.
+
 ## When no envelop-mcp-lp tool exists at all
 
 The server isn't connected yet — that's an install step for the **human**, not something you can fix with
