@@ -78,21 +78,47 @@ describe("buildAllocLeg", () => {
     expect(r.swapUsd).toBe(0);
   });
 
-  describe("used0/used1 (per-token consumption for the idle guard)", () => {
+  describe("used0/used1 (what the leg draws from idle, for the over-spend guard)", () => {
     it("no swap → used = LP amounts", () => {
       const r = buildAllocLeg(base())!;
       expect(r.used0).toBe(r.lp0);
       expect(r.used1).toBe(r.lp1);
     });
-    it("short token1 (zeroForOne) → used0 includes the swap input", () => {
+
+    it("short token1 (zeroForOne) → token0 pays the swap + its LP; token1 comes from the swap", () => {
       const r = buildAllocLeg(base({ idle1: 0n, idle0: 200_000_000n }))!;
       expect(r.used0).toBe(r.lp0 + r.leg.swapAmountIn);
-      expect(r.used1).toBe(r.lp1);
+      expect(r.used1).toBe(0n);
     });
-    it("short token0 (oneForZero) → used1 includes the swap input", () => {
+
+    it("short token0 (oneForZero) → token1 pays the swap + its LP; token0 comes from the swap", () => {
       const r = buildAllocLeg(base({ idle0: 0n, idle1: 200_000_000n }))!;
       expect(r.used1).toBe(r.lp1 + r.leg.swapAmountIn);
-      expect(r.used0).toBe(r.lp0);
+      expect(r.used0).toBe(0n);
+    });
+
+    // The bug this replaced: a manager holding only one of the two stables could never allocate in
+    // "All idle" mode. The row planned a pre-swap to cover the missing side, then the plan counted
+    // that side against an idle balance of zero and blocked itself.
+    it("a manager holding only one stable draws nothing of the other", () => {
+      const r = buildAllocLeg(base({ usd: 5, idle0: 0n, idle1: 9_970_000n }))!;
+      expect(r.leg.swapAmountIn).toBeGreaterThan(0n);
+      expect(r.used0).toBe(0n); // ≤ idle0 (0) — no longer a false over-spend
+      expect(r.used1).toBeLessThanOrEqual(9_970_000n);
+    });
+
+    it("restates the swap output at the other side's decimals (DAI 18dp / USDC 6dp)", () => {
+      const r = buildAllocLeg(base({ dec0: 18, sym0: "DAI", idle0: 0n, idle1: 200_000_000n }))!;
+      // 50 USDC in → 50 DAI out, which covers the 48.5 DAI LP side entirely.
+      expect(r.used0).toBe(0n);
+      expect(r.used1).toBe(r.lp1 + r.leg.swapAmountIn);
+    });
+
+    it("a manual swap too small to cover the other side leaves the remainder on idle", () => {
+      // Override swaps only 10 USDC while the token1 LP side needs 48.5 → 38.5 must come from idle.
+      const r = buildAllocLeg(base({ swapOverride: { zeroForOne: true, swapAmountIn: 10_000_000n } }))!;
+      expect(r.used1).toBe(r.lp1 - 10_000_000n);
+      expect(r.used0).toBe(r.lp0 + 10_000_000n);
     });
   });
 
@@ -105,8 +131,9 @@ describe("buildAllocLeg", () => {
       expect(r.swapShort).toBe("USDT");
       // only the source (token0) is consumed: LP side + swap input
       expect(r.used0).toBe(r.lp0 + r.leg.swapAmountIn);
-      // the other side's LP is covered by the swap output (≤ swap input at ~1:1)
+      // the other side's LP is covered by the swap output (≤ swap input at ~1:1), so it costs no idle
       expect(r.lp1).toBeLessThanOrEqual(r.leg.swapAmountIn);
+      expect(r.used1).toBe(0n);
     });
 
     it("forceSwapFrom=1 swaps token1→token0", () => {
@@ -115,6 +142,7 @@ describe("buildAllocLeg", () => {
       expect(r.swapShort).toBe("USDC");
       expect(r.used1).toBe(r.lp1 + r.leg.swapAmountIn);
       expect(r.lp0).toBeLessThanOrEqual(r.leg.swapAmountIn);
+      expect(r.used0).toBe(0n);
     });
   });
 
@@ -126,7 +154,7 @@ describe("buildAllocLeg", () => {
       expect(r.leg.swapAmountIn).toBe(20_000_000n);
       expect(r.leg.minLiquidity).toBe(0n);
       expect(r.used0).toBe(r.lp0 + 20_000_000n);
-      expect(r.used1).toBe(r.lp1);
+      expect(r.used1).toBe(r.lp1 - 20_000_000n); // the swap covers 20 of the 48.5 token1 LP side
       expect(r.swapShort).toBe("USDT");
       expect(r.leg.swapPriceLimit).toBe((Q96 * 9_950n) / 10_000n); // derived 50bps lower bound
     });
@@ -135,7 +163,7 @@ describe("buildAllocLeg", () => {
       const r = buildAllocLeg(base({ swapOverride: { zeroForOne: false, swapAmountIn: 15_000_000n } }))!;
       expect(r.leg.zeroForOne).toBe(false);
       expect(r.used1).toBe(r.lp1 + 15_000_000n);
-      expect(r.used0).toBe(r.lp0);
+      expect(r.used0).toBe(r.lp0 - 15_000_000n);
       expect(r.swapShort).toBe("USDC");
       expect(r.leg.swapPriceLimit).toBe((Q96 * 10_050n) / 10_000n); // derived 50bps upper bound
     });
