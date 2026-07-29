@@ -85,7 +85,10 @@ function pick(row: Record<string, unknown>, keys: readonly string[]): unknown {
 const ADDRESS_KEYS = ["contract_address", "contractAddress", "address", "token_address", "collection"] as const;
 const TOKEN_ID_KEYS = ["token_id", "tokenId", "tokenID", "id"] as const;
 const ORACLE_TYPE_KEYS = ["oracle_type", "oracleType", "envelop_oracle_type", "envelopOracleType"] as const;
-const BLOCK_KEYS = ["block_number", "blockNumber", "block"] as const;
+// `blocknumber` — one word, no separator — is what the live API returns; the others are kept as
+// tolerated spellings.
+const BLOCK_KEYS = ["blocknumber", "block_number", "blockNumber", "block"] as const;
+const BURNED_KEYS = ["is_burned", "isBurned", "burned"] as const;
 
 /// A wNFT record mapped onto the shape the fallback path produces.
 ///
@@ -102,6 +105,10 @@ export function toDiscoveredManagers(rows: readonly unknown[]): OracleCandidate[
 
     const address = pick(row, ADDRESS_KEYS);
     if (typeof address !== "string" || !isAddress(address)) continue;
+
+    // A burned wNFT is history, not a manager the wallet can still use.
+    const burned = pick(row, BURNED_KEYS);
+    if (burned === true || burned === "true" || burned === 1) continue;
 
     // Managers are singleton ERC-721s minted at token id 1. Anything else in this wallet's wNFT
     // list is some other Envelop wrap, not a manager.
