@@ -20,10 +20,11 @@ import { Modal } from "@/components/ui/Modal";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { CheckIcon } from "@/components/ui/Icon";
 import { Notice } from "@/components/ui/Notice";
+import { InfoHint } from "@/components/ui/InfoHint";
 import { chainShort } from "@config/chainMeta";
 import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
-import { fmtFeePct } from "@/lib/format";
+import { fmtAprWindow, fmtFeePct, fmtUsd } from "@/lib/format";
 import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import { isValidPoolConfig, isValidPoolKey, type PoolConfig, type PoolKey } from "@/lib/types";
 
@@ -296,7 +297,18 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
                 ))}
               </div>
             ) : (
-              <div className="max-h-[260px] space-y-1.5 overflow-y-auto">
+              <>
+                {/* Above the scroll container on purpose: InfoHint's popup opens upward and would be
+                    clipped by `overflow-y-auto`. It also cannot live inside a pool row — the row is
+                    itself a <button>, and a nested button is invalid and swallows the row's click. */}
+                <div className="mb-1.5 flex items-center gap-1 text-[11px] text-tx3">
+                  <span>Fee · APR · TVL</span>
+                  <InfoHint
+                    label="APR"
+                    text="APR is an estimate, not a promise: trailing fees divided by pool TVL, annualized. The window after each figure is how many days of fees it averages — it depends on the data source for the network, and a pool younger than the window averages fewer days. On networks served by Uniswap's explore gateway the estimate uses the fee actually charged rather than the pool's static tier, and only the last 24h is available."
+                  />
+                </div>
+                <div className="max-h-[260px] space-y-1.5 overflow-y-auto">
                 {discovery.stale && !discovery.isLoading && (
                   <Notice tone="warn">
                     Showing the last list we could fetch — Uniswap&apos;s pool data source is
@@ -324,13 +336,19 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
                         <TokenGlyphStack tokens={[{ address: c.currency0, symbol: c.symbol0 ?? "?" }, { address: c.currency1, symbol: c.symbol1 ?? "?" }]} chainId={chainId} size={22} />
                         <span className="font-display text-[13px] font-semibold">{c.symbol0}/{c.symbol1}</span>
                         <span className="num text-[11px] text-tx3">{fmtFeePct(c.fee)}</span>
-                        <span className="num text-[11px] text-accent">{c.aprPct != null ? `${c.aprPct.toFixed(2)}% APR` : "— APR"}</span>
-                        <span className={`ml-auto text-[13px] ${on ? "text-accent" : "text-tx3"}`}>{on ? "✓" : "+"}</span>
+                        <span className="num text-[11px] text-accent">{fmtAprWindow(c.aprPct, c.aprWindowDays)}</span>
+                        {c.tvlUsd != null && (
+                          <span className="num ml-auto text-[11px] text-tx3" title="Pool TVL">
+                            {fmtUsd(c.tvlUsd)}
+                          </span>
+                        )}
+                        <span className={`text-[13px] ${c.tvlUsd == null ? "ml-auto" : ""} ${on ? "text-accent" : "text-tx3"}`}>{on ? "✓" : "+"}</span>
                       </button>
                     );
                   })
                 )}
-              </div>
+                </div>
+              </>
             )}
 
             {error && <Notice tone="danger">{friendlyError(error)}</Notice>}

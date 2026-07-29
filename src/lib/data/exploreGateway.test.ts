@@ -95,6 +95,33 @@ describe("fetchGatewayStablePools", () => {
     // currency0 < currency1 (USDC < USDT0), symbols aligned to the sorted order
     expect(BigInt(p.currency0) < BigInt(p.currency1)).toBe(true);
     expect([p.symbol0, p.symbol1].sort()).toEqual(["USDC", "USDT0"]);
+    // ExploreStats only carries a 1-day volume, so any APR it yields is a single-day figure.
+    expect(p.aprWindowDays).toBe(1);
+  });
+
+  it("labels the APR window as 24h when a volume produces a non-zero APR", async () => {
+    const fixture = {
+      stats: {
+        poolStats: [
+          {
+            id: USDC_USDT0_ID,
+            protocolVersion: "V4",
+            feeTier: 100,
+            hook: { address: "" },
+            totalLiquidity: { value: 1_000_000 },
+            volume1Day: { value: 10_000_000 },
+            token0: gwToken(USDC, "USDC"),
+            token1: gwToken(USDT0, "USDT0"),
+          },
+        ],
+      },
+    };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(fixture), { status: 200 })));
+
+    const [p] = await fetchGatewayStablePools(130, { minTvlUsd: 1_000 });
+    // dailyFees = 10e6 * 100/1e6 = 1000; 1000 / 1e6 * 365 * 100 = 36.5%
+    expect(p.aprPct).toBeCloseTo(36.5, 6);
+    expect(p.aprWindowDays).toBe(1);
   });
 
   it("returns [] for a chain the gateway does not serve", async () => {
@@ -156,6 +183,7 @@ describe("fetchTopV4Pools", () => {
     expect(p.fee).toBe(100);
     expect(p.tickSpacing).toBe(1); // recovered by matching the poolId
     expect(p.aprPct).toBeUndefined(); // topV4Pools carries no volume
+    expect(p.aprWindowDays).toBeUndefined(); // …so there is no window to label either
     expect(BigInt(p.currency0) < BigInt(p.currency1)).toBe(true);
   });
 

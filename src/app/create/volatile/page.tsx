@@ -14,7 +14,7 @@ import { type PoolCandidate } from "@/lib/data/pools";
 import { track } from "@/lib/analytics";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { Notice } from "@/components/ui/Notice";
-import { fmtUsd, shortAddr } from "@/lib/format";
+import { fmtAprWindow, fmtUsd, shortAddr } from "@/lib/format";
 import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import type { PoolKey } from "@/lib/types";
 
@@ -201,7 +201,10 @@ function DiscoveryList({
               <span className="text-sm text-fg">
                 {p.symbol0}/{p.symbol1} <span className="text-xs text-muted">{p.fee / 10000}%</span>
               </span>
-              <span className="num text-xs text-muted">{p.tvlUsd ? fmtUsd(p.tvlUsd) : ""}</span>
+              <span className="flex items-baseline gap-2">
+                <span className="num text-xs text-accent">{fmtAprWindow(p.aprPct, p.aprWindowDays)}</span>
+                <span className="num text-xs text-muted">{p.tvlUsd ? fmtUsd(p.tvlUsd) : ""}</span>
+              </span>
             </button>
           );
         })}
