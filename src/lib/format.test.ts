@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fmtAmount, stableToUsd, fmtUsd, fmtBps, fmtFeePct, fmtAprWindow, shortAddr, fmtDate, fmtAge, tickFromSqrtPriceX96, inRange } from "./format";
+import { fmtAmount, stableToUsd, fmtUsd, fmtBps, fmtFeePct, fmtAprWindow, fmtPoolSharePct, shortAddr, fmtDate, fmtAge, tickFromSqrtPriceX96, inRange } from "./format";
 
 const Q96 = 1n << 96n;
 
@@ -74,6 +74,14 @@ describe("fmtAprWindow — APR with the window it averages", () => {
   it("omits the suffix on a zero window", () => expect(fmtAprWindow(4, 0)).toBe("4.00% APR"));
   it("shows a dash when there is no APR at all", () => expect(fmtAprWindow(undefined, 7)).toBe("— APR"));
   it("renders a zero APR as a number, not a dash", () => expect(fmtAprWindow(0, 1)).toBe("0.00% APR · 24h"));
+});
+
+describe("fmtPoolSharePct", () => {
+  it("renders a normal share to two decimals", () => expect(fmtPoolSharePct(12.345)).toBe("12.35%"));
+  it("keeps a tiny share visible instead of rounding it to 0.00%", () =>
+    expect(fmtPoolSharePct(0.0004)).toBe("<0.01%"));
+  it("shows an exact zero as zero", () => expect(fmtPoolSharePct(0)).toBe("0%"));
+  it("shows an em dash when there is no share to state", () => expect(fmtPoolSharePct(undefined)).toBe("—"));
 });
 
 describe("shortAddr", () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
 import type { PositionView } from "@/lib/types";
-import { avgDailyFees, feeAprPct, idleUsd, positionsTvl } from "@/lib/valuation";
+import { avgDailyFees, feeAprPct, idleUsd, poolSharePct, positionsTvl } from "@/lib/valuation";
 
 const A = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Address;
 const B = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as Address;
@@ -71,5 +71,50 @@ describe("feeAprPct", () => {
   it("is undefined when TVL is non-positive", () => {
     expect(feeAprPct([{ feesUsd: 1 }], 0)).toBeUndefined();
     expect(feeAprPct([{ feesUsd: 1 }], -5)).toBeUndefined();
+  });
+});
+
+describe("poolSharePct — share of the pool's ACTIVE liquidity", () => {
+  it("divides our liquidity by the pool's", () => {
+    expect(poolSharePct(25n, 100n, true)).toBeCloseTo(25);
+    expect(poolSharePct(1n, 3n, true)).toBeCloseTo(33.3333, 3);
+  });
+
+  it("is 100% when the position is the whole active liquidity", () => {
+    expect(poolSharePct(100n, 100n, true)).toBe(100);
+  });
+
+  it("refuses to answer out of range rather than reporting 0", () => {
+    // Out of range the position contributes nothing to the active liquidity, so there is no share —
+    // 0% would read as "you own a negligible slice of it", which is a different claim.
+    expect(poolSharePct(50n, 100n, false)).toBeUndefined();
+  });
+
+  it("refuses to answer when the pool's liquidity was never read", () => {
+    expect(poolSharePct(50n, undefined, true)).toBeUndefined();
+    expect(poolSharePct(50n, 0n, true)).toBeUndefined();
+  });
+
+  it("returns 0 for an empty position, which is a real answer", () => {
+    expect(poolSharePct(0n, 100n, true)).toBe(0);
+  });
+
+  it("keeps precision far above 2^53, where Number() division would lose bits", () => {
+    // 1% of a pool whose liquidity needs ~90 bits. Naive Number(a)/Number(b) drifts here.
+    const pool = 10n ** 27n;
+    expect(poolSharePct(pool / 100n, pool, true)).toBeCloseTo(1, 9);
+  });
+
+  it("does not round a tiny but real share down to zero", () => {
+    // One part in ten million — still a fee-earning position, must not collapse to 0.
+    const pct = poolSharePct(1n, 10_000_000n, true);
+    expect(pct).toBeGreaterThan(0);
+    expect(pct).toBeCloseTo(0.00001, 9);
+  });
+
+  it("caps at 100% when the two liquidity reads disagree", () => {
+    // The position's L and the pool's are read from the same lens call, but a stale or racing read
+    // could put ours ahead. Above 100% is impossible, so clamp rather than render nonsense.
+    expect(poolSharePct(150n, 100n, true)).toBe(100);
   });
 });

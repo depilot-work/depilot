@@ -51,6 +51,12 @@ export const POSITION_HINTS = {
     "The position's liquidity L — the raw depth constant the pool stores, not a token balance. It " +
     "stays put while the price moves; the token amounts shown above are derived from L together with " +
     "the current price and the two bounds. Use it to compare depth between positions, not as a value.",
+  poolShare:
+    "How much of the pool's active liquidity this position holds — which is the share of the fees it " +
+    "earns on each swap at the current price. The denominator is the liquidity active at the price " +
+    "right now, not the total across the position's range, so the figure moves as the price crosses " +
+    "tick boundaries and as others add or remove liquidity around it. While the price is outside the " +
+    "range the position earns nothing and there is no share to show.",
   tickRange:
     "The lower and upper tick that bound the position. A tick is a boundary between discrete price " +
     "points, and one tick is a 0.01% step in price, so these two integers are the exact on-chain " +
