@@ -1,0 +1,116 @@
+# Installing, connecting and configuring the server
+
+## When no envelop-mcp-lp tool exists at all
+
+The server isn't connected yet — that's an install step for the **human**, not something you can fix with
+a tool call.
+
+It ships as **`@envelop/mcp-lp`** in the stablelp-ui project's **GitLab npm Package Registry** — it is
+**not** on npmjs.org, so a bare `npx -y @envelop/mcp-lp` 404s. The `@envelop` scope has to be pointed at
+that registry once. The project is public: no token, no `npm login`.
+
+```bash
+npm config set @envelop:registry https://gitlab.com/api/v4/projects/83757781/packages/npm/
+claude mcp add envelop-mcp-lp -- npx -y @envelop/mcp-lp   # per project scope; run it where you work
+claude mcp list                                            # ✔ Connected
+```
+
+Codex (`~/.codex/config.toml`) — same registry line first, then:
+
+```toml
+[mcp_servers.envelop-mcp-lp]
+command = "npx"
+args = ["-y", "@envelop/mcp-lp"]
+```
+
+Use the **`@envelop:`-scoped** form above. Don't suggest `npx --registry=<gitlab url>` as a shortcut: it
+points every package at GitLab and the install dies fetching a transitive dep's tarball (`404 … is not in
+this registry`).
+
+- Package page — https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
+- Source + full README — https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp
+- Released on a `mcp-v<version>` tag by CI; `npm view @envelop/mcp-lp version` (with the scope configured)
+  tells you the latest published version.
+
+The published binary is a single self-contained file with zero runtime dependencies — only Node ≥ 20.9 is
+required, nothing is cloned or compiled.
+
+## Unconfigured mode: three tools, and that's the whole surface
+
+If `get_status` returns `configured: false`, the package is installed but knows nothing user-specific.
+Only `setup_from_manager_url`, `setup_write_config` and this reduced `get_status` are registered — the
+read and write tools are **absent**, not broken. Say that plainly instead of reporting the server as
+faulty; it is the normal state of a fresh install. `walletError` at this stage likewise just means
+`generate_wallet` hasn't run yet.
+
+## The first-run interview
+
+**Ask the human — never invent these values:**
+
+1. **A manager page link**, e.g. `https://unisafe.envelop.is/manager/42161/0x6072…264b`. It carries the
+   chain id, the manager address and the app origin in one paste. Ask them to open the manager in the app
+   and copy the URL.
+2. **An RPC endpoint for that chain.** It usually contains their provider key, which is exactly why it is
+   not shipped with the package. Offer the alternative: keep it in the MCP client's env and pass
+   `rpcUrlEnv: "<VAR_NAME>"` instead of the URL.
+3. **Whether to allow broadcasting** (`execute`). Default to `false` — propose-only — until they say yes.
+
+Then:
+
+```
+setup_from_manager_url  →  show the draft  →  setup_write_config  →  human reconnects (/mcp)  →  get_status
+```
+
+`setup_from_manager_url` verifies the manager on-chain and reports owner / name / Stable-vs-Volatile and
+whether an oracle is wired. Without an RPC it still parses the URL but returns `verified: false` and
+`missing: ["rpcUrl"]`. Repeat it for further managers or chains — it merges into the same draft.
+
+**The draft lives in this process only.** If the client reconnects between the two calls, it is gone and
+`setup_write_config` has nothing to write — re-run `setup_from_manager_url`, or pass the full `config`
+object explicitly. The file is written 0600 in a 0700 directory, and the RPC URL is redacted to
+`https://<host>/… (key hidden)` in every response.
+
+## Config shape
+
+Found in this order: `$MCP_CONFIG` → `--config <path>` → `./envelop-mcp-lp.json` → 
+`~/.config/envelop-mcp-lp/config.json`.
+
+```jsonc
+{
+  "wallet": {                          // optional; see wallet.md
+    "dir": "~/.foundry/keystores",
+    "active": "envelop-mcp-lp-….json",
+    "password": "",                    // "" is a valid, supported choice
+    "passwordFile": "/abs/path"
+  },
+  "policy": {
+    "maxOpsPerHour": 20,               // per chain, rolling hour, execute only
+    "maxLegsPerCall": 8,
+    "defaultSlippageBps": 50,
+    "maxAmountPerTx": { "<lowercased token address>": "<base units>" }
+  },
+  "intentTtlBlocks": 200,              // global; ~50 s on Arbitrum, ~40 min on Ethereum
+  "frontend": { "origin": "https://…", "enabled": false },   // advisory only, never calldata
+  "chains": {
+    "42161": {
+      "rpcUrl": "https://…",           // or "rpcUrlEnv": "ARBITRUM_RPC_URL"
+      "execute": false,
+      "managers": [{ "address": "0x…", "type": "stable" | "volatile", "label": "…" }],
+      "addresses": { "lens": "0x…", "stateView": "0x…", "fromBlock": 123 }   // only if this build lacks them
+    }
+  }
+}
+```
+
+`execute` is per chain and defaults to `false`. Changing the config needs a reconnect to take effect —
+the server reads it at boot.
+
+## On-chain prerequisites the human must do themselves
+
+Per chain, from the owner wallet in the app (manager → Operators / Oracle):
+
+1. `setOperator(<operator address>, true)` — until then every write fails closed with `NotAuthorized`.
+2. Fund the operator address with gas **on that chain**.
+3. For any pre-swap: `setPriceOracle(<oracle>)` plus a price feed for **both** currencies of the pair.
+
+You can check 1 and 3 yourself with `get_status` (`authorized`) and `oracle_status`.

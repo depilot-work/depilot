@@ -1,0 +1,89 @@
+# Triaging a failure
+
+Every tool failure comes back as `isError` with a JSON body in one of three shapes:
+
+```jsonc
+{ "error": "<message>", "reason": "<one of the 16 policy reasons>" }          // refused before any RPC
+{ "error": "<human copy>", "reason": "simulation_reverted", "errorName": "…" } // the chain refused it
+{ "error": "<message>", "reason": "internal_error" }                          // config / RPC / keystore
+```
+
+`reason: "policy"` does **not** exist — if you were told it does, that guidance is stale.
+
+On `simulation_reverted`, **`errorName` is the authoritative signal**: it is the decoded custom error from
+the contract. `error` is human copy for the same thing and is deliberately generic for protocol
+invariants nobody can act on. Quote `errorName` to the human, then act on the table below.
+
+## Policy reasons — refused locally, no gas spent
+
+| reason | What it means | What to do |
+|---|---|---|
+| `manager_not_whitelisted` | The manager isn't in `chains.<id>.managers` | Ask the human, then add it with `setup_from_manager_url`. Never guess an address |
+| `wrong_chain` | The intent belongs to another chain | Re-propose on the chain you actually mean |
+| `no_legs` | `legs: []` | Build at least one leg |
+| `too_many_legs` | More legs than `maxLegsPerCall` (default 8) | Report the limit. Don't split the call to dodge it |
+| `amount_exceeds_cap` | A token amount is over `policy.maxAmountPerTx` for that token | Report it. Only the owner can raise the cap, in the config |
+| `rate_limited` | `maxOpsPerHour` (default 20) reached on that chain | Wait. The window is rolling and per chain; a wallet switch does **not** reset it |
+| `execute_disabled` | `"execute": false` for that chain | Propose only. Broadcasting needs the human to flip it in the config and reconnect |
+| `no_wallet` | No keystore and no `OPERATOR_PRIVATE_KEY` | See [wallet.md](wallet.md) — `generate_wallet` or `import_wallet` |
+| `no_allocate_from` | `from` passed to a Volatile manager | Volatile draws from idle balances; drop `from` |
+| `recenter_volatile_only` | `recenter` on a Stable manager | Stable positions hold a fixed range — use `allocate` / `reinvest` |
+| `reinvest_stable_only` | `reinvest` on a Volatile manager | Compound via `allocate` instead |
+| `position_not_found` | No open position with that salt | Re-read `list_positions`; the salt may be stale or from another manager |
+| `no_price_source` | The chain has no `StateView` address, so `minLiquidity` can't be sized | Nothing to retry. Report that allocate is unavailable on that chain |
+| `intent_not_found` | Unknown or already-consumed `intentId` | Re-propose. Intents are single-use and process-local |
+| `intent_op_mismatch` | `execute_allocate` on a `recenter` intent (or similar) | Call the `execute_*` that matches the intent's `op` |
+| `intent_expired` | More than `intentTtlBlocks` blocks since the proposal | Re-propose and execute immediately — see the TTL note in SKILL.md |
+
+## Simulation reverts — read `errorName`
+
+### The operator-swap guard (any pre-swap, in `allocate` or `recenter`)
+
+| errorName | Meaning | Who unblocks it |
+|---|---|---|
+| `OperatorSwapGuardRequired` | No oracle is wired on the manager, so operator swaps are refused outright | The owner calls `setPriceOracle(<oracle>)`. Verify with `oracle_status` |
+| `OperatorSwapUnverified` | The oracle is wired but a currency of the pair has no feed, or the feed is stale | The owner adds/refreshes feeds for **both** currencies |
+| `PriceOutOfBounds` | The pool price deviates from the oracle beyond `maxDeviationBps` | Nobody — this is the guard working. **Never retry in a loop.** Report it and stop |
+
+Call `oracle_status` **before** proposing anything with a pre-swap; it returns the wired oracle and
+`maxDeviationBps` (`null` if the read failed).
+
+### Sizing and position reverts
+
+| errorName | What to change |
+|---|---|
+| `MinLiquidityNotMet`, `PoolLiquidityBelowMin` | Price moved past the slippage bound — re-propose (fresh price) or raise `slippageBps` |
+| `SwapSlippage`, `SwapMinOut` | The pre-swap hit its price limit — smaller `swapAmountIn`, or wider slippage |
+| `NotDeposited` | The manager doesn't hold enough of that stable — the human deposits first |
+| `RangeMismatch` | Topping up an existing position needs its **exact** range from `list_positions` |
+| `SaltCollision` | A position with that range already exists — top it up, or choose another range |
+| `UnknownPool` | The pool isn't configured on this manager — re-read `get_manager_config` |
+| `UnknownPosition` | The salt is no longer open — re-read `list_positions` |
+| `UnmanagedStable` | That currency isn't one of the manager's managed stables |
+| `DeltaExceedsLiquidity` | Pulling more liquidity than the position holds |
+| `ZeroAmount`, `ZeroDelta`, `ZeroLiquidity` | The amounts round to nothing on-chain — size up |
+| `NotAuthorized`, `Unauthorized` | The operator isn't authorized on that manager — owner runs `setOperator(addr, true)` on that chain |
+
+Anything else (`ReentrancyGuardReentrantCall`, `NotPoolManager`, `UnknownOp`, `FailedCall`, …) is a
+protocol invariant: it means the call was malformed, not that the human did something wrong. Report the
+`errorName` verbatim and stop — do not improvise a workaround.
+
+## internal_error — usually config, RPC or keystore
+
+The message is specific; read it rather than retrying. The common ones:
+
+- `No RPC URL for chain <id>` — the config has neither `rpcUrl` nor a resolvable `rpcUrlEnv`. The URL
+  carries the human's provider key, so it is never bundled: ask them for it, or for the env var name.
+- `Chain <id> is not configured in <path>` — the tool's `chainId` isn't in the config at all.
+- `Chain <id> has no UniLens address` / `No UniLens address for chain <id>` — this build doesn't know the
+  chain; it needs `chains.<id>.addresses.lens` in the config.
+- Keystore messages (`Cannot unlock …`, `… is not a readable Web3 Secret Storage v3 keystore`, `… claims
+  address X but decrypts to Y`) — see [wallet.md](wallet.md). Never work around one by asking for a raw key.
+- Malformed arguments (a non-integer amount string, a bad address, a 31-byte salt) surface as MCP
+  protocol errors, not this envelope — fix the argument and call again.
+
+## Reporting
+
+Say which chain and manager, what was refused, and the one action that unblocks it — naming who must take
+it (you, the human, or the manager's owner). A `reason` or `errorName` quoted verbatim is worth more to
+them than a paraphrase.

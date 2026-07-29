@@ -187,14 +187,20 @@ to stderr (stdout is the protocol channel): chains, operator address, key source
 
 ### 6. Install the agent skill (recommended)
 
-`skill/SKILL.md` is the operating manual for the agent: what to ask the human on first run, read-before-
-write order, raw base units, intent TTL, oracle-failure triage, and the wallet rules. Install by symlink
-(from a clone) or copy it out of the installed package:
+`skill/` is the operating manual for the agent, written for progressive disclosure: `SKILL.md` is the
+short always-loaded part (what the operator may do, read-before-write order, raw base units, the
+propose→execute loop and its TTL, the hard rules), and it points at `references/` for the depth —
+`errors.md` (every policy `reason` and revert `errorName`, and the fix for each), `tools.md` (parameters,
+defaults, result shapes), `setup.md` (install, first run, config shape), `wallet.md` (keystores,
+rotation). Install the **whole directory** — a lone SKILL.md loses the references:
 
 ```bash
 mkdir -p ~/.claude/skills ~/.codex/skills
 cp -r "$(dirname "$(readlink -f "$(which envelop-mcp-lp)")")/../skill" ~/.claude/skills/envelop-mcp-lp
 ```
+
+From a clone, `ln -sfn "$PWD/mcp/skill" ~/.claude/skills/envelop-mcp-lp` instead, so edits on master are
+picked up without reinstalling.
 
 ## Tools
 
@@ -221,7 +227,15 @@ Every chain-specific tool takes `chainId` (see `list_chains`).
 | `setup_from_manager_url` / `setup_write_config` | setup | Turn a manager link into a config; write it |
 
 **Amounts are raw base units** (string integers) — read decimals from `get_manager_config`.
-A proposed intent expires after `intentTtlBlocks` blocks; `execute` re-simulates before broadcasting.
+A proposed intent expires after `intentTtlBlocks` blocks (default 200); `execute` re-simulates before
+broadcasting. Intents are process-local and single-use: a restart, a reconnect or a `use_wallet` drops
+every pending one.
+
+Before the server has a config, only `setup_from_manager_url`, `setup_write_config` and a reduced
+`get_status` are registered — the rest of the table appears after the first `setup_write_config` and a
+reconnect. Failures come back as JSON with a machine `reason` (16 policy reasons, or
+`simulation_reverted` with the decoded `errorName`, or `internal_error`) — `skill/references/errors.md`
+lists them all with the fix for each.
 
 ## Development (from the repo)
 
@@ -234,6 +248,7 @@ npm ci                      # repo root: provides viem + ox (peers here, one cop
 cd mcp && npm ci            # server-only deps: MCP SDK, zod, tsx, esbuild
 npm run typecheck
 npm run selftest            # keystore layer vs the official Web3 Secret Storage vectors
+npm run check:skill         # skill/ still matches the server: tool names, policy reasons, links
 npm run build               # dist/server.mjs (+ .map, .LEGAL.txt) and a secret scan of the artifact
 npm start                   # run from source via tsx (Node 20+: tsx needs Array.toReversed)
 npm pack                    # what CI publishes on a mcp-v* tag
