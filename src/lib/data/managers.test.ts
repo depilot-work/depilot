@@ -1,6 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
 import { encodeAbiParameters, encodeEventTopics, getAddress, type Address } from "viem";
-import { fetchManagers, filterByCurrentOwner, ENVELOP_DEPLOYMENT_EVENT, type DiscoveredManager } from "./managers";
+import {
+  fetchManagers,
+  filterByCurrentOwner,
+  filterToManagers,
+  ENVELOP_DEPLOYMENT_EVENT,
+  type DiscoveredManager,
+} from "./managers";
 
 const FACTORY = "0xfactory0000000000000000000000000000000000" as const; // param only — never decoded
 const OWNER = "0x1111111111111111111111111111111111111111" as const;
@@ -116,6 +122,47 @@ describe("filterByCurrentOwner", () => {
     const client = { readContract: vi.fn() };
     const out = await filterByCurrentOwner(client, [], OWNER as Address);
     expect(out).toEqual([]);
+    expect(client.readContract).not.toHaveBeenCalled();
+  });
+});
+
+// Guards the oracle path: it answers "wNFT-721 this wallet owns", which includes Envelop wraps that
+// are not managers. One of those rendering as a manager card would break every read on it.
+describe("filterToManagers", () => {
+  const candidate = (manager: string, product?: "stable" | "volatile"): DiscoveredManager => ({
+    manager: manager as Address,
+    product,
+  });
+
+  it("keeps entries whose ORACLE_TYPE is one of the two products, and tags them", async () => {
+    const client = { readContract: vi.fn(async (args: any) => (args.address === M1 ? 3000n : 3001n)) };
+    const out = await filterToManagers(client, [candidate(M1), candidate(M2)]);
+    expect(out).toEqual([
+      { manager: M1, product: "stable" },
+      { manager: M2, product: "volatile" },
+    ]);
+  });
+
+  it("drops a foreign wNFT — unknown tag, or no ORACLE_TYPE() at all", async () => {
+    const client = {
+      readContract: vi.fn(async (args: any) => {
+        if (args.address === M1) return 2000n; // some other Envelop wrap
+        throw new Error("execution reverted"); // not even the right interface
+      }),
+    };
+    expect(await filterToManagers(client, [candidate(M1), candidate(M2)])).toEqual([]);
+  });
+
+  it("trusts a product the oracle already reported and spends no call on it", async () => {
+    const client = { readContract: vi.fn() };
+    const out = await filterToManagers(client, [candidate(M1, "volatile")]);
+    expect(out).toEqual([{ manager: M1, product: "volatile" }]);
+    expect(client.readContract).not.toHaveBeenCalled();
+  });
+
+  it("returns [] fast for an empty list without reading", async () => {
+    const client = { readContract: vi.fn() };
+    expect(await filterToManagers(client, [])).toEqual([]);
     expect(client.readContract).not.toHaveBeenCalled();
   });
 });

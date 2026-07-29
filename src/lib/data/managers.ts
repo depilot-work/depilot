@@ -1,6 +1,6 @@
 import type { Address, Hex } from "viem";
 import { decodeEventLog, parseAbiItem } from "viem";
-import { productFromOracleType, type Product } from "@/lib/product";
+import { ORACLE_TYPE, productFromOracleType, type Product } from "@/lib/product";
 
 // Structural client type — avoids the viem/wagmi PublicClient generic-union mismatch
 // (OP-stack chains widen the block/tx types). We only need these two methods.
@@ -33,11 +33,14 @@ export const ENVELOP_DEPLOYMENT_EVENT = parseAbiItem(
   "event EnvelopV2Deployment(address indexed proxy, address indexed implementation, uint256 envelopOracleType)",
 );
 
+// `manager` is the only field consumers need; the rest are what the log scan happens to know. They
+// are optional because the oracle path (lib/data/envelopOracle.ts) may not report them, and an
+// absent value must stay absent rather than be filled with a placeholder.
 export type DiscoveredManager = {
   manager: Address;
-  implementation: Address;
-  product: Product;
-  blockNumber: bigint;
+  implementation?: Address;
+  product?: Product;
+  blockNumber?: bigint;
 };
 
 // The structural client returns raw `unknown` logs; decode each against the event ABI so the
@@ -75,7 +78,7 @@ export async function fetchManagers(
     logs
       .map(decodeDeployment)
       .filter((m): m is DiscoveredManager => !!m && !!m.manager)
-      .filter((m) => !allow || allow.includes(m.implementation.toLowerCase()));
+      .filter((m) => !allow || (!!m.implementation && allow.includes(m.implementation.toLowerCase())));
 
   const query = (fromBlock: bigint, toBlock: bigint) =>
     client.getLogs({
@@ -147,6 +150,42 @@ export async function filterByCurrentOwner(
     }),
   );
   return kept.filter((m): m is DiscoveredManager => m !== null);
+}
+
+const ORACLE_TYPE_ABI = [
+  { type: "function", name: "ORACLE_TYPE", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+] as const;
+
+// Keep only entries that really are one of our LP managers, by reading the on-chain product tag.
+//
+// Needed on the oracle path: it answers "wNFT-721 this wallet owns", which is a superset — any other
+// Envelop wrap would otherwise render as a manager card and break every read on it. Entries whose
+// product the oracle already reported are trusted and skipped; only the unknown ones cost a call, and
+// they batch into one multicall. A read that reverts means "not a manager", so it is dropped — the
+// opposite of filterByCurrentOwner, where dropping would hide a manager the user really has.
+export async function filterToManagers(
+  client: ReadClient,
+  candidates: DiscoveredManager[],
+): Promise<DiscoveredManager[]> {
+  if (candidates.length === 0) return candidates;
+  const checked = await Promise.all(
+    candidates.map(async (m) => {
+      if (m.product) return m;
+      try {
+        const tag = (await client.readContract({
+          abi: ORACLE_TYPE_ABI,
+          address: m.manager,
+          functionName: "ORACLE_TYPE",
+        })) as bigint | number;
+        const n = BigInt(tag);
+        if (n !== ORACLE_TYPE.stable && n !== ORACLE_TYPE.volatile) return null;
+        return { ...m, product: productFromOracleType(n) };
+      } catch {
+        return null; // no ORACLE_TYPE() ⇒ not one of ours
+      }
+    }),
+  );
+  return checked.filter((m): m is DiscoveredManager => m !== null);
 }
 
 function dedupe(items: DiscoveredManager[]): DiscoveredManager[] {
