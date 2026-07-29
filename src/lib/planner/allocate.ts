@@ -114,16 +114,24 @@ export type AllocLeg = {
 
 export type PlanInput = {
   key: PoolKey;
-  tickLower: number;
-  tickUpper: number;
-  sqrtPriceX96: bigint; // live pool price (StateView.getSlot0)
+  // The range the position will be opened at. Optional because a stable manager does not expose the
+  // range it holds its position at (see planner/rangeGuard.ts): with no range there is nothing to
+  // estimate the minted liquidity against, so the floor below is left at zero rather than derived
+  // from a guessed range. Known ranges (a top-up, or reinvest into an existing position) do get one.
+  tickLower?: number;
+  tickUpper?: number;
+  sqrtPriceX96: bigint; // live pool price (StateView.getSlot0, or the lens's PoolInfo)
   amount0Desired: bigint;
   amount1Desired: bigint;
   slippageBps?: number; // floor = estimatedL * (1 - slippage); default 50 bps
 };
 
-// Estimated liquidity for the desired amounts at the live price.
+// Estimated liquidity for the desired amounts at the live price. Undefined range ⇒ 0n: the amount of
+// liquidity a deposit mints depends entirely on where the bounds sit relative to the price, so
+// without them there is no estimate to make. Note this used to be reached *accidentally* — the range
+// arrived as 0/0, making sqrtA === sqrtB, and getLiquidityForAmount0/1 return 0n on equal bounds.
 export function estimateLiquidity(p: PlanInput): bigint {
+  if (p.tickLower === undefined || p.tickUpper === undefined) return 0n;
   const sqrtA = getSqrtRatioAtTick(p.tickLower);
   const sqrtB = getSqrtRatioAtTick(p.tickUpper);
   return getLiquidityForAmounts(p.sqrtPriceX96, sqrtA, sqrtB, p.amount0Desired, p.amount1Desired);
@@ -142,6 +150,8 @@ export function swapPriceLimit(sqrtPriceX96: bigint, zeroForOne: boolean, slippa
 
 // Build a no-pre-swap AllocLeg with minLiquidity sized from slippage. Pre-swap fields are left
 // zero; Advanced mode can set zeroForOne/swapAmountIn/swapPriceLimit on the returned leg.
+// With an unknown range `est` is 0n and so is the floor — the leg then carries no slippage
+// protection at all, which the row states explicitly rather than leaving the user to assume.
 export function planAllocLeg(p: PlanInput): AllocLeg {
   const est = estimateLiquidity(p);
   const bps = BigInt(p.slippageBps ?? 50);

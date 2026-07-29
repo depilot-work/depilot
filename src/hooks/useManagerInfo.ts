@@ -91,7 +91,10 @@ export function useManagerInfo(manager?: Address, chainId?: number) {
         treasury: config.treasury,
         managedStables: config.managed.map((m) => m.currency),
         idleBalances: config.managed.map((m) => m.idle),
-        pools: config.pools.map((p) => ({ key: p.key, tickLower: 0, tickUpper: 0 })),
+        // Keep the price + depth the lens already returned per pool: it is the fallback price source
+        // where StateView is absent or still in flight. The range stays undefined — the manager does
+        // not expose it (see ManagerPool).
+        pools: config.pools.map((p) => ({ key: p.key, sqrtPriceX96: p.sqrtPriceX96, liquidity: p.liquidity })),
         idleExtra: config.extra.map((e) => ({ token: e.currency, balance: e.idle })),
       };
     }

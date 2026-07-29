@@ -16,8 +16,10 @@ export type AllocSwapOverride = {
 
 export type AllocRowInput = {
   key: PoolKey;
-  tickLower: number;
-  tickUpper: number;
+  // Undefined when the manager's position range is not knowable — see PlanInput. Then no
+  // minLiquidity floor is computed, and the row says so.
+  tickLower?: number;
+  tickUpper?: number;
   sqrtPriceX96: bigint; // 0n when no price source — swap price-limit then left 0
   usd: number; // total USD to deploy into this pool
   dec0: number;

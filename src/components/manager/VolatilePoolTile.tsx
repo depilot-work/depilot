@@ -9,7 +9,7 @@ import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { rangeAroundTick } from "@/lib/data/pools";
 import { shortAddr } from "@/lib/format";
 import type { VolatileRowState } from "@/lib/planner/volatileAllocPlan";
-import type { PoolConfig, PositionView } from "@/lib/types";
+import type { ManagerPool, PositionView } from "@/lib/types";
 
 // One pool group in the Volatile allocate flow: the pool header, a Top-up row per existing in-range
 // position sharing this poolId (range pinned to the position, salt = pos.salt), and one editable
@@ -33,7 +33,7 @@ export function VolatilePoolTile({
   onAmt,
   onRowChange,
 }: {
-  pc: PoolConfig;
+  pc: ManagerPool;
   poolId: Hex;
   chainId: number;
   positions: readonly PositionView[]; // already filtered to this pool, liquidity > 0

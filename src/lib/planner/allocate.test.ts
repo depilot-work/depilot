@@ -133,6 +133,20 @@ describe("planAllocLeg", () => {
     expect(leg.minLiquidity).toBe((est * 9_800n) / 10_000n);
   });
 
+  it("carries no floor when the range is unknown, and still encodes the deposit", () => {
+    // A stable manager does not expose the range it holds its position at, so there is nothing to
+    // size a floor against. The leg must still be valid — just without slippage protection, which
+    // the row states explicitly. Previously this same zero arrived by accident, via a fabricated
+    // 0/0 range making sqrtA === sqrtB.
+    const unknown: PlanInput = { ...input, tickLower: undefined, tickUpper: undefined };
+    expect(estimateLiquidity(unknown)).toBe(0n);
+    const leg = planAllocLeg(unknown);
+    expect(leg.minLiquidity).toBe(0n);
+    expect(leg.poolId).toBe(poolIdOf(input.key));
+    expect(leg.amount0Desired).toBe(1_000_000n);
+    expect(leg.amount1Desired).toBe(1_000_000n);
+  });
+
   it("leaves pre-swap fields zero and sets the correct poolId + desired amounts", () => {
     const leg = planAllocLeg(input);
     expect(leg.zeroForOne).toBe(false);

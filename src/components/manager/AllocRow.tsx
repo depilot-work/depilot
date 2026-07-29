@@ -7,7 +7,7 @@ import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { buildAllocLeg, type AllocSwapOverride } from "@/lib/planner/allocateRow";
 import { fmtAmount, fmtUsd, shortAddr, stableToUsd } from "@/lib/format";
 import type { RowState } from "@/lib/planner/allocatePlan";
-import type { PoolConfig } from "@/lib/types";
+import type { ManagerPool } from "@/lib/types";
 
 export function AllocRow({
   pc,
@@ -25,7 +25,7 @@ export function AllocRow({
   onAmt,
   maxUsd: maxUsdOverride,
 }: {
-  pc: PoolConfig;
+  pc: ManagerPool;
   poolId: Hex;
   chainId: number;
   idle0: bigint;
@@ -34,13 +34,16 @@ export function AllocRow({
   get: (a: Address) => { symbol: string; decimals: number };
   onChange: (s: RowState | null) => void;
   forceSwapFrom?: 0 | 1; // single-source mode: always swap from this side
-  outOfRange?: boolean; // live price outside the configured range → no two-sided deposit possible
+  outOfRange?: boolean; // live price left the manager's position range → no two-sided deposit possible
   value: string; // USD input, controlled by the parent (so Optimize can fill it)
   optimizeRun?: number; // increments on each Optimize click → replays the fill highlight
   onAmt: (v: string) => void;
   maxUsd?: number; // override (single-source: capped by the source's idle)
 }) {
   const slot0 = usePoolSlot0(poolId, chainId);
+  // StateView first; the lens already delivered a price with the pool list, so use it where StateView
+  // is not deployed or has not answered yet, rather than sizing the leg against a zero price.
+  const sqrtPriceX96 = slot0.sqrtPriceX96 ?? pc.sqrtPriceX96 ?? 0n;
   const t0 = get(pc.key.currency0);
   const t1 = get(pc.key.currency1);
 
@@ -88,7 +91,7 @@ export function AllocRow({
         key: pc.key,
         tickLower: pc.tickLower,
         tickUpper: pc.tickUpper,
-        sqrtPriceX96: slot0.sqrtPriceX96 ?? 0n,
+        sqrtPriceX96,
         usd,
         dec0: t0.decimals,
         dec1: t1.decimals,
@@ -100,7 +103,7 @@ export function AllocRow({
         forceSwapFrom,
         swapOverride,
       }),
-    [usd, idle0, idle1, slot0.sqrtPriceX96, forceSwapFrom, slippageBps, swapOverride], // eslint-disable-line react-hooks/exhaustive-deps
+    [usd, idle0, idle1, sqrtPriceX96, forceSwapFrom, slippageBps, swapOverride], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   useEffect(() => {
@@ -122,6 +125,7 @@ export function AllocRow({
 
   const maxUsd = maxUsdOverride ?? stableToUsd(idle0, t0.decimals) + stableToUsd(idle1, t1.decimals);
   const included = usd > 0;
+  const rangeKnown = pc.tickLower !== undefined && pc.tickUpper !== undefined;
 
   return (
     <div className={`rounded-[14px] border bg-s1 p-4 transition ${included ? "border-accent-line" : "border-line"} ${flash ? "optimize-flash" : ""}`}>
@@ -165,8 +169,9 @@ export function AllocRow({
 
       {outOfRange && (
         <div className="mt-3 rounded-[10px] border border-[rgba(255,199,107,.28)] bg-[rgba(255,199,107,.1)] px-3 py-2 text-[11.5px] font-semibold text-warn">
-          ⚠ Price is outside this pool&apos;s configured range — a two-sided deposit isn&apos;t possible. Recreate
-          the pool with a decimal-aware range.
+          ⚠ The price has left the range this manager holds its position at here, so a two-sided deposit
+          isn&apos;t possible. The range is fixed when the manager is created — this clears once the price
+          comes back inside it.
         </div>
       )}
 
@@ -210,6 +215,13 @@ export function AllocRow({
               />
               <span className="text-[11.5px] text-tx3">bps</span>
             </div>
+            {!rangeKnown && (
+              <p className="text-[11px] text-tx3">
+                No minimum-liquidity floor is sent with this leg: the range this manager holds its position
+                at isn&apos;t readable on-chain, so there is nothing to size the floor against. Slippage still
+                bounds the pre-swap price.
+              </p>
+            )}
 
             {canManualSwap ? (
               <div className="space-y-2">
@@ -263,7 +275,7 @@ export function DisabledPoolRow({
   get,
   sourceSym,
 }: {
-  pc: PoolConfig;
+  pc: ManagerPool;
   chainId: number;
   get: (a: Address) => { symbol: string; decimals: number };
   sourceSym: string;
