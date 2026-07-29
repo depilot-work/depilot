@@ -7,6 +7,7 @@ import { isChainDeployed } from "@/lib/contracts";
 import { useManagers } from "@/hooks/useManagers";
 import { ManagerCard } from "@/components/ManagerCard";
 import { Notice } from "@/components/ui/Notice";
+import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
 
 // Heavy, rarely-opened wizard (pool discovery + liquidity multicalls + manual entry): code-split so
@@ -41,13 +42,16 @@ export function ManagersHub() {
 
       {!isConnected && <Notice title="Connect a wallet">Connect a wallet to view and create managers.</Notice>}
 
+      {/* The wallet's chain gates *creating*, not listing: the oracle answers for every chain, so
+          someone connected to an unsupported network still sees what they own. */}
       {isConnected && !deployed && (
         <Notice tone="warn" title="unisafe isn't on this network">
-          Switch to a supported chain (Ethereum, Unichain, Arbitrum or Base) to use managers.
+          Switch to a supported chain (Ethereum, Unichain, Arbitrum or Base) to create a manager. Any
+          managers you already own are listed below.
         </Notice>
       )}
 
-      {isConnected && deployed && (
+      {isConnected && (
         <>
           {error && (
             <Notice tone="danger" title="Couldn't load managers">
@@ -55,13 +59,23 @@ export function ManagersHub() {
             </Notice>
           )}
 
+          {/* The log-scan fallback only ever covers the connected chain, so say so rather than let an
+              incomplete list read as the whole picture. */}
+          {data?.source === "logs" && (
+            <Notice tone="warn">
+              Showing managers on {CHAIN_BY_ID[chainId]?.name ?? "this network"} only — the manager
+              index is unavailable, so other chains could not be checked.
+            </Notice>
+          )}
+
           <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-4">
             {managers?.map((m) => (
-              <ManagerCard key={m.manager} manager={m.manager} chainId={chainId} blockNumber={m.blockNumber} />
+              <ManagerCard key={`${m.chainId}:${m.manager}`} manager={m.manager} chainId={m.chainId} />
             ))}
             <button
               onClick={() => setCreateOpen(true)}
-              className="flex min-h-[160px] flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-line2 text-tx3 transition hover:border-accent-line hover:text-accent"
+              disabled={!canCreate}
+              className="flex min-h-[160px] flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-line2 text-tx3 transition hover:border-accent-line hover:text-accent disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:border-line2 disabled:hover:text-tx3"
             >
               <span className="text-3xl leading-none">+</span>
               <span className="text-[12.5px] font-semibold">New manager</span>
