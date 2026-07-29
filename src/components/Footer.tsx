@@ -20,6 +20,9 @@ export function Footer() {
           <Link href="/#fees" className="hover:text-tx">
             Fees &amp; security
           </Link>
+          <Link href="/#ai" className="hover:text-tx">
+            AI agents
+          </Link>
           <Link href="/#faq" className="hover:text-tx">
             FAQ
           </Link>

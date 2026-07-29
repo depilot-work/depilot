@@ -8,6 +8,27 @@ through named tools — it never sees your private key.
 One process serves **every chain** you configure. Install it from the package registry; nothing is cloned
 or compiled.
 
+## Two ways in
+
+**Start with the skill — no keys, no config.** `skill/` ships inside the package, and it is useful on its
+own. Copy it into your agent and it can explain what a Manager NFT is, how Stable differs from Volatile,
+what the fees are, and which steps only the owner can do in the browser — handing over the right deep
+link for each. Nothing is connected, nothing can move, and `SKILL.md` handles the no-tools case
+explicitly rather than guessing at it. Three lines, and you are done:
+
+```bash
+npm config set @envelop:registry https://gitlab.com/api/v4/projects/83757781/packages/npm/
+npm i -g @envelop/mcp-lp
+cp -r "$(npm root -g)/@envelop/mcp-lp/skill" ~/.claude/skills/envelop-mcp-lp
+```
+
+**Then add the server, when you want the agent to act.** That is the rest of this README: a config, an
+operator keystore, and one `setOperator` transaction per chain. The agent becomes an operator — bounded
+by the contract, not by its own restraint (see *Why this is safe*).
+
+The order matters because only the second one costs you anything to set up. Everything below assumes you
+are going for it.
+
 It is published to the **GitLab npm Package Registry of this project** — *not* to npmjs.org — so point the
 `@envelop` scope at it once. The project is public: no token, no `npm login`.
 
@@ -191,7 +212,7 @@ In-session, `/mcp` reconnects the server after a config edit — no client resta
 to stderr (stdout is the protocol channel): chains, operator address, key source, per-manager
 `authorized=true|false`.
 
-### 6. Install the agent skill (recommended)
+### 6. Install the agent skill
 
 `skill/` is the operating manual for the agent, written for progressive disclosure: `SKILL.md` is the
 short always-loaded part (what the operator may do, read-before-write order, raw base units, the
@@ -205,8 +226,14 @@ someone meeting unisafe for the first time, or on a client where the server cann
 
 ```bash
 mkdir -p ~/.claude/skills ~/.codex/skills
-cp -r "$(dirname "$(readlink -f "$(which envelop-mcp-lp)")")/../skill" ~/.claude/skills/envelop-mcp-lp
+cp -r "$(npm root -g)/@envelop/mcp-lp/skill" ~/.claude/skills/envelop-mcp-lp
 ```
+
+`npm root -g` rather than `readlink -f "$(which envelop-mcp-lp)"`: the package ships `skill/` whether or
+not its bin ever landed on your `PATH`, which is exactly the skill-only case above. If you installed with
+`npx` and have no global copy, `npm pack @envelop/mcp-lp` and unpack the tarball, or take the directory
+straight from the public repo:
+[`mcp/skill`](https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp/skill).
 
 From a clone, `ln -sfn "$PWD/mcp/skill" ~/.claude/skills/envelop-mcp-lp` instead, so edits on master are
 picked up without reinstalling.
