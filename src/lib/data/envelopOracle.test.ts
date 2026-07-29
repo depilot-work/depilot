@@ -99,7 +99,7 @@ describe("fetchOwnedManagers", () => {
     const fetchMock = vi.fn(async (_url: string) => ok([LIVE_MANAGER, LIVE_SMART_WALLET]));
     vi.stubGlobal("fetch", fetchMock);
     const out = await fetchOwnedManagers(OWNER);
-    expect(fetchMock.mock.calls[0][0]).toBe(`https://api.envelop.is/v2/managers/${OWNER}`);
+    expect(fetchMock.mock.calls[0][0]).toBe(`https://api.envelop.is/v2/managers/${OWNER}?page=1&size=100`);
     expect(out.map((m) => m.chainId)).toEqual([130]); // the 2002 wallet is filtered out
   });
 
@@ -111,5 +111,43 @@ describe("fetchOwnedManagers", () => {
   it("returns an empty list for a wallet that owns nothing — a real answer, not a failure", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ok([])));
     await expect(fetchOwnedManagers(OWNER)).resolves.toEqual([]);
+  });
+});
+
+describe("fetchOwnedManagers — pagination", () => {
+  const page = (n: number, chainIdBase = 0) =>
+    Array.from({ length: n }, (_, i) => ({ ...LIVE_MANAGER, chain_id: chainIdBase + i + 1 }));
+
+  it("stops at the first short page", async () => {
+    const fetchMock = vi.fn(async (_url: string) => ok(page(3)));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await fetchOwnedManagers(OWNER)).toHaveLength(3);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toContain("page=1&size=100");
+  });
+
+  it("walks while pages come back full", async () => {
+    const fetchMock = vi.fn(async (url: string) => ok(url.includes("page=1") ? page(100) : page(2, 1000)));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await fetchOwnedManagers(OWNER)).toHaveLength(102);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps paging when a full page maps to few managers", async () => {
+    // A page can be almost entirely type-2002 smart wallets. Counting the MAPPED rows to decide
+    // whether the page was full would stop early and silently lose the pages after it.
+    const mostlyWallets = [LIVE_MANAGER, ...Array.from({ length: 99 }, () => LIVE_SMART_WALLET)];
+    const fetchMock = vi.fn(async (url: string) => ok(url.includes("page=1") ? mostlyWallets : page(1, 500)));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await fetchOwnedManagers(OWNER)).toHaveLength(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("dedupes a row that shifts across a page boundary", async () => {
+    // Ordering is stable, but a manager created mid-walk pushes a row we already read onto page 2.
+    const fetchMock = vi.fn(async (url: string) => ok(url.includes("page=1") ? page(100) : [LIVE_MANAGER]));
+    vi.stubGlobal("fetch", fetchMock);
+    const out = await fetchOwnedManagers(OWNER);
+    expect(out.filter((m) => m.chainId === LIVE_MANAGER.chain_id)).toHaveLength(1);
   });
 });

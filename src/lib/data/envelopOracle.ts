@@ -17,10 +17,11 @@ import { ORACLE_TYPE, productFromOracleType, type Product } from "@/lib/product"
 
 const DEFAULT_BASE = "https://api.envelop.is";
 const REQUEST_TIMEOUT_MS = 8_000;
-// The endpoint exposes no pagination, so a wallet with an absurd number of proxies would otherwise
-// stream unbounded into the client. Nothing near this has been observed (17 for a busy test wallet);
-// it exists so a surprise cannot hang the page.
-const MAX_RECORDS = 500;
+// Pagination per the endpoint's contract: ordering is stable (chain_id, created_block,
+// manager_address) and a page shorter than `size` is the last one. Few wallets hold more than one
+// page, so this normally costs a single request.
+const PAGE_SIZE = 100;
+const MAX_PAGES = 10; // bound: a wallet beyond ~1000 proxies stops paging rather than hanging the page
 
 export function envelopApiBase(): string {
   return (process.env.ENVELOP_API_URL || DEFAULT_BASE).replace(/\/+$/, "");
@@ -36,12 +37,28 @@ export type OracleManager = {
 };
 
 export async function fetchOwnedManagers(owner: Address): Promise<OracleManager[]> {
-  const res = await fetch(`${envelopApiBase()}/v2/managers/${owner}`, {
-    headers: { accept: "application/json" },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  const out: OracleManager[] = [];
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const res = await fetch(`${envelopApiBase()}/v2/managers/${owner}?page=${page}&size=${PAGE_SIZE}`, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) throw new Error(`envelop oracle ${res.status}`);
+    const rows = await res.json();
+    out.push(...toOracleManagers(rows));
+    // Count the RAW rows, not the mapped ones: most of a page can be filtered out as non-LP
+    // (type 2002) and a short *mapped* list would stop paging with pages still to come.
+    if (!Array.isArray(rows) || rows.length < PAGE_SIZE) break;
+  }
+  // Dedupe across pages: a manager created while we are paging shifts the stable ordering and can
+  // push a row we already read onto the next page.
+  const seen = new Set<string>();
+  return out.filter((m) => {
+    const key = `${m.chainId}:${m.manager.toLowerCase()}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
   });
-  if (!res.ok) throw new Error(`envelop oracle ${res.status}`);
-  return toOracleManagers(await res.json());
 }
 
 const num = (v: unknown): number | undefined => {
@@ -61,7 +78,7 @@ export function toOracleManagers(json: unknown): OracleManager[] {
   const seen = new Set<string>();
   const out: OracleManager[] = [];
 
-  for (const raw of json.slice(0, MAX_RECORDS)) {
+  for (const raw of json) {
     if (!raw || typeof raw !== "object") continue;
     const row = raw as Record<string, unknown>;
 

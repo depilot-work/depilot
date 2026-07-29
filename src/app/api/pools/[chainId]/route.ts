@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { unstable_cache } from "next/cache";
-import { discoverPools, type DiscoveryResult } from "@/lib/data/discover";
+import { discoverPools, type DiscoveryProbe, type DiscoveryResult } from "@/lib/data/discover";
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 
 // Hourly-cached, server-side stable/stable V4 pool discovery for the create flow. The browser GETs
@@ -23,7 +23,9 @@ export const revalidate = 3600;
 const lastGood = new Map<string, DiscoveryResult & { updatedAt: number }>();
 
 class EmptyDiscovery extends Error {
-  constructor() {
+  // Carries the upstreams that were queried, so the "nothing found" answer can name where we looked
+  // rather than leaving the user to guess whether the chain is unsupported or the app is broken.
+  constructor(readonly tried: DiscoveryProbe[]) {
     super("discovery returned no pools");
   }
 }
@@ -33,7 +35,7 @@ function cachedDiscover(chainId: number, stableOnly: boolean) {
   return unstable_cache(
     async () => {
       const r = await discoverPools(chainId, { stableOnly });
-      if (r.pools.length === 0) throw new EmptyDiscovery(); // never cache a blank chain
+      if (r.pools.length === 0) throw new EmptyDiscovery(r.tried); // never cache a blank chain
       return { ...r, updatedAt: Date.now() };
     },
     [stableOnly ? "stable-pools" : "all-pools", String(chainId)],
@@ -73,7 +75,7 @@ export async function GET(req: Request, props: { params: Promise<{ chainId: stri
     // with an empty list and let the UI say "no pools here" instead of showing an error.
     if (e instanceof EmptyDiscovery) {
       return NextResponse.json(
-        { chainId, source: "empty", pools: [], updatedAt: Date.now() },
+        { chainId, source: "empty", pools: [], tried: e.tried, updatedAt: Date.now() },
         { headers: { "cache-control": "public, max-age=60" } },
       );
     }
