@@ -91,3 +91,64 @@ describe("discoverPools reports where it looked", () => {
     expect(tried).toEqual([]);
   });
 });
+
+// Base regained a subgraph after losing both gateway surfaces (ExploreStats reports 0 V4 for it and
+// the v4-native fallback started answering null). These pin the preference order and, more
+// importantly, that a sick subgraph costs latency rather than availability.
+const SUBGRAPH_POOLS = {
+  data: {
+    pools: [
+      {
+        id: USDC_USDT0_ID,
+        feeTier: "100",
+        tickSpacing: "1",
+        hooks: "0x0000000000000000000000000000000000000000",
+        totalValueLockedUSD: "24783",
+        token0: { id: USDC, symbol: "USDC", decimals: "6" },
+        token1: { id: USDT0, symbol: "USDT", decimals: "6" },
+        poolDayData: [],
+      },
+    ],
+  },
+};
+
+describe("discoverPools with a configured subgraph (Base)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("prefers the subgraph and never touches the gateway when it answers", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "test-key");
+    const fetchMock = vi.fn(async (url: string | URL) =>
+      String(url).includes("gateway.thegraph.com")
+        ? new Response(JSON.stringify(SUBGRAPH_POOLS), { status: 200 })
+        : new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { source, pools, tried } = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
+    expect(source).toBe("subgraph");
+    expect(pools).toHaveLength(1);
+    expect(tried).toEqual(["subgraph"]);
+    expect(fetchMock.mock.calls.every((c) => String(c[0]).includes("gateway.thegraph.com"))).toBe(true);
+  });
+
+  it("falls through to the gateway when the subgraph is unhealthy", async () => {
+    // The live Unichain behaviour: the indexer goes stale, the query throws, and the chain keeps
+    // working through the gateway — availability must not depend on one indexer's health.
+    vi.stubEnv("THEGRAPH_API_KEY", "test-key");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) => {
+        const u = String(url);
+        if (u.includes("gateway.thegraph.com"))
+          return new Response(JSON.stringify({ errors: [{ message: "bad indexers" }] }), { status: 200 });
+        if (u.includes("/v1/graphql")) return new Response(JSON.stringify(TOP_V4), { status: 200 });
+        return new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 });
+      }),
+    );
+
+    const { source, pools, tried } = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
+    expect(source).toBe("gateway");
+    expect(pools).toHaveLength(1);
+    expect(tried).toEqual(["subgraph", "explore", "topV4"]);
+  });
+})
