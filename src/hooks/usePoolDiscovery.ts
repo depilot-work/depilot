@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import type { PoolCandidate } from "@/lib/data/pools";
+import type { DiscoveryProbe } from "@/lib/data/discover";
 import { hasPoolDiscovery } from "@config/discovery";
 
 // Hookless stable/stable pool discovery for the current chain. Reads the hourly-cached server route
@@ -17,6 +18,8 @@ type PoolsResponse = {
   pools: PoolCandidate[];
   // The upstream had nothing (or failed) and the route served its last good snapshot instead.
   stale?: boolean;
+  // Which upstreams were queried — so an empty result can say where we looked.
+  tried?: DiscoveryProbe[];
   error?: string;
 };
 
@@ -36,5 +39,5 @@ export function usePoolDiscovery(chainId: number, stableOnly = true) {
     },
   });
   // `data` stays the candidate list (what every caller renders); freshness travels alongside it.
-  return { ...q, data: q.data?.pools, stale: q.data?.stale ?? false, hasSource };
+  return { ...q, data: q.data?.pools, stale: q.data?.stale ?? false, tried: q.data?.tried ?? [], hasSource };
 }

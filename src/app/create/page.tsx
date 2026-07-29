@@ -16,6 +16,7 @@ import { poolIdOf } from "@/lib/planner/allocate";
 import { track } from "@/lib/analytics";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { Notice } from "@/components/ui/Notice";
+import { NoPoolsFound } from "@/components/manager/NoPoolsFound";
 import { IntegerInput } from "@/components/ui/IntegerInput";
 import { fmtUsd, shortAddr } from "@/lib/format";
 import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
@@ -143,7 +144,7 @@ export default function CreatePage() {
       )}
 
       <Section title="Pools">
-        <DiscoveryList discovery={discovery} advanced={advanced} onAdd={addPool} selectedKeys={selected.map(key)} />
+        <DiscoveryList discovery={discovery} chainId={chainId} advanced={advanced} onAdd={addPool} selectedKeys={selected.map(key)} />
         {advanced && <ManualPoolForm onAdd={addPool} />}
       </Section>
 
@@ -198,11 +199,13 @@ export default function CreatePage() {
 
 function DiscoveryList({
   discovery,
+  chainId,
   advanced,
   onAdd,
   selectedKeys,
 }: {
   discovery: ReturnType<typeof usePoolDiscovery>;
+  chainId: number;
   advanced: boolean;
   onAdd: (p: PoolCandidate) => void;
   selectedKeys: string[];
@@ -218,7 +221,7 @@ function DiscoveryList({
   if (discovery.isLoading) return <p className="text-muted">Discovering pools…</p>;
   if (discovery.error) return <p className="text-danger">Discovery failed: {String(discovery.error)}</p>;
   const pools = discovery.data ?? [];
-  if (pools.length === 0) return <p className="text-muted">No hookless stable pools found.</p>;
+  if (pools.length === 0) return <NoPoolsFound chainId={chainId} tried={discovery.tried} stableOnly={!advanced} />;
 
   const k = (p: PoolCandidate) => `${p.currency0.toLowerCase()}-${p.currency1.toLowerCase()}-${p.fee}`;
   const shown = pools.slice(0, 16); // already TVL-desc from the subgraph

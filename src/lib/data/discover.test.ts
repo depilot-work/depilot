@@ -53,3 +53,41 @@ describe("discoverPools gateway fallback (Base)", () => {
     expect(calls.some((u) => u.includes("/v1/graphql"))).toBe(true);
   });
 });
+
+describe("discoverPools reports where it looked", () => {
+  it("names both gateway surfaces on a successful fallback", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) =>
+        String(url).includes("/v1/graphql")
+          ? new Response(JSON.stringify(TOP_V4), { status: 200 })
+          : new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 }),
+      ),
+    );
+    const { tried } = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
+    expect(tried).toEqual(["explore", "topV4"]);
+  });
+
+  it("still names them when everything comes back empty — the live Base case", async () => {
+    // ExploreStats has no V4 for Base and the v4-native list answers null. Without `tried` the UI
+    // could only say "no pools found", which reads as a bug rather than an absence upstream.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) =>
+        String(url).includes("/v1/graphql")
+          ? new Response(JSON.stringify({ data: { topV4Pools: null } }), { status: 200 })
+          : new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 }),
+      ),
+    );
+    const { pools, tried } = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
+    expect(pools).toEqual([]);
+    expect(tried).toEqual(["explore", "topV4"]);
+  });
+
+  it("reports nothing tried on a chain with no discovery source", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    const { source, tried } = await discoverPools(1301);
+    expect(source).toBe("none");
+    expect(tried).toEqual([]);
+  });
+});

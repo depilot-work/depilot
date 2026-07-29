@@ -12,6 +12,7 @@ import { deploymentAddresses, isVolatileCapable } from "@/lib/contracts";
 import { StableLPManagerAbi, VolatileLPManagerAbi } from "@abi/index";
 import { defaultTickRange, rangeAroundTick, MAX_POOLS, poolCandidateKey, type PoolCandidate } from "@/lib/data/pools";
 import { ManualPoolEntry } from "@/components/manager/ManualPoolEntry";
+import { NoPoolsFound } from "@/components/manager/NoPoolsFound";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { track } from "@/lib/analytics";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
@@ -307,7 +308,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
                 ) : discovery.isError ? (
                   <Notice tone="danger">{friendlyError(discovery.error)}</Notice>
                 ) : candidates.length === 0 ? (
-                  <Notice>No pools found — use the Manual tab to add one.</Notice>
+                  <NoPoolsFound chainId={chainId} tried={discovery.tried} stableOnly={isStable} />
                 ) : (
                   candidates.map((c) => {
                     const k = poolCandidateKey(c);

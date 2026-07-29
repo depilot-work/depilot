@@ -79,3 +79,27 @@ Not our bug — **both** upstream discovery sources are empty for Base right now
 ("no allocations"), so Base currently has no working source at all. The UI degrades correctly:
 `source: "empty"`, an honest "no pools found", and the Manual tab. Restoring Base would mean finding a
 healthy subgraph or a third source — its own task.
+
+---
+
+## Follow-up (same branch lineage, task_028)
+
+**Pagination.** `/v2/managers/` gained `page` / `size` (default 100). `fetchOwnedManagers` now walks
+pages per the documented contract — stable ordering, a page shorter than `size` is the last — with a
+10-page bound so a surprise cannot hang the page. Two details the tests pin: paging decides on the
+**raw** row count, not the mapped one (a page can be almost entirely type-2002 wallets, and counting
+mapped rows would stop early and lose the pages behind it), and results are deduped across pages,
+because a manager created mid-walk shifts the stable ordering and can push an already-read row onto
+the next page.
+
+**"No pools found" now says where we looked.** `discoverPools` reports the upstreams it queried
+(`tried: ["explore", "topV4"]`), the route carries that through its empty answer, and
+`NoPoolsFound` turns it into a sentence: *"We checked Uniswap's Explore listing and Uniswap's v4 pool
+list for hookless stablecoin pools on Base and found none."* The bare "No pools found" read as a bug
+in the app rather than an absence upstream — which is exactly the wrong conclusion, since on Base the
+pools genuinely are not listed. Used by both create surfaces.
+
+Note on Base's volatility: while verifying this, `topV4Pools(BASE)` started answering again and Base
+volatile went from 0 to 37 pools, with stable still empty (`tried: ["explore", "topV4"]`). That is
+the upstream flapping, not a change on our side — and it is the reason the message frames an empty
+result as "none listed there yet" rather than anything more definite.

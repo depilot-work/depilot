@@ -15,7 +15,19 @@ import { fetchGatewayPools, fetchTopV4Pools } from "./exploreGateway";
 // cross-version TVL cutoff so it returns 0 V4. See src/lib/data/exploreGateway.ts.
 
 export type DiscoverySource = "subgraph" | "gateway" | "none";
-export type DiscoveryResult = { source: DiscoverySource; pools: PoolCandidate[] };
+
+// The individual upstreams, so a "nothing found" answer can name where we actually looked instead of
+// leaving the user to guess whether the chain is unsupported, the app is broken, or the pools really
+// are not there. Base is the live example: ExploreStats returns no V4 for it and the V4-native
+// fallback answers null, so the honest message is "we asked both of these, they came back empty".
+export type DiscoveryProbe = "subgraph" | "explore" | "topV4";
+
+export type DiscoveryResult = {
+  source: DiscoverySource;
+  pools: PoolCandidate[];
+  /** Upstreams actually queried, in order. */
+  tried: DiscoveryProbe[];
+};
 
 const DEFAULT_FIRST = 50;
 const DEFAULT_MIN_TVL_USD = 1_000;
@@ -28,26 +40,30 @@ export async function discoverPools(
   const minTvlUsd = opts.minTvlUsd ?? DEFAULT_MIN_TVL_USD;
   const stableOnly = opts.stableOnly ?? true;
   const gatewayAvailable = GATEWAY_CHAINS.has(chainId);
+  const tried: DiscoveryProbe[] = [];
 
   // Prefer the V4 subgraph (richest data) but fall back to the explore gateway when the subgraph is
   // unhealthy (indexer "too far behind" → throws) or returns nothing. The Graph's decentralized
   // indexers go stale intermittently, so without this fallback discovery hard-errors on those windows.
   if (v4SubgraphUrl(chainId)) {
+    tried.push("subgraph");
     try {
       const pools = await fetchHooklessPools(chainId, { stableOnly, first, minTvlUsd });
-      if (pools.length > 0 || !gatewayAvailable) return { source: "subgraph", pools };
+      if (pools.length > 0 || !gatewayAvailable) return { source: "subgraph", pools, tried };
     } catch (e) {
       if (!gatewayAvailable) throw e; // no fallback source for this chain
     }
   }
   if (gatewayAvailable) {
+    tried.push("explore");
     const pools = await fetchGatewayPools(chainId, { first, minTvlUsd, stableOnly });
-    if (pools.length > 0) return { source: "gateway", pools };
+    if (pools.length > 0) return { source: "gateway", pools, tried };
     // ExploreStats returned no V4 (its top-N spans all versions; on Base the V4 pools fall below that
     // cutoff). Fall back to the version-native topV4Pools query so Base V4 pools surface here.
-    return { source: "gateway", pools: await fetchTopV4Pools(chainId, { first, minTvlUsd, stableOnly }) };
+    tried.push("topV4");
+    return { source: "gateway", pools: await fetchTopV4Pools(chainId, { first, minTvlUsd, stableOnly }), tried };
   }
-  return { source: "none", pools: [] };
+  return { source: "none", pools: [], tried };
 }
 
 // Stable/stable-only discovery (the Stable product surface).
