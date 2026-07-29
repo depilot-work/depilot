@@ -154,11 +154,13 @@ describe("friendlyError — the mapped custom errors still exist on-chain", () =
   // modifiers). We still translate them, but there is no ABI of ours to check them against.
   const EXTERNAL = ["CurrencyNotSettled", "Unauthorized"];
 
+  // The ABIs are `as const`, so each entry is its own literal type: narrow by the discriminant and let
+  // TS pick the error members itself. A hand-written type predicate does not typecheck against that
+  // union — its type has to be assignable to the parameter's, and the literal members carry `inputs`.
   const onChain = new Set(
     [StableLPManagerAbi, VolatileLPManagerAbi, ChainlinkPriceOracleAbi, LPManagerFactoryAbi]
       .flat()
-      .filter((item): item is { type: "error"; name: string } => item.type === "error")
-      .map((item) => item.name),
+      .flatMap((item) => (item.type === "error" ? [item.name] : [])),
   );
 
   it.each(OURS)("%s is declared in a synced ABI", (name) => {
