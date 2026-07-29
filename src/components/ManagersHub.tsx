@@ -22,7 +22,8 @@ export function ManagersHub() {
   const { isConnected } = useAccount();
   const chainId = useChainId();
   const deployed = isChainDeployed(chainId);
-  const { data: managers, isLoading, error } = useManagers();
+  const { data, isLoading, error } = useManagers();
+  const managers = data?.managers;
   const [createOpen, setCreateOpen] = useState(false);
 
   const canCreate = isConnected && deployed;
@@ -67,7 +68,11 @@ export function ManagersHub() {
             </button>
           </div>
 
-          {isLoading && <p className="text-[13px] text-tx3">Scanning factory logs…</p>}
+          {/* Deliberately neutral: which source is answering is only known once it has, and the
+              oracle path now serves most chains in a single request. "Scanning factory logs" was
+              accurate when that was the only path; naming it while the oracle may be answering
+              would be a guess. */}
+          {isLoading && <p className="text-[13px] text-tx3">Loading managers…</p>}
         </>
       )}
     </div>
