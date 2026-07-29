@@ -4,6 +4,9 @@ export const APP_TAGLINE = "Keep your stable safe & earn with Uniswap";
 export const APP_VERSION = "0.3.0"; // keep in sync with package.json
 export const ENVELOP_URL = "https://envelop.is";
 export const GITHUB_URL = "https://github.com/dao-envelop/uni-smart-wallet";
+// The agent skill + MCP operator server live in the frontend repo (mcp/), so they can never drift from
+// the planner math and ABIs the app itself uses. Same URL as mcp/package.json's `homepage`.
+export const MCP_DOCS_URL = "https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp";
 
 // Google Tag Manager container id (public, baked into the client bundle). Undefined in dev/preview
 // without the env var → analytics stays off (see src/lib/analytics.ts + layout GoogleTagManager).

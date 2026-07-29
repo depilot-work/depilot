@@ -4,6 +4,7 @@ import { HowItWorks } from "@/components/HowItWorks";
 import { TreasurySection } from "@/components/TreasurySection";
 import { JsonLd, faqSchema, softwareAppSchema } from "@/components/seo/JsonLd";
 import { FAQ_ITEMS } from "@/content/landing";
+import { MCP_DOCS_URL } from "@config/app";
 
 // Server-rendered landing: real marketing HTML for crawlers/AI (hero, how-it-works, chains, fees, FAQ,
 // treasury). The wallet-gated app lives on its own route (/app). No "use client" here.
@@ -41,8 +42,60 @@ export default function HomePage() {
             <Link href="#how-it-works" className="btn-secondary">
               How it works
             </Link>
+            <Link href="#ai" className="text-[13.5px] text-tx2 underline underline-offset-4 hover:text-tx">
+              Or start from your AI agent
+            </Link>
           </div>
         </div>
+      </section>
+
+      {/* AI agents — the skill first (no keys, nothing connected), the operator server second. The two
+          cards are the two real levels of access, in that order, because one of them costs nothing to try. */}
+      <section id="ai" className="scroll-mt-24">
+        <div className="mb-3 text-[11px] font-bold uppercase tracking-[.12em] text-accent">AI agents</div>
+        <h2 className="mb-2 font-display text-[20px] font-semibold">Use unisafe from your own AI agent</h2>
+        <p className="mb-5 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
+          unisafe ships an agent skill and an MCP server. Start with the skill — it takes no keys and no
+          configuration — and add the server later if you want the agent to actually place transactions.
+        </p>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="rounded-[13px] border border-line bg-s1 px-4 py-4">
+            <div className="text-[14px] font-semibold">Start with the skill</div>
+            <div className="mt-1.5 text-[12.5px] leading-relaxed text-tx2">
+              Drop one folder into your agent and it knows the product: what a Manager NFT is, how Stable
+              differs from Volatile, what the fees are, and which steps only you can do in the browser — with
+              the link to each. Nothing is connected and nothing can move.
+            </div>
+          </div>
+          <div className="rounded-[13px] border border-line bg-s1 px-4 py-4">
+            <div className="text-[14px] font-semibold">Then let it operate</div>
+            <div className="mt-1.5 text-[12.5px] leading-relaxed text-tx2">
+              Add the MCP server and authorize its address as an operator. It can allocate, recenter, claim
+              and reinvest — and it can never withdraw, change the price oracle or add another operator. Its
+              swaps are oracle-guarded and fail closed. One transaction revokes it.
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-3 overflow-x-auto rounded-[13px] border border-line bg-s1 px-4 py-3.5">
+          <pre className="num text-[12px] leading-relaxed text-tx2">
+            <code>{`npm config set @envelop:registry https://gitlab.com/api/v4/projects/83757781/packages/npm/
+npm i -g @envelop/mcp-lp
+cp -r "$(npm root -g)/@envelop/mcp-lp/skill" ~/.claude/skills/envelop-mcp-lp`}</code>
+          </pre>
+        </div>
+        <p className="mt-3 text-[13px] leading-relaxed text-tx2">
+          Works with Claude Code, Codex or any MCP client that can run a local process.{" "}
+          <a
+            href={MCP_DOCS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-accent underline underline-offset-2"
+          >
+            Full setup, tools and safety model →
+          </a>
+        </p>
       </section>
 
       <HowItWorks />

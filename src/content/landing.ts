@@ -37,6 +37,14 @@ export const FAQ_ITEMS: Faq[] = [
     a: "Yes. The owner can authorize operator addresses to allocate, reinvest and claim fees on the Manager’s behalf, without the ability to withdraw funds.",
   },
   {
+    q: "Can I use unisafe with an AI agent?",
+    a: "Yes. unisafe ships an agent skill and an MCP (Model Context Protocol) server for clients such as Claude Code and Codex. The skill alone needs no keys and no configuration — install it and the agent can explain what a Manager is, how Stable differs from Volatile, what the fees are, and which steps you have to do yourself in the browser. Adding the MCP server lets the agent also place transactions as an authorized operator; it runs locally, so your operator key never leaves your machine.",
+  },
+  {
+    q: "What can an AI agent do with my Manager, and what can it not do?",
+    a: "An agent authorized as an operator can only move liquidity around inside the Manager: allocate idle balance, recenter a position, claim fees and reinvest them. It cannot withdraw funds to any address, change the price oracle, or authorize another operator — those are restricted to the NFT holder by the contract itself, not by the agent's good behaviour. Any swap the operator triggers must be vouched for by the price oracle and is rejected outright if it cannot be, and the owner revokes the agent at any time with a single setOperator transaction.",
+  },
+  {
     q: "What is a Manager NFT?",
     a: "Each Manager is a singleton NFT. Transferring the NFT transfers control of all the stablecoins and positions it holds.",
   },

@@ -76,3 +76,55 @@ it must fail. Against the live server, `get_manager_config` on a real manager sh
 `product.md` claims about `oracleType` and `protocolFeeBps`. Finally, read `SKILL.md` alone and answer
 "what is unisafe and how do I start?" from it — it has to be enough for the first answer and to point at
 `product.md` for the rest.
+
+---
+
+## Part 2 — say it on the outside
+
+The work above made the skill a good first contact. Nothing said it exists. The landing page never
+mentioned an agent, and `mcp/README.md` opened server-first: the skill appeared only in §6 as an
+optional extra, behind a config, a keystore and an on-chain transaction. So the one entry point that
+costs nothing to try was the hardest one to find.
+
+### 5. Landing: an `#ai` section (`src/app/page.tsx`)
+
+Between the hero and `HowItWorks`, in the existing section idiom (eyebrow + `h2` + card grid). Two
+cards, in the order they cost the reader: **start with the skill** (no keys, no config — the agent can
+explain the product and hand over deep links) and **then let it operate** (MCP server + `setOperator`;
+allocate/recenter/claim/reinvest, never withdraw, oracle-guarded, revoked in one transaction). Under
+them the three commands that actually get someone running, and a link to the README.
+
+The hero itself keeps its copy; it only gains a quiet third CTA, "Or start from your AI agent".
+
+Wording is lifted from the canonical sources rather than reinvented — `references/product.md`, the
+README's *Why this is safe*, and `src/content/landing.ts`.
+
+### 6. FAQ + footer (`src/content/landing.ts`, `src/components/Footer.tsx`)
+
+Two FAQ entries — can I use an agent, and what can it *not* do. They reach the `FAQPage` JSON-LD for
+free via `faqSchema(FAQ_ITEMS)`, which is also how an assistant asked about unisafe finds the answer.
+The second one states the boundary outright (no withdraw, no oracle change, no new operator, one
+transaction to revoke) because that is the reader's first question and it must not depend on their
+scrolling as far as the section. Footer gains "AI agents".
+
+`MCP_DOCS_URL` lands in `config/app.ts` next to `GITHUB_URL` — same value as `mcp/package.json`'s
+`homepage`.
+
+### 7. README: "Two ways in"
+
+A new section straight after the intro, before anything about config, stating the skill-only path and
+the server path in that order. §6 loses "(recommended)" — it is an entry point, not a nicety.
+
+Its install command changes from `readlink -f "$(which envelop-mcp-lp)"` to
+`"$(npm root -g)/@envelop/mcp-lp/skill"`: the package ships `skill/` (`package.json` `files`) whether or
+not its bin ever reached `PATH`, which is precisely the skill-only case. Two `npx`-friendly fallbacks are
+named — `npm pack`, or the directory straight from the public repo.
+
+### Verification (part 2)
+
+`npm run lint && npm run typecheck && npm run test:run`, plus `cd mcp && npm run check:skill`.
+Then build and confirm in the **server-rendered** HTML (the landing exists for crawlers and assistants,
+so client-side would not count): `id="ai"` is present, `href="/#ai"` is in the footer, and the new FAQ
+questions appear inside `application/ld+json`.
+
+Note the `/` Playwright baselines (`landing-*`) are now stale. CI does not run that suite.
