@@ -8,14 +8,23 @@
 
 export const V4_SUBGRAPH_IDS: Record<number, string> = {
   130: "EoCvJ5tyMLMJcTnLQwWpjAtPdn74PcrZgzfcT5bYxNBH", // Unichain — verified analytics schema (TVL ok)
-  // Ethereum (1), Arbitrum (42161), Base (8453): intentionally absent. The official Uniswap V4
-  // *analytics* subgraphs for these chains are not currently served by a healthy indexer on The
-  // Graph's decentralized network (probed: mainnet/arbitrum "indexer unavailable", base
-  // "subgraph not found: no allocations"; the old mainnet id 6XvRX3… is a minimal Initialize-only
-  // indexer with no TVL/feeTier/symbol, so discovery errored against it). These chains discover via
-  // the explore gateway instead (they are in GATEWAY_CHAINS): Ethereum/Arbitrum through ExploreStats,
-  // and Base through the topV4Pools fallback (ExploreStats returns 0 V4 for Base). See
-  // config/discovery.ts + src/lib/data/{exploreGateway,discover}.ts.
+  // Base — "uniswap-v4-base-3", re-probed 2026-07-29 and healthy: synced to within seconds of the
+  // chain head, no indexing errors, full analytics schema (feeTier/tickSpacing/TVL/symbols/
+  // poolDayData), and its fee+tickSpacing reproduce each poolId exactly (6/6 checked). Added because
+  // Base had lost BOTH gateway surfaces — ExploreStats returns 0 V4 for it, and the topV4Pools
+  // fallback that existed for exactly that case started answering `null`, leaving the chain with no
+  // source at all. It also finds stable/stable pairs the gateway never surfaced.
+  8453: "Gqm2b5J85n1bhCyDMpGbtbVn4935EvvdyHdHrx3dibyj",
+  // Ethereum (1) and Arbitrum (42161): intentionally absent. Their official V4 *analytics* subgraphs
+  // were not served by a healthy indexer when probed ("indexer unavailable"; the old mainnet id
+  // 6XvRX3… is a minimal Initialize-only indexer with no TVL/feeTier/symbol, so discovery errored
+  // against it). Both discover fine through ExploreStats, so there is nothing to fix there — worth
+  // re-probing if that ever changes.
+  //
+  // Note this is a *preference*, not a replacement: discoverPools tries the subgraph first and falls
+  // through to the gateway when it is missing, unhealthy or empty (config/discovery.ts +
+  // src/lib/data/{exploreGateway,discover}.ts). A subgraph going stale therefore costs latency, not
+  // availability.
 };
 
 export function v4SubgraphUrl(chainId: number): string | null {
