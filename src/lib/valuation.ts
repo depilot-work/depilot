@@ -55,3 +55,35 @@ export function avgDailyFees(days: readonly { feesUsd: number }[] | undefined): 
 export function feeAprPct(days: readonly { feesUsd: number }[] | undefined, tvlUsd: number): number | undefined {
   return tvlUsd > 0 ? (avgDailyFees(days) / tvlUsd) * 365 * 100 : undefined;
 }
+
+// Scale the numerator before dividing: liquidity routinely exceeds 2^53, so Number(a)/Number(b) would
+// quietly drop bits. 1e9 leaves ~7 significant decimals on a percentage — far past what we render.
+const SHARE_SCALE = 1_000_000_000n;
+
+/**
+ * The share (%) of a pool's **currently active** liquidity that a position holds — i.e. the share of
+ * the fees it earns on each swap at the present price.
+ *
+ * `poolLiquidity` is `getLiquidity(poolId)`: the liquidity active at the current tick, NOT the total
+ * across the position's range. Hence the two refusals to answer:
+ *
+ * - out of range ⇒ `undefined`, not 0 — the position contributes nothing to the active liquidity, so
+ *   there is no share to report rather than a vanishing one;
+ * - absent or zero pool liquidity ⇒ `undefined` — the pool state was not read (no lens on the chain,
+ *   pool outside the manager's config), which is not the same as owning none of it.
+ *
+ * The position's own liquidity is already part of `poolLiquidity`, so this is `ours / total` — adding
+ * ours to the denominator would double-count it. The 100 cap guards the one way that can break: the two
+ * numbers may be read a block apart, and a share above 100% is impossible rather than merely surprising.
+ */
+export function poolSharePct(
+  ourLiquidity: bigint,
+  poolLiquidity: bigint | undefined,
+  inRange: boolean,
+): number | undefined {
+  if (!inRange) return undefined;
+  if (poolLiquidity === undefined || poolLiquidity <= 0n) return undefined;
+  if (ourLiquidity <= 0n) return 0;
+  const pct = Number((ourLiquidity * 100n * SHARE_SCALE) / poolLiquidity) / Number(SHARE_SCALE);
+  return Math.min(pct, 100);
+}

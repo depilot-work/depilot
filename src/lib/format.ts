@@ -47,6 +47,18 @@ export function fmtAprWindow(aprPct?: number, windowDays?: number): string {
   return `${apr} · ${windowDays === 1 ? "24h" : `${windowDays}d`}`;
 }
 
+// A position's share of a pool, as a percentage. `undefined` ⇒ there is no share to state (out of
+// range, or the pool's liquidity was never read) — an em dash, never "0%".
+//
+// A share below 0.01% renders as "<0.01%" rather than "0.00%": in a deep pool a real, fee-earning
+// position can sit well under a basis point, and rounding it to zero would read as "you own none of it".
+export function fmtPoolSharePct(pct: number | undefined): string {
+  if (pct === undefined) return "—";
+  if (pct === 0) return "0%";
+  if (pct < 0.01) return "<0.01%";
+  return `${pct.toFixed(2)}%`;
+}
+
 // Unix seconds -> YYYY-MM-DD (locale-stable, on-theme).
 export function fmtDate(tsSeconds: number): string {
   return new Date(tsSeconds * 1000).toISOString().slice(0, 10);

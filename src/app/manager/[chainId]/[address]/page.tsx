@@ -2,7 +2,7 @@
 
 import { BackLink } from "@/components/BackLink";
 import Link from "next/link";
-import { use, useState } from "react";
+import { use, useMemo, useState } from "react";
 import type { Address } from "viem";
 import { useManagerView } from "@/hooks/useManagerView";
 import { useFeeActions } from "@/hooks/useFeeActions";
@@ -13,6 +13,7 @@ import { useMode } from "@/mode/ModeProvider";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { PositionCard } from "@/components/manager/PositionCard";
+import { poolIdOf } from "@/lib/planner/allocate";
 import { ClaimFeesModal } from "@/components/manager/ClaimFeesModal";
 import { RecenterModal } from "@/components/manager/RecenterModal";
 import { DescriptorNotice } from "@/components/manager/DescriptorNotice";
@@ -48,6 +49,16 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const [recenterTarget, setRecenterTarget] = useState<PositionView | null>(null);
   // Position-value-weighted mean fee APR for the hero tile (undefined off Unichain — subgraph-only).
   const avgApr = useAvgApr(positions, chainId, get, priceGet);
+
+  // Active liquidity per configured pool, keyed by poolId — it rides along on the same lens read that
+  // produced `info.pools`, so a position card can show its share of the pool without another request.
+  const poolLiquidity = useMemo(() => {
+    const m = new Map<string, bigint>();
+    info?.pools.forEach((pool) => {
+      if (pool.liquidity !== undefined) m.set(poolIdOf(pool.key).toLowerCase(), pool.liquidity);
+    });
+    return m;
+  }, [info?.pools]);
 
   // Descriptor health: missing, or pointing at an older descriptor than the app's current one.
   const appDescriptor = deploymentAddresses(chainId).descriptor;
@@ -171,6 +182,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 manager={manager}
                 get={get}
                 price={priceGet}
+                poolLiquidity={poolLiquidity.get(poolIdOf(p.key).toLowerCase())}
                 advanced={advanced}
                 busy={busy}
                 onCollect={() => setClaimTarget(p)}

@@ -10,8 +10,8 @@ import { InfoHint, type HintAlign } from "@/components/ui/InfoHint";
 import { CopyButton } from "@/components/CopyButton";
 import { POSITION_HINTS } from "@/components/manager/positionHints";
 import { poolIdOf } from "@/lib/planner/allocate";
-import { fmtAge, fmtAmount, fmtDateTime, fmtUsd, inRange, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
-import { feeAprPct } from "@/lib/valuation";
+import { fmtAge, fmtAmount, fmtDateTime, fmtPoolSharePct, fmtUsd, inRange, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
+import { feeAprPct, poolSharePct } from "@/lib/valuation";
 import { valueUsd } from "@/lib/pricing/usd";
 import { impermanentLoss } from "@/lib/data/positionHistory";
 import type { PositionView } from "@/lib/types";
@@ -24,6 +24,7 @@ export function PositionCard({
   manager,
   get,
   price,
+  poolLiquidity,
   advanced,
   busy,
   onCollect,
@@ -34,6 +35,9 @@ export function PositionCard({
   manager: Address;
   get: (a: Address) => { symbol: string; decimals: number };
   price?: (a: Address) => number | undefined; // real USD (Uniswap API → pool → oracle); $1-par fallback
+  // The pool's currently-active liquidity (UniLens.managerConfig → getLiquidity). Undefined ⇒ not read
+  // for this chain/pool, which is why "Pool share" shows an em dash rather than 0%.
+  poolLiquidity?: bigint;
   advanced: boolean;
   busy: boolean;
   onCollect: () => void;
@@ -230,6 +234,16 @@ export function PositionCard({
         />
         <Field label="Pool ID" hint={POSITION_HINTS.poolId} hintAlign="end-sm-start" value={<span className="num inline-flex items-center gap-1">{shortAddr(poolId, 8, 6)}<CopyButton value={poolId} /></span>} />
         <Field label="Liquidity" hint={POSITION_HINTS.liquidity} value={<span className="num">{p.liquidity.toString()}</span>} />
+        <Field
+          label="Pool share"
+          hint={POSITION_HINTS.poolShare}
+          hintAlign="end-sm-start"
+          // `inRange(p)` rather than the `ok` above, deliberately: handing the React Compiler an
+          // already-bound value derived from `p` into an opaque call makes it assume `p` may be
+          // mutated, and it then refuses to preserve the manual deps of the `il` useMemo — the whole
+          // component drops out of compilation. Recomputing the comparison costs nothing.
+          value={<span className="num">{fmtPoolSharePct(poolSharePct(p.liquidity, poolLiquidity, inRange(p)))}</span>}
+        />
         <Field label="Tick range" hint={POSITION_HINTS.tickRange} hintAlign="end" value={<span className="num">{p.tickLower} … {p.tickUpper}</span>} />
         <Field label="sqrtPriceX96" hint={POSITION_HINTS.sqrtPriceX96} value={<span className="num">{shortAddr(p.sqrtPriceX96.toString(), 8, 4)}</span>} />
         <Field

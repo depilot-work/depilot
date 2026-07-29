@@ -68,5 +68,13 @@ time someone uses them.
 
 Volume / turnover, price deviation from parity, pool age and tx count, and an expandable per-pool
 detail. The last one has a ready-made source: `fetchPool()` in `src/lib/data/pools.ts:253` returns 14
-days of volume/fees/TVL plus `txCount`, `createdAt`, `tvlToken0/1`, `token0Price` and `tick` — and has
-**no consumers anywhere in the repo**. Note most of those are subgraph-only, i.e. 2 of 5 networks.
+days of volume/fees/TVL plus `txCount`, `createdAt`, `tvlToken0/1`, `token0Price` and `tick`. Note most
+of those are subgraph-only, i.e. 2 of 5 networks.
+
+> **Correction (task_034).** This section originally claimed `fetchPool()` had "no consumers anywhere in
+> the repo". That was wrong, and so is the same sentence in commit `82d9bc0`'s message. It is called by
+> `src/app/api/pool/[chainId]/[poolId]/route.ts` → `src/hooks/usePool.ts` → `PositionCard`, where
+> `pool.days` already drives the per-position fee APR. The claim came from grepping names that do not
+> exist (`fetchPoolDetail`, `poolDetail`) instead of `fetchPool`. What is genuinely unused of that
+> payload is the rest of it — `txCount`, `createdAt`, `tvlToken0/1`, `token0Price`, `tick` and the daily
+> series beyond the APR average.
