@@ -22,9 +22,9 @@ export const STABLECOINS: Record<number, Address[]> = {
   130: [
     "0x078D782b760474a361dDA0AF3839290b0EF57AD6", // USDC
     "0x9151434b16b9763660705744891fA906F660EcC5", // USDT0
-    "0x7e10036Acc4B56d4dFCa3b77810356CE52313F9C", // USDS
-    "0x14D9143BEcC348920b68D123687045db49a016C6", // sUSDC (savings)
-    "0xA06b10Db9F390990364A3984C04FadF1c13691b5", // sUSDS (savings)
+    "0x7E10036Acc4B56d4dFCa3b77810356CE52313F9C", // USDS
+    "0x14d9143BEcC348920b68D123687045db49a016C6", // sUSDC (savings)
+    "0xA06b10Db9F390990364A3984C04FaDf1c13691b5", // sUSDS (savings)
   ],
   // Arbitrum One (42161) — explore-gateway discovery (no served analytics subgraph)
   42161: [
