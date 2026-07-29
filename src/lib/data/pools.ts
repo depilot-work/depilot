@@ -20,6 +20,11 @@ export type PoolCandidate = {
   // Annualized fee APR (%), from trailing fees / TVL. Undefined when the source has no fee/volume
   // data or TVL is zero. Same methodology as PositionCard: avgDailyFees / TVL * 365 * 100.
   aprPct?: number;
+  // How many days of fee data `aprPct` averages over. It is not a constant per source: the subgraph
+  // asks for 7 daily points but a pool younger than that returns fewer, and the gateway has only a
+  // 1-day volume. Undefined ⇒ no APR at all. Surfaced in the UI because the same "% APR" label means
+  // a 7-day average on one chain and a single noisy day on another.
+  aprWindowDays?: number;
   // Which discovery source produced this candidate. "gateway" pools have tickSpacing recovered from
   // the poolId (0 if it could not be resolved) and no decimals (resolve on-chain when needed).
   source?: "subgraph" | "gateway";
@@ -210,6 +215,9 @@ export async function fetchHooklessPools(
       decimals1: Number(p.token1.decimals),
       tvlUsd,
       aprPct: days.length ? feeAprPct(avgDailyFees, tvlUsd) : undefined,
+      // The real window, not the 7 we asked for: a pool that has existed for three days returns
+      // three points, and that is exactly when the caller most needs to know the figure is thin.
+      aprWindowDays: days.length || undefined,
       source: "subgraph",
     };
   });

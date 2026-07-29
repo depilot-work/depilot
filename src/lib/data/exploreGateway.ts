@@ -161,6 +161,8 @@ export async function fetchGatewayPools(
         decimals1: d1,
         tvlUsd: tvl,
         aprPct,
+        // Only when there is an APR to qualify: feeAprPct returns undefined on zero/absent TVL.
+        aprWindowDays: aprPct == null ? undefined : 1,
         source: "gateway",
       });
     } catch {
@@ -283,6 +285,7 @@ export async function fetchTopV4Pools(
         decimals1: d1,
         tvlUsd: p.totalLiquidity?.value,
         aprPct: undefined, // topV4Pools omits per-pool volume → fee APR unavailable here
+        aprWindowDays: undefined, // …so there is no window to qualify either
         source: "gateway",
       });
     } catch {

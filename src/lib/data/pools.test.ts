@@ -236,6 +236,54 @@ describe("fetchHooklessPools", () => {
       tvlUsd: 1234567,
     });
     expect(out[0].aprPct).toBeCloseTo(36.5, 6);
+    // One daily point returned ⇒ the window is 1, not the 7 the query asked for.
+    expect(out[0].aprWindowDays).toBe(1);
+  });
+
+  it("reports the APR window as the number of daily points actually returned", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    mockFetch({
+      data: {
+        pools: [
+          {
+            id: POOL_ID,
+            feeTier: "100",
+            tickSpacing: "1",
+            hooks: "0x0000000000000000000000000000000000000000",
+            totalValueLockedUSD: "1000000",
+            token0: { id: USDC, symbol: "USDC", decimals: "6" },
+            token1: { id: USDT, symbol: "USDT", decimals: "6" },
+            poolDayData: Array.from({ length: 7 }, () => ({ feesUSD: "100" })),
+          },
+        ],
+      },
+    });
+    const out = await fetchHooklessPools(130, { stableOnly: true });
+    expect(out[0].aprWindowDays).toBe(7);
+    expect(out[0].aprPct).toBeCloseTo(3.65, 6); // 100/1e6 * 365 * 100
+  });
+
+  it("leaves both the APR and its window undefined when the pool has no daily data", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    mockFetch({
+      data: {
+        pools: [
+          {
+            id: POOL_ID,
+            feeTier: "100",
+            tickSpacing: "1",
+            hooks: "0x0000000000000000000000000000000000000000",
+            totalValueLockedUSD: "1000000",
+            token0: { id: USDC, symbol: "USDC", decimals: "6" },
+            token1: { id: USDT, symbol: "USDT", decimals: "6" },
+            poolDayData: [],
+          },
+        ],
+      },
+    });
+    const out = await fetchHooklessPools(130, { stableOnly: true });
+    expect(out[0].aprPct).toBeUndefined();
+    expect(out[0].aprWindowDays).toBeUndefined();
   });
 
   it("omits the token_in filter on the non-stable path", async () => {
