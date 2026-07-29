@@ -1,134 +1,95 @@
 import type { Address } from "viem";
 import { isAddress } from "viem";
-import { ORACLE_TYPE, productFromOracleType } from "@/lib/product";
-import type { DiscoveredManager } from "@/lib/data/managers";
+import { ORACLE_TYPE, productFromOracleType, type Product } from "@/lib/product";
 
-// Manager discovery via the Envelop wNFT oracle — the fast path that replaces scanning the whole
-// factory history (see lib/data/managers.ts for the fallback and why it is expensive).
+// Manager discovery via the Envelop oracle — the fast path that replaces scanning the whole factory
+// history (see lib/data/managers.ts for the fallback and why it costs hundreds of requests).
 //
-// A manager IS an Envelop wNFT: it emits `EnvelopWrappedV2` at initialize precisely so this oracle
-// indexes it, and it is a singleton ERC-721 whose only token id is 1. So "the managers this wallet
-// owns" is a subset of "the 721 wNFTs this wallet owns", which the oracle answers in one request.
+// `GET /v2/managers/{owner}` is purpose-built for this: public, and it answers with EnvelopV2 proxies
+// rather than "every wNFT this wallet holds". That matters in three ways:
+//   * `oracle_type` comes back in the payload, so the product is known without an on-chain read;
+//   * it spans every indexed chain in one request, so the UI can list managers the wallet owns
+//     anywhere rather than only on the chain it happens to be connected to;
+//   * it covers chains the older per-chain wNFT endpoint answers 500 for (Unichain among them).
 //
-// Two things are deliberately defensive here:
-//   * The endpoint's 200 response has no schema in the OpenAPI document, so the field names are
-//     discovered from live data. `toDiscoveredManagers` reads several plausible spellings and drops
-//     anything it cannot map rather than guessing.
-//   * Coverage is partial and moving. The oracle currently indexes chains 1, 10, 56, 42161 and
-//     11155111 — not Unichain or Base, where managers do live. `indexedChains` reads that set from
-//     the public health endpoint instead of hard-coding it, so a chain Envelop switches on starts
-//     working here with no code change.
+// The 200 response has no schema in the OpenAPI document, so the mapping below reads the field names
+// the live API returns and drops anything it cannot map rather than guessing.
 
 const DEFAULT_BASE = "https://api.envelop.is";
 const REQUEST_TIMEOUT_MS = 8_000;
-const PAGE_SIZE = 100;
-const MAX_PAGES = 10; // hard bound; a wallet with >1000 wNFTs falls back rather than paging forever
+// The endpoint exposes no pagination, so a wallet with an absurd number of proxies would otherwise
+// stream unbounded into the client. Nothing near this has been observed (17 for a busy test wallet);
+// it exists so a surprise cannot hang the page.
+const MAX_RECORDS = 500;
 
 export function envelopApiBase(): string {
   return (process.env.ENVELOP_API_URL || DEFAULT_BASE).replace(/\/+$/, "");
 }
 
-// The endpoint is expected to become public. While it still answers 403 without one, an optional
-// key can be supplied by env — that way opening it up needs no code change either.
-function authHeaders(): Record<string, string> {
-  const key = process.env.ENVELOP_API_KEY;
-  return key ? { accept: "application/json", authorization: key } : { accept: "application/json" };
-}
+/** A manager the oracle reports, with the chain it lives on. */
+export type OracleManager = {
+  chainId: number;
+  manager: Address;
+  implementation?: Address;
+  product: Product;
+  blockNumber?: bigint;
+};
 
-async function getJson(url: string): Promise<unknown> {
-  const res = await fetch(url, { headers: authHeaders(), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+export async function fetchOwnedManagers(owner: Address): Promise<OracleManager[]> {
+  const res = await fetch(`${envelopApiBase()}/v2/managers/${owner}`, {
+    headers: { accept: "application/json" },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
   if (!res.ok) throw new Error(`envelop oracle ${res.status}`);
-  return res.json();
+  return toOracleManagers(await res.json());
 }
 
-/// Chain ids the oracle actually indexes, from the public /health_oracle_tasks. Throws on failure —
-/// callers treat "we don't know the coverage" as "don't use the oracle".
-export async function indexedChains(): Promise<Set<number>> {
-  const json = await getJson(`${envelopApiBase()}/health_oracle_tasks`);
-  if (!Array.isArray(json)) throw new Error("envelop oracle: unexpected health payload");
-  const ids = new Set<number>();
-  for (const row of json) {
-    const id = Number((row as { chainid?: unknown })?.chainid);
-    if (Number.isInteger(id) && id > 0) ids.add(id);
-  }
-  if (ids.size === 0) throw new Error("envelop oracle: no chains reported");
-  return ids;
-}
+const num = (v: unknown): number | undefined => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
+};
 
-/// Every wNFT-721 record the oracle holds for `owner` on `chainId`, walking the pagination.
-export async function fetchUserWnfts(chainId: number, owner: Address): Promise<unknown[]> {
-  const out: unknown[] = [];
-  for (let page = 1; page <= MAX_PAGES; page++) {
-    const url = `${envelopApiBase()}/wnft/721/user/${chainId}/${owner}?page=${page}&size=${PAGE_SIZE}`;
-    const rows = asRows(await getJson(url));
-    out.push(...rows);
-    if (rows.length < PAGE_SIZE) break; // short page ⇒ last page
-  }
-  return out;
-}
-
-// The payload may be a bare array or wrapped in a paginated envelope; accept both shapes.
-function asRows(json: unknown): unknown[] {
-  if (Array.isArray(json)) return json;
-  for (const key of ["items", "results", "data", "tokens", "wnfts"]) {
-    const v = (json as Record<string, unknown> | null)?.[key];
-    if (Array.isArray(v)) return v;
-  }
-  return [];
-}
-
-function pick(row: Record<string, unknown>, keys: readonly string[]): unknown {
-  for (const k of keys) if (row[k] !== undefined && row[k] !== null) return row[k];
-  return undefined;
-}
-
-const ADDRESS_KEYS = ["contract_address", "contractAddress", "address", "token_address", "collection"] as const;
-const TOKEN_ID_KEYS = ["token_id", "tokenId", "tokenID", "id"] as const;
-const ORACLE_TYPE_KEYS = ["oracle_type", "oracleType", "envelop_oracle_type", "envelopOracleType"] as const;
-// `blocknumber` — one word, no separator — is what the live API returns; the others are kept as
-// tolerated spellings.
-const BLOCK_KEYS = ["blocknumber", "block_number", "blockNumber", "block"] as const;
-const BURNED_KEYS = ["is_burned", "isBurned", "burned"] as const;
-
-/// A wNFT record mapped onto the shape the fallback path produces.
-///
-/// `product` is left undefined when the payload carries no oracle type — the caller then confirms it
-/// on-chain. Never invent one: a wrong product picks the wrong ABI for every subsequent write.
-export type OracleCandidate = DiscoveredManager & { product?: DiscoveredManager["product"] };
-
-export function toDiscoveredManagers(rows: readonly unknown[]): OracleCandidate[] {
+/**
+ * Map the payload onto our shape, keeping only LP managers.
+ *
+ * The same endpoint also lists older v2 smart wallets (oracle type 2002) — on a real wallet they can
+ * outnumber the managers several times over — so the product tag is the filter, not a nicety. An
+ * entry whose type is neither 3000 nor 3001 is not ours and is dropped.
+ */
+export function toOracleManagers(json: unknown): OracleManager[] {
+  if (!Array.isArray(json)) return [];
   const seen = new Set<string>();
-  const out: OracleCandidate[] = [];
-  for (const raw of rows) {
+  const out: OracleManager[] = [];
+
+  for (const raw of json.slice(0, MAX_RECORDS)) {
     if (!raw || typeof raw !== "object") continue;
     const row = raw as Record<string, unknown>;
 
-    const address = pick(row, ADDRESS_KEYS);
+    const address = row.manager_address;
     if (typeof address !== "string" || !isAddress(address)) continue;
 
-    // A burned wNFT is history, not a manager the wallet can still use.
-    const burned = pick(row, BURNED_KEYS);
-    if (burned === true || burned === "true" || burned === 1) continue;
+    const chainId = num(row.chain_id);
+    if (chainId === undefined || chainId <= 0) continue;
 
-    // Managers are singleton ERC-721s minted at token id 1. Anything else in this wallet's wNFT
-    // list is some other Envelop wrap, not a manager.
-    const tokenId = pick(row, TOKEN_ID_KEYS);
-    if (tokenId !== undefined && BigInt(Number(tokenId) || 0) !== 1n) continue;
+    const oracleType = num(row.oracle_type);
+    if (oracleType === undefined) continue;
+    const tag = BigInt(oracleType);
+    if (tag !== ORACLE_TYPE.stable && tag !== ORACLE_TYPE.volatile) continue;
 
-    const key = address.toLowerCase();
+    // A manager address is unique per chain, not globally: the factory is deterministic, so the same
+    // wallet can hold the same address on two chains.
+    const key = `${chainId}:${address.toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const rawType = pick(row, ORACLE_TYPE_KEYS);
-    const typed = rawType === undefined ? undefined : BigInt(Number(rawType));
-    // Only two tags belong to this product family; a wNFT tagged anything else is not ours.
-    if (typed !== undefined && typed !== ORACLE_TYPE.stable && typed !== ORACLE_TYPE.volatile) continue;
-
-    const block = pick(row, BLOCK_KEYS);
+    const impl = row.implementation;
+    const block = num(row.created_block);
     out.push({
+      chainId,
       manager: address as Address,
-      product: typed === undefined ? undefined : productFromOracleType(typed),
-      blockNumber: block === undefined ? undefined : BigInt(Number(block) || 0),
+      implementation: typeof impl === "string" && isAddress(impl) ? (impl as Address) : undefined,
+      product: productFromOracleType(tag),
+      blockNumber: block === undefined ? undefined : BigInt(block),
     });
   }
   return out;

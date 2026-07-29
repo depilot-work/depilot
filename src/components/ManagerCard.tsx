@@ -5,6 +5,7 @@ import type { Address } from "viem";
 import { useManagerView } from "@/hooks/useManagerView";
 import { useManagerNft } from "@/hooks/useManagerNft";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
+import { ChainIcon } from "@/components/ChainIcon";
 import { chainShort } from "@config/chainMeta";
 import { fmtUsd, shortAddr } from "@/lib/format";
 
@@ -48,7 +49,12 @@ export function ManagerCard({ manager, chainId }: { manager: Address; chainId: n
         ) : (
           <OrbFill seed={manager} />
         )}
-        <span className="pill absolute right-2.5 top-2.5 backdrop-blur-sm">{chainShort(chainId)}</span>
+        {/* The list spans every chain the wallet owns managers on, so the card has to say which one
+            this is — the short name alone was ambiguous at a glance when they sit side by side. */}
+        <span className="pill absolute right-2.5 top-2.5 inline-flex items-center gap-1.5 backdrop-blur-sm">
+          <ChainIcon id={chainId} size={13} />
+          {chainShort(chainId)}
+        </span>
       </div>
 
       <div className="flex flex-col gap-2.5 p-3">

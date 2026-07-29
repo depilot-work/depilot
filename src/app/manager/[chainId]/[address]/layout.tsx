@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { getManagerMeta } from "@/lib/server/managerMeta";
+import { ChainMismatchNotice } from "@/components/ChainMismatchNotice";
 import { shortAddr } from "@/lib/format";
 import { SITE_URL } from "@config/app";
 
@@ -29,6 +30,17 @@ export async function generateMetadata(
   };
 }
 
-export default function ManagerInstanceLayout({ children }: { children: React.ReactNode }) {
-  return children;
+// The mismatch notice lives here rather than on the portfolio page so it also covers deposit,
+// allocate, withdraw and operators — the sub-pages that actually write.
+export default async function ManagerInstanceLayout(props: {
+  children: React.ReactNode;
+  params: Promise<{ chainId: string }>;
+}) {
+  const { chainId } = await props.params;
+  return (
+    <div className="space-y-4">
+      <ChainMismatchNotice chainId={Number(chainId)} />
+      {props.children}
+    </div>
+  );
 }
