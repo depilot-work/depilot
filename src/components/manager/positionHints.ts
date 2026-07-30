@@ -34,6 +34,13 @@ export const POSITION_HINTS = {
     "you opened with. That gap is impermanent loss — the opportunity cost of providing liquidity " +
     "while prices move. Fees earned are what offsets it, so read the two together.",
 
+  feesVsIl:
+    "The two halves of the same question, on one dollar scale: fees this position has earned " +
+    "(collected plus unclaimed, at today's prices) against how far behind simply holding the " +
+    "deposited tokens it has fallen. Fees are what pays for impermanent loss, so only the net " +
+    "matters. Both figures exclude gas, and the loss side is approximate — it compares the entry " +
+    "basket to now and ignores fees.",
+
   // — parameter grid —
   openFor:
     "How long the position has been open, counted from the block that created it. Both fee income " +

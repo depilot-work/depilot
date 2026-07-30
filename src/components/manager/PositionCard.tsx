@@ -11,13 +11,14 @@ import { CopyButton } from "@/components/CopyButton";
 import { POSITION_HINTS } from "@/components/manager/positionHints";
 import { PriceRangeBar } from "@/components/manager/PriceRangeBar";
 import { SplitBar } from "@/components/charts/SplitBar";
+import { DivergingBars } from "@/components/charts/DivergingBars";
 import { Swatch } from "@/components/charts/Swatch";
 import { SERIES } from "@/components/charts/tokens";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { fmtAge, fmtAmount, fmtDateTime, fmtPoolSharePct, fmtUsd, inRange, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
 import { feeAprPct, poolSharePct } from "@/lib/valuation";
 import { valueUsd } from "@/lib/pricing/usd";
-import { impermanentLoss } from "@/lib/data/positionHistory";
+import { impermanentLossDetail } from "@/lib/data/positionHistory";
 import type { PositionView } from "@/lib/types";
 
 export function PositionCard({
@@ -86,10 +87,10 @@ export function PositionCard({
 
   // On-demand history + IL (no RPC until the user clicks "Load history").
   const history = usePositionHistory(manager, chainId, p.salt, p.openedAt);
-  const il = useMemo(() => {
+  const ilDetail = useMemo(() => {
     const entry = history.data?.entry;
     if (!entry) return undefined;
-    return impermanentLoss({
+    return impermanentLossDetail({
       entry0: entry.amount0,
       entry1: entry.amount1,
       now0: p.amount0,
@@ -100,6 +101,14 @@ export function PositionCard({
       price1: price?.(p.key.currency1),
     });
   }, [history.data, p.amount0, p.amount1, p.key.currency0, p.key.currency1, t0.decimals, t1.decimals, price]);
+  const il = ilDetail?.pct;
+  // Everything this position has earned, at today's prices: unclaimed plus already collected. The
+  // diverging chart needs the lifetime figure — comparing only *unclaimed* fees against lifetime
+  // divergence would understate the fee side by however much has already been taken out.
+  const lifetimeFeesUsd =
+    feesUsd +
+    usd(history.data?.lifetimeFees0 ?? 0n, p.key.currency0, t0.decimals) +
+    usd(history.data?.lifetimeFees1 ?? 0n, p.key.currency1, t1.decimals);
   const glyphs = [
     { address: p.key.currency0, symbol: t0.symbol },
     { address: p.key.currency1, symbol: t1.symbol },
@@ -288,6 +297,24 @@ export function PositionCard({
         </div>
 
         {history.error && <div className="mt-2 text-[11px] text-danger">Couldn&apos;t load history — {history.error.message}</div>}
+
+        {history.loaded && history.data && ilDetail && (
+          <DivergingBars
+            title="Fees vs impermanent loss"
+            hint={POSITION_HINTS.feesVsIl}
+            feesUsd={lifetimeFeesUsd}
+            ilUsd={ilDetail.deltaUsd}
+            // A capped scan means `lifetimeFees` is missing whatever fell outside the window, which
+            // understates the fee side and can flip the net to "behind" on a position that is not.
+            // The event list says the same thing below, but a list is descriptive where this chart
+            // makes a quantitative claim, so the caveat has to travel with the claim.
+            note={
+              history.data.truncated
+                ? "fee side incomplete (scan window capped) · excludes gas · loss side is approximate and excludes fees"
+                : "excludes gas · loss side is approximate and excludes fees"
+            }
+          />
+        )}
 
         {history.loaded && history.data && (
           <div className="mt-2.5 space-y-1.5">

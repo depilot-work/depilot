@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { rangeBarLabel, splitLabel } from "@/lib/charts/aria";
+import { divergingLabel, rangeBarLabel, splitLabel } from "@/lib/charts/aria";
 import { rangeBar } from "@/lib/charts/rangeBar";
+import { feesVsIl } from "@/lib/charts/diverging";
 import { valueSplit } from "@/lib/charts/split";
 
 const prices = { min: "0.9985", cur: "1.0002", max: "1.0015", pair: "USDC/USDT" };
@@ -57,5 +58,31 @@ describe("splitLabel", () => {
 
   it("reports an absent split as unavailable", () => {
     expect(splitLabel(null, "ETH", "USDC")).toBe("Value split between ETH and USDC: not available.");
+  });
+});
+
+describe("divergingLabel", () => {
+  it("leads with the net, because the net is the finding", () => {
+    expect(divergingLabel(feesVsIl({ feesUsd: 42, ilUsd: -18 })!)).toBe(
+      "Ahead by $24.00: $42.00 of fees earned against $18.00 lost to divergence. Excludes gas.",
+    );
+  });
+
+  it("says behind when divergence outweighs the fees", () => {
+    expect(divergingLabel(feesVsIl({ feesUsd: 12, ilUsd: -55 })!)).toBe(
+      "Behind by $43.00: $12.00 of fees earned against $55.00 lost to divergence. Excludes gas.",
+    );
+  });
+
+  it("calls divergence a gain when it helped, not a loss", () => {
+    expect(divergingLabel(feesVsIl({ feesUsd: 10, ilUsd: 4 })!)).toBe(
+      "Ahead by $14.00: $10.00 of fees earned against $4.00 gained from divergence. Excludes gas.",
+    );
+  });
+
+  it("says the two cancel out rather than printing a signed zero", () => {
+    expect(divergingLabel(feesVsIl({ feesUsd: 20, ilUsd: -20 })!)).toBe(
+      "$20.00 of fees earned against $20.00 lost to divergence — the two cancel out.",
+    );
   });
 });

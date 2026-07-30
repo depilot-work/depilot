@@ -194,10 +194,7 @@ function decodeAllocateLegs(input: Hex): DecodedLeg[] {
   }
 }
 
-// IL vs HODL of the entry basket, at CURRENT prices: LP value now / value of holding the deposited
-// tokens now − 1 (negative = the position underperformed simply holding). Approximate: entry uses the
-// allocate `*Desired` amounts (ignores the settle buffer / partial withdrawals). Excludes fees earned.
-export function impermanentLoss(args: {
+export type IlArgs = {
   entry0: bigint;
   entry1: bigint;
   now0: bigint;
@@ -206,12 +203,41 @@ export function impermanentLoss(args: {
   dec1: number;
   price0?: number;
   price1?: number;
-}): number | undefined {
+};
+
+/** The same comparison as {@link impermanentLoss}, with the two USD sides it is a ratio of. */
+export type IlDetail = {
+  /** LP value / HODL value − 1. Negative = the position trails simply holding. */
+  pct: number;
+  lpUsd: number;
+  hodlUsd: number;
+  /** `lpUsd − hodlUsd`. Negative = real impermanent loss, in dollars. */
+  deltaUsd: number;
+};
+
+// IL vs HODL of the entry basket, at CURRENT prices, with both sides in dollars.
+//
+// The dollar figures exist because a percentage cannot be put on the same axis as fees earned: "−2.5%"
+// and "$18.20 of fees" are not comparable quantities, and the whole point of reading the two together
+// is that fees are what pays for the loss. `deltaUsd` is the number that belongs next to a fee total.
+//
+// Approximate, in the same two ways the ratio always was: entry uses the allocate `*Desired` amounts
+// (so it ignores the settle buffer and any partial withdrawal), and it excludes fees earned.
+export function impermanentLossDetail(args: IlArgs): IlDetail | undefined {
   const { entry0, entry1, now0, now1, dec0, dec1, price0, price1 } = args;
   if (price0 === undefined || price1 === undefined) return undefined;
   const v = (raw: bigint, dec: number, px: number) => Number(formatUnits(raw, dec)) * px;
-  const hodl = v(entry0, dec0, price0) + v(entry1, dec1, price1);
-  const lp = v(now0, dec0, price0) + v(now1, dec1, price1);
-  if (hodl <= 0) return undefined;
-  return lp / hodl - 1;
+  const hodlUsd = v(entry0, dec0, price0) + v(entry1, dec1, price1);
+  const lpUsd = v(now0, dec0, price0) + v(now1, dec1, price1);
+  if (hodlUsd <= 0) return undefined;
+  return { pct: lpUsd / hodlUsd - 1, lpUsd, hodlUsd, deltaUsd: lpUsd - hodlUsd };
+}
+
+/**
+ * IL as a ratio: LP value now / value of holding the deposited tokens now − 1 (negative = the position
+ * underperformed simply holding). Delegates to {@link impermanentLossDetail} so the two can never
+ * disagree.
+ */
+export function impermanentLoss(args: IlArgs): number | undefined {
+  return impermanentLossDetail(args)?.pct;
 }

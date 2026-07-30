@@ -1,6 +1,8 @@
 import { notFound } from "next/navigation";
 import { PriceRangeBar } from "@/components/manager/PriceRangeBar";
 import { SplitBar } from "@/components/charts/SplitBar";
+import { DivergingBars } from "@/components/charts/DivergingBars";
+import { feesVsIl } from "@/lib/charts/diverging";
 import { valueSplit } from "@/lib/charts/split";
 
 // Chart fixture gallery — the pixel coverage the position card itself cannot provide.
@@ -112,7 +114,47 @@ export default function ChartGalleryPage() {
           <SplitCase usd0={0} usd1={0} sym0="ETH" sym1="USDC" />
         </Case>
       </Section>
+
+      <Section title="Fees vs impermanent loss">
+        <Case label="Fees ahead" note="Fees are the larger magnitude, so they set the scale; net reads mint.">
+          <DivCase feesUsd={42} ilUsd={-18} />
+        </Case>
+
+        <Case label="IL ahead" note="Divergence outweighs the fees: the loss bar sets the scale and net reads red.">
+          <DivCase feesUsd={12} ilUsd={-55} />
+        </Case>
+
+        <Case label="About even" note="Within half a cent: says 'about even' rather than printing a signed $0.00.">
+          <DivCase feesUsd={20} ilUsd={-20} />
+        </Case>
+
+        <Case label="Divergence helped" note="Positive IL: the second bar grows the same way as fees and is renamed a gain.">
+          <DivCase feesUsd={10} ilUsd={4} />
+        </Case>
+
+        <Case label="No divergence yet" note="One-sided comparison; the zero hairline still marks the shared baseline.">
+          <DivCase feesUsd={30} ilUsd={0} />
+        </Case>
+
+        <Case label="No fees yet" note="The mirror: a loss with nothing paying for it.">
+          <DivCase feesUsd={0} ilUsd={-30} />
+        </Case>
+
+        <Case label="Nothing to compare" note="Both sides under half a cent: the chart does not render.">
+          <DivCase feesUsd={0} ilUsd={0} />
+        </Case>
+      </Section>
     </main>
+  );
+}
+
+// The diverging bars normally sit inside the card's on-demand history block.
+function DivCase({ feesUsd, ilUsd }: { feesUsd: number; ilUsd: number }) {
+  return (
+    <div className="rounded-[12px] border border-line bg-bg px-4 py-3.5">
+      <DivergingBars title="Fees vs impermanent loss" feesUsd={feesUsd} ilUsd={ilUsd} note="excludes gas" />
+      {feesVsIl({ feesUsd, ilUsd }) === null && <div className="text-[11.5px] text-tx3">(no chart — nothing to compare)</div>}
+    </div>
   );
 }
 

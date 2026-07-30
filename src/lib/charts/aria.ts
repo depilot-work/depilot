@@ -1,3 +1,4 @@
+import type { Diverging } from "@/lib/charts/diverging";
 import type { RangeBar } from "@/lib/charts/rangeBar";
 import type { SplitBar } from "@/lib/charts/split";
 
@@ -39,4 +40,21 @@ export function splitLabel(m: SplitBar, sym0: string, sym1: string): string {
   if (!m.single) return `${head}.`;
   const held = m.pct0 === 100 ? sym0 : sym1;
   return `${head} — entirely ${held}, so the price has left the range and the position has stopped earning.`;
+}
+
+/**
+ * `aria-label` for the fees-vs-IL bars.
+ *
+ * Leads with the net, because the net is the finding: the two bars exist to be compared, not read
+ * individually. Dollars are formatted here (rather than passed in) because both sides come from the
+ * same USD scale and there is no visible readout to stay consistent with.
+ */
+export function divergingLabel(m: Diverging): string {
+  if (!m) return "Fees against impermanent loss: not available.";
+  const usd = (n: number) => `$${Math.abs(n).toFixed(2)}`;
+  const fees = `${usd(m.up.usd)} of fees earned`;
+  const div = m.down.usd < 0 ? `${usd(m.down.usd)} lost to divergence` : `${usd(m.down.usd)} gained from divergence`;
+  if (m.verdict === "even") return `${fees} against ${div} — the two cancel out.`;
+  const lead = m.verdict === "fees-ahead" ? `Ahead by ${usd(m.net)}` : `Behind by ${usd(m.net)}`;
+  return `${lead}: ${fees} against ${div}. Excludes gas.`;
 }
