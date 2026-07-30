@@ -139,8 +139,15 @@ and `.ci_paths` gains `.claude-plugin/**`.
 
 ## Follow-ups (not this task)
 
-- **Publish `mcp-v0.5.0`** — the plugin's `.mcp.json` fetches the latest *published* package, so until the
-  tag is pushed a plugin user gets the 0.4.0 server, which serves no skill resources. Everything else works.
+- ~~Publish `mcp-v0.5.0`~~ — **done**: branch and tag pushed, `mcp-publish` green, `@envelop/mcp-lp@0.5.0`
+  is in the registry. Verified from the registry under an MCP host's sanitized environment (only
+  HOME/PATH/SHELL passed) and a neutral cwd: server 0.5.0, skill 3.2.0, all six resources, 3 tools in
+  unconfigured mode. Note the tag points at the commit that was published, so any later commit on this
+  branch is *not* in 0.5.0 — including the README note below.
+- A developer-only trap found while verifying: run from inside `mcp/`, `npx -y @envelop/mcp-lp` never
+  reaches the registry, because this package's own `package.json` declares that bin name and `npm exec`
+  resolves it locally (`sh: 1: envelop-mcp-lp: not found`). Documented in the README dev section; users are
+  unaffected, and the plugin's `.mcp.json` is fine.
 - The end-to-end `git-subdir` install can only be smoke-tested once this is on `master`
   (`/plugin marketplace add https://gitlab.com/envelop/protocol-v2/stablelp-ui.git`), and the branded URL
   once it is deployed. Both were exercised locally via `--plugin-dir` and a local marketplace path.

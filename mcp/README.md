@@ -319,6 +319,12 @@ npm start                   # run from source via tsx (Node 20+: tsx needs Array
 npm pack                    # what CI publishes on a mcp-v* tag
 ```
 
+> **Inside `mcp/`, `npx -y @envelop/mcp-lp` does not fetch the published package.** This directory's own
+> `package.json` declares the `envelop-mcp-lp` bin, so `npm exec` resolves that *name* against the local
+> project and dies with `sh: 1: envelop-mcp-lp: not found` instead of installing from the registry. It is a
+> developer-only trap — from any other directory the same command installs and runs 0.5.0 — but in here use
+> `npm start` (tsx, from source) or `node dist/server.mjs` (the built bundle).
+
 `plugin/` is the Claude Code plugin (its manifest, its `.mcp.json`, and the skill itself). It is a
 subdirectory rather than `mcp/` itself for one blunt reason: `claude plugin install` runs `npm install`
 in the plugin root, so a plugin rooted at `mcp/` copied 38 MB of this package's dev dependencies into
