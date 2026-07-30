@@ -41,6 +41,12 @@ export const POSITION_HINTS = {
     "matters. Both figures exclude gas, and the loss side is approximate — it compares the entry " +
     "basket to now and ignores fees.",
 
+  cumulativeFees:
+    "Fees collected to date, stepping up at each collect. Fees accrue continuously but are only " +
+    "*observed* when they are collected, so the flat runs mean 'nothing new was recorded', not " +
+    "'nothing was earned' — that is why the line steps instead of sloping. The dots on the time axis " +
+    "are recenters, where the position's range was moved. The final step is the fees still unclaimed.",
+
   // — parameter grid —
   openFor:
     "How long the position has been open, counted from the block that created it. Both fee income " +

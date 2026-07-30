@@ -12,6 +12,7 @@ import { POSITION_HINTS } from "@/components/manager/positionHints";
 import { PriceRangeBar } from "@/components/manager/PriceRangeBar";
 import { SplitBar } from "@/components/charts/SplitBar";
 import { DivergingBars } from "@/components/charts/DivergingBars";
+import { CumulativeFeesPanel } from "@/components/manager/CumulativeFeesPanel";
 import { Swatch } from "@/components/charts/Swatch";
 import { SERIES } from "@/components/charts/tokens";
 import { poolIdOf } from "@/lib/planner/allocate";
@@ -326,6 +327,15 @@ export function PositionCard({
                 </span>
               </div>
             )}
+            <CumulativeFeesPanel
+              events={history.data.events}
+              dec0={t0.decimals}
+              dec1={t1.decimals}
+              price0={price?.(p.key.currency0)}
+              price1={price?.(p.key.currency1)}
+              now={nowSec}
+              unclaimedUsd={feesUsd}
+            />
             {history.data.events.length === 0 ? (
               <div className="text-[11.5px] text-tx3">No on-chain events recorded for this position yet.</div>
             ) : (

@@ -1,5 +1,6 @@
 import type { Diverging } from "@/lib/charts/diverging";
 import type { RangeBar } from "@/lib/charts/rangeBar";
+import type { StepSeries } from "@/lib/charts/steps";
 import type { SplitBar } from "@/lib/charts/split";
 
 // Text alternatives for the charts. These live in lib/ rather than inside the components on purpose:
@@ -57,4 +58,17 @@ export function divergingLabel(m: Diverging): string {
   if (m.verdict === "even") return `${fees} against ${div} — the two cancel out.`;
   const lead = m.verdict === "fees-ahead" ? `Ahead by ${usd(m.net)}` : `Behind by ${usd(m.net)}`;
   return `${lead}: ${fees} against ${div}. Excludes gas.`;
+}
+
+/**
+ * `aria-label` for the cumulative-fees step chart.
+ *
+ * Says "recorded at N collects" rather than "over N days": the series is a record of observations, and
+ * a label implying continuous measurement would misstate it exactly the way a smoothed line would.
+ * Dates are passed in already formatted so they match the visible axis labels.
+ */
+export function stepsLabel(m: StepSeries | null, a: { from: string; to: string }): string {
+  if (!m) return "Cumulative fees: not enough recorded events to chart.";
+  const marks = m.marks.length === 0 ? "" : ` ${m.marks.length} recenter${m.marks.length === 1 ? "" : "s"} in that window.`;
+  return `Cumulative fees reached $${m.max.toFixed(2)}, recorded at ${m.points} collects between ${a.from} and ${a.to}.${marks}`;
 }

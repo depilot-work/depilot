@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { divergingLabel, rangeBarLabel, splitLabel } from "@/lib/charts/aria";
+import { divergingLabel, rangeBarLabel, splitLabel, stepsLabel } from "@/lib/charts/aria";
 import { rangeBar } from "@/lib/charts/rangeBar";
 import { feesVsIl } from "@/lib/charts/diverging";
 import { valueSplit } from "@/lib/charts/split";
+import { cumulativeFeeSteps } from "@/lib/charts/steps";
 
 const prices = { min: "0.9985", cur: "1.0002", max: "1.0015", pair: "USDC/USDT" };
 
@@ -84,5 +85,33 @@ describe("divergingLabel", () => {
     expect(divergingLabel(feesVsIl({ feesUsd: 20, ilUsd: -20 })!)).toBe(
       "$20.00 of fees earned against $20.00 lost to divergence — the two cancel out.",
     );
+  });
+});
+
+describe("stepsLabel", () => {
+  const pts = [
+    { t: 1_700_000_000, usd: 10 },
+    { t: 1_700_100_000, usd: 20 },
+  ];
+
+  it("says the total was recorded at N collects, not measured over N days", () => {
+    const m = cumulativeFeeSteps(pts, { now: 1_700_200_000 })!;
+    expect(stepsLabel(m, { from: "2023-11-14", to: "2023-11-15" })).toBe(
+      "Cumulative fees reached $30.00, recorded at 2 collects between 2023-11-14 and 2023-11-15.",
+    );
+  });
+
+  it("mentions recenters when there are any", () => {
+    const m = cumulativeFeeSteps(pts, { now: 1_700_200_000, recenters: [1_700_050_000] })!;
+    expect(stepsLabel(m, { from: "a", to: "b" })).toContain("1 recenter in that window.");
+  });
+
+  it("pluralises recenters", () => {
+    const m = cumulativeFeeSteps(pts, { now: 1_700_200_000, recenters: [1_700_020_000, 1_700_080_000] })!;
+    expect(stepsLabel(m, { from: "a", to: "b" })).toContain("2 recenters in that window.");
+  });
+
+  it("says there is not enough to chart rather than describing an absent chart", () => {
+    expect(stepsLabel(null, { from: "a", to: "b" })).toBe("Cumulative fees: not enough recorded events to chart.");
   });
 });

@@ -3,6 +3,10 @@ import { PriceRangeBar } from "@/components/manager/PriceRangeBar";
 import { SplitBar } from "@/components/charts/SplitBar";
 import { DivergingBars } from "@/components/charts/DivergingBars";
 import { feesVsIl } from "@/lib/charts/diverging";
+import { StepChart } from "@/components/charts/StepChart";
+import { cumulativeFeeSteps } from "@/lib/charts/steps";
+import { stepsLabel } from "@/lib/charts/aria";
+import { fmtDate } from "@/lib/format";
 import { valueSplit } from "@/lib/charts/split";
 
 // Chart fixture gallery — the pixel coverage the position card itself cannot provide.
@@ -144,7 +148,50 @@ export default function ChartGalleryPage() {
           <DivCase feesUsd={0} ilUsd={0} />
         </Case>
       </Section>
+
+      <Section title="Cumulative fees (step)">
+        <Case label="Several collects" note="Step-after only: flat means 'nothing recorded', never a sloped accrual that was not measured.">
+          <StepCase pts={[10, 8, 22, 6, 14]} />
+        </Case>
+
+        <Case label="Two collects" note="The minimum that is a series rather than a number.">
+          <StepCase pts={[12, 30]} />
+        </Case>
+
+        <Case label="With recenters" note="Dots on the same time axis, each ringed in the surface colour so it stays legible on the line.">
+          <StepCase pts={[10, 8, 22, 6, 14]} recenterAt={[1, 3]} />
+        </Case>
+
+        <Case label="Plus the unclaimed pot" note="A final step to now, so the endpoint agrees with the card's Unclaimed fees figure.">
+          <StepCase pts={[10, 8, 22]} unclaimedUsd={18} />
+        </Case>
+
+        <Case label="One collect only" note="Not a trend: the chart refuses and the event list carries the number.">
+          <StepCase pts={[10]} />
+        </Case>
+      </Section>
     </main>
+  );
+}
+
+// Step chart fixtures. Timestamps are fixed constants — the gallery must not read a clock.
+const T0 = 1_700_000_000;
+const DAY = 86_400;
+
+function StepCase({ pts, recenterAt = [], unclaimedUsd }: { pts: number[]; recenterAt?: number[]; unclaimedUsd?: number }) {
+  const points = pts.map((usd, i) => ({ t: T0 + i * 2 * DAY, usd }));
+  const recenters = recenterAt.map((i) => T0 + i * 2 * DAY + DAY);
+  const now = T0 + pts.length * 2 * DAY;
+  const model = cumulativeFeeSteps(points, { now, recenters, unclaimedUsd });
+  return (
+    <div className="rounded-[12px] border border-line bg-bg px-4 py-3.5">
+      <div className="mb-2 text-[11px] text-tx3">Cumulative fees</div>
+      {model ? (
+        <StepChart model={model} ariaLabel={stepsLabel(model, { from: fmtDate(model.t0), to: fmtDate(model.t1) })} />
+      ) : (
+        <div className="text-[11.5px] text-tx3">(no chart — not enough recorded events)</div>
+      )}
+    </div>
   );
 }
 
