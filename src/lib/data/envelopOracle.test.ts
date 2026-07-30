@@ -42,6 +42,12 @@ describe("toOracleManagers", () => {
     expect(toOracleManagers([LIVE_SMART_WALLET])).toEqual([]);
   });
 
+  it("drops a product this build predates rather than mislabelling it", () => {
+    // 3002 is OpenVolatileLPManager. Reporting it as "stable" (the old fallback) would render it with
+    // the Stable UI and encode `allocate` against the Stable ABI, so it has to be dropped instead.
+    expect(toOracleManagers([{ ...LIVE_MANAGER, oracle_type: 3002 }])).toEqual([]);
+  });
+
   it("drops entries it cannot map", () => {
     expect(
       toOracleManagers([

@@ -1,6 +1,6 @@
 import type { Address } from "viem";
 import { isAddress } from "viem";
-import { ORACLE_TYPE, productFromOracleType, type Product } from "@/lib/product";
+import { productFromOracleType, type Product } from "@/lib/product";
 
 // Manager discovery via the Envelop oracle — the fast path that replaces scanning the whole factory
 // history (see lib/data/managers.ts for the fallback and why it costs hundreds of requests).
@@ -71,7 +71,8 @@ const num = (v: unknown): number | undefined => {
  *
  * The same endpoint also lists older v2 smart wallets (oracle type 2002) — on a real wallet they can
  * outnumber the managers several times over — so the product tag is the filter, not a nicety. An
- * entry whose type is neither 3000 nor 3001 is not ours and is dropped.
+ * entry whose type `productFromOracleType` does not recognise is not ours and is dropped — including a
+ * newer product this build predates, which must be skipped rather than guessed at.
  */
 export function toOracleManagers(json: unknown): OracleManager[] {
   if (!Array.isArray(json)) return [];
@@ -90,8 +91,10 @@ export function toOracleManagers(json: unknown): OracleManager[] {
 
     const oracleType = num(row.oracle_type);
     if (oracleType === undefined) continue;
-    const tag = BigInt(oracleType);
-    if (tag !== ORACLE_TYPE.stable && tag !== ORACLE_TYPE.volatile) continue;
+    // `productFromOracleType` IS the filter: one definition of "a tag this build supports", rather than
+    // a tag allowlist here that has to be kept in step with the mapping in lib/product.ts.
+    const product = productFromOracleType(oracleType);
+    if (product === undefined) continue;
 
     // A manager address is unique per chain, not globally: the factory is deterministic, so the same
     // wallet can hold the same address on two chains.
@@ -105,7 +108,7 @@ export function toOracleManagers(json: unknown): OracleManager[] {
       chainId,
       manager: address as Address,
       implementation: typeof impl === "string" && isAddress(impl) ? (impl as Address) : undefined,
-      product: productFromOracleType(tag),
+      product,
       blockNumber: block === undefined ? undefined : BigInt(block),
     });
   }
