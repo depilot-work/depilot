@@ -22,6 +22,14 @@ const ROUTES: Record<string, string> = {
   "manager-oracle": `/manager/1/${MANAGER}/oracle`,
   pool: `/pool/1/${POOL_ID}`,
   position: `/position/1/${MANAGER}/${POOL_ID}`,
+  // Hard-coded chart models, no live data — see src/app/(e2e)/charts/page.tsx. This is the only route
+  // whose plot interiors are NOT masked below, and therefore the only pixel coverage the chart
+  // geometry has. E2E-gated, so it 404s in a production build.
+  //
+  // Its `retail` and `advanced` baselines are byte-identical by construction (the gallery renders
+  // fixtures, not mode-dependent UI) — that is expected, not a bug, and a divergence between them
+  // means something mode-aware leaked into a chart component.
+  charts: "/charts",
 };
 
 const MODES = ["retail", "advanced"] as const;
@@ -34,7 +42,7 @@ async function prepare(page: Page) {
   await page.route(/token-icons\.llamao\.fi/, (r) => r.abort());
 }
 
-async function snap(page: Page, id: string, path: string, mode: string) {
+async function snap(page: Page, id: string, path: string, mode: string, maskPlots = true) {
   const sep = path.includes("?") ? "&" : "?";
   await page.goto(`${path}${sep}mode=${mode}`, { waitUntil: "networkidle" });
   // Connect the mock wallet (fresh context each test → click the header Connect; the mock connects
@@ -53,6 +61,11 @@ async function snap(page: Page, id: string, path: string, mode: string) {
       page.locator(".dot-live"), // pulsing status dot (Header, operators rows, in-range)
       page.locator(".num"), // all tabular-mono numbers (TVL / APR / amounts / age / addresses / version)
       page.locator("img"), // token icons (CDN) + on-chain NFT data-URI SVG
+      // Chart interiors are geometry driven by live ticks/prices/amounts, so they move between runs.
+      // Masking them keeps the plot box's position and size under regression while letting its
+      // contents vary. The interiors themselves are covered by the `charts` fixture route, which is
+      // the one place this mask is skipped.
+      ...(maskPlots ? [page.locator("[data-chart-plot]")] : []),
     ],
     maskColor: "#1D222C",
   });
@@ -65,7 +78,7 @@ test.beforeEach(async ({ page }) => {
 for (const [id, path] of Object.entries(ROUTES)) {
   for (const mode of MODES) {
     test(`${id} · ${mode}`, async ({ page }) => {
-      await snap(page, id, path, mode);
+      await snap(page, id, path, mode, id !== "charts");
     });
   }
 }
