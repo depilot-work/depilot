@@ -1,0 +1,29 @@
+{
+  "$schema": "https://code.claude.com/schemas/marketplace.json",
+  "name": "envelop",
+  "description": "Envelop plugins for agents: unisafe (Uniswap v4 LP managers) — the envelop-mcp-lp skill and its local MCP operator server.",
+  "owner": {
+    "name": "Envelop",
+    "url": "https://envelop.is"
+  },
+  "plugins": [
+    {
+      "name": "unisafe",
+      "version": "0.5.0",
+      "description": "Operate Envelop unisafe Uniswap v4 LP managers from your agent: the envelop-mcp-lp skill plus the local MCP operator server (allocate, recenter, claim fees, reinvest).",
+      "author": {
+        "name": "Envelop",
+        "url": "https://envelop.is"
+      },
+      "homepage": "https://unisafe.envelop.is",
+      "category": "productivity",
+      "keywords": ["uniswap", "defi", "stablecoin", "liquidity", "mcp"],
+      "source": {
+        "source": "git-subdir",
+        "url": "https://gitlab.com/envelop/protocol-v2/stablelp-ui.git",
+        "path": "mcp/plugin",
+        "ref": "master"
+      }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "unisafe",
+  "version": "0.5.0",
+  "description": "Operate Envelop unisafe Uniswap v4 LP managers from your agent: the envelop-mcp-lp skill (what a Manager NFT is, Stable vs Volatile, fees, custody, the deep links) plus the local MCP operator server (allocate, recenter, claim fees, reinvest).",
+  "author": {
+    "name": "Envelop",
+    "url": "https://envelop.is"
+  },
+  "homepage": "https://unisafe.envelop.is",
+  "repository": "https://gitlab.com/envelop/protocol-v2/stablelp-ui",
+  "license": "MIT",
+  "keywords": [
+    "uniswap",
+    "uniswap-v4",
+    "liquidity",
+    "defi",
+    "stablecoin",
+    "envelop",
+    "unisafe",
+    "mcp"
+  ],
+  "mcpServers": ["./.mcp.json"]
+}

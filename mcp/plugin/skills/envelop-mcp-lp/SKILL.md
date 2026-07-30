@@ -1,13 +1,14 @@
 ---
 name: envelop-mcp-lp
 description: Use for Envelop unisafe (unisafe.envelop.is) Uniswap v4 LP managers — both explaining the product to someone meeting it for the first time (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through the envelop-mcp-lp MCP server (StableLPManager / VolatileLPManager) — reading a portfolio, allocating idle balance, recentering a drifted position, claiming or reinvesting fees, diagnosing a failed operator swap, installing/connecting the server, or managing its operator wallet. Trigger on "unisafe", "manager NFT", "what is a manager", "recenter", "allocate", "claim fees", "reinvest", "LP position", or any envelop-mcp-lp tool call.
-version: 3.1.0
 metadata:
+  version: 3.2.0
   audience: agents operating live on-chain LP positions
   server: envelop-mcp-lp (@envelop/mcp-lp)
   package: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
   registry: https://gitlab.com/api/v4/projects/83757781/packages/npm/
-  source: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp
+  source: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp/skills/envelop-mcp-lp
+  marketplace: https://unisafe.envelop.is/.claude-plugin/marketplace.json
 ---
 
 # unisafe LP managers, and operating one via envelop-mcp-lp

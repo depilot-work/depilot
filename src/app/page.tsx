@@ -4,7 +4,7 @@ import { HowItWorks } from "@/components/HowItWorks";
 import { TreasurySection } from "@/components/TreasurySection";
 import { JsonLd, faqSchema, softwareAppSchema } from "@/components/seo/JsonLd";
 import { FAQ_ITEMS } from "@/content/landing";
-import { MCP_DOCS_URL } from "@config/app";
+import { MCP_DOCS_URL, PLUGIN_MARKETPLACE_URL, SKILL_ZIP_URL } from "@config/app";
 
 // Server-rendered landing: real marketing HTML for crawlers/AI (hero, how-it-works, chains, fees, FAQ,
 // treasury). The wallet-gated app lives on its own route (/app). No "use client" here.
@@ -78,15 +78,32 @@ export default function HomePage() {
           </div>
         </div>
 
-        <div className="mt-3 overflow-x-auto rounded-[13px] border border-line bg-s1 px-4 py-3.5">
-          <pre className="num text-[12px] leading-relaxed text-tx2">
-            <code>{`npm config set @envelop:registry https://gitlab.com/api/v4/projects/83757781/packages/npm/
-npm i -g @envelop/mcp-lp
-cp -r "$(npm root -g)/@envelop/mcp-lp/skill" ~/.claude/skills/envelop-mcp-lp`}</code>
-          </pre>
+        {/* Two commands, because there are two kinds of client: Claude Code installs the plugin (skill AND
+            server, and it keeps itself updated), everyone else takes the skill folder from the hosted zip.
+            Both URLs come from config/app.ts, which mcp/skill.check.ts holds against what the build
+            actually writes into public/. */}
+        <div className="mt-3 space-y-2">
+          <div className="overflow-x-auto rounded-[13px] border border-line bg-s1 px-4 py-3.5">
+            <div className="mb-1.5 text-[11.5px] font-semibold text-tx2">Claude Code — skill and server in one step</div>
+            <pre className="num text-[12px] leading-relaxed text-tx2">
+              <code>{`/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}
+/plugin install unisafe@envelop`}</code>
+            </pre>
+          </div>
+          <div className="overflow-x-auto rounded-[13px] border border-line bg-s1 px-4 py-3.5">
+            <div className="mb-1.5 text-[11.5px] font-semibold text-tx2">Codex, Cursor and other agents — the skill</div>
+            <pre className="num text-[12px] leading-relaxed text-tx2">
+              <code>{`npx skills add ${SKILL_ZIP_URL}`}</code>
+            </pre>
+          </div>
         </div>
         <p className="mt-3 text-[13px] leading-relaxed text-tx2">
-          Works with Claude Code, Codex or any MCP client that can run a local process.{" "}
+          Works with Claude Code, Codex or any MCP client that can run a local process. On claude.ai, upload
+          the{" "}
+          <a href={SKILL_ZIP_URL} className="text-accent underline underline-offset-2">
+            skill zip
+          </a>{" "}
+          by hand — the operator server needs a local process, but the skill alone still explains the product.{" "}
           <a
             href={MCP_DOCS_URL}
             target="_blank"

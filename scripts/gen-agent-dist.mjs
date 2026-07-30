@@ -1,0 +1,169 @@
+#!/usr/bin/env node
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Generates the agent-skill artifacts the SITE serves. Runs as `prebuild`, so they exist in the Docker
+// builder before the runner stage copies /app/public — nothing here is read at runtime.
+//
+// Two artifacts, two different reasons:
+//
+//   public/.claude-plugin/marketplace.json  a byte-identical copy of the repo-root catalog, so
+//       `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` works off a
+//       branded URL. Copied rather than committed twice: one canonical file in git cannot drift from
+//       itself, and mcp/skill.check.ts re-runs this script to prove the copy still matches.
+//
+//   public/skills/envelop-mcp-lp-<version>.zip  the only way to get a skill into claude.ai / Claude
+//       Desktop is a manual upload, which demands a zip whose SINGLE top-level entry is a directory named
+//       exactly like the frontmatter `name`. `npx skills add <url>` eats the same file.
+//
+// STORE-only (no DEFLATE) and a fixed 1980-01-01 timestamp: it is 40 KB of markdown, so compression buys
+// nothing, while zlib-version-dependent bytes would make the published sha256 and the `-latest` alias
+// meaningless. Zero dependencies because node:20-alpine (the Docker builder) has no `zip` binary and the
+// frontend has no archive library — the STORE writer below is ~40 lines.
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const SKILL = "envelop-mcp-lp";
+const src = join(root, "mcp", "plugin", "skills", SKILL);
+
+// Sorted, and listed rather than globbed: the zip's byte layout must not depend on readdir order, and a
+// file that is not meant to ship (a stray note, an editor backup) must not silently ship.
+const FILES = [
+  "SKILL.md",
+  "references/errors.md",
+  "references/product.md",
+  "references/setup.md",
+  "references/tools.md",
+  "references/wallet.md",
+];
+
+const argOut = process.argv.indexOf("--out");
+const out = argOut > -1 ? process.argv[argOut + 1] : join(root, "public");
+
+const die = (msg) => {
+  console.error(`gen-agent-dist: ${msg}`);
+  process.exit(1);
+};
+
+// metadata.version by regex on purpose: no YAML dependency in the frontend, and mcp/skill.check.ts
+// asserts the frontmatter still has this exact shape, so a reformat cannot silently produce an
+// unversioned zip.
+const skillMd = readFileSync(join(src, "SKILL.md"), "utf8");
+const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(skillMd)?.[1] ?? "";
+const version = /^metadata:\r?\n(?:[ \t]+.*\r?\n)*?[ \t]+version:[ \t]*"?(\d+\.\d+\.\d+)"?/m.exec(
+  frontmatter + "\n",
+)?.[1];
+if (!version) die(`no metadata.version in ${SKILL}/SKILL.md frontmatter`);
+if (!new RegExp(`^name:[ \\t]*${SKILL}[ \\t]*$`, "m").test(frontmatter)) {
+  die(`frontmatter name is not ${SKILL} — the zip's top-level directory must match it`);
+}
+
+// ---- minimal STORE-only zip writer -------------------------------------------------------------
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = (buf) => {
+  let c = 0xffffffff;
+  for (const b of buf) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+
+const DOS_TIME = 0; // 00:00:00
+const DOS_DATE = 0x0021; // 1980-01-01, the earliest a DOS timestamp can express
+
+function zip(entries) {
+  const locals = [];
+  const central = [];
+  let offset = 0;
+
+  for (const { name, data, dir } of entries) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const crc = crc32(data);
+
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4); // version needed
+    local.writeUInt16LE(0, 6); // flags
+    local.writeUInt16LE(0, 8); // method: stored
+    local.writeUInt16LE(DOS_TIME, 10);
+    local.writeUInt16LE(DOS_DATE, 12);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    local.writeUInt16LE(0, 28); // extra
+    nameBuf.copy(local, 30);
+    locals.push(local, data);
+
+    const cd = Buffer.alloc(46 + nameBuf.length);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE(0x031e, 4); // made by: UNIX, so external attrs carry a mode
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(0, 8);
+    cd.writeUInt16LE(0, 10);
+    cd.writeUInt16LE(DOS_TIME, 12);
+    cd.writeUInt16LE(DOS_DATE, 14);
+    cd.writeUInt32LE(crc, 16);
+    cd.writeUInt32LE(data.length, 20);
+    cd.writeUInt32LE(data.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt16LE(0, 30); // extra
+    cd.writeUInt16LE(0, 32); // comment
+    cd.writeUInt16LE(0, 34); // disk
+    cd.writeUInt16LE(0, 36); // internal attrs
+    cd.writeUInt32LE(((dir ? 0o40755 : 0o100644) << 16) >>> 0, 38);
+    cd.writeUInt32LE(offset, 42);
+    nameBuf.copy(cd, 46);
+    central.push(cd);
+
+    offset += local.length + data.length;
+  }
+
+  const cdBuf = Buffer.concat(central);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4); // this disk
+  eocd.writeUInt16LE(0, 6); // disk with the central directory
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  eocd.writeUInt16LE(0, 20); // comment length
+
+  return Buffer.concat([...locals, cdBuf, eocd]);
+}
+
+// ---- artifacts ---------------------------------------------------------------------------------
+const entries = [
+  { name: `${SKILL}/`, data: Buffer.alloc(0), dir: true },
+  { name: `${SKILL}/references/`, data: Buffer.alloc(0), dir: true },
+  // Read eagerly: if the Docker build context ever stops carrying mcp/plugin/skills/**, this must fail the
+  // build rather than publish a zip with holes in it.
+  ...FILES.map((rel) => ({ name: `${SKILL}/${rel}`, data: readFileSync(join(src, rel)) })),
+];
+
+const archive = zip(entries);
+const sha256 = createHash("sha256").update(archive).digest("hex");
+
+mkdirSync(join(out, "skills"), { recursive: true });
+writeFileSync(join(out, "skills", `${SKILL}-${version}.zip`), archive);
+// A stable alias, so the landing page and the README can link one URL forever. Deliberately NOT
+// immutable-cached (see next.config.mjs headers): only the current version is hosted — the archive of
+// past versions is the git tag and the npm tarball.
+writeFileSync(join(out, "skills", `${SKILL}-latest.zip`), archive);
+writeFileSync(join(out, "skills", `${SKILL}-${version}.zip.sha256`), `${sha256}  ${SKILL}-${version}.zip\n`);
+
+mkdirSync(join(out, ".claude-plugin"), { recursive: true });
+copyFileSync(join(root, ".claude-plugin", "marketplace.json"), join(out, ".claude-plugin", "marketplace.json"));
+
+// A `/.well-known/agent-skills/index.json` (Cloudflare's Agent Skills Discovery RFC) would go here — the
+// data is already computed above (name, version, url, `sha256:` digest). Left out on purpose: draft 0.2.0
+// has no client support yet, so today it would be a third artifact to keep honest for nobody's benefit.
+
+console.log(
+  `gen-agent-dist: ${SKILL} ${version} → ${out} (${entries.length} zip entries, ${archive.length} B, ` +
+    `sha256 ${sha256.slice(0, 12)}…) + .claude-plugin/marketplace.json`,
+);

@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "envelop-mcp-lp": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "--@envelop:registry=https://gitlab.com/api/v4/projects/83757781/packages/npm/",
+        "@envelop/mcp-lp"
+      ]
+    }
+  }
+}

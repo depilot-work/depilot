@@ -30,6 +30,7 @@ import {
   type ConfigDraft,
 } from "./setup.js";
 import { ok, fail } from "./json.js";
+import { instructions, readSkillFile, SCHEME, SKILL_FILES, SKILL_TITLES, skillDir } from "./skillres.js";
 import pkg from "./package.json";
 
 // Single source of truth for the version, kept in step with the web app's package.json by convention.
@@ -77,7 +78,29 @@ async function main() {
     configError = (e as Error).message;
   }
 
-  const server = new McpServer({ name: "envelop-mcp-lp", version: VERSION });
+  const server = new McpServer({ name: "envelop-mcp-lp", version: VERSION }, { instructions: instructions(VERSION) });
+
+  // ---------------------------------------------------------------------------------------------
+  // THE SKILL, AS RESOURCES — registered in EVERY mode, unconfigured included: a server with no config
+  // is exactly when the agent most needs to be told what this product is and what to do next. See
+  // skillres.ts for why this is a mirror and not an installed skill.
+  // ---------------------------------------------------------------------------------------------
+  if (skillDir) {
+    for (const rel of SKILL_FILES) {
+      server.registerResource(
+        rel === "SKILL.md" ? "skill" : rel.replace(/^references\//, "").replace(/\.md$/, ""),
+        `${SCHEME}${rel}`,
+        { title: SKILL_TITLES[rel], description: SKILL_TITLES[rel], mimeType: "text/markdown" },
+        async (uri) => ({
+          contents: [{ uri: uri.href, mimeType: "text/markdown", text: readSkillFile(rel) }],
+        }),
+      );
+    }
+  } else {
+    // Not fatal: the tools are what this process is for. But a silent miss would leave `instructions`
+    // pointing at URIs that answer "resource not found", which is worse than saying so on stderr.
+    log("WARNING: skills/envelop-mcp-lp not found next to this file — skill resources unavailable");
+  }
 
   // Uniform handler wrapper: turn PolicyError/SimulateError into structured `isError` payloads the agent
   // can read and correct, instead of throwing opaque protocol errors.

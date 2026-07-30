@@ -27,6 +27,20 @@ unisafe turns idle stablecoins into auto-compounding yield. You create a "Manage
 - Non-custodial: each Manager is your own separate smart-contract wallet (a singleton ERC-721 NFT); only the NFT holder can move funds. Principal is never taxed or taken into custody.
 - Operator delegation: the owner can authorize operator addresses to allocate, reinvest and claim fees on the Manager's behalf — operators cannot withdraw funds.
 
+## Using unisafe from an AI agent
+
+unisafe ships two things for agents, and they are useful separately.
+
+The agent skill (`envelop-mcp-lp`) is documentation an agent loads: what a Manager NFT is, how a Stable manager (one frozen range per pool) differs from a Volatile one (ranges you choose and can recenter), what the fees are, which steps only the NFT holder can do in the browser, and the deep link for each. It needs no keys and no configuration, and it is the whole story on a client that cannot run a local process.
+
+The MCP server (`@envelop/mcp-lp`) is a local stdio process that turns the agent into an authorized operator: it reads the portfolio and proposes then executes allocate, recenter, claim fees and reinvest, signing with a dedicated operator key that stays on your machine. The contract is the boundary, not the server's restraint — an operator cannot withdraw funds, change the price oracle or authorize another operator, its swaps must be vouched for by the price oracle and fail closed otherwise, and one `setOperator(addr, false)` transaction from the owner revokes it. It requires Node 20 or newer on the machine where your keys live, so phone apps and remote-only MCP clients cannot run it.
+
+How to install, by client:
+
+- Claude Code — one plugin brings the skill and the server, and updates arrive on their own: `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop`.
+- Codex, Cursor and other agents — the skill: `npx skills add https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip`; register the server separately if you want it to act.
+- claude.ai and Claude Desktop — download https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip and upload it under Skills. The server cannot run there.
+
 ## FAQ
 
 Q: What is unisafe?
@@ -50,6 +64,15 @@ A: Your stablecoins provide liquidity to stable pools and collect swap fees. You
 Q: Can I delegate management to an operator?
 A: Yes. The owner can authorize operator addresses to allocate, reinvest and claim fees on the Manager's behalf, without the ability to withdraw funds.
 
+Q: How is the APR on the Manager NFT calculated?
+A: The APR shown inside the Manager NFT image is estimated on-chain from your positions' uncollected trading fees. For each open position it takes the fees earned so far, annualizes them over how long that position has been open (fees times 365 days, divided by the position's age), adds this up across all positions, and divides by the current principal value of those positions, counting every stablecoin as one dollar. It is an estimate that projects recent fee earnings out to a full year, so a freshly opened position can read an unusually high or volatile number until it matures. This on-chain figure is computed differently from the pool APR shown elsewhere in the app, which uses the pool's trailing daily fees divided by its total value locked, so the two will not usually match.
+
+Q: Can I use unisafe with an AI agent?
+A: Yes. unisafe ships an agent skill and an MCP (Model Context Protocol) server for clients such as Claude Code and Codex. The skill alone needs no keys and no configuration — install it and the agent can explain what a Manager is, how Stable differs from Volatile, what the fees are, and which steps you have to do yourself in the browser. Adding the MCP server lets the agent also place transactions as an authorized operator; it runs locally, so your operator key never leaves your machine. In Claude Code both arrive together as a plugin (add the unisafe marketplace, then install it, and updates come automatically); other agents install the skill with a single npx skills add command; on claude.ai you upload the skill folder as a zip.
+
+Q: What can an AI agent do with my Manager, and what can it not do?
+A: An agent authorized as an operator can only move liquidity around inside the Manager: allocate idle balance, recenter a position, claim fees and reinvest them. It cannot withdraw funds to any address, change the price oracle, or authorize another operator — those are restricted to the NFT holder by the contract itself, not by the agent's good behaviour. Any swap the operator triggers must be vouched for by the price oracle and is rejected outright if it cannot be, and the owner revokes the agent at any time with a single setOperator transaction.
+
 Q: What is a Manager NFT?
 A: Each Manager is a singleton NFT. Transferring the NFT transfers control of all the stablecoins and positions it holds.
 
@@ -58,3 +81,6 @@ A: Each Manager is a singleton NFT. Transferring the NFT transfers control of al
 - App and landing: https://unisafe.envelop.is/
 - Create a Manager: https://unisafe.envelop.is/create
 - Envelop (team): https://envelop.is
+- Claude Code plugin marketplace: https://unisafe.envelop.is/.claude-plugin/marketplace.json
+- Agent skill zip (claude.ai upload, npx skills add): https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip
+- Skill and MCP server docs: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp

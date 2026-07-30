@@ -26,6 +26,7 @@ variables:
   - "public/**/*"        # served static assets (chains svg, envelop.svg, llms*.txt)
   - "scripts/**/*"       # *.mjs is linted by `eslint .`
   - "mcp/**/*"           # standalone MCP operator package — typechecked by the mcp-typecheck job
+  - ".claude-plugin/**"  # plugin marketplace catalog — copied into public/ by the prebuild generator
   - "e2e/**/*.ts"        # visual.spec.ts is typechecked (NOT the *.png snapshots beside it)
   - "*.ts"               # root: next-env.d.ts, tailwind/vitest/playwright configs (all typechecked)
   - "*.mjs"              # root: next.config, postcss.config, eslint.config
@@ -39,6 +40,9 @@ variables:
 # Lint + typecheck + unit tests + coverage gate. Runs in a node:20 container (the v8 coverage
 # provider needs Node >=20 for node:inspector/promises). `--user` keeps the workspace runner-owned so
 # the next checkout's git clean works. No env needed — data-layer tests stub fetch/env themselves.
+# The trailing gen:agent-dist run is the `prebuild` generator (skill zip + marketplace copy): it normally
+# fires inside the Docker image build on the production host, so without this a broken generator would
+# first surface as a failed deploy. `--out` keeps its output away from $CI_PROJECT_DIR, which deploy rsyncs.
 test:
   stage: test
   tags:
@@ -54,7 +58,7 @@ test:
       -e HOME=/tmp -e npm_config_cache=/tmp/.npm
       -v "$CI_PROJECT_DIR":/app -w /app
       node:20-alpine
-      sh -c "npm ci && npm run lint && npm run typecheck && npm run test:run && npm run coverage"
+      sh -c "npm ci && npm run lint && npm run typecheck && npm run test:run && npm run coverage && npm run gen:agent-dist -- --out /tmp/agent-dist"
 
 # Typecheck the standalone MCP operator package (mcp/). It's a separate npm package with its own
 # deps (@modelcontextprotocol/sdk, zod v4) and tsconfig, deliberately EXCLUDED from the root tsconfig
