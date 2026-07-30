@@ -20,7 +20,8 @@ export const POSITION_HINTS = {
   composition:
     "The two token amounts this position holds right now, and what each is worth. A concentrated " +
     "position holds both tokens only while the price sits inside its range: as the price moves " +
-    "toward one bound, swappers buy one token out of it and the position converts into the other.",
+    "toward one bound, swappers buy one token out of it and the position converts into the other. " +
+    "The bar under the amounts is the same two numbers as a share of value.",
   priceRange:
     "The price band this position provides liquidity in, quoted as the second token per unit of the " +
     "first. It earns swap fees only while the market price is inside the band; the marker shows " +

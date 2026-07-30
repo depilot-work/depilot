@@ -1,5 +1,7 @@
 import { notFound } from "next/navigation";
 import { PriceRangeBar } from "@/components/manager/PriceRangeBar";
+import { SplitBar } from "@/components/charts/SplitBar";
+import { valueSplit } from "@/lib/charts/split";
 
 // Chart fixture gallery — the pixel coverage the position card itself cannot provide.
 //
@@ -84,7 +86,45 @@ export default function ChartGalleryPage() {
           <PriceRangeBar tickLower={0} tickUpper={1} curTick={0} priceAt={stable} pair="USDC/USDT" />
         </Case>
       </Section>
+
+      <Section title="Value split bar">
+        <Case label="Ordinary split" note="Two segments with a 2px surface gap; shares labelled below, never inside.">
+          <SplitCase usd0={7700} usd1={4731} sym0="USDC" sym1="USDT" />
+        </Case>
+
+        <Case label="Near-even split" note="Adjacent widths must stay distinguishable by the gap alone.">
+          <SplitCase usd0={500} usd1={499} sym0="USDC" sym1="USDT" />
+        </Case>
+
+        <Case label="Rounds to 100/0 — fully one-sided" note="One full-width segment and no stray 2px sliver; the price has left the range.">
+          <SplitCase usd0={996} usd1={0.4} sym0="ETH" sym1="USDC" />
+        </Case>
+
+        <Case label="Fully one-sided, other way" note="Mirror: the de-emphasis hue alone, still labelled 0%/100%.">
+          <SplitCase usd0={0} usd1={500} sym0="ETH" sym1="USDC" />
+        </Case>
+
+        <Case label="Lopsided but not collapsed" note="A 1% segment still renders — it is real value, not a rounding artefact.">
+          <SplitCase usd0={9900} usd1={100} sym0="ETH" sym1="USDC" />
+        </Case>
+
+        <Case label="No value to split" note="Zero total: the bar does not render at all rather than drawing an empty track.">
+          <SplitCase usd0={0} usd1={0} sym0="ETH" sym1="USDC" />
+        </Case>
+      </Section>
     </main>
+  );
+}
+
+// The split bar normally lives inside the card's Composition panel, so the fixture supplies the same
+// panel shell to keep the case looking like the real thing.
+function SplitCase({ usd0, usd1, sym0, sym1 }: { usd0: number; usd1: number; sym0: string; sym1: string }) {
+  return (
+    <div className="rounded-[12px] border border-line bg-bg px-4 py-3.5">
+      <div className="mb-2.5 text-[11px] text-tx3">Composition</div>
+      <SplitBar usd0={usd0} usd1={usd1} sym0={sym0} sym1={sym1} />
+      {valueSplit(usd0, usd1, sym0, sym1) === null && <div className="text-[11.5px] text-tx3">(no bar — nothing to split)</div>}
+    </div>
   );
 }
 

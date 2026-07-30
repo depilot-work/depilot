@@ -1,4 +1,5 @@
 import type { RangeBar } from "@/lib/charts/rangeBar";
+import type { SplitBar } from "@/lib/charts/split";
 
 // Text alternatives for the charts. These live in lib/ rather than inside the components on purpose:
 // a11y copy that is embedded in JSX is copy nobody ever asserts on, and it rots the first time the
@@ -24,4 +25,18 @@ export function rangeBarLabel(m: RangeBar, a: { min: string; cur?: string; max: 
   const side = m.outside === "below" ? "below the lower bound" : "above the upper bound";
   const far = m.curClamped ? ", further out than the bar can show" : "";
   return `${band}. Live price ${a.cur} is ${side}${far}, so the position is out of range and earning no fees.`;
+}
+
+/**
+ * `aria-label` for the value-split bar.
+ *
+ * A fully one-sided split gets the extra clause: at 100%/0% the price has left the range entirely and
+ * the position has stopped earning, which is the finding — not the percentages.
+ */
+export function splitLabel(m: SplitBar, sym0: string, sym1: string): string {
+  if (!m) return `Value split between ${sym0} and ${sym1}: not available.`;
+  const head = `Position value is ${m.pct0}% ${sym0} and ${m.pct1}% ${sym1}`;
+  if (!m.single) return `${head}.`;
+  const held = m.pct0 === 100 ? sym0 : sym1;
+  return `${head} — entirely ${held}, so the price has left the range and the position has stopped earning.`;
 }

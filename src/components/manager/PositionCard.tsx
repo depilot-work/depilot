@@ -10,6 +10,9 @@ import { InfoHint, type HintAlign } from "@/components/ui/InfoHint";
 import { CopyButton } from "@/components/CopyButton";
 import { POSITION_HINTS } from "@/components/manager/positionHints";
 import { PriceRangeBar } from "@/components/manager/PriceRangeBar";
+import { SplitBar } from "@/components/charts/SplitBar";
+import { Swatch } from "@/components/charts/Swatch";
+import { SERIES } from "@/components/charts/tokens";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { fmtAge, fmtAmount, fmtDateTime, fmtPoolSharePct, fmtUsd, inRange, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
 import { feeAprPct, poolSharePct } from "@/lib/valuation";
@@ -168,16 +171,21 @@ export function PositionCard({
             <InfoHint label="Composition" text={POSITION_HINTS.composition} />
           </div>
           {[
-            { amt: p.amount0, m: t0, addr: p.key.currency0 },
-            { amt: p.amount1, m: t1, addr: p.key.currency1 },
+            { amt: p.amount0, m: t0, addr: p.key.currency0, color: SERIES.primary },
+            { amt: p.amount1, m: t1, addr: p.key.currency1, color: SERIES.secondary },
           ].map((r, i) => (
             <div key={i} className="mb-1.5 flex items-center justify-between last:mb-0">
-              <span className="num text-[13.5px]">
+              {/* The swatch is what lets the split bar below go unlabelled-by-colour: the token→hue
+                  mapping is learned once, here, next to the amounts. */}
+              <span className="num inline-flex items-center gap-2 text-[13.5px]">
+                <Swatch color={r.color} />
                 {fmtAmount(r.amt, r.m.decimals, 4)} {r.m.symbol}
               </span>
               <span className="num text-[12px] text-tx3">{fmtUsd(usd(r.amt, r.addr, r.m.decimals))}</span>
             </div>
           ))}
+          {/* Raw scalars, not a prebuilt model — see the header comment in SplitBar. */}
+          <SplitBar usd0={usd0} usd1={usd1} sym0={t0.symbol} sym1={t1.symbol} />
         </div>
         <PriceRangeBar tickLower={p.tickLower} tickUpper={p.tickUpper} curTick={curTick} priceAt={priceAt} pair={`${t0.symbol}/${t1.symbol}`} />
       </div>
