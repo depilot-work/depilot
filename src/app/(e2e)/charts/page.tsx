@@ -7,6 +7,8 @@ import { StepChart } from "@/components/charts/StepChart";
 import { cumulativeFeeSteps } from "@/lib/charts/steps";
 import { stepsLabel } from "@/lib/charts/aria";
 import { fmtDate } from "@/lib/format";
+import { PoolFeesPanel } from "@/components/manager/PoolFeesPanel";
+import { poolFeeColumns } from "@/lib/charts/poolFees";
 import { valueSplit } from "@/lib/charts/split";
 
 // Chart fixture gallery — the pixel coverage the position card itself cannot provide.
@@ -170,8 +172,53 @@ export default function ChartGalleryPage() {
           <StepCase pts={[10]} />
         </Case>
       </Section>
+
+      <Section title="Pool fee bars (14 days)">
+        <Case label="A normal fortnight" note="One hue; only the newest column is full-strength. Max and latest are the two direct labels.">
+          <FeesCase fees={[180, 220, 140, 95, 310, 412, 205, 160, 240, 130, 88, 175, 260, 180]} />
+        </Case>
+
+        <Case label="With quiet days" note="A day with no fees draws no bar — the zero hairline is its value.">
+          <FeesCase fees={[180, 0, 0, 95, 310, 412, 0, 160, 240, 130, 88, 175, 260, 180]} />
+        </Case>
+
+        <Case label="One outlier" note="Exactly what the chart is for: the same APR average, told honestly.">
+          <FeesCase fees={[8, 6, 9, 7, 5, 980, 8, 7, 6, 9, 8, 7, 6, 8]} />
+        </Case>
+
+        <Case label="A young pool" note="Three days is three columns — no padding is invented to fill fourteen slots.">
+          <FeesCase fees={[120, 90, 150]} />
+        </Case>
+
+        <Case label="All zero" note="Fourteen invisible bars would read as a failed load; say the finding and keep the zero rule.">
+          <FeesCase fees={[0, 0, 0, 0, 0, 0, 0]} />
+        </Case>
+
+        <Case label="No analytics on this chain" note="The Arbitrum/Ethereum case: an honest sentence, not an empty plot.">
+          <PoolFeesPanel chainId={42161} poolId="0x00" state={{ kind: "no-source" }} />
+        </Case>
+
+        <Case label="Still loading" note="Distinct from every other empty state.">
+          <PoolFeesPanel chainId={130} poolId="0x00" state={{ kind: "loading" }} />
+        </Case>
+
+        <Case label="Pool not indexed" note="The source exists but has never seen this pool.">
+          <PoolFeesPanel chainId={130} poolId="0x00" state={{ kind: "not-indexed" }} />
+        </Case>
+
+        <Case label="Source errored" note="Observed live on Unichain: a 502 from the subgraph. Not the same claim as 'your pool is not indexed'.">
+          <PoolFeesPanel chainId={130} poolId="0x00" state={{ kind: "source-error" }} />
+        </Case>
+      </Section>
     </main>
   );
+}
+
+// Pool fee bars. Dates are fixed constants — the gallery must not read a clock.
+function FeesCase({ fees }: { fees: number[] }) {
+  const days = fees.map((feesUsd, i) => ({ date: T0 + i * DAY, feesUsd, volumeUsd: feesUsd * 300, tvlUsd: 250_000 }));
+  const series = poolFeeColumns(days)!;
+  return <PoolFeesPanel chainId={130} poolId="0xabc" state={{ kind: "ready", series }} />;
 }
 
 // Step chart fixtures. Timestamps are fixed constants — the gallery must not read a clock.

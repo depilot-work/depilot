@@ -13,6 +13,8 @@ import { PriceRangeBar } from "@/components/manager/PriceRangeBar";
 import { SplitBar } from "@/components/charts/SplitBar";
 import { DivergingBars } from "@/components/charts/DivergingBars";
 import { CumulativeFeesPanel } from "@/components/manager/CumulativeFeesPanel";
+import { PoolFeesPanel } from "@/components/manager/PoolFeesPanel";
+import { feesPanelState } from "@/lib/charts/poolFees";
 import { Swatch } from "@/components/charts/Swatch";
 import { SERIES } from "@/components/charts/tokens";
 import { poolIdOf } from "@/lib/planner/allocate";
@@ -51,7 +53,9 @@ export function PositionCard({
   const t1 = get(p.key.currency1);
   const ok = inRange(p);
   const poolId = useMemo(() => poolIdOf(p.key), [p.key]);
-  const { data: pool } = usePool(chainId, poolId);
+  // `hasSource`/`isPending`/`isError` were already on the hook and ignored; the fees panel needs all
+  // three to tell "no analytics on this chain" apart from "loading" and from "pool not indexed".
+  const { data: pool, isPending, isError, hasSource } = usePool(chainId, poolId);
 
   // Real USD when the pricing service knows the token, else the legacy $1-par stable fallback.
   const usd = (raw: bigint, token: Address, decimals: number): number => {
@@ -64,6 +68,7 @@ export function PositionCard({
   const feesUsd = usd(p.fees0, p.key.currency0, t0.decimals) + usd(p.fees1, p.key.currency1, t1.decimals);
 
   const apr = feeAprPct(pool?.days, pool?.tvlUsd ?? 0);
+  const feesState = feesPanelState({ hasSource, isPending, isError, days: pool?.days, poolResolved: !isPending && !isError });
 
   // Human price (token1 per token0) accounting for decimals; tick→price.
   const dec = t0.decimals - t1.decimals;
@@ -198,6 +203,10 @@ export function PositionCard({
           <SplitBar usd0={usd0} usd1={usd1} sym0={t0.symbol} sym1={t1.symbol} />
         </div>
         <PriceRangeBar tickLower={p.tickLower} tickUpper={p.tickUpper} curTick={curTick} priceAt={priceAt} pair={`${t0.symbol}/${t1.symbol}`} />
+      </div>
+
+      <div className="mt-3">
+        <PoolFeesPanel chainId={chainId} poolId={poolId} state={feesState} />
       </div>
 
       {/* details: lifetime + fee breakdown + technical fields */}

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { divergingLabel, rangeBarLabel, splitLabel, stepsLabel } from "@/lib/charts/aria";
+import { columnsLabel, divergingLabel, rangeBarLabel, splitLabel, stepsLabel } from "@/lib/charts/aria";
 import { rangeBar } from "@/lib/charts/rangeBar";
 import { feesVsIl } from "@/lib/charts/diverging";
 import { valueSplit } from "@/lib/charts/split";
 import { cumulativeFeeSteps } from "@/lib/charts/steps";
+import { poolFeeColumns } from "@/lib/charts/poolFees";
 
 const prices = { min: "0.9985", cur: "1.0002", max: "1.0015", pair: "USDC/USDT" };
 
@@ -113,5 +114,35 @@ describe("stepsLabel", () => {
 
   it("says there is not enough to chart rather than describing an absent chart", () => {
     expect(stepsLabel(null, { from: "a", to: "b" })).toBe("Cumulative fees: not enough recorded events to chart.");
+  });
+});
+
+describe("columnsLabel", () => {
+  const DAY = 86_400;
+  const T0 = 1_700_000_000;
+  const days = (fees: number[]) => fees.map((feesUsd, i) => ({ date: T0 + i * DAY, feesUsd, volumeUsd: 0, tvlUsd: 0 }));
+
+  it("names whose fees these are, and states max, latest and average", () => {
+    const s = poolFeeColumns(days([10, 90, 20]))!;
+    expect(columnsLabel({ title: "Pool swap fees per day", series: s })).toBe(
+      "Pool swap fees per day, last 3 days: highest $90.00 on 2023-11-15, latest $20.00, daily average $40.00.",
+    );
+  });
+
+  it("calls out quiet days, which render as no bar and are otherwise invisible", () => {
+    const s = poolFeeColumns(days([10, 0, 0, 20]))!;
+    expect(columnsLabel({ title: "Pool swap fees per day", series: s })).toContain("2 days with no fees.");
+  });
+
+  it("uses the singular for one quiet day", () => {
+    const s = poolFeeColumns(days([10, 0, 20]))!;
+    expect(columnsLabel({ title: "Pool swap fees per day", series: s })).toContain("1 day with no fees.");
+  });
+
+  it("says no fees at all rather than reporting a max of $0.00", () => {
+    const s = poolFeeColumns(days([0, 0]))!;
+    expect(columnsLabel({ title: "Pool swap fees per day", series: s })).toBe(
+      "Pool swap fees per day: no fees recorded on any of the last 2 days.",
+    );
   });
 });

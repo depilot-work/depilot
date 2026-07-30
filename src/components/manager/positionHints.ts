@@ -47,6 +47,12 @@ export const POSITION_HINTS = {
     "'nothing was earned' — that is why the line steps instead of sloping. The dots on the time axis " +
     "are recenters, where the position's range was moved. The final step is the fees still unclaimed.",
 
+  poolFees:
+    "Swap fees the whole pool paid out per day over the last two weeks — every liquidity provider's " +
+    "fees, not this position's. It is the same fourteen days the APR above averages, so a chart that " +
+    "slopes down is an APR that is about to. Your own cut is roughly this times the Pool share below. " +
+    "The last column is today and is still filling, so it usually looks short.",
+
   // — parameter grid —
   openFor:
     "How long the position has been open, counted from the block that created it. Both fee income " +

@@ -1,7 +1,9 @@
 import type { Diverging } from "@/lib/charts/diverging";
+import type { ColumnSeries } from "@/lib/charts/poolFees";
 import type { RangeBar } from "@/lib/charts/rangeBar";
 import type { StepSeries } from "@/lib/charts/steps";
 import type { SplitBar } from "@/lib/charts/split";
+import { fmtDate } from "@/lib/format";
 
 // Text alternatives for the charts. These live in lib/ rather than inside the components on purpose:
 // a11y copy that is embedded in JSX is copy nobody ever asserts on, and it rots the first time the
@@ -71,4 +73,19 @@ export function stepsLabel(m: StepSeries | null, a: { from: string; to: string }
   if (!m) return "Cumulative fees: not enough recorded events to chart.";
   const marks = m.marks.length === 0 ? "" : ` ${m.marks.length} recenter${m.marks.length === 1 ? "" : "s"} in that window.`;
   return `Cumulative fees reached $${m.max.toFixed(2)}, recorded at ${m.points} collects between ${a.from} and ${a.to}.${marks}`;
+}
+
+/**
+ * `aria-label` for a daily-column series.
+ *
+ * `title` must name whose figures these are — the position card mixes pool-level and position-level
+ * numbers, and a label reading "fees per day" beside a position's own metrics would be read as "my
+ * fees". Quiet days are called out because they render as no bar and are otherwise invisible.
+ */
+export function columnsLabel(a: { title: string; series: ColumnSeries; unit?: string }): string {
+  const { title, series: s, unit = "$" } = a;
+  const money = (n: number) => `${unit}${n.toFixed(2)}`;
+  if (s.allZero) return `${title}: no fees recorded on any of the last ${s.days} days.`;
+  const quiet = s.zeroDays > 0 ? ` ${s.zeroDays} day${s.zeroDays === 1 ? "" : "s"} with no fees.` : "";
+  return `${title}, last ${s.days} days: highest ${money(s.max)} on ${fmtDate(s.maxDate)}, latest ${money(s.last)}, daily average ${money(s.avg)}.${quiet}`;
 }
