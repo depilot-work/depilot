@@ -24,7 +24,10 @@ export const POSITION_HINTS = {
   priceRange:
     "The price band this position provides liquidity in, quoted as the second token per unit of the " +
     "first. It earns swap fees only while the market price is inside the band; the marker shows " +
-    "where the price sits between the bounds.",
+    "where the price sits between the bounds. The bar is spaced in ticks, so equal distance is equal " +
+    "percentage price change, and the bounds sit inside a small margin — when the price leaves the " +
+    "range the marker leaves the band, and a marker pinned to an edge with a chevron means the price " +
+    "is further out than the bar can show.",
   history:
     "Loads this position's on-chain history and compares it against simply having held the tokens " +
     "you opened with. That gap is impermanent loss — the opportunity cost of providing liquidity " +

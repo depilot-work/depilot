@@ -24,6 +24,14 @@ export function fmtUsd(n: number): string {
   return `$${n.toFixed(2)}`;
 }
 
+// A token1-per-token0 price for a readout: thousands get no decimals, anything smaller gets 4 — a
+// stable pair lives at 0.9985–1.0015, where 2dp would render every bound as "1.00", while an ETH
+// pair in the thousands has no use for fractions of a cent.
+export function fmtPrice(v: number): string {
+  if (!Number.isFinite(v)) return "—";
+  return v >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 0 }) : v.toFixed(4);
+}
+
 export function fmtBps(bps: number): string {
   return `${(bps / 100).toFixed(bps % 100 === 0 ? 0 : 2)}%`;
 }

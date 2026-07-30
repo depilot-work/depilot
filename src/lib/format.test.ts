@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fmtAmount, stableToUsd, fmtUsd, fmtBps, fmtFeePct, fmtAprWindow, fmtPoolSharePct, shortAddr, fmtDate, fmtAge, tickFromSqrtPriceX96, inRange } from "./format";
+import { fmtAmount, stableToUsd, fmtUsd, fmtBps, fmtFeePct, fmtAprWindow, fmtPoolSharePct, fmtPrice, shortAddr, fmtDate, fmtAge, tickFromSqrtPriceX96, inRange } from "./format";
 
 const Q96 = 1n << 96n;
 
@@ -44,6 +44,24 @@ describe("stableToUsd ($1 par)", () => {
     [0n, 6, 0],
     [1_000_000_000_000_000_000n, 18, 1],
   ])("(%s,%d) → %d", (raw, dec, out) => expect(stableToUsd(raw, dec)).toBe(out));
+});
+
+describe("fmtPrice — token1-per-token0 readout", () => {
+  it.each([
+    // A stable pair needs all four decimals: 2dp would render every bound as "1.00".
+    [0.9985, "0.9985"],
+    [1, "1.0000"],
+    [999.9, "999.9000"],
+    // Past a thousand, fractions of a cent are noise.
+    [1000, "1,000"],
+    [1_234_567, "1,234,567"],
+    [0, "0.0000"],
+  ])("%d → %s", (v, out) => expect(fmtPrice(v)).toBe(out));
+
+  it("shows an em dash rather than NaN for an unusable price", () => {
+    expect(fmtPrice(NaN)).toBe("—");
+    expect(fmtPrice(Infinity)).toBe("—");
+  });
 });
 
 describe("fmtBps", () => {

@@ -4,9 +4,10 @@
 // Advanced position card) plus two spacing-snapped handles for lower/upper, with Min/Current/Max price
 // + tick readouts. Shared by Recenter and the Volatile allocate Advanced view.
 
+import { fmtPrice } from "@/lib/format";
+
 const snap = (t: number, s: number) => Math.round(t / s) * s;
 const clampPct = (n: number) => Math.max(0, Math.min(100, n));
-const fmtP = (v: number) => (v >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 0 }) : v.toFixed(4));
 
 export function RangeSlider({
   curTick,
@@ -50,9 +51,9 @@ export function RangeSlider({
         />
       </div>
       <div className="mt-3 flex justify-between">
-        <Readout label="Min" price={fmtP(priceAt(lower))} tick={lower} />
-        <Readout label="Current" price={fmtP(priceAt(curTick))} tick={curTick} accent center />
-        <Readout label="Max" price={fmtP(priceAt(upper))} tick={upper} right />
+        <Readout label="Min" price={fmtPrice(priceAt(lower))} tick={lower} />
+        <Readout label="Current" price={fmtPrice(priceAt(curTick))} tick={curTick} accent center />
+        <Readout label="Max" price={fmtPrice(priceAt(upper))} tick={upper} right />
       </div>
       <div className="mt-4 space-y-3">
         <Handle label="Lower" value={lower} min={dMin} max={upper - s} step={s} onChange={(v) => onLower(Math.min(v, upper - s))} />

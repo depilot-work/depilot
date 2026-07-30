@@ -1,0 +1,27 @@
+import type { RangeBar } from "@/lib/charts/rangeBar";
+
+// Text alternatives for the charts. These live in lib/ rather than inside the components on purpose:
+// a11y copy that is embedded in JSX is copy nobody ever asserts on, and it rots the first time the
+// chart changes shape. Here each sentence is a pure function of the same model the graphic is drawn
+// from, unit-tested, and inside the coverage gate.
+//
+// The contract for every builder: a complete sentence a screen reader can read on its own, carrying
+// the numbers the sighted reader gets from the marks. It is not a description of the picture ("a bar
+// chart showing…") — it is the finding.
+
+/**
+ * `aria-label` for the price-range bar.
+ *
+ * The pre-formatted price strings are passed in rather than formatted here so the label always says
+ * exactly what the visible Min/Current/Max readouts say — a label that rounds differently from the
+ * text beside it reads as a second, contradictory source.
+ */
+export function rangeBarLabel(m: RangeBar, a: { min: string; cur?: string; max: string; pair: string }): string {
+  if (!m.ok) return `Price range for ${a.pair}: not available.`;
+  const band = `Price range for ${a.pair}: ${a.min} to ${a.max}`;
+  if (a.cur === undefined || m.curPct === undefined) return `${band}. Live price unknown.`;
+  if (m.inRange) return `${band}. Live price ${a.cur} is inside the range, so the position is earning fees.`;
+  const side = m.outside === "below" ? "below the lower bound" : "above the upper bound";
+  const far = m.curClamped ? ", further out than the bar can show" : "";
+  return `${band}. Live price ${a.cur} is ${side}${far}, so the position is out of range and earning no fees.`;
+}

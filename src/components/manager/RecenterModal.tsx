@@ -8,7 +8,7 @@ import { RangeSlider } from "@/components/manager/RangeSlider";
 import { useRecenter } from "@/hooks/useRecenter";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { defaultRecenterRange, planRecenter, recenterPreSwap } from "@/lib/planner/recenter";
-import { fmtAmount, fmtUsd, tickFromSqrtPriceX96 } from "@/lib/format";
+import { fmtAmount, fmtPrice, fmtUsd, tickFromSqrtPriceX96 } from "@/lib/format";
 import { valueUsd } from "@/lib/pricing/usd";
 import { friendlyError } from "@/lib/errors";
 import type { PositionView } from "@/lib/types";
@@ -73,7 +73,6 @@ export function RecenterModal({
   const t1 = get(position.key.currency1);
   const dec = t0.decimals - t1.decimals;
   const priceAt = (tick: number) => 1.0001 ** tick * 10 ** dec;
-  const fmtP = (v: number) => (v >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 0 }) : v.toFixed(4));
 
   // Slider domain: a generous band around the live price so the user can both re-center and re-width.
   const domainHalf = Math.max((position.tickUpper - position.tickLower) * 2, spacing * 50);
@@ -93,7 +92,7 @@ export function RecenterModal({
           <h2 className="font-display text-[17px] font-semibold">Recenter position</h2>
           <div className="mt-0.5 text-[12px] text-tx3">
             {t0.symbol}/{t1.symbol} · {position.key.fee / 10000}% · live price{" "}
-            <span className="num text-tx2">{fmtP(priceAt(curTick))}</span>
+            <span className="num text-tx2">{fmtPrice(priceAt(curTick))}</span>
           </div>
         </div>
         <button onClick={onClose} className="text-[20px] text-tx3 hover:text-tx" aria-label="Close">

@@ -9,14 +9,13 @@ import { Spinner } from "@/components/ui/Spinner";
 import { InfoHint, type HintAlign } from "@/components/ui/InfoHint";
 import { CopyButton } from "@/components/CopyButton";
 import { POSITION_HINTS } from "@/components/manager/positionHints";
+import { PriceRangeBar } from "@/components/manager/PriceRangeBar";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { fmtAge, fmtAmount, fmtDateTime, fmtPoolSharePct, fmtUsd, inRange, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
 import { feeAprPct, poolSharePct } from "@/lib/valuation";
 import { valueUsd } from "@/lib/pricing/usd";
 import { impermanentLoss } from "@/lib/data/positionHistory";
 import type { PositionView } from "@/lib/types";
-
-const clamp = (n: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, n));
 
 export function PositionCard({
   p,
@@ -64,16 +63,19 @@ export function PositionCard({
   // Human price (token1 per token0) accounting for decimals; tick→price.
   const dec = t0.decimals - t1.decimals;
   const priceAt = (tick: number) => 1.0001 ** tick * 10 ** dec;
-  const curTick = tickFromSqrtPriceX96(p.sqrtPriceX96);
-  const span = p.tickUpper - p.tickLower || 1;
-  const markerPct = clamp(((curTick - p.tickLower) / span) * 100);
+  // `undefined` rather than the tick-0 that `tickFromSqrtPriceX96` returns for an unread pool: a
+  // marker on a fabricated tick is worse than no marker.
+  const curTick = p.sqrtPriceX96 === 0n ? undefined : tickFromSqrtPriceX96(p.sqrtPriceX96);
 
   // Trader metrics (decimal-independent: the 10**dec factor cancels in the ratios below).
   const pLower = priceAt(p.tickLower);
   const pUpper = priceAt(p.tickUpper);
-  const pCur = priceAt(curTick);
-  const downPct = pCur > 0 ? (1 - pLower / pCur) * 100 : 0; // headroom to the lower bound
-  const upPct = pCur > 0 ? (pUpper / pCur - 1) * 100 : 0; // headroom to the upper bound
+  // Headroom needs a live price to be headroom *from*. With the pool unread there is none, so the
+  // field shows an em dash — the previous version measured against a fabricated tick 0 and printed a
+  // confident percentage derived from a price the pool never had.
+  const pCur = curTick !== undefined ? priceAt(curTick) : undefined;
+  const downPct = pCur !== undefined && pCur > 0 ? (1 - pLower / pCur) * 100 : undefined; // headroom to the lower bound
+  const upPct = pCur !== undefined && pCur > 0 ? (pUpper / pCur - 1) * 100 : undefined; // headroom to the upper bound
   // Concentration vs full-range v2: 1 / (1 − (Pa/Pb)^¼) (Uniswap v3 whitepaper capital-efficiency).
   const boundRatio = pUpper > 0 ? pLower / pUpper : 0;
   const capEff = boundRatio > 0 && boundRatio < 1 ? 1 / (1 - Math.pow(boundRatio, 0.25)) : undefined;
@@ -99,7 +101,6 @@ export function PositionCard({
     { address: p.key.currency0, symbol: t0.symbol },
     { address: p.key.currency1, symbol: t1.symbol },
   ];
-  const fmtP = (v: number) => (v >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 0 }) : v.toFixed(4));
   const noFees = p.fees0 === 0n && p.fees1 === 0n;
   const feesBreakdown = `${fmtAmount(p.fees0, t0.decimals, 4)} ${t0.symbol} + ${fmtAmount(p.fees1, t1.decimals, 4)} ${t1.symbol}`;
   const openedSec = Number(p.openedAt);
@@ -178,36 +179,7 @@ export function PositionCard({
             </div>
           ))}
         </div>
-        <div className="rounded-[12px] border border-line bg-bg px-4 py-3.5">
-          <div className="mb-3.5 flex items-center gap-1.5 text-[11px] text-tx3">
-            Price range
-            <InfoHint label="Price range" text={POSITION_HINTS.priceRange} />
-          </div>
-          <div className="relative mx-0.5 h-1.5 rounded-[5px] bg-s3">
-            <div
-              className={`absolute inset-y-0 rounded-[5px] border ${ok ? "border-accent-line bg-accent-soft" : "border-[rgba(255,199,107,.30)] bg-[rgba(255,199,107,.12)]"}`}
-              style={{ left: "8%", width: "84%" }}
-            />
-            <div
-              className="absolute -inset-y-1 w-0.5 rounded-[2px]"
-              style={{ left: `${markerPct}%`, background: ok ? "#34E3AC" : "#FFC76B", boxShadow: `0 0 6px ${ok ? "#34E3AC" : "#FFC76B"}` }}
-            />
-          </div>
-          <div className="mt-3 flex justify-between">
-            <div>
-              <div className="text-[10px] text-tx3">Min</div>
-              <div className="num text-[12px]">{fmtP(priceAt(p.tickLower))}</div>
-            </div>
-            <div className="text-center">
-              <div className="text-[10px] text-accent">Current</div>
-              <div className="num text-[12px] font-semibold text-accent">{fmtP(priceAt(curTick))}</div>
-            </div>
-            <div className="text-right">
-              <div className="text-[10px] text-tx3">Max</div>
-              <div className="num text-[12px]">{fmtP(priceAt(p.tickUpper))}</div>
-            </div>
-          </div>
-        </div>
+        <PriceRangeBar tickLower={p.tickLower} tickUpper={p.tickUpper} curTick={curTick} priceAt={priceAt} pair={`${t0.symbol}/${t1.symbol}`} />
       </div>
 
       {/* details: lifetime + fee breakdown + technical fields */}
@@ -251,9 +223,13 @@ export function PositionCard({
           hint={POSITION_HINTS.rangeWidth}
           hintAlign="end-sm-start"
           value={
-            <span className="num">
-              −{downPct.toFixed(1)}% / +{upPct.toFixed(1)}%
-            </span>
+            downPct !== undefined && upPct !== undefined ? (
+              <span className="num">
+                −{downPct.toFixed(1)}% / +{upPct.toFixed(1)}%
+              </span>
+            ) : (
+              <span className="text-tx3">—</span>
+            )
           }
         />
         <Field
