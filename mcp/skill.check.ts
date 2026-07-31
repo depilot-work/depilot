@@ -159,6 +159,15 @@ check(
     "under `metadata:`) — the generated zip would be unversioned",
 );
 
+// `metadata.source` is a repo URL a reader may follow, and it survived a directory move pointing at a
+// path that no longer existed — the kind of rot no test notices because nothing imports it.
+const sourcePath = /^\s+source:[ \t]*\S+\/-\/tree\/[^/]+\/(\S+)/m.exec(frontmatter)?.[1];
+check(Boolean(sourcePath), "SKILL.md metadata.source is missing or is not a /-/tree/<ref>/<path> repo URL");
+check(
+  !sourcePath || existsSync(join(here, "..", sourcePath)),
+  `SKILL.md metadata.source points at ${sourcePath}, which does not exist in this repo`,
+);
+
 // 6. The plugin manifest -----------------------------------------------------------------------
 const pkg = JSON.parse(read("package.json")) as { version: string; repository: { url: string } };
 const plugin = JSON.parse(read(`${PLUGIN_DIR}/.claude-plugin/plugin.json`)) as {

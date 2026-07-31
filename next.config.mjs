@@ -30,7 +30,13 @@ const nextConfig = {
       },
       {
         source: "/skills/:file*",
-        headers: [{ key: "Cache-Control", value: "public, max-age=300" }],
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=300" },
+          // Same reasoning as the catalog: a published skill archive is public by definition, and without
+          // this a browser-side `fetch()` of it fails for no reason anyone can see. (Cloudflare currently
+          // re-writes the max-age here to 14400 via a Cache Rule — origin says 300.)
+          { key: "Access-Control-Allow-Origin", value: "*" },
+        ],
       },
     ];
   },
