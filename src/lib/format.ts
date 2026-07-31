@@ -4,12 +4,31 @@ export function shortAddr(addr: string, lead = 6, tail = 4): string {
   return `${addr.slice(0, lead)}…${addr.slice(-tail)}`;
 }
 
+// The floor below which an amount is dust and "0" is the honest readout. 1e-8 is one satoshi, and
+// ~$0.00002 of ETH; it also bounds the longest string this can print at "0.00000001".
+const MIN_VISIBLE_FRAC = 8;
+
 // Token amount -> human string with sensible precision. Stables get 2dp, others 4–6 sig.
+//
+// Truncates rather than rounds — these strings sit next to MAX buttons and "Available:" labels, and
+// rounding 0.00999 up to "0.01" would offer more than the balance holds.
+//
+// The dp clamp alone is wrong for an 18-decimal token: 0.008412 ETH truncated to the idle chip's 2dp
+// is "0.00" -> "" -> "0", which reads as *no balance* rather than as a rounded one. So when the
+// requested precision would erase a sub-1 amount entirely, extend to its first two significant
+// digits — enough to tell 0.0084 from 0.00084, and from 0.0089 — but never past MIN_VISIBLE_FRAC.
+// The `int === 0` guard is what keeps this from adding noise to an amount that already reads fine:
+// 1234.00004 at 2dp stays "1234".
 export function fmtAmount(raw: bigint, decimals: number, maxFrac = 4): string {
   const s = formatUnits(raw, decimals);
   const [int, frac = ""] = s.split(".");
   if (!frac) return int;
-  const trimmed = frac.slice(0, maxFrac).replace(/0+$/, "");
+  const cut = (n: number) => frac.slice(0, n).replace(/0+$/, "");
+  let trimmed = cut(maxFrac);
+  if (!trimmed && /^-?0$/.test(int)) {
+    const lead = frac.search(/[1-9]/); // first significant digit
+    if (lead >= 0 && lead < MIN_VISIBLE_FRAC) trimmed = cut(Math.min(lead + 2, MIN_VISIBLE_FRAC));
+  }
   return trimmed ? `${int}.${trimmed}` : int;
 }
 

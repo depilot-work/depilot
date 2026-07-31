@@ -2,11 +2,18 @@
 
 import { useState } from "react";
 import type { Address } from "viem";
+import { WETH_BY_CHAIN } from "@config/tokens";
+import { isNative } from "@/lib/types";
 
 // Token logo via the DefiLlama token-icons CDN (chain-aware), with a letter-badge fallback when the
 // CDN has no logo (404 → onError). Plain <img> so no next/image domain config is needed.
+//
+// The CDN keys logos by ERC-20 address, so native ETH (0x0) always 404s into an "ET" badge. Alias it
+// to the chain's wrapped-native — same asset, same mark, and the only address the CDN can serve for
+// it. WETH_BY_CHAIN covers every SUPPORTED_CHAIN; the fallback keeps the badge for anything it misses.
 function iconUrl(chainId: number, address: Address): string {
-  return `https://token-icons.llamao.fi/icons/tokens/${chainId}/${address.toLowerCase()}?h=32&w=32`;
+  const key = (isNative(address) ? (WETH_BY_CHAIN[chainId] ?? address) : address).toLowerCase();
+  return `https://token-icons.llamao.fi/icons/tokens/${chainId}/${key}?h=32&w=32`;
 }
 
 // Deterministic hue from the symbol, for the fallback badge background.

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Address, Hex } from "viem";
 import { buildVolatileAllocRow } from "@/lib/planner/volatileAllocate";
 import { fmtAmount, fmtUsd } from "@/lib/format";
+import { valueUsd } from "@/lib/pricing/usd";
 import type { VolatileRowState } from "@/lib/planner/volatileAllocPlan";
 import type { PoolKey } from "@/lib/types";
 
@@ -122,8 +123,10 @@ export function VolatileAllocRow({
 
   // Per-row deploy ceiling: value of both idle sides (a single side can fully fund via the pre-swap).
   const maxUsd = useMemo(() => {
-    const v0 = price0 ? Number(fmtAmount(idle0, dec0, 6)) * price0 : 0;
-    const v1 = price1 ? Number(fmtAmount(idle1, dec1, 6)) * price1 : 0;
+    // valueUsd, not fmtAmount: this is the deploy ceiling, not a readout — a display formatter's dp
+    // clamp would quietly zero a small 8/18-decimal idle and disable MAX with funds on the manager.
+    const v0 = price0 ? valueUsd(idle0, dec0, price0) : 0;
+    const v1 = price1 ? valueUsd(idle1, dec1, price1) : 0;
     return v0 + v1;
   }, [idle0, idle1, price0, price1, dec0, dec1]);
 

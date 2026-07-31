@@ -163,7 +163,14 @@ export function VolatileAllocate({
         <OptimizeChip context="allocate" className="shrink-0" ready={!!info && totalIdleUsd > 0} onOptimize={handleOptimize} />
       </div>
 
-      <IdleSummary stables={stables} idleBalances={info?.idleBalances ?? []} chainId={chainId} get={get} over={over} />
+      <IdleSummary
+        stables={stables}
+        idleBalances={info?.idleBalances ?? []}
+        chainId={chainId}
+        get={get}
+        price={priceGet}
+        over={over}
+      />
 
       {advanced && (
         <label className="flex items-center gap-2 text-[11.5px] text-tx3">

@@ -24,6 +24,37 @@ describe("fmtAmount — trailing-zero trim + dp clamp", () => {
   ])("(%s,%d) → %s", (raw, dec, frac, out) => expect(fmtAmount(raw, dec, frac)).toBe(out));
 });
 
+describe("fmtAmount — a non-zero amount never renders as a bare 0", () => {
+  it.each([
+    // The bug: 0.008412684918770929 ETH in the idle chip's 2dp slot rendered "0" (task 044).
+    [8_412_684_918_770_929n, 18, 2, "0.0084"],
+    [8_412_684_918_770_929n, 18, 4, "0.0084"], // already visible at 4dp — no extension, same answer
+    [8_412_684_918_770_929n, 18, 6, "0.008412"], // a wider request is still honoured
+    // Two significant digits, wherever they start.
+    [84_120_000_000_000n, 18, 2, "0.000084"],
+    [1_000_000_000_000n, 18, 2, "0.000001"], // one significant digit is all there is
+    [1_234n, 8, 4, "0.000012"], // 0.00001234 WBTC
+    [12_345n, 8, 4, "0.0001"], // 0.00012345 WBTC — visible at 4dp, not extended
+    // Truncation is preserved inside the extension: 0.00899 must not become "0.009".
+    [8_999_900_000_000_000n, 18, 2, "0.0089"],
+    // The dust floor: 1e-8 is the last magnitude that shows; below it "0" is the honest answer.
+    [10_000_000_000n, 18, 2, "0.00000001"],
+    [1_000_000_000n, 18, 2, "0"],
+    [1n, 18, 4, "0"],
+    // A visible integer part is never extended — otherwise 2dp would print 1234.00004 in full.
+    [1_234_000_040_000_000_000_000n, 18, 2, "1234"],
+    // Sub-cent stable dust is now visible too (same fix, 6-decimal token).
+    [1_000n, 6, 2, "0.001"],
+    // formatUnits emits "-0" for a small negative; the int guard must still match.
+    [-8_412_684_918_770_929n, 18, 2, "-0.0084"],
+  ])("(%s,%d,%d) → %s", (raw, dec, frac, out) => expect(fmtAmount(raw, dec, frac)).toBe(out));
+
+  it("stays a plain decimal that Number() can parse", () => {
+    expect(Number(fmtAmount(8_412_684_918_770_929n, 18, 2))).toBeCloseTo(0.0084, 6);
+    expect(Number(fmtAmount(50_750_000n, 6, 2))).toBe(50.75);
+  });
+});
+
 describe("fmtAge — compact time-since", () => {
   const now = 1_000_000_000;
   it("formats sub-minute, minutes, hours, and days", () => {
