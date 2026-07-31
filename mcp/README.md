@@ -266,6 +266,56 @@ This is a **mirror, not an installed skill**: no client registers a resource-ser
 nothing discovers it automatically — the `instructions` string is the only pointer. Install the skill
 properly when you can; the resources are the fallback for when you cannot.
 
+## Versions — four numbers, four lifecycles
+
+Four version numbers live in this repository and **none of them is derived from another**. They are not
+sloppiness: they version four artifacts that ship through four different pipes, at four different moments.
+Two of them are deliberately pinned together; the other two float.
+
+| Number | Lives in | Versions | Released by | Currently |
+|---|---|---|---|---|
+| **package** | `mcp/package.json` | the server binary (`dist/server.mjs`) | git tag `mcp-v<version>` → CI publishes to the GitLab registry | `0.5.0` |
+| **plugin** | `mcp/plugin/.claude-plugin/plugin.json` + the entry in `/.claude-plugin/marketplace.json` | the Claude Code plugin as a unit (skill + server command) | a commit to `master` that changes the number in the catalog | `0.5.0` |
+| **skill** | `metadata.version` in `SKILL.md` | the manual itself | a deploy of the site (it names the hosted zip) | `3.2.1` |
+| **site** | root `package.json` + `APP_VERSION` in `config/app.ts` | the web app | a deploy of the site | `0.3.0` |
+
+**package == plugin, always.** `npm run check:skill` fails if they differ, and it also fails if the
+marketplace entry disagrees with `plugin.json`. The reason is mechanical: the plugin ships `.mcp.json`,
+which fetches *the latest published package*, so a plugin release only means something if there is a
+package release behind it. One number to bump per release.
+
+**skill floats free**, because the manual changes far more often than the server does — a clearer
+explanation, a new error, a corrected link. It also names the published artifact
+(`envelop-mcp-lp-<version>.zip`, served alongside a `.sha256`), so **a published skill version's bytes are
+immutable**: to fix anything in the skill you bump the number, never rewrite a version in place.
+
+**site is unrelated.** It is here only so nobody assumes it means something for the package.
+
+### What that means for each install route
+
+| You installed via | You get a new skill when | You get a new server when |
+|---|---|---|
+| the plugin | the plugin version moves — i.e. on a package release | same moment (the `npx` command refetches) |
+| `npx skills add <zip>` / claude.ai upload | you re-run it after the site deploys | never; the server is a separate install |
+| `cp -r` from the npm package | you reinstall the package | you reinstall the package |
+| MCP resources (nothing installed) | immediately, always: they are the copy that shipped inside the running server | — |
+
+So the skill on the site can legitimately be *ahead* of the skill inside the published package — that is
+the normal state between releases, not a bug. At the time of writing, for instance, `@envelop/mcp-lp@0.5.0`
+carries skill `3.2.0` while the site serves `3.2.1` (a corrected `metadata.source` link that did not on its
+own justify a release).
+If you need the two identical, install from the package, or take the plugin and read
+`envelop-mcp-lp://skill/SKILL.md`, which is by construction the one the server was built with.
+
+### Releasing
+
+1. Change the skill? Bump `metadata.version` in `SKILL.md`. Merging to `master` deploys the new zip.
+2. Change the server? Bump `mcp/package.json`, `plugin.json` and the marketplace entry **to the same new
+   number** (`check:skill` enforces it), merge, then `git tag mcp-v<version> && git push origin <tag>`.
+   `ci-publish.sh` refuses to publish if the tag does not match `package.json`.
+3. The marketplace entry keeps an explicit `version` on purpose: drop it and every commit to `master`
+   reads as a plugin update for every user.
+
 ## Tools
 
 Every chain-specific tool takes `chainId` (see `list_chains`).
