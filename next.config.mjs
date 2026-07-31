@@ -13,6 +13,27 @@ const nextConfig = {
   // without a shim; the ox/tempo "Critical dependency" warning was webpack-specific and does not
   // surface under Turbopack. An explicit (empty) turbopack config also silences the migration notice.
   turbopack: {},
+  // The agent-skill artifacts generated into public/ by `prebuild` (scripts/gen-agent-dist.mjs). Files in
+  // public/ otherwise go out as `max-age=0`, so every `/plugin marketplace add` and every zip download
+  // revalidates through Cloudflare; five minutes is enough to absorb a burst without delaying a release.
+  // Deliberately NOT `immutable`: `-latest.zip` and the catalog both change in place.
+  async headers() {
+    return [
+      {
+        source: "/.claude-plugin/marketplace.json",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=300" },
+          // Read by CLIs and fetched cross-origin by nothing in particular — but a plugin catalog is
+          // public data by definition, and a CORS failure here is invisible and confusing.
+          { key: "Access-Control-Allow-Origin", value: "*" },
+        ],
+      },
+      {
+        source: "/skills/:file*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=300" }],
+      },
+    ];
+  },
 };
 
 export default nextConfig;

@@ -1,0 +1,90 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// Serves the agent skill as MCP RESOURCES, so the operating manual travels with the server.
+//
+// Why at all: the skill is normally installed separately (plugin, `npx skills add`, a zip upload — see
+// mcp/README.md). A client that has only the server therefore has the tools and none of the rules. These
+// resources close that gap and, unlike an installed copy, they are always the manual for THIS version.
+//
+// What this is NOT: a registered skill. No client discovers a skill through resources — `skill://` +
+// `skills/list` is an unmerged MCP SEP, and Claude Code deliberately does not register resource-served
+// skills as invocable. The only thing that points an agent here is the server's `instructions` string
+// (the Blockscout pattern), which is why the scheme below is a vendor scheme rather than `skill://`.
+
+export const SKILL_NAME = "envelop-mcp-lp";
+export const SCHEME = `${SKILL_NAME}://skill/`;
+
+// SKILL.md first: it is the entry point, and everything else is reached from its links.
+export const SKILL_FILES = [
+  "SKILL.md",
+  "references/product.md",
+  "references/setup.md",
+  "references/tools.md",
+  "references/errors.md",
+  "references/wallet.md",
+] as const;
+
+export const SKILL_TITLES: Record<string, string> = {
+  "SKILL.md": "envelop-mcp-lp skill — entry point (read this first)",
+  "references/product.md": "What a manager is: lifecycle, roles, fees, deep links",
+  "references/setup.md": "Install and connect the server; where it can run; first run",
+  "references/tools.md": "Every tool: parameters, defaults, result shapes",
+  "references/errors.md": "Every policy reason and revert errorName, with the fix",
+  "references/wallet.md": "Operator keystores: create, adopt, hot-swap, rotate",
+};
+
+// Two candidates because the file lands in two different places and neither is negotiable:
+//   published  <pkg>/dist/server.mjs   → skill at <pkg>/plugin/skills/<name>/  (files: ["dist/","plugin/"])
+//   from source mcp/server.ts (tsx)    → skill at mcp/plugin/skills/<name>/
+// Inlining the markdown into the esbuild bundle would be tidier for the first case and break the second
+// (tsx cannot import .md at all), splitting dev and prod in exactly the code that serves documentation.
+const here = dirname(fileURLToPath(import.meta.url));
+export const skillDir: string | null =
+  [join(here, "plugin", "skills", SKILL_NAME), join(here, "..", "plugin", "skills", SKILL_NAME)].find((dir) =>
+    existsSync(join(dir, "SKILL.md")),
+  ) ?? null;
+
+const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/;
+
+/**
+ * SKILL.md is served WITHOUT its YAML frontmatter — that block is install-time metadata for a skill
+ * loader (name, description, version), noise to an agent that is reading the file as a document.
+ * Every other file is served byte-for-byte.
+ */
+export function readSkillFile(rel: string): string {
+  if (!skillDir) throw new Error(`skill files not found next to ${here}`);
+  const text = readFileSync(join(skillDir, rel), "utf8");
+  return rel === "SKILL.md" ? text.replace(FRONTMATTER, "").trimStart() : text;
+}
+
+/** `metadata.version` out of the frontmatter, for the `instructions` string. Never throws. */
+export function skillVersion(): string | null {
+  if (!skillDir) return null;
+  try {
+    const fm = FRONTMATTER.exec(readFileSync(join(skillDir, "SKILL.md"), "utf8"))?.[1] ?? "";
+    return /^\s+version:\s*"?(\d+\.\d+\.\d+)"?/m.exec(fm)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Server `instructions`: the ONLY mechanism that gets an agent to the resources above. Phrased like
+ * Blockscout's (use the copy you already have; otherwise fetch this URI; resolve reference paths as
+ * scheme + path) because that is the wording agents meet in the wild.
+ */
+export function instructions(serverVersion: string): string {
+  const v = skillVersion();
+  return (
+    `envelop-mcp-lp ${serverVersion} — operator access to Envelop unisafe Uniswap v4 LP managers ` +
+    `(StableLPManager / VolatileLPManager). Every execute_* call spends real gas and moves real funds.\n\n` +
+    `Operating rules, the propose→execute loop, raw-base-unit amounts, the policy reason vocabulary and ` +
+    `the product explanation live in the \`${SKILL_NAME}\` skill${v ? ` (version ${v})` : ""}. If a copy ` +
+    `is already loaded in your context, use that copy. If not, fetch the entry point from ` +
+    `\`${SCHEME}SKILL.md\` over MCP resources before the first execute_* call.\n\n` +
+    `When SKILL.md mentions a reference path such as \`references/tools.md\`, resolve it as \`${SCHEME}\` ` +
+    `plus that path over MCP resources.`
+  );
+}

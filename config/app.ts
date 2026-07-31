@@ -15,6 +15,14 @@ export const GTM_ID = process.env.NEXT_PUBLIC_GTM_ID;
 // Canonical production origin (override per-env). Used for metadataBase, canonical, OG, sitemap, robots.
 export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://unisafe.envelop.is";
 
+// Agent-skill distribution, generated into public/ by scripts/gen-agent-dist.mjs (npm run prebuild).
+// The marketplace catalog is a copy of the repo-root .claude-plugin/marketplace.json, so a branded
+// `/plugin marketplace add <this url>` resolves to the same git-subdir source as adding the repo itself.
+// The zip is for the clients that can only take a manual upload (claude.ai) and for `npx skills add`.
+// mcp/skill.check.ts asserts both paths against what the generator actually writes.
+export const PLUGIN_MARKETPLACE_URL = `${SITE_URL}/.claude-plugin/marketplace.json`;
+export const SKILL_ZIP_URL = `${SITE_URL}/skills/envelop-mcp-lp-latest.zip`;
+
 // One-paragraph product description (≤ ~160 chars sweet spot) — used for <meta description>, OG, JSON-LD.
 export const APP_DESCRIPTION =
   "unisafe is an NFT-owned vault that keeps your stablecoins safe and earns auto-compounding fees on " +

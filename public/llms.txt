@@ -18,8 +18,17 @@ unisafe lets you deposit major stablecoins (USDC, USDT, DAI), deploy them to hoo
 - Delegation: the owner can authorize operators to allocate/reinvest/claim, but operators cannot withdraw.
 - Chains: Ethereum, Unichain, Arbitrum, Base. Stablecoins: USDC, USDT, DAI and other majors.
 
+## AI agents
+unisafe ships an agent skill (`envelop-mcp-lp`) and a local stdio MCP server, so an agent can both explain the product and — once the owner authorizes its address as an operator — allocate, recenter, claim and reinvest. An operator can never withdraw funds, change the price oracle or add another operator. In Claude Code both arrive as one plugin; other agents install just the skill; on claude.ai the skill folder is uploaded as a zip.
+
+- Claude Code: `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop`
+- Codex, Cursor and others: `npx skills add https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip`
+
 ## Links
 - [unisafe app](https://unisafe.envelop.is/): landing page and app.
 - [Create a Manager](https://unisafe.envelop.is/create): start the create flow (requires a wallet).
 - [Envelop](https://envelop.is): the team behind unisafe.
 - [Full description](https://unisafe.envelop.is/llms-full.txt): extended overview and FAQ.
+- [Plugin marketplace](https://unisafe.envelop.is/.claude-plugin/marketplace.json): Claude Code catalog for the unisafe plugin.
+- [Agent skill zip](https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip): the skill folder, for agents that install from a file.
+- [Skill and server docs](https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp): setup, tools and the safety model.

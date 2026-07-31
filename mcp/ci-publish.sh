@@ -23,6 +23,10 @@ if [ "$want" != "$have" ]; then
 fi
 
 npm run typecheck
+# The tag pipeline has no `changes:` rule, so mcp-typecheck does not run for it — without this line a tag
+# could publish a package whose skill has drifted from the server, which is the one thing check:skill is
+# for. It also re-runs the site generator, so a tag cannot ship a skill the zip builder chokes on.
+npm run check:skill
 npm run selftest
 npm run build
 

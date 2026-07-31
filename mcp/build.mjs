@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +32,22 @@ const versionOf = (pkg) => {
   }
   return "?";
 };
+
+// The bundle serves the skill as MCP resources by reading ../plugin/skills/<name>/ at runtime
+// (skillres.ts), and `files` ships that directory. A missing file would degrade silently to
+// "resource not found" in a published package, so refuse to build instead.
+const missingSkillFiles = [
+  "SKILL.md",
+  "references/product.md",
+  "references/setup.md",
+  "references/tools.md",
+  "references/errors.md",
+  "references/wallet.md",
+].filter((rel) => !existsSync(join(here, "plugin", "skills", "envelop-mcp-lp", rel)));
+if (missingSkillFiles.length) {
+  console.error(`\nRefusing to ship — plugin/skills/envelop-mcp-lp is incomplete:\n  ${missingSkillFiles.join("\n  ")}`);
+  process.exit(1);
+}
 
 rmSync(join(here, "dist"), { recursive: true, force: true });
 mkdirSync(join(here, "dist"), { recursive: true });

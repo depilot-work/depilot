@@ -26,8 +26,22 @@ the machine the human is talking to you from:
 ## When no envelop-mcp-lp tool exists at all
 
 The server isn't connected yet — that's an install step for the **human**, not something you can fix with
-a tool call.
+a tool call. Hand them the shortest route for their client, and stay useful meanwhile: everything in
+[product.md](product.md) works with no tools at all, and on claude.ai or a phone the server *cannot* be
+installed, so the product half is the whole job (see the constraints above).
 
+**Claude Code — one plugin, skill and server together, and it updates itself:**
+
+```
+/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json
+/plugin install unisafe@envelop
+```
+
+(`https://gitlab.com/envelop/protocol-v2/stablelp-ui.git` works as the marketplace too — same catalog, same
+plugin.) It carries the server command, so nothing else is needed; if they had already added the server by
+hand, one of the two registrations should go or every tool appears twice.
+
+**Registering the server by hand** — still supported, and the only route on clients with no plugin system.
 It ships as **`@envelop/mcp-lp`** in the stablelp-ui project's **GitLab npm Package Registry** — it is
 **not** on npmjs.org, so a bare `npx -y @envelop/mcp-lp` 404s. The `@envelop` scope has to be pointed at
 that registry once. The project is public: no token, no `npm login`.
@@ -57,6 +71,23 @@ this registry`).
 
 The published binary is a single self-contained file with zero runtime dependencies — only Node ≥ 20.9 is
 required, nothing is cloned or compiled.
+
+## Installing this skill somewhere else
+
+If the human wants this skill in another agent (Codex, Cursor, Copilot, Gemini CLI):
+
+```bash
+npx skills add https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip   # add --agent codex, -g for user scope
+```
+
+On claude.ai or Claude Desktop it is a manual upload: download that same zip and add it under Skills. The
+folder inside is named `envelop-mcp-lp` because the uploader requires the directory name to match — don't
+suggest renaming it. Only the current version is hosted; the archive is the `mcp-v*` git tag and the npm
+tarball. Claude Code users should take the plugin instead (above) — it is the only route that updates itself.
+
+If you have the server but no installed copy of this skill, it is also served **as MCP resources** by the
+server itself: read `envelop-mcp-lp://skill/SKILL.md`, and resolve any `references/<file>.md` mentioned
+there as `envelop-mcp-lp://skill/references/<file>.md`. Those always match the running server's version.
 
 ## Unconfigured mode: three tools, and that's the whole surface
 

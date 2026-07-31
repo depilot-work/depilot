@@ -10,17 +10,25 @@ or compiled.
 
 ## Two ways in
 
-**Start with the skill — no keys, no config.** `skill/` ships inside the package, and it is useful on its
-own. Copy it into your agent and it can explain what a Manager NFT is, how Stable differs from Volatile,
-what the fees are, and which steps only the owner can do in the browser — handing over the right deep
-link for each. Nothing is connected, nothing can move, and `SKILL.md` handles the no-tools case
-explicitly rather than guessing at it. Three lines, and you are done:
+**Start with the skill — no keys, no config.** `plugin/skills/envelop-mcp-lp/` is useful on its own. Install it
+and your agent can explain what a Manager NFT is, how Stable differs from Volatile, what the fees are, and
+which steps only the owner can do in the browser — handing over the right deep link for each. Nothing is
+connected, nothing can move, and `SKILL.md` handles the no-tools case explicitly rather than guessing at
+it. On Claude Code one plugin brings the skill *and* this server, and keeps them updated:
+
+```
+/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json
+/plugin install unisafe@envelop
+```
+
+Any other agent takes the skill from the hosted zip:
 
 ```bash
-npm config set @envelop:registry https://gitlab.com/api/v4/projects/83757781/packages/npm/
-npm i -g @envelop/mcp-lp
-cp -r "$(npm root -g)/@envelop/mcp-lp/skill" ~/.claude/skills/envelop-mcp-lp
+npx skills add https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip
 ```
+
+Every route, including the ones that do not need npm at all, is in
+[§6 Install the agent skill](#6-install-the-agent-skill).
 
 **Then add the server, when you want the agent to act.** That is the rest of this README: a config, an
 operator keystore, and one `setOperator` transaction per chain. The agent becomes an operator — bounded
@@ -214,29 +222,49 @@ to stderr (stdout is the protocol channel): chains, operator address, key source
 
 ### 6. Install the agent skill
 
-`skill/` is the operating manual for the agent, written for progressive disclosure: `SKILL.md` is the
+`plugin/skills/envelop-mcp-lp/` is the operating manual for the agent, written for progressive disclosure: `SKILL.md` is the
 short always-loaded part (what the operator may do, read-before-write order, raw base units, the
 propose→execute loop and its TTL, the hard rules), and it points at `references/` for the depth —
 `errors.md` (every policy `reason` and revert `errorName`, and the fix for each), `tools.md` (parameters,
 defaults, result shapes), `setup.md` (install, where the server can run, first run, config shape),
 `wallet.md` (keystores, rotation) and `product.md` (what a manager is, the lifecycle, roles, fees, and
 the deep links for everything only the owner can do in the browser — so the skill is still useful to
-someone meeting unisafe for the first time, or on a client where the server cannot run). Install the
-**whole directory** — a lone SKILL.md loses the references:
+someone meeting unisafe for the first time, or on a client where the server cannot run). Always install the
+**whole directory** — a lone SKILL.md loses the references.
 
-```bash
-mkdir -p ~/.claude/skills ~/.codex/skills
-cp -r "$(npm root -g)/@envelop/mcp-lp/skill" ~/.claude/skills/envelop-mcp-lp
-```
+Pick the row for your client. Only the first one auto-updates; the rest are copies, so re-run them when the
+version in `SKILL.md`'s `metadata.version` moves.
 
-`npm root -g` rather than `readlink -f "$(which envelop-mcp-lp)"`: the package ships `skill/` whether or
-not its bin ever landed on your `PATH`, which is exactly the skill-only case above. If you installed with
-`npx` and have no global copy, `npm pack @envelop/mcp-lp` and unpack the tarball, or take the directory
-straight from the public repo:
-[`mcp/skill`](https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp/skill).
+| Client | Command |
+|---|---|
+| **Claude Code** (recommended: skill **and** server, auto-updating) | `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop` |
+| Claude Code, straight from git (same plugin, no site involved) | `/plugin marketplace add https://gitlab.com/envelop/protocol-v2/stablelp-ui.git` then `/plugin install unisafe@envelop` |
+| Codex, Cursor, Copilot, Gemini CLI, … | `npx skills add https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip` (add `--agent codex`, `-g` for user scope) |
+| claude.ai / Claude Desktop | download [the zip](https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip), then Skills → Upload. The server cannot run there; the skill still explains the product. |
+| You already install the npm package | `cp -r "$(npm root -g)/@envelop/mcp-lp/plugin/skills/envelop-mcp-lp" ~/.claude/skills/` |
+| From a clone (edits on master picked up live) | `ln -sfn "$PWD/mcp/plugin/skills/envelop-mcp-lp" ~/.claude/skills/envelop-mcp-lp` |
 
-From a clone, `ln -sfn "$PWD/mcp/skill" ~/.claude/skills/envelop-mcp-lp` instead, so edits on master are
-picked up without reinstalling.
+The plugin route is the one to prefer where it exists: it is the only channel Claude Code updates by
+itself, and it carries `.mcp.json`, so the server is registered in the same step (`npx` resolves
+`@envelop/mcp-lp` through the `@envelop:`-scoped registry flag — no global npm config needed). If you had
+already run `claude mcp add envelop-mcp-lp` by hand, remove one of the two or the tools arrive twice.
+
+Notes on the other routes: `npm root -g` rather than `readlink -f "$(which envelop-mcp-lp)"`, because the
+package ships `plugin/skills/` whether or not its bin landed on your `PATH`. Only the current version's zip is
+hosted — the archive of past versions is the `mcp-v*` git tag and the npm tarball. And the directory is
+named `envelop-mcp-lp` on purpose: claude.ai's uploader (and the open Agent Skills spec) require the
+folder name to equal the frontmatter `name`, so it must not be renamed on the way in.
+
+### The skill as MCP resources
+
+The server also serves the same six files as MCP resources — `envelop-mcp-lp://skill/SKILL.md` and
+`envelop-mcp-lp://skill/references/<file>.md` — and says so in its `instructions`, so an agent that has the
+server but no installed skill can fetch the manual, always the one matching the running version. `SKILL.md`
+comes back with its frontmatter stripped; the references are byte-for-byte.
+
+This is a **mirror, not an installed skill**: no client registers a resource-served skill as invocable, and
+nothing discovers it automatically — the `instructions` string is the only pointer. Install the skill
+properly when you can; the resources are the fallback for when you cannot.
 
 ## Tools
 
@@ -270,7 +298,7 @@ every pending one.
 Before the server has a config, only `setup_from_manager_url`, `setup_write_config` and a reduced
 `get_status` are registered — the rest of the table appears after the first `setup_write_config` and a
 reconnect. Failures come back as JSON with a machine `reason` (16 policy reasons, or
-`simulation_reverted` with the decoded `errorName`, or `internal_error`) — `skill/references/errors.md`
+`simulation_reverted` with the decoded `errorName`, or `internal_error`) — `plugin/skills/envelop-mcp-lp/references/errors.md`
 lists them all with the fix for each.
 
 ## Development (from the repo)
@@ -284,11 +312,24 @@ npm ci                      # repo root: provides viem + ox (peers here, one cop
 cd mcp && npm ci            # server-only deps: MCP SDK, zod, tsx, esbuild
 npm run typecheck
 npm run selftest            # keystore layer vs the official Web3 Secret Storage vectors
-npm run check:skill         # skill/ still matches the server: tool names, policy reasons, links
+npm run check:skill         # the skill still matches the server (tools, policy reasons, links) AND the
+                            # plugin/marketplace/site artifacts still agree — it runs ../scripts/gen-agent-dist.mjs
 npm run build               # dist/server.mjs (+ .map, .LEGAL.txt) and a secret scan of the artifact
 npm start                   # run from source via tsx (Node 20+: tsx needs Array.toReversed)
 npm pack                    # what CI publishes on a mcp-v* tag
 ```
+
+> **Inside `mcp/`, `npx -y @envelop/mcp-lp` does not fetch the published package.** This directory's own
+> `package.json` declares the `envelop-mcp-lp` bin, so `npm exec` resolves that *name* against the local
+> project and dies with `sh: 1: envelop-mcp-lp: not found` instead of installing from the registry. It is a
+> developer-only trap — from any other directory the same command installs and runs 0.5.0 — but in here use
+> `npm start` (tsx, from source) or `node dist/server.mjs` (the built bundle).
+
+`plugin/` is the Claude Code plugin (its manifest, its `.mcp.json`, and the skill itself). It is a
+subdirectory rather than `mcp/` itself for one blunt reason: `claude plugin install` runs `npm install`
+in the plugin root, so a plugin rooted at `mcp/` copied 38 MB of this package's dev dependencies into
+every user's plugin cache — for nothing, since the server is fetched by `npx` from the registry.
+`skill.check.ts` fails if a `package.json` ever appears there.
 
 Publishing happens in GitLab CI on a `mcp-v<version>` tag (`ci-publish.sh`), into this project's npm
 Package Registry — `https://gitlab.com/api/v4/projects/83757781/packages/npm/`, browsable under

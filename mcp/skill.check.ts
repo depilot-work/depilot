@@ -1,26 +1,44 @@
-import { readFileSync, existsSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, existsSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Keeps skill/ honest against the server it documents — `npm run check:skill`, and part of CI.
+// Keeps the skill honest against the server it documents AND against the four channels that ship it —
+// `npm run check:skill`, and part of CI.
 //
 // The skill is progressive-disclosure: SKILL.md carries judgement, references/*.md carry the facts an
 // agent needs mid-task. Facts rot silently — a renamed tool or a new PolicyError reason leaves the agent
-// following instructions for a server that no longer exists. So this asserts, purely by reading text
-// (no imports across the package boundary, which is what keeps the viem/zod identities separate):
+// following instructions for a server that no longer exists. Since the skill is now also a plugin, a
+// hosted zip and a set of MCP resources, the ways it can rot multiplied: a stale plugin version means
+// nobody gets updates, and a second copy of the marketplace catalog means the branded URL can drift from
+// the repo. So this asserts, purely by reading text (no imports across the package boundary, which is
+// what keeps the viem/zod identities separate) plus one run of the site generator:
 //
 //   1. every tool registered in server.ts is documented in references/tools.md, and every tool-shaped
 //      name in that file is really registered (catches typos in both directions);
 //   2. every PolicyError reason thrown anywhere in the package appears in references/errors.md;
-//   3. every references/*.md that SKILL.md links to exists.
+//   3. every app route quoted in product.md exists under src/app;
+//   4. every references/*.md that SKILL.md links to exists;
+//   5. the frontmatter stays portable (name == directory name, no non-spec top-level `version`, a
+//      metadata.version the site generator can find, description within the 1024-char limit);
+//   6. .claude-plugin/plugin.json points at files that exist and carries this package's version;
+//   7. .claude-plugin/marketplace.json (repo root) agrees with plugin.json and with this package's repo;
+//   8. the MCP resources in skillres.ts cover exactly the files on disk, and server.ts really wires the
+//      `instructions` string that is the only thing pointing an agent at them;
+//   9. the site generator still produces the URLs config/app.ts advertises, and the copy it puts under
+//      public/ is byte-identical to the repo-root catalog.
 
 const here = dirname(fileURLToPath(import.meta.url));
+// The plugin root is mcp/plugin, NOT mcp — see the package.json check in section 6 for why.
+const PLUGIN_DIR = "plugin";
+const SKILL_DIR = `${PLUGIN_DIR}/skills/envelop-mcp-lp`;
 const read = (p: string) => readFileSync(join(here, p), "utf8");
 
 const server = read("server.ts");
-const skill = read("skill/SKILL.md");
-const tools = read("skill/references/tools.md");
-const errors = read("skill/references/errors.md");
+const skill = read(`${SKILL_DIR}/SKILL.md`);
+const tools = read(`${SKILL_DIR}/references/tools.md`);
+const errors = read(`${SKILL_DIR}/references/errors.md`);
 
 const failures: string[] = [];
 const check = (ok: boolean, msg: string) => {
@@ -40,7 +58,7 @@ for (const m of server.matchAll(/execTool\("([a-z_]+)"/g)) registered.add(`execu
 check(registered.size > 15, `only ${registered.size} tools scraped from server.ts — the regex has rotted`);
 
 for (const name of [...registered].sort()) {
-  check(mentions(tools, name), `tool "${name}" is registered but missing from skill/references/tools.md`);
+  check(mentions(tools, name), `tool "${name}" is registered but missing from ${SKILL_DIR}/references/tools.md`);
 }
 
 // The reverse: anything tool-shaped in the docs must exist, or the agent will call a ghost.
@@ -49,7 +67,10 @@ for (const m of tools.matchAll(/`(get|list|propose|execute|setup|use|import|gene
   documented.add(`${m[1]}_${m[2]}`);
 }
 for (const name of [...documented].sort()) {
-  check(registered.has(name), `skill/references/tools.md documents "${name}", which server.ts never registers`);
+  check(
+    registered.has(name),
+    `${SKILL_DIR}/references/tools.md documents "${name}", which server.ts never registers`,
+  );
 }
 
 // 2. PolicyError reasons -----------------------------------------------------------------------
@@ -61,14 +82,17 @@ for (const file of ["policy.ts", "write.ts", "server.ts"]) {
 check(reasons.size > 10, `only ${reasons.size} PolicyError reasons scraped — the regex has rotted`);
 
 for (const reason of [...reasons].sort()) {
-  check(mentions(errors, reason), `PolicyError reason "${reason}" is thrown but missing from skill/references/errors.md`);
+  check(
+    mentions(errors, reason),
+    `PolicyError reason "${reason}" is thrown but missing from ${SKILL_DIR}/references/errors.md`,
+  );
 }
 
 // 3. App routes quoted in product.md ------------------------------------------------------------
 // The product reference hands the human deep links for everything an operator may not do itself
 // (create, deposit, withdraw, operators). A renamed or dropped page must break here rather than leave
 // the agent sending people to a 404.
-const product = read("skill/references/product.md");
+const product = read(`${SKILL_DIR}/references/product.md`);
 const routes = new Set<string>();
 for (const m of product.matchAll(/unisafe\.envelop\.is(\/[a-z<>/\][a-zA-Z]*)/g)) {
   const segments = m[1]
@@ -97,7 +121,203 @@ for (const route of [...routes].sort()) {
 
 // 4. Links out of SKILL.md ---------------------------------------------------------------------
 for (const m of skill.matchAll(/\(references\/([a-z]+\.md)\)/g)) {
-  check(existsSync(join(here, "skill/references", m[1])), `SKILL.md links references/${m[1]}, which does not exist`);
+  check(
+    existsSync(join(here, SKILL_DIR, "references", m[1])),
+    `SKILL.md links references/${m[1]}, which does not exist`,
+  );
+}
+
+// 5. Frontmatter portability -------------------------------------------------------------------
+// claude.ai's zip upload and the open Agent Skills spec both require the directory to be named after
+// `name`, and neither accepts a top-level `version` (it belongs under `metadata`). Getting this wrong
+// does not break Claude Code, so nothing else would catch it — the zip would just be rejected on upload.
+const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(skill)?.[1] ?? "";
+check(frontmatter.length > 0, "SKILL.md has no YAML frontmatter");
+
+const skillName = /^name:[ \t]*([a-z0-9-]+)[ \t]*$/m.exec(frontmatter)?.[1];
+check(
+  skillName === basename(SKILL_DIR),
+  `SKILL.md frontmatter name is ${skillName ?? "(missing)"}, but the directory is ${basename(SKILL_DIR)} — ` +
+    `a claude.ai zip upload requires them to match`,
+);
+check(
+  !/^version:/m.test(frontmatter),
+  "SKILL.md has a top-level `version:` — not an Agent Skills spec field; put it under `metadata:`",
+);
+
+const description = /^description:[ \t]*(.+)$/m.exec(frontmatter)?.[1] ?? "";
+check(description.length > 0, "SKILL.md frontmatter has no description");
+check(description.length <= 1024, `SKILL.md description is ${description.length} chars (limit 1024)`);
+
+// The exact shape scripts/gen-agent-dist.mjs greps for when it names the zip. Keep the two in step.
+const skillVersion = /^metadata:\r?\n(?:[ \t]+.*\r?\n)*?[ \t]+version:[ \t]*"?(\d+\.\d+\.\d+)"?/m.exec(
+  frontmatter + "\n",
+)?.[1];
+check(
+  Boolean(skillVersion),
+  "SKILL.md has no `metadata.version` in the shape scripts/gen-agent-dist.mjs reads (semver, first keys " +
+    "under `metadata:`) — the generated zip would be unversioned",
+);
+
+// 6. The plugin manifest -----------------------------------------------------------------------
+const pkg = JSON.parse(read("package.json")) as { version: string; repository: { url: string } };
+const plugin = JSON.parse(read(`${PLUGIN_DIR}/.claude-plugin/plugin.json`)) as {
+  name?: string;
+  version?: string;
+  skills?: string | string[];
+  mcpServers?: string | string[];
+};
+
+check(plugin.name === "unisafe", `plugin.json name is ${plugin.name ?? "(missing)"}, expected "unisafe"`);
+check(
+  plugin.version === pkg.version,
+  `plugin.json version ${plugin.version ?? "(missing)"} != package.json ${pkg.version} — users would ` +
+    `never be offered the update`,
+);
+
+// No `skills` field is the intended state (the default <plugin-root>/skills/ scan finds it), but if one
+// ever appears it has to resolve; either way the default location must hold the skill.
+for (const rel of [plugin.skills ?? []].flat()) {
+  check(rel.startsWith("./"), `plugin.json skills entry "${rel}" must be relative and start with ./`);
+  check(
+    existsSync(join(here, PLUGIN_DIR, rel, "SKILL.md")) ||
+      existsSync(join(here, PLUGIN_DIR, rel, basename(SKILL_DIR), "SKILL.md")),
+    `plugin.json skills entry "${rel}" has no SKILL.md under it`,
+  );
+}
+check(
+  existsSync(join(here, PLUGIN_DIR, "skills", skillName ?? "", "SKILL.md")),
+  `the plugin's default skills/ scan finds nothing: ${PLUGIN_DIR}/skills/${skillName}/SKILL.md is missing`,
+);
+for (const rel of [plugin.mcpServers ?? []].flat()) {
+  check(
+    existsSync(join(here, PLUGIN_DIR, rel)),
+    `plugin.json mcpServers points at "${rel}", which does not exist`,
+  );
+}
+// The plugin root must stay a directory with NO package.json: `claude plugin install` runs `npm install`
+// there, so pointing it at mcp/ dropped 38 MB of the server's dev dependencies into every user's plugin
+// cache — for nothing, since the server is fetched by npx from the registry at runtime.
+check(
+  !existsSync(join(here, PLUGIN_DIR, "package.json")),
+  `${PLUGIN_DIR}/package.json exists — every plugin install would npm-install it into the user's cache`,
+);
+
+// 7. The marketplace catalog -------------------------------------------------------------------
+// Lives at the REPO ROOT because that is where `/plugin marketplace add <git url>` looks, and it is the
+// same file the site serves. `git-subdir` on mcp/plugin is what keeps the whole Next.js app (and the
+// server's dev dependencies) out of every user's plugin cache; a relative source would be unresolvable
+// for anyone adding the catalog by URL.
+type Entry = {
+  name?: string;
+  version?: string;
+  source?: { source?: string; url?: string; path?: string };
+};
+const marketplace = JSON.parse(read("../.claude-plugin/marketplace.json")) as {
+  name?: string;
+  owner?: unknown;
+  plugins?: Entry[];
+};
+
+check(Boolean(marketplace.name && marketplace.owner), "marketplace.json needs both `name` and `owner`");
+check(marketplace.plugins?.length === 1, `marketplace.json lists ${marketplace.plugins?.length ?? 0} plugins, expected 1`);
+
+const entry = marketplace.plugins?.[0] ?? {};
+check(entry.name === plugin.name, `marketplace.json plugin name ${entry.name} != plugin.json ${plugin.name}`);
+check(
+  entry.version === plugin.version,
+  `marketplace.json plugin version ${entry.version} != plugin.json ${plugin.version}`,
+);
+check(
+  entry.source?.source === "git-subdir",
+  `marketplace.json source is "${entry.source?.source}", expected git-subdir (a relative source cannot ` +
+    `be resolved by anyone who adds this catalog by URL)`,
+);
+check(
+  entry.source?.path === `mcp/${PLUGIN_DIR}`,
+  `marketplace.json source.path is "${entry.source?.path}", expected "mcp/${PLUGIN_DIR}"`,
+);
+check(
+  entry.source?.url === pkg.repository.url.replace(/^git\+/, ""),
+  `marketplace.json source.url ${entry.source?.url} != package.json repository ` +
+    `${pkg.repository.url.replace(/^git\+/, "")} — a repo move would silently break every install`,
+);
+
+// 8. MCP resources vs the files on disk --------------------------------------------------------
+const skillres = read("skillres.ts");
+const listOf = (block: string) => new Set([...block.matchAll(/"((?:references\/)?[A-Za-z.]+\.md)"/g)].map((m) => m[1]));
+const resourceFiles = listOf(/SKILL_FILES = \[([\s\S]*?)\] as const/.exec(skillres)?.[1] ?? "");
+const resourceTitles = listOf(/SKILL_TITLES: Record<string, string> = \{([\s\S]*?)\n\};/.exec(skillres)?.[1] ?? "");
+
+check(resourceFiles.size > 5, `only ${resourceFiles.size} skill resources scraped from skillres.ts — the regex has rotted`);
+for (const rel of [...resourceFiles].sort()) {
+  check(existsSync(join(here, SKILL_DIR, rel)), `skillres.ts serves ${rel}, which does not exist`);
+  check(resourceTitles.has(rel), `skillres.ts serves ${rel} with no SKILL_TITLES entry (it would have no title)`);
+}
+// The reverse: a new reference nobody added to SKILL_FILES is invisible to clients that only have the server.
+for (const file of readdirSync(join(here, SKILL_DIR, "references")).sort()) {
+  check(
+    resourceFiles.has(`references/${file}`),
+    `${SKILL_DIR}/references/${file} exists but skillres.ts never serves it as a resource`,
+  );
+}
+// `instructions` is the ONLY thing that points an agent at those URIs — if it goes, the resources are dead
+// weight. Assert both that the server passes it and that it names the entry point and the reference path.
+check(/instructions:\s*instructions\(/.test(server), "server.ts no longer passes `instructions` to McpServer");
+check(/registerResource\(/.test(server), "server.ts no longer registers the skill resources");
+const instructionsFn = /export function instructions\([\s\S]*?\n\}/.exec(skillres)?.[0] ?? "";
+check(
+  instructionsFn.includes("SKILL.md") && instructionsFn.includes("references/"),
+  "skillres.ts `instructions` must name the SKILL.md entry point and how to resolve references/ paths",
+);
+
+// 9. The site artifacts ------------------------------------------------------------------------
+// Run the real generator into a temp dir: the claim "the file the site serves cannot drift from the repo
+// one" is only worth making if something checks it, and the same run proves the zip is still named after
+// metadata.version and still matches the URLs config/app.ts hands to the landing page.
+const appConfig = read("../config/app.ts");
+const urlOf = (name: string) => new RegExp(`export const ${name} =[^;]*?\`\\$\\{SITE_URL\\}([^\`]+)\``).exec(appConfig)?.[1];
+const marketplaceUrlPath = urlOf("PLUGIN_MARKETPLACE_URL");
+const zipUrlPath = urlOf("SKILL_ZIP_URL");
+
+try {
+  const out = mkdtempSync(join(tmpdir(), "skillcheck-"));
+  execFileSync(process.execPath, [join(here, "../scripts/gen-agent-dist.mjs"), "--out", out], { stdio: "pipe" });
+
+  const generated = (rel: string) => join(out, rel);
+  const rootCatalog = readFileSync(join(here, "../.claude-plugin/marketplace.json"));
+  check(
+    existsSync(generated(".claude-plugin/marketplace.json")) &&
+      readFileSync(generated(".claude-plugin/marketplace.json")).equals(rootCatalog),
+    "the marketplace.json the generator puts under public/ differs from .claude-plugin/marketplace.json",
+  );
+  check(
+    marketplaceUrlPath === "/.claude-plugin/marketplace.json",
+    `config/app.ts PLUGIN_MARKETPLACE_URL points at ${marketplaceUrlPath ?? "(not found)"}, but the ` +
+      `generator writes public/.claude-plugin/marketplace.json`,
+  );
+
+  const versionedZip = `skills/${skillName}-${skillVersion}.zip`;
+  check(existsSync(generated(versionedZip)), `the generator did not produce public/${versionedZip}`);
+  check(
+    existsSync(generated(`skills/${skillName}-latest.zip`)) &&
+      readFileSync(generated(`skills/${skillName}-latest.zip`)).equals(readFileSync(generated(versionedZip))),
+    `public/skills/${skillName}-latest.zip is missing or is not the ${skillVersion} zip`,
+  );
+  check(
+    zipUrlPath === `/skills/${skillName}-latest.zip`,
+    `config/app.ts SKILL_ZIP_URL points at ${zipUrlPath ?? "(not found)"}, but the generator writes ` +
+      `public/skills/${skillName}-latest.zip`,
+  );
+
+  // The skill advertises the branded marketplace URL to its own reader; keep it real.
+  const advertised = /^\s+marketplace:[ \t]*(\S+)/m.exec(frontmatter)?.[1];
+  check(
+    advertised?.endsWith(marketplaceUrlPath ?? " ") ?? false,
+    `SKILL.md metadata.marketplace (${advertised ?? "missing"}) does not end in ${marketplaceUrlPath}`,
+  );
+} catch (e) {
+  failures.push(`scripts/gen-agent-dist.mjs failed: ${(e as Error).message.split("\n")[0]}`);
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -106,5 +326,6 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  `skill.check: ok — ${registered.size} tools, ${reasons.size} policy reasons, ${routes.size} app routes documented`,
+  `skill.check: ok — ${registered.size} tools, ${reasons.size} policy reasons, ${routes.size} app routes, ` +
+    `${resourceFiles.size} skill resources documented; plugin ${plugin.version} and the site artifacts agree`,
 );
