@@ -1,5 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
+import { CopyButton } from "@/components/CopyButton";
 import { HowItWorks } from "@/components/HowItWorks";
 import { TreasurySection } from "@/components/TreasurySection";
 import { JsonLd, faqSchema, softwareAppSchema } from "@/components/seo/JsonLd";
@@ -16,6 +17,12 @@ const CHAINS = [
   { id: 8453, name: "Base" },
 ];
 const STABLES = ["USDC", "USDT", "DAI", "USDe", "PYUSD", "FRAX"];
+
+// One string per install block: the same value is rendered in <code> and handed to the copy button,
+// so the two can never drift apart.
+const CLAUDE_CODE_INSTALL = `/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}
+/plugin install unisafe@envelop`;
+const SKILL_INSTALL = `npx skills add ${SKILL_ZIP_URL}`;
 
 export default function HomePage() {
   return (
@@ -82,18 +89,25 @@ export default function HomePage() {
             server, and it keeps itself updated), everyone else takes the skill folder from the hosted zip.
             Both URLs come from config/app.ts, which mcp/skill.check.ts holds against what the build
             actually writes into public/. */}
+        {/* The command scrolls, the copy button must not — hence overflow-x-auto on the <pre>, not on
+            the card. Both commands carry a long URL, so copying by hand is where people lose them. */}
         <div className="mt-3 space-y-2">
-          <div className="overflow-x-auto rounded-[13px] border border-line bg-s1 px-4 py-3.5">
-            <div className="mb-1.5 text-[11.5px] font-semibold text-tx2">Claude Code — skill and server in one step</div>
-            <pre className="num text-[12px] leading-relaxed text-tx2">
-              <code>{`/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}
-/plugin install unisafe@envelop`}</code>
+          <div className="rounded-[13px] border border-line bg-s1 px-4 py-3.5">
+            <div className="mb-1.5 flex items-start justify-between gap-3">
+              <div className="text-[11.5px] font-semibold text-tx2">Claude Code — skill and server in one step</div>
+              <CopyButton value={CLAUDE_CODE_INSTALL} title="Copy install commands" className="shrink-0" />
+            </div>
+            <pre className="num overflow-x-auto text-[12px] leading-relaxed text-tx2">
+              <code>{CLAUDE_CODE_INSTALL}</code>
             </pre>
           </div>
-          <div className="overflow-x-auto rounded-[13px] border border-line bg-s1 px-4 py-3.5">
-            <div className="mb-1.5 text-[11.5px] font-semibold text-tx2">Codex, Cursor and other agents — the skill</div>
-            <pre className="num text-[12px] leading-relaxed text-tx2">
-              <code>{`npx skills add ${SKILL_ZIP_URL}`}</code>
+          <div className="rounded-[13px] border border-line bg-s1 px-4 py-3.5">
+            <div className="mb-1.5 flex items-start justify-between gap-3">
+              <div className="text-[11.5px] font-semibold text-tx2">Codex, Cursor and other agents — the skill</div>
+              <CopyButton value={SKILL_INSTALL} title="Copy install command" className="shrink-0" />
+            </div>
+            <pre className="num overflow-x-auto text-[12px] leading-relaxed text-tx2">
+              <code>{SKILL_INSTALL}</code>
             </pre>
           </div>
         </div>
