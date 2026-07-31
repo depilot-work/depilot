@@ -4,7 +4,7 @@ import Link from "next/link";
 import { formatUnits, type Address } from "viem";
 import { TokenIcon } from "@/components/TokenIcon";
 import { fmtAmount, fmtUsd } from "@/lib/format";
-import { idleUsd as calcIdleUsd } from "@/lib/valuation";
+import { idleUsd as calcIdleUsd, type PriceGet } from "@/lib/valuation";
 
 // "Idle on manager" panel — uninvested stablecoin balances sitting on the manager. Shared by the
 // Portfolio and Allocate tabs. `idleBalances` is index-aligned to `stables` (info.managedStables).
@@ -14,6 +14,7 @@ export function IdleSummary({
   idleBalances,
   chainId,
   get,
+  price,
   over,
   withdrawBase,
 }: {
@@ -21,11 +22,15 @@ export function IdleSummary({
   idleBalances: readonly bigint[];
   chainId: number;
   get: (a: Address) => { symbol: string; decimals: number };
+  // Optional on purpose: pass it wherever idle can hold a non-stable (native ETH on a volatile
+  // manager was valued at $1 per whole coin without it, so the panel disagreed with the hero TVL).
+  // The stable Allocate tab deliberately omits it and stays on the $1-par model it uses throughout.
+  price?: PriceGet;
   over?: readonly Address[]; // tokens whose planned use exceeds idle — tinted as a warning
   withdrawBase?: string; // e.g. `/manager/<chainId>/<addr>` — enables per-chip "Withdraw" shortcut
 }) {
   if (!stables.length) return null;
-  const idleUsd = calcIdleUsd(stables, idleBalances, get);
+  const idleUsd = calcIdleUsd(stables, idleBalances, get, price);
   const overSet = new Set((over ?? []).map((a) => a.toLowerCase()));
 
   return (
@@ -37,6 +42,9 @@ export function IdleSummary({
           const m = get(a);
           const bal = idleBalances[i] ?? 0n;
           const short = overSet.has(a.toLowerCase());
+          // The chip is deliberately terse (icon + 2dp), so the exact balance lives in the tooltip —
+          // that is where the precision fmtAmount truncates away has to remain recoverable.
+          const exact = `${formatUnits(bal, m.decimals)} ${m.symbol}`;
           const cls = `flex items-center gap-1.5 rounded-[8px] border py-1 pl-1.5 pr-2.5 ${
             short ? "border-[rgba(255,122,122,.4)] bg-[rgba(255,122,122,.1)]" : "border-line bg-s2"
           }`;
@@ -52,7 +60,7 @@ export function IdleSummary({
               <Link
                 key={a}
                 href={`${withdrawBase}/withdraw?stable=${a}&amount=${formatUnits(bal, m.decimals)}`}
-                title={`Withdraw ${m.symbol} to your wallet`}
+                title={`Withdraw ${exact} to your wallet`}
                 className={`${cls} transition hover:border-accent-line`}
               >
                 {inner}
@@ -61,7 +69,7 @@ export function IdleSummary({
             );
           }
           return (
-            <span key={a} className={cls}>
+            <span key={a} className={cls} title={exact}>
               {inner}
             </span>
           );

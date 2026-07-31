@@ -162,7 +162,14 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
         />
       )}
 
-      <IdleSummary stables={idle.tokens} idleBalances={idle.balances} chainId={chainId} get={get} withdrawBase={base} />
+      <IdleSummary
+        stables={idle.tokens}
+        idleBalances={idle.balances}
+        chainId={chainId}
+        get={get}
+        price={priceGet}
+        withdrawBase={base}
+      />
 
       <AvailablePools pools={info?.pools ?? []} chainId={chainId} get={get} />
 

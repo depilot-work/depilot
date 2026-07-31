@@ -7,7 +7,7 @@ import { StableLPManagerAbi, UniLensAbi } from "@abi/index";
 import { stablecoinsFor } from "@config/stablecoins";
 import { deploymentAddresses } from "@/lib/contracts";
 import type { SupportedChainId } from "@config/chains";
-import { isNative, type ManagerConfig, type ManagerView, type PoolKey } from "@/lib/types";
+import { isNative, NATIVE_ADDRESS, type ManagerConfig, type ManagerView, type PoolKey } from "@/lib/types";
 import { assembleManagerView } from "@/lib/managerView";
 
 // Manager config + idle balances. PRIMARY path: one `UniLens.managerConfig(manager, extraTokens)` call
@@ -20,7 +20,14 @@ import { assembleManagerView } from "@/lib/managerView";
 export function useManagerInfo(manager?: Address, chainId?: number) {
   const cid = chainId as SupportedChainId | undefined;
   const lens = chainId !== undefined ? deploymentAddresses(chainId).lens : undefined;
-  const extraTokens = useMemo(() => (stablecoinsFor(chainId ?? 0) ?? []) as readonly Address[], [chainId]);
+  // Candidates probed for *unmanaged* idle. Native leads the list: a manager with no native pool
+  // never has address(0) in `managedStables`, so ETH sent to it (gas refunds, a mistaken transfer,
+  // the factory's creation funding) is invisible unless we name it here. The lens drops a candidate
+  // that is already managed or has a zero balance, so this never double-counts.
+  const extraTokens = useMemo(
+    () => [NATIVE_ADDRESS, ...((stablecoinsFor(chainId ?? 0) ?? []) as readonly Address[])],
+    [chainId],
+  );
 
   // ---- Primary: UniLens.managerConfig (one call) ----
   const cfgQuery = useReadContract({
@@ -69,8 +76,14 @@ export function useManagerInfo(manager?: Address, chainId?: number) {
     const managed = new Set(managedStables.map((a) => a.toLowerCase()));
     return extraTokens.filter((a) => !managed.has(a.toLowerCase()));
   }, [managedStables, extraTokens]);
-  const erc20Idle = useMemo(() => [...managedStables.filter((a) => !isNative(a)), ...extras], [managedStables, extras]);
-  const hasNative = managedStables.some(isNative);
+  // Native is stripped from both halves: `erc20Abi.balanceOf` against address(0) is not a call that
+  // can succeed. It comes back in via `useBalance` below — which has to watch `extras` too, or the
+  // one case extraTokens was extended for (stray ETH, unmanaged) would silently read as zero.
+  const erc20Idle = useMemo(
+    () => [...managedStables, ...extras].filter((a) => !isNative(a)),
+    [managedStables, extras],
+  );
+  const hasNative = managedStables.some(isNative) || extras.some(isNative);
 
   const balances = useReadContracts({
     contracts: erc20Idle.map(
