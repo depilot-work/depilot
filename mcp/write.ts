@@ -22,7 +22,7 @@ import {
   recenterPreSwap,
   type RecenterParams,
 } from "@/lib/planner/recenter";
-import { rangeAroundTick } from "./ticks.js";
+import { rangeAroundTick, usableSpacing } from "./ticks.js";
 import type { PoolKey } from "@/lib/types";
 import type { Clients } from "./chain.js";
 import type { ChainConfig, ManagerEntry, ManagerType } from "./config.js";
@@ -276,6 +276,16 @@ export class Writer {
   // ---- internals ----
 
   private async buildLeg(type: ManagerType, li: AllocLegInput): Promise<BuiltLeg> {
+    // tickSpacing comes straight from the model. Anything that is not a positive integer makes every
+    // derived tick NaN, and NaN reaches viem's int24 encoder as BigInt(NaN) — a RangeError thrown
+    // from deep inside encoding, with nothing in the message pointing back at the bad input. Reject
+    // it here so the agent gets a reason it can act on.
+    if (!usableSpacing(li.tickSpacing)) {
+      throw new PolicyError(
+        "invalid_tick_spacing",
+        `tickSpacing must be a positive integer (got ${li.tickSpacing}). Read it from get_manager_config / list_positions rather than guessing.`,
+      );
+    }
     const key: PoolKey = {
       currency0: li.currency0,
       currency1: li.currency1,

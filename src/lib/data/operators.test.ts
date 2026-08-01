@@ -49,4 +49,37 @@ describe("fetchOperators — folds OperatorSet logs (last per operator wins)", (
     const client = { getBlockNumber: vi.fn(async () => 1n), getLogs: vi.fn(async () => []) };
     expect(await fetchOperators(client, MGR)).toEqual([]);
   });
+
+  // Regression: the old copy of the chunked loop had no retry and no tolerance, so one failing span
+  // rejected the whole call and the operators page rendered an empty list on a manager that has them.
+  it("survives a transient span failure instead of blanking the list", async () => {
+    const seen = new Set<string>();
+    const client = {
+      getBlockNumber: vi.fn(async () => 30_000n),
+      getLogs: vi.fn(async (args: unknown) => {
+        const { fromBlock, toBlock } = args as { fromBlock: bigint; toBlock: bigint };
+        if (toBlock - fromBlock > 10_000n) throw new Error("range too wide"); // full-range attempt
+        const span = String(fromBlock);
+        if (span === "10000" && !seen.has(span)) {
+          seen.add(span); // fail once, succeed on the retry
+          throw new Error("transient");
+        }
+        return span === "0" ? [ev(A, true)] : span === "10000" ? [ev(B, true)] : [];
+      }),
+    };
+    expect((await fetchOperators(client, MGR, { fromBlock: 0n })).sort()).toEqual([getAddress(A), getAddress(B)].sort());
+  });
+
+  it("keeps the operators it could read when a span fails permanently", async () => {
+    const client = {
+      getBlockNumber: vi.fn(async () => 30_000n),
+      getLogs: vi.fn(async (args: unknown) => {
+        const { fromBlock, toBlock } = args as { fromBlock: bigint; toBlock: bigint };
+        if (toBlock - fromBlock > 10_000n) throw new Error("range too wide");
+        if (fromBlock === 10_000n) throw new Error("persistent");
+        return fromBlock === 0n ? [ev(A, true)] : [];
+      }),
+    };
+    expect(await fetchOperators(client, MGR, { fromBlock: 0n })).toEqual([getAddress(A)]);
+  });
 });

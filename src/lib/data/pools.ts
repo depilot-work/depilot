@@ -3,6 +3,7 @@ import { v4SubgraphUrl } from "@config/subgraphs";
 import { stablecoinsFor } from "@config/stablecoins";
 import { NATIVE_ADDRESS } from "@/lib/types";
 import { poolIdOf } from "@/lib/planner/allocate";
+import { feeAprFromDaily } from "@/lib/valuation";
 
 // A hookless pool candidate the create-flow can turn into a PoolConfig.
 export type PoolCandidate = {
@@ -46,11 +47,9 @@ export const MAX_POOLS = 8;
 // Stable identity for a candidate (dedupe / selection key): the sorted-agnostic tokens + fee.
 export const poolCandidateKey = (p: PoolCandidate) => `${p.currency0}-${p.currency1}-${p.fee}`;
 
-// Annualized fee APR (%) from average daily fees and TVL. Undefined when TVL is non-positive.
-export function feeAprPct(dailyFeesUsd: number, tvlUsd?: number): number | undefined {
-  if (!tvlUsd || tvlUsd <= 0 || !Number.isFinite(dailyFeesUsd)) return undefined;
-  return (dailyFeesUsd / tvlUsd) * 365 * 100;
-}
+// Annualized fee APR (%) from average daily fees and TVL. The formula lives in lib/valuation.ts (one
+// home, one isFinite guard) — re-exported under the name the discovery modules already import.
+export const feeAprPct = feeAprFromDaily;
 
 // Ticks per 10x price move: log_1.0001(10). A pool's price is token1/token0 in *raw* units, so a
 // pair with mismatched decimals sits at tick ≈ (dec1 - dec0) * this, NOT at tick 0. e.g. DAI(18)/

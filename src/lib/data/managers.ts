@@ -1,13 +1,8 @@
 import type { Address, Hex } from "viem";
 import { decodeEventLog, parseAbiItem } from "viem";
 import { ORACLE_TYPE, productFromOracleType, type Product } from "@/lib/product";
+import { scanLogRange, type LogClient } from "@/lib/data/logScan";
 
-// Structural client type — avoids the viem/wagmi PublicClient generic-union mismatch
-// (OP-stack chains widen the block/tx types). We only need these two methods.
-type LogClient = {
-  getBlockNumber(): Promise<bigint>;
-  getLogs(args: unknown): Promise<unknown[]>;
-};
 type ReadClient = { readContract(args: unknown): Promise<unknown> };
 
 // The manager is a singleton ERC-721; current holder = ownerOf(1).
@@ -70,57 +65,23 @@ export async function fetchManagers(
   opts: { fromBlock?: bigint; chunk?: bigint; implFilter?: readonly Address[] } = {},
 ): Promise<DiscoveredManager[]> {
   const latest = await client.getBlockNumber();
-  const from = opts.fromBlock ?? 0n;
-  const chunk = opts.chunk ?? 10_000n;
   const allow = opts.implFilter?.map((a) => a.toLowerCase());
 
-  const collect = (logs: unknown[]) =>
+  // Deliberately no full-range attempt on a wide history: this scan is not topic-filtered to one
+  // address, so range-limited RPCs (Base caps eth_getLogs at a 10k-block span) reject it every
+  // time, and the failure surfaces as an /api/rpc 500 in the console for nothing. scanLogRange
+  // still short-circuits to a single query when the range is small enough to serve.
+  const { logs } = await scanLogRange(
+    (fromBlock, toBlock) => client.getLogs({ address: factory, event: ENVELOP_DEPLOYMENT_EVENT, fromBlock, toBlock }),
+    { from: opts.fromBlock ?? 0n, latest, chunk: opts.chunk },
+  );
+
+  return dedupe(
     logs
       .map(decodeDeployment)
       .filter((m): m is DiscoveredManager => !!m && !!m.manager)
-      .filter((m) => !allow || (!!m.implementation && allow.includes(m.implementation.toLowerCase())));
-
-  const query = (fromBlock: bigint, toBlock: bigint) =>
-    client.getLogs({
-      address: factory,
-      event: ENVELOP_DEPLOYMENT_EVENT,
-      fromBlock,
-      toBlock,
-    });
-
-  // Small range (e.g. a freshly-deployed chain): a single query is enough.
-  if (latest <= from || latest - from <= chunk) {
-    return dedupe(collect(await query(from, latest)));
-  }
-
-  // Wide history: page the whole range in <=chunk spans. We deliberately do NOT attempt a single
-  // full-range query first — range-limited RPCs (Base caps eth_getLogs at a 10k-block span) reject
-  // it, which surfaces as an /api/rpc 500 in the console and, because the old sequential fallback
-  // aborted on the first failing span, an empty manager list. Run the spans with bounded concurrency
-  // so a long history stays fast without tripping the RPC's per-second rate limit, and tolerate the
-  // odd transient span failure (retry once, then skip that span) so one hiccup can't blank the list.
-  const ranges: Array<[bigint, bigint]> = [];
-  for (let lo = from; lo <= latest; lo += chunk) {
-    ranges.push([lo, lo + chunk - 1n > latest ? latest : lo + chunk - 1n]);
-  }
-  const runSpan = async ([lo, hi]: [bigint, bigint]): Promise<DiscoveredManager[]> => {
-    try {
-      return collect(await query(lo, hi));
-    } catch {
-      try {
-        return collect(await query(lo, hi)); // one retry for a transient RPC hiccup
-      } catch {
-        return []; // give up on this span; keep the rest of the scan alive
-      }
-    }
-  };
-  const CONCURRENCY = 6;
-  const out: DiscoveredManager[] = [];
-  for (let i = 0; i < ranges.length; i += CONCURRENCY) {
-    const batch = await Promise.all(ranges.slice(i, i + CONCURRENCY).map(runSpan));
-    for (const logs of batch) out.push(...logs);
-  }
-  return dedupe(out);
+      .filter((m) => !allow || (!!m.implementation && allow.includes(m.implementation.toLowerCase()))),
+  );
 }
 
 // Keep only managers the wallet currently holds. Discovery lists every deployment on the factory, so

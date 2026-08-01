@@ -37,7 +37,7 @@
     "prepack": "node build.mjs",
     "start": "tsx --tsconfig ./tsconfig.json server.ts",
     "typecheck": "tsc --noEmit -p ./tsconfig.json",
-    "selftest": "tsx --tsconfig ./tsconfig.json keystore.selftest.ts",
+    "selftest": "tsx --tsconfig ./tsconfig.json keystore.selftest.ts && tsx --tsconfig ./tsconfig.json ticks.selftest.ts",
     "check:skill": "tsx --tsconfig ./tsconfig.json skill.check.ts"
   },
   "devDependencies": {

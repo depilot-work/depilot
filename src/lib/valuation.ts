@@ -49,11 +49,23 @@ export function avgDailyFees(days: readonly { feesUsd: number }[] | undefined): 
 }
 
 /**
- * Annualised fee APR (%) from recent daily fees over TVL, or `undefined`
- * when TVL is non-positive (APR is meaningless without a base).
+ * Annualised fee APR (%) from average daily fees over TVL, or `undefined` when the inputs cannot
+ * produce a number: non-positive TVL (APR is meaningless without a base) or a non-finite fee figure.
+ *
+ * The `isFinite` guard is not defensive padding. Both fee sources are external and both can yield
+ * NaN — the subgraph's `feesUSD` is a string that `Number()` turns into NaN on a malformed row, and
+ * the gateway's `volume1Day` is optional. Without the guard the NaN survives every arithmetic step
+ * and only becomes visible at `toFixed(2)`, which renders "NaN% APR" in the position card. This is
+ * the single home for the formula precisely because the copy that lacked this line shipped that bug.
  */
+export function feeAprFromDaily(dailyFeesUsd: number, tvlUsd?: number): number | undefined {
+  if (!tvlUsd || tvlUsd <= 0 || !Number.isFinite(dailyFeesUsd)) return undefined;
+  return (dailyFeesUsd / tvlUsd) * 365 * 100;
+}
+
+/** Annualised fee APR (%) from a series of recent daily fee figures. */
 export function feeAprPct(days: readonly { feesUsd: number }[] | undefined, tvlUsd: number): number | undefined {
-  return tvlUsd > 0 ? (avgDailyFees(days) / tvlUsd) * 365 * 100 : undefined;
+  return feeAprFromDaily(avgDailyFees(days), tvlUsd);
 }
 
 // Scale the numerator before dividing: liquidity routinely exceeds 2^53, so Number(a)/Number(b) would

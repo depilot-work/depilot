@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Address, Hex } from "viem";
 import { buildVolatileAllocRow } from "@/lib/planner/volatileAllocate";
-import { fmtAmount, fmtUsd } from "@/lib/format";
+import { fmtAmount, fmtPrice, fmtUsd } from "@/lib/format";
 import { valueUsd } from "@/lib/pricing/usd";
 import type { VolatileRowState } from "@/lib/planner/volatileAllocPlan";
 import type { PoolKey } from "@/lib/types";
@@ -188,5 +188,3 @@ export function VolatileAllocRow({
     </div>
   );
 }
-
-const fmtPrice = (v: number) => (v >= 1000 ? v.toLocaleString(undefined, { maximumFractionDigits: 0 }) : v.toFixed(4));

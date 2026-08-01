@@ -1,5 +1,6 @@
 import { decodeEventLog, decodeFunctionData, formatUnits, parseAbiItem, type Address, type Hex } from "viem";
 import { VolatileLPManagerAbi } from "@abi/index";
+import { scanLogRange, type ScanResult } from "@/lib/data/logScan";
 
 // On-demand position history for a Volatile manager. Only three events are salt-keyed
 // (FeesCollected/Reinvested/Recentered) — the open (`Allocated`) carries no salt, so the entry basket
@@ -63,26 +64,17 @@ async function blockAtTime(client: HistoryClient, target: bigint, latest: bigint
 }
 
 // Single full-range query first; chunk only if the provider rejects the span (Base's 10k cap).
-async function scanLogs(
+function scanLogs(
   client: HistoryClient,
   args: { address: Address; event: ReturnType<typeof parseAbiItem>; salt?: Hex },
   from: bigint,
   latest: bigint,
-): Promise<{ logs: unknown[]; truncated: boolean }> {
-  const q = (lo: bigint, hi: bigint) =>
-    client.getLogs({ address: args.address, event: args.event, args: args.salt ? { salt: args.salt } : undefined, fromBlock: lo, toBlock: hi });
-  try {
-    return { logs: await q(from, latest), truncated: false };
-  } catch {
-    const logs: unknown[] = [];
-    let chunks = 0;
-    for (let lo = from; lo <= latest; lo += CHUNK) {
-      if (chunks++ >= MAX_CHUNKS) return { logs, truncated: true };
-      const hi = lo + CHUNK - 1n > latest ? latest : lo + CHUNK - 1n;
-      logs.push(...(await q(lo, hi)));
-    }
-    return { logs, truncated: false };
-  }
+): Promise<ScanResult> {
+  return scanLogRange(
+    (lo, hi) =>
+      client.getLogs({ address: args.address, event: args.event, args: args.salt ? { salt: args.salt } : undefined, fromBlock: lo, toBlock: hi }),
+    { from, latest, chunk: CHUNK, maxChunks: MAX_CHUNKS, tryFullRange: true },
+  );
 }
 
 export async function fetchPositionHistory(

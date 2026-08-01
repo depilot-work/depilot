@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
 import type { PositionView } from "@/lib/types";
-import { avgDailyFees, feeAprPct, idleUsd, poolSharePct, positionsTvl } from "@/lib/valuation";
+import { avgDailyFees, feeAprFromDaily, feeAprPct, idleUsd, poolSharePct, positionsTvl } from "@/lib/valuation";
 
 const A = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Address;
 const B = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as Address;
@@ -71,6 +71,33 @@ describe("feeAprPct", () => {
   it("is undefined when TVL is non-positive", () => {
     expect(feeAprPct([{ feesUsd: 1 }], 0)).toBeUndefined();
     expect(feeAprPct([{ feesUsd: 1 }], -5)).toBeUndefined();
+  });
+
+  // Regression: this file used to hold a second copy of the formula without the isFinite guard, so a
+  // NaN fee figure from the subgraph reached the position card and rendered "NaN% APR".
+  it("is undefined when the fee figure is not finite", () => {
+    expect(feeAprPct([{ feesUsd: NaN }], 100)).toBeUndefined();
+    expect(feeAprPct([{ feesUsd: Infinity }], 100)).toBeUndefined();
+    expect(feeAprPct([{ feesUsd: 1 }, { feesUsd: NaN }], 100)).toBeUndefined();
+  });
+});
+
+describe("feeAprFromDaily — the shared primitive", () => {
+  it("annualises a daily fee figure over TVL", () => {
+    expect(feeAprFromDaily(1, 100)).toBeCloseTo(365);
+  });
+  it("is undefined on absent, zero or negative TVL", () => {
+    expect(feeAprFromDaily(1, undefined)).toBeUndefined();
+    expect(feeAprFromDaily(1, 0)).toBeUndefined();
+    expect(feeAprFromDaily(1, -1)).toBeUndefined();
+  });
+  it("is undefined on a non-finite fee figure", () => {
+    expect(feeAprFromDaily(NaN, 100)).toBeUndefined();
+    expect(feeAprFromDaily(Infinity, 100)).toBeUndefined();
+  });
+  it("is the same function the discovery modules import as feeAprPct", async () => {
+    const { feeAprPct: fromPools } = await import("@/lib/data/pools");
+    expect(fromPools).toBe(feeAprFromDaily);
   });
 });
 

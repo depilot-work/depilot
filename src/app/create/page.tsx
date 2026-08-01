@@ -53,7 +53,7 @@ export default function CreatePage() {
     () => selected.map((s) => poolIdOf({ currency0: s.currency0, currency1: s.currency1, fee: s.fee, tickSpacing: s.tickSpacing, hooks: ZERO })),
     [selected],
   );
-  const { ticks } = usePoolsLiquidity(selectedPoolIds, chainId);
+  const { ticks, isLoading: ticksLoading } = usePoolsLiquidity(selectedPoolIds, chainId);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- re-center ranges once the async live ticks load
     setSelected((prev) => recenterAutoRanges(prev, ticks));
@@ -100,7 +100,12 @@ export default function CreatePage() {
     setSelected(selected.map((s, idx) => (idx === i ? { ...s, [field]: v, autoRange: false } : s)));
   }
 
-  const canSubmit = !!owner && pools.length > 0 && !nameTooLong && !isPending && !isConfirming;
+  // Block submit while the live ticks are still loading. The ranges above are seeded from
+  // `defaultTickRange` and only re-centered on the real tick once that read lands, so creating in
+  // the gap pins the manager — permanently, at creation — to a range around the parity tick. For a
+  // cross-decimal or depegged pair that range does not contain the price, which is the exact failure
+  // the re-centering exists to prevent. CreateManagerModal gates the same way.
+  const canSubmit = !!owner && pools.length > 0 && !nameTooLong && !isPending && !isConfirming && !ticksLoading;
 
   if (!isConnected) return <Notice>Connect a wallet to create a manager.</Notice>;
   if (!deployed) return <Notice tone="warn">StableLP is not deployed on this chain.</Notice>;
@@ -188,7 +193,13 @@ export default function CreatePage() {
           <span className="num text-fg">{predictedAddress ? predictedAddress : "…"}</span>
         </div>
         <button className="btn btn-accent" disabled={!canSubmit} onClick={() => create()}>
-          {isPending ? "Confirm in wallet…" : isConfirming ? "Creating…" : "Create manager"}
+          {isPending
+            ? "Confirm in wallet…"
+            : isConfirming
+              ? "Creating…"
+              : ticksLoading
+                ? "Reading pool prices…"
+                : "Create manager"}
         </button>
         {hash && <div className="num text-xs text-muted">tx: {hash}</div>}
         {error && <div className="text-xs text-danger">{(error as Error).message}</div>}
