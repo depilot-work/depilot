@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { RPC_ENV_BY_CHAIN_ID } from "@config/chains";
+import { methodsOf, recordRpc, rpcMetricsEnabled } from "@/lib/server/rpcMetrics";
 
 // Same-origin JSON-RPC proxy. The browser POSTs to /api/rpc/<chainId>; we forward to the
 // secret upstream RPC (QuickNode/Chainstack) named by RPC_ENV_BY_CHAIN_ID. Secrets stay
@@ -21,6 +22,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ chainId:
   }
 
   const body = await req.text();
+  const started = Date.now();
   const res = await fetch(upstream, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -28,6 +30,24 @@ export async function POST(req: NextRequest, props: { params: Promise<{ chainId:
   });
 
   const text = await res.text();
+
+  // Traffic recorder for task_046 (allowlist + rate-limit sizing). Inert unless RPC_METRICS_LOG is
+  // set, which it never is in production. Records method names, sizes and timings — never bodies.
+  if (rpcMetricsEnabled) {
+    const { methods, batch, span } = methodsOf(body);
+    recordRpc({
+      t: started,
+      chain: chainId,
+      m: methods,
+      n: batch,
+      in: body.length,
+      out: text.length,
+      ms: Date.now() - started,
+      st: res.status,
+      ...(span !== undefined ? { span } : {}),
+    });
+  }
+
   return new NextResponse(text, {
     status: res.status,
     headers: { "content-type": "application/json" },

@@ -20,8 +20,59 @@ export function makeClients(chainId: number, rpcUrl: string, account: Account, n
         rpcUrls: { default: { http: [rpcUrl] } },
       });
 
-  const publicClient = createPublicClient({ chain, transport: http(rpcUrl) });
+  const publicClient = createPublicClient({ chain, transport: http(rpcUrl, metricsHooks(chainId)) });
   return { publicClient, walletClient: makeWalletClient(chain, rpcUrl, account), chain };
+}
+
+// Traffic recorder for task_046, mirroring the one on the frontend's /api/rpc proxy. This server does
+// NOT go through that proxy — it talks to the provider directly (see the rpcUrls override above) — so
+// its calls are invisible there while still spending the same provider quota. Measuring both is the
+// only way to know what that quota is actually carrying.
+//
+// Inert unless RPC_METRICS_LOG names a file. viem's fetch hooks are observation-only, so nothing about
+// the request changes when it is off. Records method names and timings; never bodies.
+function metricsHooks(chainId: number) {
+  const log = process.env.RPC_METRICS_LOG;
+  if (!log) return {};
+  const pending = new Map<string, { t: number; m: string[]; n: number; in: number }>();
+  return {
+    onFetchRequest: async (request: Request) => {
+      try {
+        const body = await request.clone().text();
+        const parsed = JSON.parse(body) as unknown;
+        const calls = Array.isArray(parsed) ? parsed : [parsed];
+        const m = calls.map((c) => (c as { method?: unknown }).method).filter((x): x is string => typeof x === "string");
+        pending.set(m.join(",") + ":" + body.length, { t: Date.now(), m, n: calls.length, in: body.length });
+      } catch {
+        /* a recorder must never break the call it is watching */
+      }
+    },
+    onFetchResponse: async (response: Response) => {
+      try {
+        const text = await response.clone().text();
+        // Match back to the request by its shape; exact pairing is not needed for volume/latency.
+        const key = [...pending.keys()][0];
+        const req = key ? pending.get(key) : undefined;
+        if (key) pending.delete(key);
+        if (!req) return;
+        const line = JSON.stringify({
+          t: req.t,
+          src: "mcp",
+          chain: chainId,
+          m: req.m,
+          n: req.n,
+          in: req.in,
+          out: text.length,
+          ms: Date.now() - req.t,
+          st: response.status,
+        });
+        const { appendFile } = await import("node:fs/promises");
+        await appendFile(log, line + "\n").catch(() => {});
+      } catch {
+        /* ditto */
+      }
+    },
+  };
 }
 
 // Split out so a wallet switch can rebuild ONLY the signing client (same chain, same RPC) and assign it
