@@ -1,15 +1,12 @@
 "use client";
 
-import { useWriteContract, useWaitForTransactionReceipt } from "wagmi";
 import type { Address } from "viem";
+import { useTxStatus } from "@/hooks/useTxStatus";
 import { StableLPManagerAbi } from "@abi/index";
-import type { SupportedChainId } from "@config/chains";
 
 // Owner-only: wire a WalletPositionDescriptor into the manager so tokenURI() renders NFT artwork.
 export function useSetDescriptor(manager: Address | undefined, chainId?: number) {
-  const cid = chainId as SupportedChainId | undefined;
-  const { writeContract, data: hash, isPending, error, reset } = useWriteContract();
-  const receipt = useWaitForTransactionReceipt({ hash, chainId: cid });
+  const { writeContract, cid, status } = useTxStatus(chainId);
 
   function setDescriptor(descriptor: Address) {
     if (!manager) return;
@@ -24,11 +21,6 @@ export function useSetDescriptor(manager: Address | undefined, chainId?: number)
 
   return {
     setDescriptor,
-    hash,
-    isPending,
-    isConfirming: receipt.isLoading,
-    isConfirmed: receipt.isSuccess,
-    error,
-    reset,
+    ...status,
   };
 }

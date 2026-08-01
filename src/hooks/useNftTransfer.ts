@@ -1,9 +1,8 @@
 "use client";
 
-import { useWriteContract, useWaitForTransactionReceipt } from "wagmi";
 import type { Address } from "viem";
+import { useTxStatus } from "@/hooks/useTxStatus";
 import { StableLPManagerAbi } from "@abi/index";
-import type { SupportedChainId } from "@config/chains";
 
 // Standard "burn" sink for the non-burnable singleton NFT: the manager forbids transfer to
 // address(0) (SingletonBurnForbidden in SingletonNFTOwned._update), so retiring means transferring
@@ -17,9 +16,7 @@ const TOKEN_ID = 1n; // singleton ownership NFT
 // contract. Owner-only on-chain; render-only here (no signing). Instantiate once per independent
 // action so their pending/error states don't collide.
 export function useNftTransfer(manager?: Address, chainId?: number) {
-  const cid = chainId as SupportedChainId | undefined;
-  const { writeContract, data: hash, isPending, error, reset } = useWriteContract();
-  const receipt = useWaitForTransactionReceipt({ hash, chainId: cid });
+  const { writeContract, cid, status } = useTxStatus(chainId);
 
   function transfer(from: Address, to: Address) {
     if (!manager) return;
@@ -34,11 +31,6 @@ export function useNftTransfer(manager?: Address, chainId?: number) {
 
   return {
     transfer,
-    hash,
-    isPending,
-    isConfirming: receipt.isLoading,
-    isConfirmed: receipt.isSuccess,
-    error,
-    reset,
+    ...status,
   };
 }

@@ -1,9 +1,8 @@
 "use client";
 
-import { useWriteContract, useWaitForTransactionReceipt } from "wagmi";
 import { type Address } from "viem";
+import { useTxStatus } from "@/hooks/useTxStatus";
 import { StableLPManagerAbi } from "@abi/index";
-import type { SupportedChainId } from "@config/chains";
 import { encodeIdleWithdrawBatch, type IdleWithdrawal } from "@/lib/withdrawIdle";
 
 // Move idle stablecoin OUT of the manager to any recipient via the owner escape hatch
@@ -11,9 +10,7 @@ import { encodeIdleWithdrawBatch, type IdleWithdrawal } from "@/lib/withdrawIdle
 // (its delta check counts only freed liquidity + swaps), so idle always goes through this path.
 // Owner-only on-chain. The two calldata shapes live in lib/withdrawIdle so they can be unit-tested.
 export function useWithdrawIdle(manager?: Address, chainId?: number) {
-  const cid = chainId as SupportedChainId | undefined;
-  const { writeContract, data: hash, isPending, error, reset } = useWriteContract();
-  const receipt = useWaitForTransactionReceipt({ hash, chainId: cid });
+  const { writeContract, cid, status } = useTxStatus(chainId);
 
   // One idle transfer out of the manager.
   function withdrawIdle(stable: Address, recipient: Address, amount: bigint) {
@@ -37,11 +34,6 @@ export function useWithdrawIdle(manager?: Address, chainId?: number) {
   return {
     withdrawIdle,
     withdrawIdleBatch,
-    hash,
-    isPending,
-    isConfirming: receipt.isLoading,
-    isConfirmed: receipt.isSuccess,
-    error,
-    reset,
+    ...status,
   };
 }

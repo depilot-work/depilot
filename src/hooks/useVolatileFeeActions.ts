@@ -1,16 +1,13 @@
 "use client";
 
-import { useWriteContract, useWaitForTransactionReceipt } from "wagmi";
 import type { Address, Hex } from "viem";
+import { useTxStatus } from "@/hooks/useTxStatus";
 import { VolatileLPManagerAbi } from "@abi/index";
-import type { SupportedChainId } from "@config/chains";
 
 // VolatileLPManager.claimFees(salt) harvests a position's fees to idle. onlyAuthorized (owner|operator).
 // Volatile has NO reinvest (unlike Stable) — compounding is done via allocate.
 export function useVolatileFeeActions(manager: Address | undefined, chainId?: number) {
-  const cid = chainId as SupportedChainId | undefined;
-  const { writeContract, data: hash, isPending, error, reset } = useWriteContract();
-  const receipt = useWaitForTransactionReceipt({ hash, chainId: cid });
+  const { writeContract, cid, status } = useTxStatus(chainId);
 
   function claimFees(salt: Hex) {
     if (!manager) return;
@@ -19,11 +16,6 @@ export function useVolatileFeeActions(manager: Address | undefined, chainId?: nu
 
   return {
     claimFees,
-    hash,
-    isPending,
-    isConfirming: receipt.isLoading,
-    isConfirmed: receipt.isSuccess,
-    error,
-    reset,
+    ...status,
   };
 }
