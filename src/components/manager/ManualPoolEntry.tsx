@@ -40,8 +40,18 @@ export function ManualPoolEntry({
   const [fee, setFee] = useState(String(feeDefault));
   const [spacing, setSpacing] = useState(String(spacingDefault));
   const full = pools.length >= MAX_POOLS;
+  // Number.isInteger, not just > 0: a fractional fee or spacing cannot be encoded into a PoolKey.
+  // The create page's manual form has always had this check and a comment claiming this one matched
+  // it; it did not, so "1.5" was accepted here and produced an unencodable pool.
   const valid =
-    !!t0 && !!t1 && t0.address.toLowerCase() !== t1.address.toLowerCase() && Number(fee) > 0 && Number(spacing) > 0 && !full;
+    !!t0 &&
+    !!t1 &&
+    t0.address.toLowerCase() !== t1.address.toLowerCase() &&
+    Number.isInteger(Number(fee)) &&
+    Number(fee) > 0 &&
+    Number.isInteger(Number(spacing)) &&
+    Number(spacing) > 0 &&
+    !full;
 
   // Inherit tickSpacing + poolId from a discovered pool with the same pair + fee.
   const match = useMemo(() => {
