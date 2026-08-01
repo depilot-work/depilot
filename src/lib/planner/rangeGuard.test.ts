@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { positionView } from "@/test/fixtures";
 import type { Hex } from "viem";
 import { isTickOutsideRange, positionRanges } from "./rangeGuard";
 import type { PositionView, PoolKey } from "@/lib/types";
@@ -12,19 +13,8 @@ const KEY: PoolKey = {
 };
 
 function position(p: { salt: Hex; tickLower: number; tickUpper: number; liquidity: bigint }): PositionView {
-  return {
-    salt: p.salt,
-    key: KEY,
-    tickLower: p.tickLower,
-    tickUpper: p.tickUpper,
-    liquidity: p.liquidity,
-    openedAt: 0n,
-    sqrtPriceX96: 0n,
-    amount0: 0n,
-    amount1: 0n,
-    fees0: 0n,
-    fees1: 0n,
-  };
+  // sqrtPriceX96 0n on purpose: these tests judge the range against a tick passed in, never a price.
+  return positionView({ key: KEY, sqrtPriceX96: 0n, ...p });
 }
 
 const SALT = ("0x" + "ab".repeat(32)) as Hex;

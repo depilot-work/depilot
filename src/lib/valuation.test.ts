@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { positionView } from "@/test/fixtures";
 import type { Address } from "viem";
 import type { PositionView } from "@/lib/types";
 import { avgDailyFees, feeAprFromDaily, feeAprPct, idleUsd, poolSharePct, positionsTvl } from "@/lib/valuation";
@@ -9,18 +10,16 @@ const B = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as Address;
 const get = (a: Address) => ({ decimals: a === A ? 6 : 18 });
 
 function pos(p: Partial<PositionView> & Pick<PositionView, "amount0" | "amount1">): PositionView {
-  return {
-    salt: "0x0",
+  // Valuation only reads amounts + decimals, so the range and price are deliberately inert. (The salt
+  // used to be "0x0", which is not a valid bytes32 — the shared fixture's is.)
+  return positionView({
     key: { currency0: A, currency1: B, fee: 0, tickSpacing: 0, hooks: A } as PositionView["key"],
     tickLower: 0,
     tickUpper: 0,
     liquidity: 0n,
-    openedAt: 0n,
     sqrtPriceX96: 0n,
-    fees0: 0n,
-    fees1: 0n,
     ...p,
-  };
+  });
 }
 
 describe("idleUsd", () => {

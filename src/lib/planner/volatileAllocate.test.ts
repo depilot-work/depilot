@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { positionView } from "@/test/fixtures";
 import { parseUnits } from "viem";
 import {
   planVolatileAllocLeg,
@@ -149,20 +150,8 @@ describe("buildVolatileAllocRow (single-USD sizing + balancing pre-swap)", () =>
 });
 
 describe("rangeMatchesPosition", () => {
-  const pos = (over: Partial<PositionView> = {}): PositionView => ({
-    salt: ("0x" + "01".repeat(32)) as `0x${string}`,
-    key,
-    tickLower: -60,
-    tickUpper: 60,
-    liquidity: 1n,
-    openedAt: 0n,
-    sqrtPriceX96: Q96,
-    amount0: 0n,
-    amount1: 0n,
-    fees0: 0n,
-    fees1: 0n,
-    ...over,
-  });
+  const pos = (over: Partial<PositionView> = {}): PositionView =>
+    positionView({ salt: ("0x" + "01".repeat(32)) as `0x${string}`, key, liquidity: 1n, ...over });
   it("true only for the same pool + range (RangeMismatch guard)", () => {
     const pid = poolIdOf(key);
     expect(rangeMatchesPosition(pos(), pid, -60, 60)).toBe(true);

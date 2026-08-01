@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useFillFlash } from "@/hooks/useFillFlash";
 import { parseUnits, type Address, type Hex } from "viem";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { buildAllocLeg, type AllocSwapOverride } from "@/lib/planner/allocateRow";
@@ -49,25 +50,7 @@ export function AllocRow({
   const t0 = get(pc.key.currency0);
   const t1 = get(pc.key.currency1);
 
-  // One-shot highlight when Optimize fills this card. `false → rAF(true)` restarts the CSS
-  // animation on repeat clicks; only flash cards Optimize actually filled (value > 0).
-  const [flash, setFlash] = useState(false);
-  const mounted = useRef(false);
-  useEffect(() => {
-    if (!mounted.current) {
-      mounted.current = true;
-      return;
-    }
-    if (!(Number(value) > 0)) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- restart the one-shot fill highlight (false → rAF(true)) when Optimize fills this card
-    setFlash(false);
-    const raf = requestAnimationFrame(() => setFlash(true));
-    const t = setTimeout(() => setFlash(false), 1200);
-    return () => {
-      cancelAnimationFrame(raf);
-      clearTimeout(t);
-    };
-  }, [optimizeRun]); // eslint-disable-line react-hooks/exhaustive-deps
+  const flash = useFillFlash(optimizeRun, value);
 
   // Advanced overrides (hidden by default). Reset with the row on source switch (key remount).
   const [showAdv, setShowAdv] = useState(false);

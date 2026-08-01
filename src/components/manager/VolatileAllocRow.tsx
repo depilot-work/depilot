@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo } from "react";
+import { useFillFlash } from "@/hooks/useFillFlash";
 import type { Address, Hex } from "viem";
 import { buildVolatileAllocRow } from "@/lib/planner/volatileAllocate";
 import { fmtAmount, fmtPrice, fmtUsd } from "@/lib/format";
@@ -62,24 +63,7 @@ export function VolatileAllocRow({
   // A two-sided deposit only balances when the live price is inside the row's range.
   const inRange = tick === undefined ? true : tick >= tickLower && tick < tickUpper;
 
-  // One-shot highlight when Optimize fills this row (copied from AllocRow).
-  const [flash, setFlash] = useState(false);
-  const mounted = useRef(false);
-  useEffect(() => {
-    if (!mounted.current) {
-      mounted.current = true;
-      return;
-    }
-    if (!(Number(value) > 0)) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- restart the one-shot fill highlight on Optimize
-    setFlash(false);
-    const raf = requestAnimationFrame(() => setFlash(true));
-    const t = setTimeout(() => setFlash(false), 1200);
-    return () => {
-      cancelAnimationFrame(raf);
-      clearTimeout(t);
-    };
-  }, [optimizeRun]); // eslint-disable-line react-hooks/exhaustive-deps
+  const flash = useFillFlash(optimizeRun, value);
 
   const usd = Number(value) || 0;
   const row = useMemo(() => {

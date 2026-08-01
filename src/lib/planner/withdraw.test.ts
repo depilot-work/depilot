@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { positionView } from "@/test/fixtures";
 import { planWithdrawPositions, planWithdrawSimple, planCloseAll, otherToStable, valueInRequested, sumSide, WITHDRAW_HAIRCUT_BPS, type WithdrawToParams } from "./withdraw";
 import type { PositionView, PoolKey } from "@/lib/types";
 
@@ -13,20 +14,16 @@ const RECIP = "0x1111111111111111111111111111111111111111" as const;
 const SALT = "0xabc0000000000000000000000000000000000000000000000000000000000001" as const;
 
 const k: PoolKey = { currency0: USDC, currency1: USDT, fee: 100, tickSpacing: 1, hooks: ZERO };
-const pos = (over: Partial<PositionView> = {}): PositionView => ({
-  salt: SALT,
-  key: k,
-  tickLower: -10,
-  tickUpper: 10,
-  liquidity: 1_000_000n,
-  openedAt: 0n,
-  sqrtPriceX96: 1n << 96n,
-  amount0: 1_000_000_000n, // 1000 USDC (6dp)
-  amount1: 500_000_000n, //  500 USDT (6dp)
-  fees0: 0n,
-  fees1: 0n,
-  ...over,
-});
+const pos = (over: Partial<PositionView> = {}): PositionView =>
+  positionView({
+    salt: SALT,
+    key: k,
+    tickLower: -10,
+    tickUpper: 10,
+    amount0: 1_000_000_000n, // 1000 USDC (6dp)
+    amount1: 500_000_000n, //  500 USDT (6dp)
+    ...over,
+  });
 
 describe("planWithdrawSimple — errors", () => {
   it("rejects a stable not in the pair", () => {

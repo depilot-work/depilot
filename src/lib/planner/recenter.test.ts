@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { positionView } from "@/test/fixtures";
 import { planRecenter, defaultRecenterRange, recenterPreSwap } from "./recenter";
 import { estimateSwapOut } from "./volatileAllocate";
 import type { PoolKey, PositionView } from "@/lib/types";
@@ -45,20 +46,8 @@ describe("recenterPreSwap", () => {
   });
 });
 
-const pos = (over: Partial<PositionView> = {}): PositionView => ({
-  salt: SALT,
-  key,
-  tickLower: -60,
-  tickUpper: 60,
-  liquidity: 1_000_000n,
-  openedAt: 0n,
-  sqrtPriceX96: Q96,
-  amount0: 1_000_000_000n,
-  amount1: 1_000_000_000n,
-  fees0: 0n,
-  fees1: 0n,
-  ...over,
-});
+const pos = (over: Partial<PositionView> = {}): PositionView =>
+  positionView({ salt: SALT, key, amount0: 1_000_000_000n, amount1: 1_000_000_000n, ...over });
 
 describe("planRecenter", () => {
   it("keeps the salt, sets the new range, and floors minLiquidity from freed amounts", () => {
