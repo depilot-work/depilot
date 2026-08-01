@@ -95,5 +95,24 @@ Filled in per phase.
 | 1 — drifted copies | done — 5 fixed, +16 tests (641 pass), coverage 88.81% |
 | 2 — deprecations | done — ESLint now runs 112 rules (was 66, 0 of them TS); 21 tools migrated |
 | 3 — benchmarks | done — query defaults, RPC round-trips, React Compiler on, CI builds |
-| 4 — deduplication | |
-| 5 — verification | |
+| 4 — deduplication | done — 4 commits: planner math, write hooks, page/route boilerplate, create flow |
+| 5 — verification | done — full gate green, visual snapshots re-baselined |
+
+## Result
+
+Six phases, ten commits, all on `master` and each independently green.
+
+**Fixed:** five latent bugs from drifted copies (each with a regression test), ~900 lines of
+duplication across sixteen clusters, the linter's missing TypeScript half (66 rules → 112, and the 16
+findings it immediately surfaced), 21 deprecated MCP tool registrations, three Playwright routes that
+had been screenshotting `not-found.tsx`, the unbounded query defaults, three serialized RPC loops, and
+a CI pipeline that never built the app.
+
+**Enabled:** the React Compiler, whose design constraints three components were already paying for.
+
+**Deferred, each with a reason recorded in the audit:** Node 20 → 22, Tailwind 3 → 4, wagmi 2 → 3,
+TypeScript 5 → 7, widening the coverage measurement to `src/hooks` and `src/components`, a server shell
+for the manager page, the `"use cache"` migration, and hardening `/api/rpc`.
+
+Final gate: lint clean, typecheck clean, 650 tests (was 625), coverage 89.19%, `next build` succeeds,
+and the `mcp/` package typechecks, selftests, skill-checks and builds.
