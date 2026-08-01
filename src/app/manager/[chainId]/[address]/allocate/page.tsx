@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, use } from "react";
 import { BackLink } from "@/components/BackLink";
 import { useRouter } from "next/navigation";
 import type { Address } from "viem";
-import { isChainDeployed } from "@/lib/contracts";
+
 import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
@@ -143,15 +143,6 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
   function execute() {
     if (source === "auto") flow.allocate(legs);
     else flow.allocateFrom(source, sourceUsed, legs);
-  }
-
-  if (!isChainDeployed(chainId)) {
-    return (
-      <div className="space-y-5">
-        <BackLink />
-        <Notice tone="warn" title="StableLP isn't on this network">Switch to a supported chain.</Notice>
-      </div>
-    );
   }
 
   // Volatile managers use per-call ranges + multi-position-per-pool — a distinct allocate flow.

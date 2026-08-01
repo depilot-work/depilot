@@ -4,7 +4,7 @@ import { useState, use } from "react";
 import { BackLink } from "@/components/BackLink";
 import { useRouter } from "next/navigation";
 import { isAddress, type Address } from "viem";
-import { isChainDeployed } from "@/lib/contracts";
+
 import { useManagerView } from "@/hooks/useManagerView";
 import { useOperators } from "@/hooks/useOperators";
 import { useNftTransfer, DEAD_ADDRESS } from "@/hooks/useNftTransfer";
@@ -67,15 +67,6 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
     toast("Manager transferred");
     router.push("/app");
   });
-
-  if (!isChainDeployed(chainId)) {
-    return (
-      <div className="space-y-5">
-        <BackLink />
-        <Notice tone="warn" title="StableLP isn't on this network">Switch to a supported chain.</Notice>
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-6">

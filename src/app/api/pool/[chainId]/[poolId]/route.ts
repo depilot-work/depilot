@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { unstable_cache } from "next/cache";
 import { fetchPool } from "@/lib/data/pools";
+import { parseChainId } from "@/lib/server/chainRoute";
 
 // Server-side single-pool stats (V4 subgraph). Keeps THEGRAPH_API_KEY off the client. Cached ~5 min
 // (pool stats move faster than the discovery list). `liquidity` is a bigint, so it is cached/returned
@@ -13,9 +14,9 @@ export async function GET(
   props: { params: Promise<{ chainId: string; poolId: string }> }
 ) {
   const params = await props.params;
-  const chainId = Number(params.chainId);
+  const chainId = parseChainId(params.chainId);
   const poolId = params.poolId;
-  if (!Number.isInteger(chainId) || chainId <= 0 || !poolId) {
+  if (chainId === undefined || !poolId) {
     return NextResponse.json({ error: "bad params" }, { status: 400 });
   }
   try {

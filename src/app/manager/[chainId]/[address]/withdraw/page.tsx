@@ -5,7 +5,7 @@ import { BackLink } from "@/components/BackLink";
 import { useRouter, useSearchParams } from "next/navigation";
 import { formatUnits, isAddress, parseUnits, type Address } from "viem";
 import { useAccount } from "wagmi";
-import { isChainDeployed } from "@/lib/contracts";
+
 import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
@@ -118,15 +118,6 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
   const positionsValueS = useMemo(() => valueInRequested(effPositions, requested), [effPositions, requested]);
 
   // All hooks are above this point — early-return only after them (rules-of-hooks).
-  if (!isChainDeployed(chainId)) {
-    return (
-      <div className="space-y-5">
-        <BackLink />
-        <Notice tone="warn" title="StableLP isn't on this network">Switch to a supported chain.</Notice>
-      </div>
-    );
-  }
-
   const available = (useIdle ? idleReq : 0n) + positionsValueS;
 
   const idleUse = parsed ? (useIdle ? (parsed < idleReq ? parsed : idleReq) : 0n) : 0n;

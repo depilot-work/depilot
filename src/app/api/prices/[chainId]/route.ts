@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
 import { unstable_cache } from "next/cache";
 import { fetchGatewayTokenPrices } from "@/lib/data/gatewayPrices";
+import { handleChainRoute } from "@/lib/server/chainRoute";
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 
 // Hourly-cached, server-side Uniswap-API token USD prices (the primary pricing source). The browser
@@ -20,19 +20,10 @@ function cachedPrices(chainId: number) {
 }
 
 export async function GET(_req: Request, props: { params: Promise<{ chainId: string }> }) {
-  const params = await props.params;
-  const chainId = Number(params.chainId);
-  if (!Number.isInteger(chainId) || chainId <= 0) {
-    return NextResponse.json({ error: `bad chainId ${params.chainId}` }, { status: 400 });
-  }
-  try {
-    const data = await cachedPrices(chainId);
-    return NextResponse.json(
-      { chainId, ...data },
-      { headers: { "cache-control": "public, max-age=300, stale-while-revalidate=3600" } },
-    );
-  } catch (e) {
-    const message = e instanceof Error ? e.message : "price fetch failed";
-    return NextResponse.json({ chainId, prices: {}, error: message }, { status: 502 });
-  }
+  return handleChainRoute(props.params, {
+    load: cachedPrices,
+    cacheControl: "public, max-age=300, stale-while-revalidate=3600",
+    emptyPayload: { prices: {} },
+    errorMessage: "price fetch failed",
+  });
 }

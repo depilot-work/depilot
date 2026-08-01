@@ -21,7 +21,7 @@ import { AvailablePools } from "@/components/manager/AvailablePools";
 import { CopyButton } from "@/components/CopyButton";
 import { ChainIcon } from "@/components/ChainIcon";
 import { useAvgApr } from "@/hooks/useAvgApr";
-import { deploymentAddresses, isChainDeployed } from "@/lib/contracts";
+import { deploymentAddresses } from "@/lib/contracts";
 import { chainShort } from "@config/chainMeta";
 import { fmtUsd, inRange, shortAddr } from "@/lib/format";
 import { planReinvestLeg } from "@/lib/planner/allocate";
@@ -64,7 +64,6 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const descriptorStale =
     nft.hasDescriptor && !!appDescriptor && nft.descriptor?.toLowerCase() !== appDescriptor.toLowerCase();
 
-
   useOnConfirmed(fees.isConfirmed, () => {
     toast(!isVol && stableFees.pendingFn === "reinvest" ? "Reinvested" : "Fees collected");
     setClaimTarget(null);
@@ -81,15 +80,6 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
     } else {
       stableFees.claimFees(claimTarget.salt);
     }
-  }
-
-  if (!isChainDeployed(chainId)) {
-    return (
-      <div className="space-y-5">
-        <BackLink />
-        <Notice tone="warn" title="StableLP isn't on this network">Switch to a supported chain.</Notice>
-      </div>
-    );
   }
 
   const inRangeCount = positions?.filter((p) => inRange(p)).length ?? 0;

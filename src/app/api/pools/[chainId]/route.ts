@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { unstable_cache } from "next/cache";
+import { parseChainId } from "@/lib/server/chainRoute";
 import { discoverPools, type DiscoveryProbe, type DiscoveryResult } from "@/lib/data/discover";
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 
@@ -42,10 +43,10 @@ function cachedDiscover(chainId: number, stableOnly: boolean) {
 }
 
 export async function GET(req: Request, props: { params: Promise<{ chainId: string }> }) {
-  const params = await props.params;
-  const chainId = Number(params.chainId);
-  if (!Number.isInteger(chainId) || chainId <= 0) {
-    return NextResponse.json({ error: `bad chainId ${params.chainId}` }, { status: 400 });
+  const { chainId: rawChainId } = await props.params;
+  const chainId = parseChainId(rawChainId);
+  if (chainId === undefined) {
+    return NextResponse.json({ error: `bad chainId ${rawChainId}` }, { status: 400 });
   }
   // Volatile discovery passes ?stableOnly=false; default (Stable) keeps stable/stable pairs.
   const stableOnly = new URL(req.url).searchParams.get("stableOnly") !== "false";

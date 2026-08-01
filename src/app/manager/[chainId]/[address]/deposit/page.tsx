@@ -4,7 +4,7 @@ import { useEffect, useState, use } from "react";
 import { BackLink } from "@/components/BackLink";
 import { formatUnits, parseUnits, type Address } from "viem";
 import { useAccount } from "wagmi";
-import { isChainDeployed } from "@/lib/contracts";
+
 import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { useManagedBalances } from "@/hooks/useManagedBalances";
@@ -51,15 +51,6 @@ export default function DepositPage(props: { params: Promise<{ chainId: string; 
     refetch();
     reset();
   });
-
-  if (!isChainDeployed(chainId)) {
-    return (
-      <div className="space-y-5">
-        <BackLink />
-        <Notice tone="warn" title="StableLP isn't on this network">Switch to a supported chain.</Notice>
-      </div>
-    );
-  }
 
   const m = selected ? meta(selected) : undefined;
   const bal = selected ? balanceOf(selected) : 0n;
