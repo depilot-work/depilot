@@ -51,16 +51,28 @@ export function useAvgApr(
     })),
   });
 
-  return useMemo(() => {
-    if (!positions?.length || !hasSource) return undefined;
-
-    // poolId(lower) -> fee APR for that pool.
-    const aprByPool = new Map<string, number>();
-    poolIds.forEach((poolId, i) => {
+  // useQueries returns a NEW array identity on every render, so listing `results` in a dependency
+  // array makes the memo below fire every time — which is what it used to do. Collapse the only part
+  // of it that matters (poolId → APR) into a primitive signature, and depend on that instead.
+  const aprSignature = poolIds
+    .map((poolId, i) => {
       const stats = results[i]?.data;
       const apr = stats ? feeAprPct(stats.days, stats.tvlUsd ?? 0) : undefined;
-      if (apr !== undefined) aprByPool.set(poolId.toLowerCase(), apr);
-    });
+      return `${poolId.toLowerCase()}=${apr ?? ""}`;
+    })
+    .join("|");
+
+  const aprByPool = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const entry of aprSignature ? aprSignature.split("|") : []) {
+      const [id, apr] = entry.split("=");
+      if (apr) m.set(id, Number(apr));
+    }
+    return m;
+  }, [aprSignature]);
+
+  return useMemo(() => {
+    if (!positions?.length || !hasSource) return undefined;
     if (aprByPool.size === 0) return undefined;
 
     const usd = (raw: bigint, token: Address): number => {
@@ -79,5 +91,5 @@ export function useAvgApr(
       totalWeight += w;
     }
     return totalWeight > 0 ? weighted / totalWeight : undefined;
-  }, [positions, poolIds, results, hasSource, get, price]);
+  }, [positions, aprByPool, hasSource, get, price]);
 }

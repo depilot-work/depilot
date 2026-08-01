@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseUnits } from "viem";
-import { impermanentLoss, impermanentLossDetail } from "@/lib/data/positionHistory";
+import { blockAtTime, impermanentLoss, impermanentLossDetail } from "@/lib/data/positionHistory";
+import type { HistoryClient } from "@/lib/data/positionHistory";
 
 describe("impermanentLoss", () => {
   it("returns 0 when the position still holds the entry basket at unchanged prices", () => {
@@ -94,5 +95,73 @@ describe("impermanentLossDetail — the dollar sides the ratio is made of", () =
   it("refuses on the same conditions as the ratio", () => {
     expect(impermanentLossDetail({ ...args, price1: undefined })).toBeUndefined();
     expect(impermanentLossDetail({ ...args, entry0: 0n, entry1: 0n })).toBeUndefined();
+  });
+});
+
+// A chain whose blocks are exactly `spacing` seconds apart, starting at `genesis`. Counts the calls,
+// because the point of the interpolation is how FEW of them there are — this used to be ~25 strictly
+// sequential round-trips before the log scan could even begin.
+function fakeChain(spacing: bigint, genesis = 1_600_000_000n) {
+  let calls = 0;
+  const client = {
+    getBlock: async ({ blockNumber }: { blockNumber: bigint }) => {
+      calls += 1;
+      return { timestamp: genesis + blockNumber * spacing };
+    },
+  } as unknown as HistoryClient;
+  return { client, calls: () => calls, tsOf: (b: bigint) => genesis + b * spacing };
+}
+
+describe("blockAtTime — smallest block whose timestamp >= target", () => {
+  it("finds the exact block on a regular chain", async () => {
+    const c = fakeChain(12n);
+    const want = 18_000_000n;
+    expect(await blockAtTime(c.client, c.tsOf(want), 24_000_000n)).toBe(want);
+  });
+
+  it("rounds UP to the next block when the target falls between two", async () => {
+    const c = fakeChain(12n);
+    // One second after block 500's timestamp → block 501 is the first at-or-after.
+    expect(await blockAtTime(c.client, c.tsOf(500n) + 1n, 1_000n)).toBe(501n);
+  });
+
+  it("costs far fewer calls than a binary search over the same range", async () => {
+    const c = fakeChain(12n);
+    await blockAtTime(c.client, c.tsOf(18_000_000n), 24_000_000n);
+    // log2(24e6) ~= 24.5, so a binary search needs ~25 probes. Interpolation lands in a handful.
+    expect(c.calls()).toBeLessThan(10);
+  });
+
+  it("clamps to the ends rather than probing outside them", async () => {
+    const c = fakeChain(12n);
+    expect(await blockAtTime(c.client, 0n, 1_000n)).toBe(0n); // before genesis
+    expect(await blockAtTime(c.client, c.tsOf(9_999n), 1_000n)).toBe(1_000n); // after head
+  });
+
+  it("never returns below minBlock — no position predates the factory", async () => {
+    const c = fakeChain(12n);
+    const factory = 5_000n;
+    expect(await blockAtTime(c.client, c.tsOf(100n), 10_000n, factory)).toBe(factory);
+    expect(await blockAtTime(c.client, c.tsOf(7_500n), 10_000n, factory)).toBe(7_500n);
+  });
+
+  it("still terminates when block times are wildly irregular", async () => {
+    // Long stalls then bursts: interpolation guesses badly here and must fall back cleanly.
+    let calls = 0;
+    const stamps = (b: bigint) => (b < 900n ? 1_000n + b : 1_000n + 900n + (b - 900n) * 1_000n);
+    const client = {
+      getBlock: async ({ blockNumber }: { blockNumber: bigint }) => {
+        calls += 1;
+        if (calls > 200) throw new Error("did not converge");
+        return { timestamp: stamps(blockNumber) };
+      },
+    } as unknown as HistoryClient;
+    const got = await blockAtTime(client, stamps(950n), 1_000n);
+    expect(got).toBe(950n);
+  });
+
+  it("handles a degenerate range where every block shares a timestamp", async () => {
+    const c = fakeChain(0n); // tHi === tLo → interpolation is undefined, must use the midpoint
+    expect(await blockAtTime(c.client, c.tsOf(0n), 1_000n)).toBe(0n);
   });
 });

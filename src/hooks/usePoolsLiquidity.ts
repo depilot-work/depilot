@@ -29,14 +29,20 @@ export function usePoolsLiquidity(poolIds: readonly (Hex | undefined)[], chainId
 
   const liquidity: Record<string, bigint> = {};
   const ticks: Record<string, number> = {};
+  // getSlot0 already returns the sqrt price alongside the tick, and it was being dropped — every
+  // AllocRow then re-read the same slot0 one pool at a time. Keep both halves of the answer.
+  const sqrtPrices: Record<string, bigint> = {};
   if (q.data) {
     ids.forEach((id, i) => {
       const key = id.toLowerCase();
       liquidity[key] = (q.data![i * 2]?.result as bigint | undefined) ?? 0n;
       const slot0 = q.data![i * 2 + 1]?.result as readonly [bigint, number, number, number] | undefined;
-      if (slot0) ticks[key] = slot0[1];
+      if (slot0) {
+        ticks[key] = slot0[1];
+        sqrtPrices[key] = slot0[0];
+      }
     });
   }
 
-  return { hasSource: !!stateView, liquidity, ticks, isLoading: q.isLoading };
+  return { hasSource: !!stateView, liquidity, ticks, sqrtPrices, isLoading: q.isLoading };
 }

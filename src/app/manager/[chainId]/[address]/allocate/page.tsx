@@ -72,7 +72,7 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
 
   // On-chain pool depth + current tick for the Optimize weighting / range guard (batched multicall).
   const poolIds = useMemo(() => pools.map((pc) => poolIdOf(pc.key)), [pools]);
-  const { liquidity, ticks, hasSource: hasStateView } = usePoolsLiquidity(poolIds, chainId);
+  const { liquidity, ticks, sqrtPrices, hasSource: hasStateView } = usePoolsLiquidity(poolIds, chainId);
 
   // StateView is the live source, but it is not deployed on every chain and individual calls can
   // revert. The lens already returned a price and depth per pool in the same read that produced
@@ -242,6 +242,7 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
                 pc={pc}
                 poolId={id}
                 chainId={chainId}
+                statePrice={sqrtPrices[id.toLowerCase()]}
                 idle0={idle[pc.key.currency0.toLowerCase()] ?? 0n}
                 idle1={idle[pc.key.currency1.toLowerCase()] ?? 0n}
                 topup={existing.has(id.toLowerCase())}

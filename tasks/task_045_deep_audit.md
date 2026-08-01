@@ -94,6 +94,6 @@ Filled in per phase.
 | 0 — audit report | done |
 | 1 — drifted copies | done — 5 fixed, +16 tests (641 pass), coverage 88.81% |
 | 2 — deprecations | done — ESLint now runs 112 rules (was 66, 0 of them TS); 21 tools migrated |
-| 3 — benchmarks | |
+| 3 — benchmarks | done — query defaults, RPC round-trips, React Compiler on, CI builds |
 | 4 — deduplication | |
 | 5 — verification | |

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
 import type { Address, Hex } from "viem";
 import { fetchPositionHistory, type HistoryClient, type PositionHistory } from "@/lib/data/positionHistory";
+import { factoryFromBlock } from "@/lib/contracts";
 import type { SupportedChainId } from "@config/chains";
 
 // On-demand position history: disabled by default (no RPC until the user clicks). `load()` triggers the
@@ -16,7 +17,14 @@ export function usePositionHistory(manager: Address | undefined, chainId: number
     queryKey: ["positionHistory", chainId, manager, salt],
     enabled: false, // manual — only runs on load()
     staleTime: 5 * 60_000,
-    queryFn: () => fetchPositionHistory(client as unknown as HistoryClient, manager!, salt!, openedAt),
+    queryFn: () =>
+      fetchPositionHistory(
+        client as unknown as HistoryClient,
+        manager!,
+        salt!,
+        openedAt,
+        chainId !== undefined ? (factoryFromBlock(chainId) ?? 0n) : 0n,
+      ),
   });
 
   return {

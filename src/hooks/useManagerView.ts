@@ -17,11 +17,14 @@ import { idleUsd as calcIdleUsd, positionsTvl } from "@/lib/valuation";
  * USD valuations, so pages don't re-implement the same reduces and the
  * `isOwner` check. Individual query objects stay reachable via the returned
  * `refetch` (portfolio) for the post-tx refresh pattern.
+ *
+ * `poll` is forwarded to usePortfolio and is off by default — see the note there on why the manager
+ * LIST must not poll once per card.
  */
-export function useManagerView(manager?: Address, chainId?: number) {
+export function useManagerView(manager?: Address, chainId?: number, opts: { poll?: boolean } = {}) {
   const { address } = useAccount();
   const infoQuery = useManagerInfo(manager, chainId);
-  const positionsQuery = usePortfolio(manager, chainId);
+  const positionsQuery = usePortfolio(manager, chainId, { poll: opts.poll });
   const info = infoQuery.data;
   const positions = positionsQuery.data;
   // Union of managed stables + unmanaged idle (idleExtra) — for the idle panel, TVL and token metas.

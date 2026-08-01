@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { parseUnits, type Address, type Hex } from "viem";
-import { usePoolSlot0 } from "@/hooks/usePoolSlot0";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { buildAllocLeg, type AllocSwapOverride } from "@/lib/planner/allocateRow";
 import { fmtAmount, fmtUsd, shortAddr, stableToUsd } from "@/lib/format";
@@ -24,6 +23,7 @@ export function AllocRow({
   optimizeRun = 0,
   onAmt,
   maxUsd: maxUsdOverride,
+  statePrice,
 }: {
   pc: ManagerPool;
   poolId: Hex;
@@ -39,11 +39,13 @@ export function AllocRow({
   optimizeRun?: number; // increments on each Optimize click → replays the fill highlight
   onAmt: (v: string) => void;
   maxUsd?: number; // override (single-source: capped by the source's idle)
+  statePrice?: bigint; // live sqrtPriceX96 from the parent's batched getSlot0 (StateView)
 }) {
-  const slot0 = usePoolSlot0(poolId, chainId);
   // StateView first; the lens already delivered a price with the pool list, so use it where StateView
-  // is not deployed or has not answered yet, rather than sizing the leg against a zero price.
-  const sqrtPriceX96 = slot0.sqrtPriceX96 ?? pc.sqrtPriceX96 ?? 0n;
+  // is not deployed or has not answered yet, rather than sizing the leg against a zero price. The
+  // StateView value arrives as a prop: the parent already fetched getSlot0 for EVERY pool in one
+  // multicall, so reading it again per row was one extra RPC call per visible pool.
+  const sqrtPriceX96 = statePrice ?? pc.sqrtPriceX96 ?? 0n;
   const t0 = get(pc.key.currency0);
   const t1 = get(pc.key.currency1);
 

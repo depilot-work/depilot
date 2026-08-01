@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 // App-level mode: same contract calls, different UI depth. Internal keys stay "retail"/"advanced"
 // (persisted in localStorage; ?mode=advanced in the URL overrides on load) — the "retail" mode is
@@ -32,18 +32,21 @@ export function ModeProvider({ children }: { children: ReactNode }) {
   }, []);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  const setMode = (m: UiMode) => {
+  const setMode = useCallback((m: UiMode) => {
     setModeState(m);
     window.localStorage.setItem(STORAGE_KEY, m);
-  };
+  }, []);
 
-  return (
-    <ModeContext.Provider
-      value={{ mode, setMode, toggle: () => setMode(mode === "retail" ? "advanced" : "retail") }}
-    >
-      {children}
-    </ModeContext.Provider>
+  // This provider sits at the root of the tree, so an unmemoized value object would re-render every
+  // useMode() consumer — i.e. most of the app — on any re-render of Providers, not just on a mode
+  // change. `toggle` goes through setMode so it still persists; it depends on `mode`, which is
+  // precisely when consumers do have to re-render anyway.
+  const value = useMemo(
+    () => ({ mode, setMode, toggle: () => setMode(mode === "retail" ? "advanced" : "retail") }),
+    [mode, setMode],
   );
+
+  return <ModeContext.Provider value={value}>{children}</ModeContext.Provider>;
 }
 
 export const useMode = () => useContext(ModeContext);

@@ -50,15 +50,47 @@ export type PositionHistory = {
 
 type RawLog = { data: Hex; topics: [Hex, ...Hex[]]; blockNumber: bigint; transactionHash: Hex };
 
-// Smallest block whose timestamp ≥ target (binary search; ~log2(latest) getBlock calls).
-async function blockAtTime(client: HistoryClient, target: bigint, latest: bigint): Promise<bigint> {
-  let lo = 0n;
+// Smallest block whose timestamp ≥ target.
+//
+// A plain binary search over [0, latest] is ~25 STRICTLY SEQUENTIAL getBlock calls on mainnet, each a
+// browser → /api/rpc → upstream round-trip, and every one of them is paid before the log scan can even
+// start. Two things fix that. `minBlock` (the factory's deployment block) rules out the entire
+// pre-deployment range, since no position can predate it. And because block times are near-constant,
+// interpolating on the timestamp lands far closer than the midpoint does — typically a handful of
+// calls instead of 25. Interpolation only picks the probe; the invariant, and therefore the answer,
+// is identical to binary search, and the clamp keeps every probe inside (lo, hi) so it always
+// terminates. A chain with irregular block times just degrades toward the binary behaviour.
+export async function blockAtTime(
+  client: HistoryClient,
+  target: bigint,
+  latest: bigint,
+  minBlock = 0n,
+): Promise<bigint> {
+  let lo = minBlock < latest ? minBlock : latest;
   let hi = latest;
+
+  const at = async (b: bigint) => (await client.getBlock({ blockNumber: b })).timestamp;
+  let tLo = await at(lo);
+  if (target <= tLo) return lo;
+  let tHi = await at(hi);
+  if (target >= tHi) return hi;
+
   while (lo < hi) {
-    const mid = (lo + hi) / 2n;
-    const { timestamp } = await client.getBlock({ blockNumber: mid });
-    if (timestamp < target) lo = mid + 1n;
-    else hi = mid;
+    let mid: bigint;
+    if (tHi > tLo && hi - lo > 2n) {
+      const guess = lo + ((target - tLo) * (hi - lo)) / (tHi - tLo);
+      mid = guess <= lo ? lo + 1n : guess >= hi ? hi - 1n : guess;
+    } else {
+      mid = (lo + hi) / 2n;
+    }
+    const timestamp = await at(mid);
+    if (timestamp < target) {
+      lo = mid + 1n;
+      tLo = timestamp; // one block early; monotonic, so still a valid interpolation anchor
+    } else {
+      hi = mid;
+      tHi = timestamp;
+    }
   }
   return lo;
 }
@@ -82,10 +114,12 @@ export async function fetchPositionHistory(
   manager: Address,
   salt: Hex,
   openedAt: bigint,
+  /** The factory's deployment block: no position can predate it, so the block search can start there. */
+  minBlock = 0n,
 ): Promise<PositionHistory> {
   const latest = await client.getBlockNumber();
   // Bound the scan to the position's lifetime. A small margin (a few blocks) catches the open tx.
-  const openBlock = openedAt > 0n ? await blockAtTime(client, openedAt, latest) : 0n;
+  const openBlock = openedAt > 0n ? await blockAtTime(client, openedAt, latest, minBlock) : minBlock;
   const from = openBlock > 8n ? openBlock - 8n : 0n;
 
   const [fees, reinvest, recenter] = await Promise.all([
@@ -132,22 +166,23 @@ export async function fetchPositionHistory(
   truncated = truncated || alloc.truncated;
   const txHashes = [...new Set((alloc.logs as RawLog[]).map((l) => l.transactionHash))].slice(0, MAX_OPEN_TXS);
   if ((alloc.logs as RawLog[]).length > MAX_OPEN_TXS) truncated = true;
+  // Up to MAX_OPEN_TXS (25) receipts with no data dependency between them — fetch concurrently, then
+  // fold in the original (chronological) hash order so `entry.block` is still the FIRST matching tx's
+  // block. Sequentially this was 25 round-trips through /api/rpc to the upstream provider.
+  const txs = await Promise.all(txHashes.map((hash) => client.getTransaction({ hash }).catch(() => undefined)));
   let entry: PositionHistory["entry"];
-  let openBlockSeen: bigint | undefined;
-  for (const hash of txHashes) {
-    const tx = await client.getTransaction({ hash }).catch(() => undefined);
-    if (!tx) continue;
-    const legs = decodeAllocateLegs(tx.input);
-    for (const leg of legs) {
+  txHashes.forEach((hash, i) => {
+    const tx = txs[i];
+    if (!tx) return;
+    for (const leg of decodeAllocateLegs(tx.input)) {
       if (leg.salt.toLowerCase() !== salt.toLowerCase()) continue;
       entry = {
         amount0: (entry?.amount0 ?? 0n) + leg.amount0Desired,
         amount1: (entry?.amount1 ?? 0n) + leg.amount1Desired,
         block: entry?.block ?? (alloc.logs as RawLog[]).find((l) => l.transactionHash === hash)!.blockNumber,
       };
-      openBlockSeen = openBlockSeen ?? entry.block;
     }
-  }
+  });
   if (entry) events.push({ kind: "open", block: entry.block });
 
   // Resolve block timestamps (dedupe blocks).

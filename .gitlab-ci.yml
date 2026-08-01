@@ -37,12 +37,18 @@ variables:
   - ".dockerignore"
   - ".gitlab-ci.yml"
 
-# Lint + typecheck + unit tests + coverage gate. Runs in a node:20 container (the v8 coverage
-# provider needs Node >=20 for node:inspector/promises). `--user` keeps the workspace runner-owned so
-# the next checkout's git clean works. No env needed — data-layer tests stub fetch/env themselves.
-# The trailing gen:agent-dist run is the `prebuild` generator (skill zip + marketplace copy): it normally
-# fires inside the Docker image build on the production host, so without this a broken generator would
-# first surface as a failed deploy. `--out` keeps its output away from $CI_PROJECT_DIR, which deploy rsyncs.
+# Lint + typecheck + unit tests + coverage gate + production build. Runs in a node:20 container (the
+# v8 coverage provider needs Node >=20 for node:inspector/promises). `--user` keeps the workspace
+# runner-owned so the next checkout's git clean works. No env needed — data-layer tests stub fetch/env
+# themselves.
+#
+# `npm run build` is here because until task_045 it was NOWHERE in CI: the only production build
+# happened during `docker compose up --build` on the deploy host, so a build-breaking change merged
+# green and failed at deploy. It also covers the `prebuild` generator (skill zip + marketplace copy),
+# which is why the separate gen:agent-dist run it replaced is gone.
+#
+# Only `npm run coverage` runs, not `test:run` before it: `vitest run --coverage` is a strict superset
+# of `vitest run`, so the pair was executing the whole suite twice.
 test:
   stage: test
   tags:
@@ -58,7 +64,7 @@ test:
       -e HOME=/tmp -e npm_config_cache=/tmp/.npm
       -v "$CI_PROJECT_DIR":/app -w /app
       node:20-alpine
-      sh -c "npm ci && npm run lint && npm run typecheck && npm run test:run && npm run coverage && npm run gen:agent-dist -- --out /tmp/agent-dist"
+      sh -c "npm ci && npm run lint && npm run typecheck && npm run coverage && npm run build"
 
 # Typecheck the standalone MCP operator package (mcp/). It's a separate npm package with its own
 # deps (@modelcontextprotocol/sdk, zod v4) and tsconfig, deliberately EXCLUDED from the root tsconfig

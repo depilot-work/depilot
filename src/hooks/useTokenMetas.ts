@@ -21,6 +21,12 @@ export function useTokenMetas(addresses: readonly Address[] | undefined, chainId
     query: { enabled: erc20s.length > 0, staleTime: Infinity },
   });
 
+  // Deliberately NOT hand-memoized. Callers pass `get` into useMemo dependency arrays (useAvgApr
+  // weights a whole portfolio behind one), so it does need a stable identity — but a manual
+  // useMemo/useCallback here cannot express that: `list` and `erc20s` are rebuilt every render, so
+  // the deps would have to be a content hash, which the React Compiler then cannot verify
+  // (react-hooks/preserve-manual-memoization). The compiler, now enabled in next.config.mjs, derives
+  // the memoization from the real reactive inputs instead — which is exactly the case it exists for.
   const metas = new Map<string, TokenMeta>();
   for (const a of list) {
     if (isNative(a)) metas.set(a.toLowerCase(), { address: a, symbol: "ETH", decimals: 18, isNative: true });

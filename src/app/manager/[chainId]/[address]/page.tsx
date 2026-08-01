@@ -38,7 +38,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const advanced = mode === "advanced";
   const toast = useToast();
 
-  const { info, positions, idle, isOwner, tvl, get, priceGet, product, refetch } = useManagerView(manager, chainId);
+  const { info, positions, idle, isOwner, tvl, get, priceGet, product, refetch } = useManagerView(manager, chainId, { poll: true });
   const isVol = product === "volatile";
   const nft = useManagerNft(manager, chainId);
   const stableFees = useFeeActions(manager, chainId);
