@@ -7,7 +7,6 @@ import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 // GETs /api/prices/<chainId>; the token→USD map is recomputed at most once per hour, keeping the
 // gateway headers server-side. Mirrors /api/pools.
 
-export const runtime = "nodejs";
 // Route-segment `revalidate` must be a static literal (Next 16 / Turbopack); keep in sync with
 // POOLS_REVALIDATE_SECONDS (3600), still used for the unstable_cache TTL below.
 export const revalidate = 3600;

@@ -1,7 +1,6 @@
 "use client";
 
 import { BackLink } from "@/components/BackLink";
-import Link from "next/link";
 import { use, useMemo, useState } from "react";
 import type { Address } from "viem";
 import { useManagerView } from "@/hooks/useManagerView";
@@ -39,7 +38,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const advanced = mode === "advanced";
   const toast = useToast();
 
-  const { info, positions, idle, isOwner, idleUsd, tvl, get, priceGet, product, refetch } = useManagerView(manager, chainId);
+  const { info, positions, idle, isOwner, tvl, get, priceGet, product, refetch } = useManagerView(manager, chainId);
   const isVol = product === "volatile";
   const nft = useManagerNft(manager, chainId);
   const stableFees = useFeeActions(manager, chainId);

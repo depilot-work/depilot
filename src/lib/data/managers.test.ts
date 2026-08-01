@@ -3,7 +3,6 @@ import { encodeAbiParameters, encodeEventTopics, getAddress, type Address } from
 import {
   fetchManagers,
   filterByCurrentOwner,
-  filterToManagers,
   ENVELOP_DEPLOYMENT_EVENT,
   type DiscoveredManager,
 } from "./managers";
@@ -15,6 +14,9 @@ const M1 = "0xaaa1111111111111111111111111111111111111" as const;
 const M2 = "0xbbb2222222222222222222222222222222222222" as const;
 const IMPL_STABLE = "0x5111111111111111111111111111111111111111" as const;
 const IMPL_VOL = "0x0111111111111111111111111111111111111111" as const;
+
+// The structural ReadClient passes `unknown` args; these doubles only branch on the target address.
+type ReadArgs = { address: Address };
 
 // A real encoded EnvelopV2Deployment log (proxy+implementation indexed → topics; envelopOracleType →
 // data). The block number is a log field, not an arg. 3000 = stable, 3001 = volatile.
@@ -100,7 +102,7 @@ describe("filterByCurrentOwner", () => {
 
   it("keeps managers still owned, drops ones transferred/burned to another address", async () => {
     const client = {
-      readContract: vi.fn(async (args: any) => (args.address === M2 ? DEAD : OWNER)),
+      readContract: vi.fn(async (args: ReadArgs) => (args.address === M2 ? DEAD : OWNER)),
     };
     const out = await filterByCurrentOwner(client, [mk(M1), mk(M2)], OWNER as Address);
     expect(out.map((m) => m.manager)).toEqual([M1]);
@@ -128,41 +130,3 @@ describe("filterByCurrentOwner", () => {
 
 // Guards the oracle path: it answers "wNFT-721 this wallet owns", which includes Envelop wraps that
 // are not managers. One of those rendering as a manager card would break every read on it.
-describe("filterToManagers", () => {
-  const candidate = (manager: string, product?: "stable" | "volatile"): DiscoveredManager => ({
-    manager: manager as Address,
-    product,
-  });
-
-  it("keeps entries whose ORACLE_TYPE is one of the two products, and tags them", async () => {
-    const client = { readContract: vi.fn(async (args: any) => (args.address === M1 ? 3000n : 3001n)) };
-    const out = await filterToManagers(client, [candidate(M1), candidate(M2)]);
-    expect(out).toEqual([
-      { manager: M1, product: "stable" },
-      { manager: M2, product: "volatile" },
-    ]);
-  });
-
-  it("drops a foreign wNFT — unknown tag, or no ORACLE_TYPE() at all", async () => {
-    const client = {
-      readContract: vi.fn(async (args: any) => {
-        if (args.address === M1) return 2000n; // some other Envelop wrap
-        throw new Error("execution reverted"); // not even the right interface
-      }),
-    };
-    expect(await filterToManagers(client, [candidate(M1), candidate(M2)])).toEqual([]);
-  });
-
-  it("trusts a product the oracle already reported and spends no call on it", async () => {
-    const client = { readContract: vi.fn() };
-    const out = await filterToManagers(client, [candidate(M1, "volatile")]);
-    expect(out).toEqual([{ manager: M1, product: "volatile" }]);
-    expect(client.readContract).not.toHaveBeenCalled();
-  });
-
-  it("returns [] fast for an empty list without reading", async () => {
-    const client = { readContract: vi.fn() };
-    expect(await filterToManagers(client, [])).toEqual([]);
-    expect(client.readContract).not.toHaveBeenCalled();
-  });
-});

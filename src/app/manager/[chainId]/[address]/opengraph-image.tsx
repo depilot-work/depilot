@@ -3,7 +3,6 @@ import { getManagerMeta } from "@/lib/server/managerMeta";
 import { shortAddr } from "@/lib/format";
 import { APP_NAME } from "@config/app";
 
-export const runtime = "nodejs";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 export const alt = "unisafe stablecoin manager";

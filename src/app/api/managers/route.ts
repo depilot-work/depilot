@@ -15,8 +15,6 @@ import { fetchOwnedManagers } from "@/lib/data/envelopOracle";
 // real answer meaning the wallet owns none. Collapsing the two would either tell people they have no
 // managers when the oracle is down, or run the expensive scan for everyone who genuinely has none.
 
-export const runtime = "nodejs";
-
 export async function GET(req: Request) {
   const owner = new URL(req.url).searchParams.get("owner");
   if (!owner || !isAddress(owner)) {

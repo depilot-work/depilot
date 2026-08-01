@@ -6,7 +6,6 @@ import { fetchPool } from "@/lib/data/pools";
 // (pool stats move faster than the discovery list). `liquidity` is a bigint, so it is cached/returned
 // as a string and the client hook revives it.
 
-export const runtime = "nodejs";
 export const revalidate = 300;
 
 export async function GET(

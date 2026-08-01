@@ -1,5 +1,4 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -18,7 +17,6 @@ import { build } from "esbuild";
 // .npmrc `omit=peer`) — one copy of the @noble primitives, same as at runtime today.
 
 const here = dirname(fileURLToPath(import.meta.url));
-const require = createRequire(import.meta.url);
 const outfile = join(here, "dist", "server.mjs");
 
 const versionOf = (pkg) => {

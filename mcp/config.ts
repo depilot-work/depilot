@@ -63,7 +63,7 @@ const AddressOverrideSchema = z.object({
 const ChainSchema = z.object({
   // The provider URL usually embeds a secret key, so it is never baked in. `rpcUrlEnv` keeps it in the
   // MCP client's env instead of this file; as a last resort the chain's conventional env var is used.
-  rpcUrl: z.string().url().optional(),
+  rpcUrl: z.url().optional(),
   rpcUrlEnv: z.string().optional(),
   execute: z.boolean().default(false),
   managers: z.array(ManagerEntrySchema).default([]),
@@ -85,7 +85,7 @@ const ConfigSchema = z.object({
   // metadata — it holds the subgraph key). It NEVER supplies calldata: transactions are built and
   // simulated locally, so a compromised frontend cannot decide what this server signs.
   frontend: z
-    .object({ origin: z.string().url(), enabled: z.boolean().default(false) })
+    .object({ origin: z.url(), enabled: z.boolean().default(false) })
     .optional(),
   chains: z.record(z.string(), ChainSchema).default({}),
 });

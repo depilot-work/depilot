@@ -331,7 +331,8 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
                         setDeselected((s) => {
                           const n = new Set(s);
                           const k = p.salt.toLowerCase();
-                          on ? n.add(k) : n.delete(k);
+                          if (on) n.add(k);
+                          else n.delete(k);
                           return n;
                         })
                       }

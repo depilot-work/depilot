@@ -5,7 +5,6 @@ import { fetchTokenList } from "@/lib/data/tokenList";
 // Daily-cached, server-side Uniswap token list per chain, for the Manual pool picker's symbol search.
 // Mirrors /api/pools + /api/prices.
 
-export const runtime = "nodejs";
 // Token lists change slowly; refresh daily. Route-segment literal (Next 16 / Turbopack).
 export const revalidate = 86400;
 

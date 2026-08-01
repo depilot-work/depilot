@@ -7,11 +7,9 @@ import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 // /api/pools/<chainId>; the result is recomputed at most once per hour (Next Data Cache), so the
 // upstream subgraph/gateway is hit rarely and the Graph key + gateway headers stay server-side.
 
-export const runtime = "nodejs";
-// Next's route-segment `revalidate` must be a static literal (Turbopack in Next 16 no longer
-// evaluates an imported identifier here) — keep it in sync with POOLS_REVALIDATE_SECONDS (3600),
-// which is still used below for the unstable_cache TTL.
-export const revalidate = 3600;
+// No route-segment `revalidate` here, deliberately: the handler reads searchParams (below), which
+// forces the route dynamic, so a segment-level revalidate can never apply. POOLS_REVALIDATE_SECONDS
+// still drives the inner unstable_cache TTL, which is what actually caches this response.
 
 // The upstreams flap: ExploreStats has been observed serving 94 V4 pools on Base and then 0 within
 // the same hour, and `topV4Pools(chain: BASE)` answers `null` outright at times. Caching that zero

@@ -5,8 +5,6 @@ import { RPC_ENV_BY_CHAIN_ID } from "@config/chains";
 // secret upstream RPC (QuickNode/Chainstack) named by RPC_ENV_BY_CHAIN_ID. Secrets stay
 // server-side and never reach the client bundle.
 
-export const runtime = "nodejs";
-
 export async function POST(req: NextRequest, props: { params: Promise<{ chainId: string }> }) {
   const params = await props.params;
   const chainId = Number(params.chainId);

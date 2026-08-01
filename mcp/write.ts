@@ -11,7 +11,6 @@ import { friendlyError } from "@/lib/errors";
 import {
   planAllocLeg,
   planReinvestLeg,
-  poolIdOf,
   swapPriceLimit,
   type AllocLeg,
 } from "@/lib/planner/allocate";

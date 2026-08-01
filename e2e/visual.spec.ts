@@ -18,10 +18,7 @@ const ROUTES: Record<string, string> = {
   "manager-deposit": `/manager/1/${MANAGER}/deposit`,
   "manager-withdraw": `/manager/1/${MANAGER}/withdraw`,
   "manager-operators": `/manager/1/${MANAGER}/operators`,
-  "manager-recenter": `/manager/1/${MANAGER}/recenter`,
-  "manager-oracle": `/manager/1/${MANAGER}/oracle`,
   pool: `/pool/1/${POOL_ID}`,
-  position: `/position/1/${MANAGER}/${POOL_ID}`,
   // Hard-coded chart models, no live data — see src/app/(e2e)/charts/page.tsx. This is the only route
   // whose plot interiors are NOT masked below, and therefore the only pixel coverage the chart
   // geometry has. E2E-gated, so it 404s in a production build.
@@ -44,7 +41,10 @@ async function prepare(page: Page) {
 
 async function snap(page: Page, id: string, path: string, mode: string, maskPlots = true) {
   const sep = path.includes("?") ? "&" : "?";
-  await page.goto(`${path}${sep}mode=${mode}`, { waitUntil: "networkidle" });
+  const res = await page.goto(`${path}${sep}mode=${mode}`, { waitUntil: "networkidle" });
+  // A deleted route still renders — as not-found.tsx — and a screenshot of it is a perfectly stable
+  // baseline. Three routes were being "covered" that way after recenter and oracle became modals.
+  expect(res?.status(), `${path} did not resolve — is the route still there?`).toBeLessThan(400);
   // Connect the mock wallet (fresh context each test → click the header Connect; the mock connects
   // instantly with no popup) so wallet-gated + owner-only screens render.
   const connect = page.getByRole("button", { name: "Connect", exact: true });

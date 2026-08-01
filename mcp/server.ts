@@ -3,7 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { getAddress, type Account, type Address, type Hex } from "viem";
 import { findConfigPath, loadConfig, resolveRpcUrl, type McpConfig } from "./config.js";
-import { resolveOperatorAccount, checkOperatorAuthorized, envPrivateKey } from "./signer.js";
+import { resolveOperatorAccount, envPrivateKey } from "./signer.js";
 import { PolicyError } from "./policy.js";
 import { SimulateError, type AllocLegInput } from "./write.js";
 import { Runtime } from "./runtime.js";
@@ -13,7 +13,6 @@ import {
   importKeystore,
   importPrivateKey,
   listWallets,
-  nativeBalance,
   resolvePassword,
   unlockFile,
   walletDir,
@@ -121,15 +120,19 @@ async function main() {
   // ---------------------------------------------------------------------------------------------
   let pendingDraft: ConfigDraft | undefined;
 
-  server.tool(
+  server.registerTool(
     "setup_from_manager_url",
-    "Turn a manager page link (https://<app>/manager/<chainId>/<address>) into a config draft: it carries the chain, the manager address and the frontend origin. Verifies the manager on-chain (owner, stable/volatile) when an RPC URL is available. Ask the human for the link and the RPC URL — this server has neither baked in.",
     {
-      url: z.string().describe("Manager page URL, e.g. https://unisafe.envelop.is/manager/42161/0x60723973…"),
-      rpcUrl: z.string().url().optional().describe("RPC endpoint for that chain (usually contains a provider key)"),
-      rpcUrlEnv: z.string().optional().describe("Instead of rpcUrl: name of an env var the MCP client provides"),
-      execute: z.boolean().optional().describe("Allow broadcasting on this chain (default false: propose only)"),
-      label: z.string().max(40).optional(),
+      title: "Draft config from a manager link",
+      description: "Turn a manager page link (https://<app>/manager/<chainId>/<address>) into a config draft: it carries the chain, the manager address and the frontend origin. Verifies the manager on-chain (owner, stable/volatile) when an RPC URL is available. Ask the human for the link and the RPC URL — this server has neither baked in.",
+      inputSchema: {
+        url: z.string().describe("Manager page URL, e.g. https://unisafe.envelop.is/manager/42161/0x60723973…"),
+        rpcUrl: z.url().optional().describe("RPC endpoint for that chain (usually contains a provider key)"),
+        rpcUrlEnv: z.string().optional().describe("Instead of rpcUrl: name of an env var the MCP client provides"),
+        execute: z.boolean().optional().describe("Allow broadcasting on this chain (default false: propose only)"),
+        label: z.string().max(40).optional(),
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     handle(async ({ url, rpcUrl, rpcUrlEnv, execute, label }) => {
       const parsed = parseManagerUrl(url);
@@ -187,12 +190,16 @@ async function main() {
     }),
   );
 
-  server.tool(
+  server.registerTool(
     "setup_write_config",
-    "Write the config drafted by setup_from_manager_url (or a full config passed in `config`) to disk with 0600 permissions, then reconnect this MCP server so it picks it up.",
     {
-      config: z.record(z.string(), z.unknown()).optional().describe("Full config object; defaults to the pending draft"),
-      path: z.string().optional().describe("Where to write; defaults to the resolved config path"),
+      title: "Write the config file",
+      description: "Write the config drafted by setup_from_manager_url (or a full config passed in `config`) to disk with 0600 permissions, then reconnect this MCP server so it picks it up.",
+      inputSchema: {
+        config: z.record(z.string(), z.unknown()).optional().describe("Full config object; defaults to the pending draft"),
+        path: z.string().optional().describe("Where to write; defaults to the resolved config path"),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     handle(async ({ config, path }) => {
       const target = path ?? cfg?.configPath ?? located.path;
@@ -214,10 +221,14 @@ async function main() {
   // is no wallet, no RPC and no manager whitelist, so nothing else could work anyway.
   // ---------------------------------------------------------------------------------------------
   if (!cfg) {
-    server.tool(
+    server.registerTool(
       "get_status",
-      "Server status. In this mode there is no config yet: it reports where the config was looked for and what to do next.",
-      {},
+      {
+        title: "Server status",
+        description: "Server status. In this mode there is no config yet: it reports where the config was looked for and what to do next.",
+        inputSchema: {},
+        annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      },
       handle(async () => ({
         configured: false,
         version: VERSION,
@@ -288,10 +299,14 @@ async function main() {
   );
 
   // ---------------- STATUS ----------------
-  server.tool(
+  server.registerTool(
     "get_status",
-    "Everything needed before acting: config path, operator address and where its key comes from, and per-chain state (name, execute flag, native gas balance, how many ~400k-gas ops it covers, and operator authorization per whitelisted manager). Call first.",
-    {},
+    {
+      title: "Server status",
+      description: "Everything needed before acting: config path, operator address and where its key comes from, and per-chain state (name, execute flag, native gas balance, how many ~400k-gas ops it covers, and operator authorization per whitelisted manager). Call first.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
     handle(async () => ({
       configured: true,
       version: VERSION,
@@ -307,10 +322,14 @@ async function main() {
     })),
   );
 
-  server.tool(
+  server.registerTool(
     "list_chains",
-    "Which chains this server is configured for: chain id, name, whether execution is enabled, the whitelisted managers, and whether an RPC endpoint resolves. Every other tool takes one of these chainIds.",
-    {},
+    {
+      title: "List configured chains",
+      description: "Which chains this server is configured for: chain id, name, whether execution is enabled, the whitelisted managers, and whether an RPC endpoint resolves. Every other tool takes one of these chainIds.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
     handle(async () =>
       Object.values(config.chains).map((chain) => {
         let rpc: string | null = null;
@@ -334,10 +353,14 @@ async function main() {
   );
 
   // ---------------- READ TOOLS (safe, no guard) ----------------
-  server.tool(
+  server.registerTool(
     "get_portfolio",
-    "All open LP positions for a managed manager (UniLens.positions): principal, accrued fees, tick range, live price. `manager` must be whitelisted for that chain in the config.",
-    { chainId: zChainId, manager: zAddress },
+    {
+      title: "Read the portfolio",
+      description: "All open LP positions for a managed manager (UniLens.positions): principal, accrued fees, tick range, live price. `manager` must be whitelisted for that chain in the config.",
+      inputSchema: { chainId: zChainId, manager: zAddress },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
     handle(async ({ chainId, manager }) => {
       const rt = await chainOf(chainId);
       rt.policy.requireManager(manager);
@@ -345,10 +368,14 @@ async function main() {
     }),
   );
 
-  server.tool(
+  server.registerTool(
     "get_manager_config",
-    "Manager config (UniLens.managerConfig): owner, protocol fee bps, treasury, oracle, managed/extra stablecoins with decimals+idle, and configured pools with live prices. Use the decimals to size allocate amounts.",
-    { chainId: zChainId, manager: zAddress },
+    {
+      title: "Read the manager config",
+      description: "Manager config (UniLens.managerConfig): owner, protocol fee bps, treasury, oracle, managed/extra stablecoins with decimals+idle, and configured pools with live prices. Use the decimals to size allocate amounts.",
+      inputSchema: { chainId: zChainId, manager: zAddress },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
     handle(async ({ chainId, manager }) => {
       const rt = await chainOf(chainId);
       rt.policy.requireManager(manager);
@@ -356,10 +383,14 @@ async function main() {
     }),
   );
 
-  server.tool(
+  server.registerTool(
     "list_positions",
-    "Compact position list keyed by salt (salt, poolId, ticks, liquidity, amounts, fees, live price) — the inputs for propose_recenter / propose_claim_fees / propose_reinvest.",
-    { chainId: zChainId, manager: zAddress },
+    {
+      title: "List positions",
+      description: "Compact position list keyed by salt (salt, poolId, ticks, liquidity, amounts, fees, live price) — the inputs for propose_recenter / propose_claim_fees / propose_reinvest.",
+      inputSchema: { chainId: zChainId, manager: zAddress },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
     handle(async ({ chainId, manager }) => {
       const rt = await chainOf(chainId);
       rt.policy.requireManager(manager);
@@ -367,16 +398,20 @@ async function main() {
     }),
   );
 
-  server.tool(
+  server.registerTool(
     "get_pool_price",
-    "Live pool price (StateView.getSlot0): sqrtPriceX96 + current tick + lp fee for a v4 PoolKey. hasSource=false when the chain has no StateView address.",
     {
-      chainId: zChainId,
-      currency0: zAddress,
-      currency1: zAddress,
-      fee: z.number().int().nonnegative(),
-      tickSpacing: z.number().int().positive(),
-      hooks: zAddress.optional(),
+      title: "Read the pool price",
+      description: "Live pool price (StateView.getSlot0): sqrtPriceX96 + current tick + lp fee for a v4 PoolKey. hasSource=false when the chain has no StateView address.",
+      inputSchema: {
+        chainId: zChainId,
+        currency0: zAddress,
+        currency1: zAddress,
+        fee: z.number().int().nonnegative(),
+        tickSpacing: z.number().int().positive(),
+        hooks: zAddress.optional(),
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     handle(async ({ chainId, currency0, currency1, fee, tickSpacing, hooks }) => {
       const rt = await chainOf(chainId);
@@ -390,10 +425,14 @@ async function main() {
     }),
   );
 
-  server.tool(
+  server.registerTool(
     "oracle_status",
-    "Operator-swap guard status: the manager's wired price oracle and its maxDeviationBps. Operator swaps fail-closed unless an oracle is set and the price stays within deviation. Pre-check before a pre-swap allocate/recenter.",
-    { chainId: zChainId, manager: zAddress },
+    {
+      title: "Read the oracle guard status",
+      description: "Operator-swap guard status: the manager's wired price oracle and its maxDeviationBps. Operator swaps fail-closed unless an oracle is set and the price stays within deviation. Pre-check before a pre-swap allocate/recenter.",
+      inputSchema: { chainId: zChainId, manager: zAddress },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
     handle(async ({ chainId, manager }) => {
       const rt = await chainOf(chainId);
       rt.policy.requireManager(manager);
@@ -401,10 +440,14 @@ async function main() {
     }),
   );
 
-  server.tool(
+  server.registerTool(
     "list_operators",
-    "Current operator set for a manager (folded from OperatorSet logs). Confirms whether this server's wallet is authorized.",
-    { chainId: zChainId, manager: zAddress },
+    {
+      title: "List operators",
+      description: "Current operator set for a manager (folded from OperatorSet logs). Confirms whether this server's wallet is authorized.",
+      inputSchema: { chainId: zChainId, manager: zAddress },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
     handle(async ({ chainId, manager }) => {
       const rt = await chainOf(chainId);
       rt.policy.requireManager(manager);
@@ -418,14 +461,18 @@ async function main() {
   );
 
   // ---------------- PROPOSE TOOLS (build + simulate, no broadcast) ----------------
-  server.tool(
+  server.registerTool(
     "propose_allocate",
-    "Build + simulate an allocate (Stable or Volatile). Deploys idle balance into per-pool legs. Amounts are RAW base units (strings); ticks default to a band around the live price. Set `from` (Stable only) for allocateFrom(stable, amount, legs). Returns a decoded plan + intentId; call execute_allocate to broadcast.",
     {
-      chainId: zChainId,
-      manager: zAddress,
-      legs: z.array(zAllocLeg).min(1),
-      from: z.object({ stable: zAddress, amount: zBig }).optional(),
+      title: "Propose an allocate",
+      description: "Build + simulate an allocate (Stable or Volatile). Deploys idle balance into per-pool legs. Amounts are RAW base units (strings); ticks default to a band around the live price. Set `from` (Stable only) for allocateFrom(stable, amount, legs). Returns a decoded plan + intentId; call execute_allocate to broadcast.",
+      inputSchema: {
+        chainId: zChainId,
+        manager: zAddress,
+        legs: z.array(zAllocLeg).min(1),
+        from: z.object({ stable: zAddress, amount: zBig }).optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     handle(async ({ chainId, manager, legs, from }) => {
       const rt = await chainOf(chainId);
@@ -433,18 +480,22 @@ async function main() {
     }),
   );
 
-  server.tool(
+  server.registerTool(
     "propose_recenter",
-    "Build + simulate a recenter (Volatile only): move an open position (by salt) to a new range in one tx (remove → optional rebalancing swap → re-add). Omit ticks to auto-center on the live price keeping current width. `autoBalance` computes the balancing pre-swap. Returns plan + intentId; call execute_recenter.",
     {
-      chainId: zChainId,
-      manager: zAddress,
-      salt: zHex32,
-      newTickLower: z.number().int().optional(),
-      newTickUpper: z.number().int().optional(),
-      slippageBps: z.number().int().min(1).max(5000).optional(),
-      autoBalance: z.boolean().optional(),
-      preSwap: zPreSwap,
+      title: "Propose a recenter",
+      description: "Build + simulate a recenter (Volatile only): move an open position (by salt) to a new range in one tx (remove → optional rebalancing swap → re-add). Omit ticks to auto-center on the live price keeping current width. `autoBalance` computes the balancing pre-swap. Returns plan + intentId; call execute_recenter.",
+      inputSchema: {
+        chainId: zChainId,
+        manager: zAddress,
+        salt: zHex32,
+        newTickLower: z.number().int().optional(),
+        newTickUpper: z.number().int().optional(),
+        slippageBps: z.number().int().min(1).max(5000).optional(),
+        autoBalance: z.boolean().optional(),
+        preSwap: zPreSwap,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     handle(async ({ chainId, ...a }) => {
       const rt = await chainOf(chainId);
@@ -452,20 +503,28 @@ async function main() {
     }),
   );
 
-  server.tool(
+  server.registerTool(
     "propose_claim_fees",
-    "Build + simulate claimFees(salt) — harvest a position's accrued fees to idle (Stable or Volatile). Returns plan + intentId; call execute_claim_fees.",
-    { chainId: zChainId, manager: zAddress, salt: zHex32 },
+    {
+      title: "Propose a fee claim",
+      description: "Build + simulate claimFees(salt) — harvest a position's accrued fees to idle (Stable or Volatile). Returns plan + intentId; call execute_claim_fees.",
+      inputSchema: { chainId: zChainId, manager: zAddress, salt: zHex32 },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
     handle(async ({ chainId, ...a }) => {
       const rt = await chainOf(chainId);
       return { chainId, ...(await rt.writer.proposeClaimFees(a)) };
     }),
   );
 
-  server.tool(
+  server.registerTool(
     "propose_reinvest",
-    "Build + simulate reinvest(leg) (Stable only): compound a position's accrued fees (minus protocol cut) back into the same pool. Returns plan + intentId; call execute_reinvest.",
-    { chainId: zChainId, manager: zAddress, salt: zHex32, slippageBps: z.number().int().min(1).max(5000).optional() },
+    {
+      title: "Propose a reinvest",
+      description: "Build + simulate reinvest(leg) (Stable only): compound a position's accrued fees (minus protocol cut) back into the same pool. Returns plan + intentId; call execute_reinvest.",
+      inputSchema: { chainId: zChainId, manager: zAddress, salt: zHex32, slippageBps: z.number().int().min(1).max(5000).optional() },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
     handle(async ({ chainId, ...a }) => {
       const rt = await chainOf(chainId);
       return { chainId, ...(await rt.writer.proposeReinvest(a)) };
@@ -476,10 +535,14 @@ async function main() {
   // The intent remembers its own chain, so these take no chainId — passing one would just be a way to
   // get it wrong.
   const execTool = (op: string, label: string) =>
-    server.tool(
+    server.registerTool(
       `execute_${op}`,
-      `Re-simulate the proposed ${label} intent at the current block, enforce policy limits, then broadcast it on the intent's own chain and return the tx hash + decoded events. Requires "execute": true for that chain.`,
-      { intentId: zHex32 },
+      {
+        title: "Execute a proposed intent",
+        description: `Re-simulate the proposed ${label} intent at the current block, enforce policy limits, then broadcast it on the intent's own chain and return the tx hash + decoded events. Requires "execute": true for that chain.`,
+        inputSchema: { intentId: zHex32 },
+        annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+      },
       handle(async ({ intentId }) => {
         const rt = requireRuntime();
         const intent = rt.store.get(intentId);
@@ -494,10 +557,14 @@ async function main() {
   execTool("reinvest", "reinvest");
 
   // ---------------- WALLET TOOLS (manage the operator key itself) ----------------
-  server.tool(
+  server.registerTool(
     "get_wallet",
-    "The operator wallet this server signs with: address, key source (keystore file or env), and per-chain native gas balance with roughly how many more operations it covers.",
-    { chainId: zChainId.optional().describe("Limit to one chain; omit for every configured chain") },
+    {
+      title: "Read the operator wallet",
+      description: "The operator wallet this server signs with: address, key source (keystore file or env), and per-chain native gas balance with roughly how many more operations it covers.",
+      inputSchema: { chainId: zChainId.optional().describe("Limit to one chain; omit for every configured chain") },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
     handle(async () => {
       const rt = requireRuntime();
       const status = await rt.status();
@@ -516,20 +583,28 @@ async function main() {
     }),
   );
 
-  server.tool(
+  server.registerTool(
     "list_wallets",
-    "Every keystore in the wallet directory (addresses are read from the files, nothing is decrypted). `managed: true` marks wallets this server created; foreign keystores in a shared Foundry directory are listed but never activated automatically.",
-    {},
+    {
+      title: "List keystores",
+      description: "Every keystore in the wallet directory (addresses are read from the files, nothing is decrypted). `managed: true` marks wallets this server created; foreign keystores in a shared Foundry directory are listed but never activated automatically.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
     handle(async () => {
       const activeFile = runtime?.source.kind === "keystore" ? runtime.source.file : undefined;
       return { dir: walletDir(config), active: activeFile ?? null, wallets: listWallets(config, activeFile) };
     }),
   );
 
-  server.tool(
+  server.registerTool(
     "generate_wallet",
-    "Create a NEW random operator wallet, encrypted into the wallet directory with the configured password. Returns the address only — the private key is never disclosed. The new address is not an operator yet: the manager owner must call setOperator(address,true) and send it gas. Set activate=true to start signing with it immediately.",
-    { label: z.string().max(40).optional(), activate: z.boolean().optional() },
+    {
+      title: "Create a new operator wallet",
+      description: "Create a NEW random operator wallet, encrypted into the wallet directory with the configured password. Returns the address only — the private key is never disclosed. The new address is not an operator yet: the manager owner must call setOperator(address,true) and send it gas. Set activate=true to start signing with it immediately.",
+      inputSchema: { label: z.string().max(40).optional(), activate: z.boolean().optional() },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
     handle(async ({ label, activate }) => {
       const { password, warning } = resolvePassword(config);
       const { address, file } = generateWallet(config, password, label);
@@ -549,16 +624,20 @@ async function main() {
     }),
   );
 
-  server.tool(
+  server.registerTool(
     "import_wallet",
-    "Import an existing wallet into the keystore directory, re-encrypted under the configured password. Sources: keystorePath (a Web3 Secret Storage v3 file — preferred), keystoreJson (inline), or fromEnv=true to migrate a plaintext OPERATOR_PRIVATE_KEY off env. A keystoreJson/password passed as arguments ends up in the conversation transcript; never paste a raw private key. Returns the address only.",
     {
-      keystorePath: z.string().optional(),
-      keystoreJson: z.string().optional(),
-      fromEnv: z.boolean().optional(),
-      password: z.string().optional(),
-      label: z.string().max(40).optional(),
-      activate: z.boolean().optional(),
+      title: "Import an operator wallet",
+      description: "Import an existing wallet into the keystore directory, re-encrypted under the configured password. Sources: keystorePath (a Web3 Secret Storage v3 file — preferred), keystoreJson (inline), or fromEnv=true to migrate a plaintext OPERATOR_PRIVATE_KEY off env. A keystoreJson/password passed as arguments ends up in the conversation transcript; never paste a raw private key. Returns the address only.",
+      inputSchema: {
+        keystorePath: z.string().optional(),
+        keystoreJson: z.string().optional(),
+        fromEnv: z.boolean().optional(),
+        password: z.string().optional(),
+        label: z.string().max(40).optional(),
+        activate: z.boolean().optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     },
     handle(async ({ keystorePath, keystoreJson, fromEnv, password: filePassword, label, activate }) => {
       const { password, warning } = resolvePassword(config);
@@ -576,10 +655,14 @@ async function main() {
     }),
   );
 
-  server.tool(
+  server.registerTool(
     "use_wallet",
-    "Switch the signing wallet to another keystore (by address or file name) without restarting: rebuilds the signer on every chain, drops every pending intent, re-checks on-chain authorization, and remembers the choice across restarts. Only switch when the human asked for it.",
-    { address: zAddress.optional(), file: z.string().optional() },
+    {
+      title: "Switch the signing wallet",
+      description: "Switch the signing wallet to another keystore (by address or file name) without restarting: rebuilds the signer on every chain, drops every pending intent, re-checks on-chain authorization, and remembers the choice across restarts. Only switch when the human asked for it.",
+      inputSchema: { address: zAddress.optional(), file: z.string().optional() },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
     handle(async ({ address, file }) => {
       const entries = listWallets(config);
       const target = file

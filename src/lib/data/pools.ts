@@ -141,6 +141,9 @@ export function looksStable(symbol?: string): boolean {
   return !!symbol && STABLE_SYMBOLS.test(symbol);
 }
 
+// One row of `poolDayData` as the fetchPool query asks for it. Every field arrives as a string.
+type SubgraphDay = { date: string; volumeUSD: string; feesUSD: string; tvlUSD: string };
+
 type SubgraphPool = {
   id: string;
   feeTier: string;
@@ -306,7 +309,7 @@ export async function fetchPool(chainId: number, poolId: string): Promise<PoolSt
     feesUsd: Number(p.feesUSD),
     txCount: Number(p.txCount),
     createdAt: Number(p.createdAtTimestamp),
-    days: (p.poolDayData ?? []).map((d: any) => ({
+    days: (p.poolDayData ?? []).map((d: SubgraphDay) => ({
       date: Number(d.date),
       volumeUsd: Number(d.volumeUSD),
       feesUsd: Number(d.feesUSD),

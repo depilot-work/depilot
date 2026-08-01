@@ -1,4 +1,4 @@
-import { encodeAbiParameters, keccak256, type Address, type Hex } from "viem";
+import { encodeAbiParameters, keccak256, type Hex } from "viem";
 import type { PoolKey, PositionView } from "@/lib/types";
 
 // Client-side liquidity math, ported from Uniswap v4 TickMath + LiquidityAmounts, so the

@@ -328,7 +328,14 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
                     return (
                       <button
                         key={k}
-                        onClick={() => setPicked((s) => { const n = new Set(s); on ? n.delete(k) : n.add(k); return n; })}
+                        onClick={() =>
+                          setPicked((s) => {
+                            const n = new Set(s);
+                            if (on) n.delete(k);
+                            else n.add(k);
+                            return n;
+                          })
+                        }
                         className={`flex w-full items-center gap-3 rounded-[11px] border px-3 py-2.5 text-left transition ${
                           on ? "border-accent-line bg-accent-soft" : "border-line bg-bg hover:border-line2"
                         }`}
