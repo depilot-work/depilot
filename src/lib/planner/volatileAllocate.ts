@@ -1,6 +1,7 @@
 import { encodeAbiParameters, formatUnits, keccak256, parseUnits, type Hex } from "viem";
 import type { PoolKey, PositionView } from "@/lib/types";
 import { poolIdOf, getSqrtRatioAtTick, getLiquidityForAmounts, swapPriceLimit } from "./allocate";
+import { trimDecimals } from "./allocateRow";
 
 // VolatileLPManager.allocate leg builder. Unlike Stable's AllocLeg (poolId-keyed, fixed pool range),
 // a volatile leg carries a caller-chosen `salt`, a PER-CALL `tickLower`/`tickUpper`, and a `minAmountOut`
@@ -96,12 +97,6 @@ export function planVolatileAllocLeg(p: VolatileAllocInput): VolatileAllocLeg {
 // then, if idle is short on one side, the other side is pre-swapped in-pool to fund it (the stable
 // short-side heuristic, value-corrected). Returns null until a USD amount and both token prices are known.
 
-// parseUnits needs a bounded decimal string.
-function trimDec(s: string): string {
-  const [i, f = ""] = s.split(".");
-  return f ? `${i}.${f.slice(0, 6)}` : i;
-}
-
 export type VolatileRowInput = {
   key: PoolKey;
   tickLower: number;
@@ -133,8 +128,8 @@ export type VolatileRowResult = {
 export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | null {
   if (p.usd <= 0 || !p.price0 || !p.price1) return null;
   const half = p.usd / 2;
-  const need0 = parseUnits(trimDec((half / p.price0).toString()), p.dec0);
-  const need1 = parseUnits(trimDec((half / p.price1).toString()), p.dec1);
+  const need0 = parseUnits(trimDecimals((half / p.price0).toString()), p.dec0);
+  const need1 = parseUnits(trimDecimals((half / p.price1).toString()), p.dec1);
   const lp0 = (need0 * 97n) / 100n; // LP at 97% to leave a settle buffer
   const lp1 = (need1 * 97n) / 100n;
 
@@ -154,13 +149,13 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
     // token1 short → swap surplus token0 into token1, covering the deficit (capped by the surplus).
     zeroForOne = true;
     swapUsd = Math.min(half - val1, val0 - half);
-    swapAmountIn = parseUnits(trimDec((swapUsd / p.price0).toString()), p.dec0);
+    swapAmountIn = parseUnits(trimDecimals((swapUsd / p.price0).toString()), p.dec0);
     preSwap = { zeroForOne, swapAmountIn };
   } else if (val0 + EPS < half && val1 > half + EPS) {
     // token0 short → swap surplus token1 into token0.
     zeroForOne = false;
     swapUsd = Math.min(half - val0, val1 - half);
-    swapAmountIn = parseUnits(trimDec((swapUsd / p.price1).toString()), p.dec1);
+    swapAmountIn = parseUnits(trimDecimals((swapUsd / p.price1).toString()), p.dec1);
     preSwap = { zeroForOne, swapAmountIn };
   }
 

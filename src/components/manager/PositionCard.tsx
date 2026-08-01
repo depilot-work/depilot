@@ -18,7 +18,7 @@ import { feesPanelState } from "@/lib/charts/poolFees";
 import { Swatch } from "@/components/charts/Swatch";
 import { SERIES } from "@/components/charts/tokens";
 import { poolIdOf } from "@/lib/planner/allocate";
-import { fmtAge, fmtAmount, fmtDateTime, fmtPoolSharePct, fmtUsd, inRange, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
+import { fmtAge, fmtAmount, fmtDateTime, fmtPoolSharePct, fmtUsd, inRange, priceAtTick, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
 import { feeAprPct, poolSharePct } from "@/lib/valuation";
 import { valueUsd } from "@/lib/pricing/usd";
 import { impermanentLossDetail } from "@/lib/data/positionHistory";
@@ -71,8 +71,12 @@ export function PositionCard({
   const feesState = feesPanelState({ hasSource, isPending, isError, days: pool?.days, poolResolved: !isPending && !isError });
 
   // Human price (token1 per token0) accounting for decimals; tick→price.
-  const dec = t0.decimals - t1.decimals;
-  const priceAt = (tick: number) => 1.0001 ** tick * 10 ** dec;
+  // Bind the decimals as primitives, not via t0/t1 inside the closure: a closure capturing the meta
+  // OBJECTS makes the React Compiler treat them as possibly-mutated and bail out of compiling the
+  // whole component (the same trap the props note further down describes).
+  const dec0 = t0.decimals;
+  const dec1 = t1.decimals;
+  const priceAt = (tick: number) => priceAtTick(tick, dec0, dec1);
   // `undefined` rather than the tick-0 that `tickFromSqrtPriceX96` returns for an unread pool: a
   // marker on a fabricated tick is worse than no marker.
   const curTick = p.sqrtPriceX96 === 0n ? undefined : tickFromSqrtPriceX96(p.sqrtPriceX96);
@@ -93,7 +97,11 @@ export function PositionCard({
 
   // On-demand history + IL (no RPC until the user clicks "Load history").
   const history = usePositionHistory(manager, chainId, p.salt, p.openedAt);
-  const ilDetail = useMemo(() => {
+  // No manual useMemo here on purpose. The hand-written dependency list could not survive `dec0`/`dec1`
+  // being locals rather than property reads (react-hooks/preserve-manual-memoization), and the React
+  // Compiler — enabled in next.config.mjs — infers the correct dependencies for this itself. This is a
+  // pure call over values already in scope, which is exactly what it memoizes well.
+  const ilDetail = (() => {
     const entry = history.data?.entry;
     if (!entry) return undefined;
     return impermanentLossDetail({
@@ -101,12 +109,12 @@ export function PositionCard({
       entry1: entry.amount1,
       now0: p.amount0,
       now1: p.amount1,
-      dec0: t0.decimals,
-      dec1: t1.decimals,
+      dec0,
+      dec1,
       price0: price?.(p.key.currency0),
       price1: price?.(p.key.currency1),
     });
-  }, [history.data, p.amount0, p.amount1, p.key.currency0, p.key.currency1, t0.decimals, t1.decimals, price]);
+  })();
   const il = ilDetail?.pct;
   // Everything this position has earned, at today's prices: unclaimed plus already collected. The
   // diverging chart needs the lifetime figure — comparing only *unclaimed* fees against lifetime

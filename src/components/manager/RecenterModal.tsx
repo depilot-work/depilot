@@ -8,7 +8,7 @@ import { RangeSlider } from "@/components/manager/RangeSlider";
 import { useRecenter } from "@/hooks/useRecenter";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { defaultRecenterRange, planRecenter, recenterPreSwap } from "@/lib/planner/recenter";
-import { fmtAmount, fmtPrice, fmtUsd, tickFromSqrtPriceX96 } from "@/lib/format";
+import { fmtAmount, fmtPrice, fmtUsd, priceAtTick, tickFromSqrtPriceX96 } from "@/lib/format";
 import { valueUsd } from "@/lib/pricing/usd";
 import { friendlyError } from "@/lib/errors";
 import type { PositionView } from "@/lib/types";
@@ -71,8 +71,12 @@ export function RecenterModal({
 
   const t0 = get(position.key.currency0);
   const t1 = get(position.key.currency1);
-  const dec = t0.decimals - t1.decimals;
-  const priceAt = (tick: number) => 1.0001 ** tick * 10 ** dec;
+  // Bind the decimals as primitives, not via t0/t1 inside the closure: a closure capturing the meta
+  // OBJECTS makes the React Compiler treat them as possibly-mutated and bail out of compiling the
+  // whole component (the same trap the props note further down describes).
+  const dec0 = t0.decimals;
+  const dec1 = t1.decimals;
+  const priceAt = (tick: number) => priceAtTick(tick, dec0, dec1);
 
   // Slider domain: a generous band around the live price so the user can both re-center and re-width.
   const domainHalf = Math.max((position.tickUpper - position.tickLower) * 2, spacing * 50);

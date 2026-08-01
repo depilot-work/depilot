@@ -54,8 +54,9 @@ function atDecimals(amount: bigint, from: number, to: number): bigint {
   return to > from ? amount * 10n ** BigInt(to - from) : amount / 10n ** BigInt(from - to);
 }
 
-// parseUnits needs a sane decimal string; cap fractional digits.
-function trimDecimals(s: string): string {
+// parseUnits needs a sane decimal string; cap fractional digits. Shared with volatileAllocate, which
+// had a byte-identical copy under a different name — the 6-digit cap has to move in one place.
+export function trimDecimals(s: string): string {
   const [i, f = ""] = s.split(".");
   return f ? `${i}.${f.slice(0, 6)}` : i;
 }

@@ -1,4 +1,5 @@
 import type { Address, Hex } from "viem";
+import { EPS, fillBalanced, floor2, MIN_USD, tokensOf, weightsFor } from "./waterfill";
 
 // Volatile analogue of optimizeAllocate (src/lib/planner/optimizeAllocate.ts). Because volatile pairs
 // aren't $1-par, buckets are measured in live USD VALUE, not token-par. It fills the "open new" row of
@@ -30,63 +31,7 @@ export type OptimizeVolatileInput = {
 
 export type OptimizeVolatileResult = Record<string, string>; // rowId -> USD string ("12.34", 2dp floored)
 
-const EPS = 1e-9;
-const MIN_USD = 0.01;
-
-function floor2(x: number): number {
-  return Math.floor(x * 100) / 100;
-}
-
-const toks = (p: OptimizeVolatilePool): [string, string] => [p.currency0.toLowerCase(), p.currency1.toLowerCase()];
-
-// Liquidity-proportional weights (relative magnitudes; equal-weight fallback). Same approach as
-// optimizeAllocate.weightsFor — a plain Number ratio, no bigint pre-scaling that could zero small pools.
-function weightsFor(pools: readonly OptimizeVolatilePool[], hasLiquidity: boolean): number[] {
-  const total = pools.reduce((s, p) => s + (p.liquidity > 0n ? p.liquidity : 0n), 0n);
-  if (!hasLiquidity || total === 0n) {
-    const w = pools.length > 0 ? 1 / pools.length : 0;
-    return pools.map(() => w);
-  }
-  const t = Number(total);
-  return pools.map((p) => Number(p.liquidity > 0n ? p.liquidity : 0n) / t);
-}
-
-// Phase A: balanced max-min water-fill (mutates `left`, adds into `x`).
-function fillBalanced(pools: readonly OptimizeVolatilePool[], weights: number[], left: Record<string, number>, x: number[]): void {
-  const active = pools.map((_, i) => weights[i] > 0);
-  // Terminates in ≤ #tokens rounds (each round exhausts ≥1 bucket and freezes touching pools).
-  for (let guard = 0; guard < pools.length + Object.keys(left).length + 2; guard++) {
-    const idx = pools.map((_, i) => i).filter((i) => active[i]);
-    const W = idx.reduce((s, i) => s + weights[i], 0);
-    if (idx.length === 0 || W <= 0) break;
-
-    const rate: Record<string, number> = {};
-    for (const i of idx) {
-      const [a, b] = toks(pools[i]);
-      const r = weights[i] / W / 2;
-      rate[a] = (rate[a] ?? 0) + r;
-      rate[b] = (rate[b] ?? 0) + r;
-    }
-
-    let S = Infinity;
-    for (const [t, r] of Object.entries(rate)) if (r > EPS) S = Math.min(S, (left[t] ?? 0) / r);
-    if (!isFinite(S)) break;
-
-    for (const i of idx) x[i] += (S * weights[i]) / W;
-    for (const [t, r] of Object.entries(rate)) left[t] = (left[t] ?? 0) - r * S;
-
-    const binding = new Set(Object.keys(rate).filter((t) => (left[t] ?? 0) <= EPS));
-    let froze = false;
-    for (const i of idx) {
-      const [a, b] = toks(pools[i]);
-      if (binding.has(a) || binding.has(b)) {
-        active[i] = false;
-        froze = true;
-      }
-    }
-    if (!froze) break;
-  }
-}
+const toks = tokensOf;
 
 // Phase B: distribute each token's leftover VALUE to pools that can deploy it single-sided (partner
 // bucket exhausted). Funds 1:1 in value — a single-sided open of $v consumes ~$v of the funded side

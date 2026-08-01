@@ -7,7 +7,7 @@ import { RangeSlider } from "@/components/manager/RangeSlider";
 import { VolatileAllocRow } from "@/components/manager/VolatileAllocRow";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { rangeAroundTick } from "@/lib/data/pools";
-import { shortAddr } from "@/lib/format";
+import { priceAtTick, shortAddr } from "@/lib/format";
 import type { VolatileRowState } from "@/lib/planner/volatileAllocPlan";
 import type { ManagerPool, PositionView } from "@/lib/types";
 
@@ -55,8 +55,12 @@ export function VolatilePoolTile({
   const sqrt = sqrtPriceX96 ?? 0n;
   const t0 = get(pc.key.currency0);
   const t1 = get(pc.key.currency1);
-  const dec = t0.decimals - t1.decimals;
-  const priceAt = (t: number) => 1.0001 ** t * 10 ** dec;
+  // Bind the decimals as primitives, not via t0/t1 inside the closure: a closure capturing the meta
+  // OBJECTS makes the React Compiler treat them as possibly-mutated and bail out of compiling the
+  // whole component (the same trap the props note further down describes).
+  const dec0 = t0.decimals;
+  const dec1 = t1.decimals;
+  const priceAt = (t: number) => priceAtTick(t, dec0, dec1);
 
   // Open-new range: user override, else a band seeded around the live tick. Reset when the pool moves.
   const seed = useMemo(

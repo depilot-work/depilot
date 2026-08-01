@@ -129,3 +129,11 @@ export function inRange(p: { sqrtPriceX96: bigint; tickLower: number; tickUpper:
   const t = tickFromSqrtPriceX96(p.sqrtPriceX96);
   return t >= p.tickLower && t < p.tickUpper;
 }
+
+// Human price (token1 per token0) at a tick, corrected for the pair's decimal gap. A pool's raw price
+// is token1/token0 in BASE units, so a DAI(18)/USDT(6) pair trades 1:1 near tick -276324, not 0 — the
+// 10**(dec0-dec1) factor is what turns the raw ratio back into the number a person expects to read.
+// Three components had their own two-line copy of this beside their own `dec` subtraction.
+export function priceAtTick(tick: number, decimals0: number, decimals1: number): number {
+  return 1.0001 ** tick * 10 ** (decimals0 - decimals1);
+}

@@ -1,18 +1,10 @@
 import type { Address } from "viem";
 import type { AllocLeg } from "@/lib/planner/allocate";
 import type { Flow } from "@/lib/tx/transfers";
+import { aggregateRows, overspentTokens, spendList as spendListFor, type AllocRowBase } from "./rowAggregate";
 
 // One pool row's contribution to the batch, emitted by AllocRow once its leg is built.
-export type RowState = {
-  leg: AllocLeg;
-  deployUsd: number;
-  swapUsd: number;
-  topup: boolean;
-  c0: Address;
-  c1: Address;
-  used0: bigint;
-  used1: bigint;
-};
+export type RowState = AllocRowBase<AllocLeg>;
 
 export type AllocationPlan = {
   active: RowState[];
@@ -42,37 +34,23 @@ export function deriveAllocationPlan(args: {
   idle: Record<string, bigint>;
 }): AllocationPlan {
   const { rows, source, stables, idle } = args;
-  const active = Object.values(rows).filter((r) => r.deployUsd > 0);
-  const legs = active.map((r) => r.leg);
-  const opens = active.filter((r) => !r.topup).length;
-  const topups = active.filter((r) => r.topup).length;
-  const totalDeploy = active.reduce((s, r) => s + r.deployUsd, 0);
-  const totalSwap = active.reduce((s, r) => s + r.swapUsd, 0);
+  const agg = aggregateRows(rows);
+  const { consumed } = agg;
 
-  const consumed: Record<string, bigint> = {};
-  active.forEach((r) => {
-    const a0 = r.c0.toLowerCase();
-    const a1 = r.c1.toLowerCase();
-    consumed[a0] = (consumed[a0] ?? 0n) + r.used0;
-    consumed[a1] = (consumed[a1] ?? 0n) + r.used1;
-  });
-
-  const sourceUsed = source === "auto" ? 0n : consumed[source.toLowerCase()] ?? 0n;
+  const sourceUsed = source === "auto" ? 0n : (consumed[source.toLowerCase()] ?? 0n);
   const over =
     source === "auto"
-      ? stables.filter((a) => (consumed[a.toLowerCase()] ?? 0n) > (idle[a.toLowerCase()] ?? 0n))
+      ? overspentTokens(stables, consumed, idle)
       : sourceUsed > (idle[source.toLowerCase()] ?? 0n)
         ? [source]
         : [];
 
   const spendList: Flow[] =
     source === "auto"
-      ? stables
-          .filter((a) => (consumed[a.toLowerCase()] ?? 0n) > 0n)
-          .map((a) => ({ token: a, value: consumed[a.toLowerCase()] }))
+      ? spendListFor(stables, consumed)
       : sourceUsed > 0n
         ? [{ token: source, value: sourceUsed }]
         : [];
 
-  return { active, legs, opens, topups, totalDeploy, totalSwap, consumed, sourceUsed, over, spendList };
+  return { ...agg, sourceUsed, over, spendList };
 }
