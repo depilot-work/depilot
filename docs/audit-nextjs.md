@@ -1,5 +1,11 @@
 # Code audit — stablelp-ui (Next.js 14 App Router)
 
+> **SUPERSEDED — historical record, do not act on this file.**
+> Written against Next.js 14.2 and ~9 271 lines. The app is now on Next 16.2 / React 19 at ~19 200
+> lines, and this audit's headline findings ("ESLint is not configured", "No `error.tsx`/`loading.tsx`")
+> were fixed by tasks 001 and 002. Kept because tasks 001–009 cite its section ids as their source.
+> **The current audit is [`audit-2026-08.md`](audit-2026-08.md).**
+
 Scope: the `stablelp-ui` frontend only (Next.js 14.2 App Router, wagmi v2 / viem v2 /
 @tanstack/react-query, ~9,271 lines TS/TSX). Dimensions: structure, duplication, best-practice
 compliance. **This is an assessment — no code was changed.** Fixes are proposed as a prioritized
