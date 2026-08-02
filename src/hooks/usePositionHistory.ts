@@ -69,7 +69,9 @@ export function usePositionHistory(manager: Address | undefined, chainId: number
     loading: oracle.isFetching || scan.isFetching,
     // Only the scan's failure is the user's problem. An oracle that cannot answer is a normal state
     // with a working fallback, so it never surfaces as an error on the card.
-    error: scan.error as Error | undefined,
+    // `?? undefined` because React Query reports "no error" as null, and the declared type said
+    // undefined — harmless where the card tests truthiness, a trap for anything checking === null.
+    error: (scan.error as Error | null) ?? undefined,
     loaded: indexed !== undefined || scan.isSuccess,
     load: async () => {
       if (!manager || !salt || chainId === undefined) return;
