@@ -4,18 +4,49 @@ import { useQuery } from "@tanstack/react-query";
 import { usePublicClient } from "wagmi";
 import type { Address, Hex } from "viem";
 import { fetchPositionHistory, type HistoryClient, type PositionHistory } from "@/lib/data/positionHistory";
+import { fetchManagerHistoryFromApi, saltKey, type ManagerHistory } from "@/lib/data/positionHistoryApi";
 import { factoryFromBlock } from "@/lib/contracts";
 import type { SupportedChainId } from "@config/chains";
 
-// On-demand position history: disabled by default (no RPC until the user clicks). `load()` triggers the
-// scan; it stays cached afterwards. Bounded to the position's lifetime (see fetchPositionHistory).
+// On-demand position history: disabled by default (no request until the user clicks). `load()` asks
+// the oracle first and falls back to the on-chain scan only when the index cannot answer.
+//
+// Two queries, one manual trigger:
+//
+//   ["managerHistory", chainId, manager]        the indexed path — ONE request per manager, so a
+//                                               card with five positions costs one, not five.
+//                                               React Query dedupes the shared key across cards.
+//   ["positionHistory", chainId, manager, salt] the fallback scan, per position and expensive
+//                                               (183 RPC calls, see lib/data/positionHistory.ts).
+//
+// The discriminator is whether the index returned an entry for THIS salt:
+//
+//   * an entry, even one whose `events` is empty → a real answer; render it, run no scan. A position
+//     that exists has at least its `open` marker, so an empty timeline under a present salt means
+//     "nothing has happened yet", not "the index is behind".
+//   * `source: "unsupported"`, or the salt missing from an otherwise fine response → the index cannot
+//     answer for this position (chain not indexed, manager unknown, or the grabber has not caught up
+//     with a just-opened position), so scan.
+//
+// Collapsing those two is the trap task_047 spends a section on: treat "cannot answer" as "no
+// activity" and a position with a year of history renders blank; treat "no activity" as "cannot
+// answer" and every freshly-opened position triggers the burst this replaces.
 export function usePositionHistory(manager: Address | undefined, chainId: number | undefined, salt: Hex | undefined, openedAt: bigint) {
   const cid = chainId as SupportedChainId | undefined;
   const client = usePublicClient({ chainId: cid });
 
-  const q = useQuery<PositionHistory>({
-    queryKey: ["positionHistory", chainId, manager, salt],
+  const oracle = useQuery<ManagerHistory>({
+    queryKey: ["managerHistory", chainId, manager],
     enabled: false, // manual — only runs on load()
+    // Longer than the scan's: the route caches for a minute anyway, and every card on the screen
+    // shares this entry.
+    staleTime: 60_000,
+    queryFn: () => fetchManagerHistoryFromApi(chainId!, manager!),
+  });
+
+  const scan = useQuery<PositionHistory>({
+    queryKey: ["positionHistory", chainId, manager, salt],
+    enabled: false, // manual — only runs when the oracle cannot answer
     staleTime: 5 * 60_000,
     queryFn: () =>
       fetchPositionHistory(
@@ -27,13 +58,29 @@ export function usePositionHistory(manager: Address | undefined, chainId: number
       ),
   });
 
+  const indexed = salt === undefined ? undefined : indexedFor(oracle.data, salt);
+
   return {
-    data: q.data,
-    loading: q.isFetching,
-    error: q.error as Error | undefined,
-    loaded: q.isSuccess,
-    load: () => {
-      if (client && manager && salt) q.refetch();
+    data: indexed ?? scan.data,
+    /** Which path answered — `undefined` until one has. */
+    source: indexed ? ("oracle" as const) : scan.data ? ("chain" as const) : undefined,
+    /** True while the oracle answered from a snapshot taken during an upstream outage. */
+    stale: indexed !== undefined && oracle.data?.stale === true,
+    loading: oracle.isFetching || scan.isFetching,
+    // Only the scan's failure is the user's problem. An oracle that cannot answer is a normal state
+    // with a working fallback, so it never surfaces as an error on the card.
+    error: scan.error as Error | undefined,
+    loaded: indexed !== undefined || scan.isSuccess,
+    load: async () => {
+      if (!manager || !salt || chainId === undefined) return;
+      const { data } = await oracle.refetch();
+      if (indexedFor(data, salt)) return;
+      if (client) scan.refetch();
     },
   };
+}
+
+function indexedFor(history: ManagerHistory | undefined, salt: Hex): PositionHistory | undefined {
+  if (history?.source !== "oracle") return undefined;
+  return history.positions[saltKey(salt)];
 }

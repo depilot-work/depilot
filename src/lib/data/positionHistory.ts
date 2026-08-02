@@ -26,9 +26,13 @@ export type HistoryClient = {
   getTransaction(args: { hash: Hex }): Promise<{ input: Hex }>;
 };
 
+// `block` and `tx` are optional because the oracle path (lib/data/positionHistoryApi.ts) has neither
+// and needs neither: the index resolved the timestamps at write time, and nothing renders a block
+// number. On the scan path below they are always set — it uses `block` to look timestamps up and to
+// order the timeline — so the internal array is typed as ScannedEvent to keep that guarantee local.
 export type HistoryEvent = {
   kind: "open" | "fees" | "reinvest" | "recenter";
-  block: bigint;
+  block?: bigint;
   time?: number; // unix seconds (block timestamp)
   tx?: Hex;
   // kind-specific:
@@ -40,9 +44,11 @@ export type HistoryEvent = {
   liquidity?: bigint;
 };
 
+type ScannedEvent = HistoryEvent & { block: bigint };
+
 export type PositionHistory = {
   events: HistoryEvent[]; // chronological
-  entry?: { amount0: bigint; amount1: bigint; block: bigint };
+  entry?: { amount0: bigint; amount1: bigint; block?: bigint };
   lifetimeFees0: bigint;
   lifetimeFees1: bigint;
   truncated: boolean; // some history may be omitted (hit a scan cap)
@@ -129,7 +135,7 @@ export async function fetchPositionHistory(
   ]);
   let truncated = fees.truncated || reinvest.truncated || recenter.truncated;
 
-  const events: HistoryEvent[] = [];
+  const events: ScannedEvent[] = [];
   let lifetimeFees0 = 0n;
   let lifetimeFees1 = 0n;
 
@@ -170,7 +176,7 @@ export async function fetchPositionHistory(
   // fold in the original (chronological) hash order so `entry.block` is still the FIRST matching tx's
   // block. Sequentially this was 25 round-trips through /api/rpc to the upstream provider.
   const txs = await Promise.all(txHashes.map((hash) => client.getTransaction({ hash }).catch(() => undefined)));
-  let entry: PositionHistory["entry"];
+  let entry: { amount0: bigint; amount1: bigint; block: bigint } | undefined;
   txHashes.forEach((hash, i) => {
     const tx = txs[i];
     if (!tx) return;
