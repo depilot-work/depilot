@@ -9,6 +9,13 @@
 //
 // Ordering is part of the contract: callers fold logs chronologically (operators.ts keeps the last
 // OperatorSet per address), so spans are emitted in block order even though they run concurrently.
+//
+// Every request this module issues goes through the shared `rpcBudget`, so three concurrent scans
+// share one allowance rather than each getting its own. Before that, one "Load history" click issued
+// 183 requests, 95 of them inside a single second, and 57 came back 429 — which this scanner then
+// absorbed as skipped spans and a `truncated` flag, i.e. a silently incomplete render.
+
+import { isRateLimited, rpcBudget } from "@/lib/data/rpcBudget";
 
 export type LogClient = {
   getBlockNumber(): Promise<bigint>;
@@ -21,7 +28,14 @@ export type ScanOptions = {
   from?: bigint;
   latest: bigint;
   chunk?: bigint;
-  /** Spans in flight at once. Enough to keep a long history fast, few enough not to trip a per-second rate limit. */
+  /**
+   * How many spans of THIS scan are queued against the shared budget at once.
+   *
+   * A fairness knob, not a safety one — the rate limit lives in `rpcBudget`. (It used to be
+   * described as "few enough not to trip a per-second rate limit", which is precisely the belief the
+   * measurement disproved: at an 11 ms p50, six in flight is ~545 req/s.) Bounding it still matters
+   * so a scan with hundreds of spans cannot starve a concurrent one behind it.
+   */
   concurrency?: number;
   /** Hard cap on spans. Past it the scan stops and reports `truncated`. */
   maxChunks?: number;
@@ -50,14 +64,16 @@ export async function scanLogRange(query: RangeQuery, opts: ScanOptions): Promis
 
   // Small range (a freshly-deployed chain, or a short-lived position): one query covers it.
   if (latest <= from || latest - from <= chunk) {
-    return { logs: await query(from, latest), truncated: false };
+    return { logs: await rpcBudget.run(() => query(from, latest)), truncated: false };
   }
 
   if (opts.tryFullRange) {
     try {
-      return { logs: await query(from, latest), truncated: false };
-    } catch {
-      // Range-limited provider — fall through to chunking.
+      return { logs: await rpcBudget.run(() => query(from, latest)), truncated: false };
+    } catch (e) {
+      // Range-limited provider — fall through to chunking. This is the request that earns a 413 on
+      // Base and Arbitrum, so it is budgeted like any other and its rejection counts as push-back.
+      if (isRateLimited(e)) rpcBudget.penalize();
     }
   }
 
@@ -76,23 +92,38 @@ export async function scanLogRange(query: RangeQuery, opts: ScanOptions): Promis
   // throwing loses the whole scan, which is how an empty manager list happened on Base.
   const runSpan = async ([lo, hi]: [bigint, bigint]): Promise<unknown[] | undefined> => {
     try {
-      return await query(lo, hi);
-    } catch {
+      return await rpcBudget.run(() => query(lo, hi));
+    } catch (e) {
+      // The retry used to fire with NO delay, straight back into the wall that had just rejected it —
+      // and a 429 is a fast rejection, so being throttled made the loop re-fire sooner. Penalise
+      // first, then wait, and hold the wait OUTSIDE both `run` calls: sleeping while holding a permit
+      // would idle a slot of a budget whose whole job is to keep slots moving.
+      if (isRateLimited(e)) rpcBudget.penalize();
+      await sleep(RETRY_DELAY_MS + Math.random() * RETRY_JITTER_MS);
       try {
-        return await query(lo, hi);
-      } catch {
+        return await rpcBudget.run(() => query(lo, hi));
+      } catch (e2) {
+        if (isRateLimited(e2)) rpcBudget.penalize();
         return undefined;
       }
     }
   };
 
+  // `map` is index-keyed, so spans come back in block order however they complete — the ordering the
+  // callers' folds depend on, now guaranteed by construction rather than by serialised batches.
+  const spans = await rpcBudget.map(ranges, runSpan, concurrency);
+
   const logs: unknown[] = [];
-  for (let i = 0; i < ranges.length; i += concurrency) {
-    const batch = await Promise.all(ranges.slice(i, i + concurrency).map(runSpan));
-    for (const spanLogs of batch) {
-      if (spanLogs === undefined) truncated = true;
-      else logs.push(...spanLogs);
-    }
+  for (const spanLogs of spans) {
+    if (spanLogs === undefined) truncated = true;
+    else logs.push(...spanLogs);
   }
   return { logs, truncated };
+}
+
+const RETRY_DELAY_MS = 250;
+const RETRY_JITTER_MS = 250;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
 }

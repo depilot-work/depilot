@@ -344,25 +344,60 @@ The asymmetry is deliberate on the oracle side: every error routes here to the s
 always recoverable. The one unrecoverable answer is a false `200 []`, which is why the endpoint
 rejects an unindexed chain and an unknown manager instead of returning an empty array for them.
 
-### Next — the client side, which is what remains
+### The client side — built 02.08.2026
 
-The endpoint exists now, so this is no longer blocked. Still to build:
+* `src/app/api/managers/[chainId]/[manager]/history/route.ts` — the proxy. Maps the status codes
+  above onto `{ source, positions }` so the browser never talks to `api.envelop.is` directly.
+  Caching follows `/api/pools/[chainId]` (`unstable_cache` + tags + an in-process `lastGood`) with
+  one deliberate difference: an **empty answer IS cached** here, because a manager with nothing
+  indexed is a real state rather than a flapping upstream. Only a *transient* failure may be served
+  from `lastGood`; a 400/404 never is, since "not indexed" and "unknown manager" are answers.
+* `src/lib/data/positionHistoryOracle.ts` (server) and `positionHistoryApi.ts` (browser) — the two
+  halves of the mapping, decimal strings preserved end to end and anything that is not a plain run of
+  digits dropped rather than coerced, because every one of them ends in `BigInt()`.
+* `usePositionHistory` — oracle first, scan as fallback, manual trigger and query keys unchanged.
+  The oracle query is keyed `["managerHistory", chainId, manager]`, so **every card on a manager page
+  shares one request** and one card's click serves the rest.
+* The discriminator is whether the index returned an entry for **this salt**. An entry with an empty
+  `events` is a real answer (a position that exists has at least its `open` marker). A missing salt
+  is not: the grabber may not have caught up with a position opened seconds ago, so that falls back.
 
-1. A proxy route (`src/app/api/positions/[chainId]/[manager]/history/route.ts` or similar) that calls
-   the oracle, maps the status codes above onto `{ source, positions }`, and never lets the browser
-   talk to `api.envelop.is` directly — same reasoning as `/api/managers`, one place to normalise the
-   shape.
-2. Caching: copy `/api/pools/[chainId]/route.ts` (`unstable_cache` + tags + an in-process `lastGood` +
-   never-cache-an-empty), **not** `/api/managers` — position history is per-position rather than
-   per-wallet, so unlike the manager list it is safe in a shared/CDN cache.
-3. `usePositionHistory` gains the oracle path with the on-chain scan as fallback, keeping its manual
-   (`enabled: false`) trigger and `["positionHistory", chainId, manager, salt]` key.
-4. One call per **manager**, not per position — the card renders several positions from a single
-   response, which is the reason the granularity changed.
+Cross-check while both paths are alive: `lifetimeFees0/1` must match exactly. The first real
+`FeesCollected` on 42161 landed the same day (`0.00000041 WBTC + 0.0219 USDC` on salt `0x8cd1b9d4…`),
+and the card renders it from the index — so the comparison is now possible and worth doing on the
+next collection.
 
-Cross-check while both paths are alive: `lifetimeFees0/1` must match exactly. Note that as of
-02.08.2026 no `FeesCollected` has been emitted on 42161 at all, so every `lifetime_fees` is `"0"`
-today and that comparison cannot be made yet — the first real fee collection is the moment to do it.
+---
+
+## Measured — 02.08.2026
+
+Rig: `e2e/rpc-scenarios.mjs` against `npm run start:e2e`, driven at the reference Volatile manager
+(`RPC_SCENARIO_CHAIN=42161 RPC_SCENARIO_MANAGER=0x60723973…64b`), read with
+`node scripts/rpc-stats.mjs <log> --phases <scenarios-stdout>`.
+
+| scenario | before (audit) | after oracle path | after `rpcBudget` |
+|---|---:|---:|---:|
+| position-history requests | 183 | **4** | 4 |
+| position-history peak/s | 95 | **3** | 3 |
+| position-history 429s | 57 | **0** | 0 |
+| manager-operators requests | — | 524 | **434** |
+| manager-operators peak/s | — | 89 | **32** |
+| manager-operators non-2xx | — | 91 (429, 413) | **1 (413)** |
+| whole-run peak/s | 95 | 89 | **32** |
+| whole-run non-2xx | 92 | 91 | **1** |
+
+**The gate passes: zero 429s, and the single remaining non-2xx is the one deliberate `tryFullRange`
+413.** The `position-history` scenario now issues no `eth_getLogs` at all — its four requests are the
+page's own reads, and the history itself comes from one call to the proxy.
+
+Peak lands at 32/s rather than the ~25 the design aimed for, and that is expected arithmetic rather
+than a miss: a 20/s bucket with a burst of 8 can issue 28 in the first second, and the page's wagmi
+Multicall3 traffic is deliberately not under this budget. The number to watch is the 429 count, which
+is what `penalize()` steers on.
+
+Both bursts were real and they had different causes, which is why both fixes were needed: history was
+**four salt-filtered scans plus two unbounded fan-outs**, now one indexed request; operators is a
+single genuine scan of a long range, which no endpoint removes — only pacing does.
 
 ---
 

@@ -14,8 +14,10 @@ import { readFileSync } from "node:fs";
 const file = process.argv[2];
 const labelIdx = process.argv.indexOf("--label");
 const label = labelIdx > -1 ? process.argv[labelIdx + 1] : undefined;
+const phaseIdx = process.argv.indexOf("--phases");
+const phaseFile = phaseIdx > -1 ? process.argv[phaseIdx + 1] : undefined;
 if (!file) {
-  console.error("usage: node scripts/rpc-stats.mjs <log.jsonl> [--label name]");
+  console.error("usage: node scripts/rpc-stats.mjs <log.jsonl> [--label name] [--phases scenarios-stdout.txt]");
   process.exit(1);
 }
 
@@ -117,5 +119,41 @@ for (const [src, list] of bySrc) {
 
   const chains = [...new Set(list.map((r) => r.chain))].sort((a, b) => a - b);
   console.log(`chains exercised: ${chains.join(", ")}`);
+  console.log();
+}
+
+// Per-scenario attribution. The totals above mix a whole run together, but the pass/fail numbers in
+// the tasks are per scenario ("position-history: 183 requests, 95/s, 57 429s"), so without this the
+// gate is read by hand off epoch timestamps every time. `e2e/rpc-scenarios.mjs` prints
+// `[phase] <epoch> begin|end <name>` — pipe its stdout to a file and pass it here.
+if (phaseFile) {
+  const phases = [];
+  const marks = readFileSync(phaseFile, "utf8")
+    .split("\n")
+    .map((l) => l.match(/^\[phase\] (\d+) (begin|end) (.+)$/))
+    .filter(Boolean);
+  for (const [, t, kind, name] of marks) {
+    if (kind === "begin") phases.push({ name, from: Number(t) });
+    else {
+      const open = [...phases].reverse().find((p) => p.name === name && p.to === undefined);
+      if (open) open.to = Number(t);
+    }
+  }
+
+  console.log(`## per scenario`);
+  console.log();
+  console.log(`| scenario | requests | peak/s | non-2xx | eth_getLogs |`);
+  console.log(`|---|---:|---:|---:|---:|`);
+  for (const p of phases) {
+    if (p.to === undefined) continue;
+    const inWin = rows.filter((r) => r.t >= p.from && r.t <= p.to);
+    const bad = inWin.filter((r) => (r.st ?? 200) >= 400);
+    const codes = [...new Set(bad.map((r) => r.st))].sort();
+    const logs = inWin.filter((r) => (r.m ?? []).includes("eth_getLogs")).length;
+    console.log(
+      `| ${p.name} | ${inWin.length} | ${peakWindow(inWin.map((r) => r.t), 1000)} | ` +
+        `${bad.length}${bad.length ? ` (${codes.join(", ")})` : ""} | ${logs} |`,
+    );
+  }
   console.log();
 }

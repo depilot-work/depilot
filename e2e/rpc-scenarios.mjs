@@ -11,9 +11,14 @@
 import { chromium } from "@playwright/test";
 
 const BASE = process.env.SHOT_BASE || "http://localhost:3210";
-const MANAGER = "0xb70Ec5C94a352646B210BC1c538B151Aa24D1E0D"; // mainnet, real positions
+// Overridable, and it matters for the history scenario: the default is a mainnet manager where the
+// "Load history" button does not exist, so that scenario prints "no Load history button" and measures
+// nothing. A before/after comparison has to drive the SAME position — e.g.
+// RPC_SCENARIO_CHAIN=42161 RPC_SCENARIO_MANAGER=0x60723973ABF3BBC2ce7EB4400B728390D55e264b.
+const MANAGER = process.env.RPC_SCENARIO_MANAGER || "0xb70Ec5C94a352646B210BC1c538B151Aa24D1E0D";
+const CHAIN = process.env.RPC_SCENARIO_CHAIN || "1";
 const POOL_ID = "0x0fb0e40cec3bb23e13abc585958a93c796fbea56955e19a23727a716a0423239";
-const M = `${BASE}/manager/1/${MANAGER}`;
+const M = `${BASE}/manager/${CHAIN}/${MANAGER}`;
 
 const marks = [];
 const mark = (name) => {
@@ -123,7 +128,9 @@ await scenario(browser, "position-history", async (p) => {
   const load = p.getByRole("button", { name: /load history/i }).first();
   if (await load.count()) {
     await load.click().catch(() => {});
-    await settle(p, 25_000);
+    // 45s, not 25s: once requests are paced, late ones land after a shorter window closes the
+    // context and go uncounted — which would read as an improvement rather than a delay.
+    await settle(p, 45_000);
   } else {
     console.log("  (no Load history button — stable manager, or no open position?)");
   }

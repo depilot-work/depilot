@@ -1,6 +1,7 @@
-import { decodeEventLog, decodeFunctionData, formatUnits, parseAbiItem, type Address, type Hex } from "viem";
+import { decodeEventLog, decodeFunctionData, formatUnits, parseAbiItem, toEventSelector, type Address, type Hex } from "viem";
 import { VolatileLPManagerAbi } from "@abi/index";
 import { scanLogRange, type ScanResult } from "@/lib/data/logScan";
+import { rpcBudget } from "@/lib/data/rpcBudget";
 
 // On-demand position history for a Volatile manager. Only three events are salt-keyed
 // (FeesCollected/Reinvested/Recentered) — the open (`Allocated`) carries no salt, so the entry basket
@@ -102,15 +103,27 @@ export async function blockAtTime(
 }
 
 // Single full-range query first; chunk only if the provider rejects the span (Base's 10k cap).
-function scanLogs(
-  client: HistoryClient,
-  args: { address: Address; event: ReturnType<typeof parseAbiItem>; salt?: Hex },
-  from: bigint,
-  latest: bigint,
-): Promise<ScanResult> {
+//
+// All four events share the address and the range, and topics[0] is an OR list, so viem's PLURAL
+// `events` fetches them in ONE eth_getLogs instead of four — the difference between ~140 span
+// requests per click and ~35.
+//
+// Two things about plural `events`, both load-bearing:
+//   * viem passes `args: undefined` when `events` is plural, so the salt is NOT filtered upstream.
+//     It has to be filtered here, on topics[1] — all three salt-keyed events declare `salt` as their
+//     only indexed parameter, so it always sits in topic position 1.
+//   * Do NOT pass `args: { salt }` alongside plural events. viem's `includesArgs` looks the key up in
+//     each event's inputs and rejects the log when it is absent, and `Allocated` has no `salt` input
+//     — so every Allocated log would be dropped silently, taking the entry basket with it.
+function scanAllEvents(client: HistoryClient, manager: Address, from: bigint, latest: bigint): Promise<ScanResult> {
   return scanLogRange(
     (lo, hi) =>
-      client.getLogs({ address: args.address, event: args.event, args: args.salt ? { salt: args.salt } : undefined, fromBlock: lo, toBlock: hi }),
+      client.getLogs({
+        address: manager,
+        events: [FEES_COLLECTED, REINVESTED, RECENTERED, ALLOCATED],
+        fromBlock: lo,
+        toBlock: hi,
+      }),
     { from, latest, chunk: CHUNK, maxChunks: MAX_CHUNKS, tryFullRange: true },
   );
 }
@@ -128,54 +141,66 @@ export async function fetchPositionHistory(
   const openBlock = openedAt > 0n ? await blockAtTime(client, openedAt, latest, minBlock) : minBlock;
   const from = openBlock > 8n ? openBlock - 8n : 0n;
 
-  const [fees, reinvest, recenter] = await Promise.all([
-    scanLogs(client, { address: manager, event: FEES_COLLECTED, salt }, from, latest),
-    scanLogs(client, { address: manager, event: REINVESTED, salt }, from, latest),
-    scanLogs(client, { address: manager, event: RECENTERED, salt }, from, latest),
-  ]);
-  let truncated = fees.truncated || reinvest.truncated || recenter.truncated;
+  const scan = await scanAllEvents(client, manager, from, latest);
+  let truncated = scan.truncated;
+
+  // Demux by topics[0], filtering the salt-keyed ones on topics[1] (see scanAllEvents).
+  const saltTopic = salt.toLowerCase();
+  const byTopic = (event: ReturnType<typeof parseAbiItem>) => {
+    const hash = topicHash(event);
+    return (scan.logs as RawLog[]).filter((l) => l.topics[0]?.toLowerCase() === hash);
+  };
+  const forSalt = (logs: RawLog[]) => logs.filter((l) => l.topics[1]?.toLowerCase() === saltTopic);
 
   const events: ScannedEvent[] = [];
   let lifetimeFees0 = 0n;
   let lifetimeFees1 = 0n;
 
-  for (const l of fees.logs) {
+  for (const l of forSalt(byTopic(FEES_COLLECTED))) {
     const d = safeDecode(l, FEES_COLLECTED);
     if (!d) continue;
     const a = d.args as { fees0: bigint; fees1: bigint };
     lifetimeFees0 += a.fees0;
     lifetimeFees1 += a.fees1;
-    events.push({ kind: "fees", block: (l as RawLog).blockNumber, tx: (l as RawLog).transactionHash, fees0: a.fees0, fees1: a.fees1 });
+    events.push({ kind: "fees", block: l.blockNumber, tx: l.transactionHash, fees0: a.fees0, fees1: a.fees1 });
   }
-  for (const l of reinvest.logs) {
+  for (const l of forSalt(byTopic(REINVESTED))) {
     const d = safeDecode(l, REINVESTED);
     if (!d) continue;
     const a = d.args as { addedLiquidity: bigint };
-    events.push({ kind: "reinvest", block: (l as RawLog).blockNumber, tx: (l as RawLog).transactionHash, addedLiquidity: a.addedLiquidity });
+    events.push({ kind: "reinvest", block: l.blockNumber, tx: l.transactionHash, addedLiquidity: a.addedLiquidity });
   }
-  for (const l of recenter.logs) {
+  for (const l of forSalt(byTopic(RECENTERED))) {
     const d = safeDecode(l, RECENTERED);
     if (!d) continue;
     const a = d.args as { newTickLower: number; newTickUpper: number; liquidity: bigint };
     events.push({
       kind: "recenter",
-      block: (l as RawLog).blockNumber,
-      tx: (l as RawLog).transactionHash,
+      block: l.blockNumber,
+      tx: l.transactionHash,
       tickLower: a.newTickLower,
       tickUpper: a.newTickUpper,
       liquidity: a.liquidity,
     });
   }
 
-  // Entry basket: sum the allocate-leg desired amounts for this salt across the position's allocate txs.
-  const alloc = await scanLogs(client, { address: manager, event: ALLOCATED }, from, latest);
-  truncated = truncated || alloc.truncated;
-  const txHashes = [...new Set((alloc.logs as RawLog[]).map((l) => l.transactionHash))].slice(0, MAX_OPEN_TXS);
-  if ((alloc.logs as RawLog[]).length > MAX_OPEN_TXS) truncated = true;
+  // Entry basket: sum the allocate-leg desired amounts for this salt across the position's allocate
+  // txs. Allocated carries no salt (the event holds only the leg count), so it is not salt-filtered
+  // here — the calldata decode below is what attributes legs to this position.
+  const allocLogs = byTopic(ALLOCATED);
+  const txHashes = [...new Set(allocLogs.map((l) => l.transactionHash))].slice(0, MAX_OPEN_TXS);
+  if (allocLogs.length > MAX_OPEN_TXS) truncated = true;
   // Up to MAX_OPEN_TXS (25) receipts with no data dependency between them — fetch concurrently, then
   // fold in the original (chronological) hash order so `entry.block` is still the FIRST matching tx's
   // block. Sequentially this was 25 round-trips through /api/rpc to the upstream provider.
-  const txs = await Promise.all(txHashes.map((hash) => client.getTransaction({ hash }).catch(() => undefined)));
+  // Through the budget, not a bare Promise.all: this used to fan out to 25 concurrent getTransaction
+  // calls. `map` bounds how many are queued and preserves index order, so the fold below still sees
+  // the ORIGINAL chronological hash order and `entry.block` is still the first matching tx's block;
+  // the `run` inside is what paces them. (`map` takes no permit of its own, so this is one acquire
+  // deep, not two.)
+  const txs = await rpcBudget.map(txHashes, (hash) =>
+    rpcBudget.run(() => client.getTransaction({ hash })).catch(() => undefined),
+  );
   let entry: { amount0: bigint; amount1: bigint; block: bigint } | undefined;
   txHashes.forEach((hash, i) => {
     const tx = txs[i];
@@ -185,25 +210,37 @@ export async function fetchPositionHistory(
       entry = {
         amount0: (entry?.amount0 ?? 0n) + leg.amount0Desired,
         amount1: (entry?.amount1 ?? 0n) + leg.amount1Desired,
-        block: entry?.block ?? (alloc.logs as RawLog[]).find((l) => l.transactionHash === hash)!.blockNumber,
+        block: entry?.block ?? allocLogs.find((l) => l.transactionHash === hash)!.blockNumber,
       };
     }
   });
   if (entry) events.push({ kind: "open", block: entry.block });
 
-  // Resolve block timestamps (dedupe blocks).
+  // Resolve block timestamps (dedupe blocks), likewise bounded rather than one unbounded fan-out.
   const blocks = [...new Set(events.map((e) => e.block.toString()))];
   const times = new Map<string, number>();
-  await Promise.all(
-    blocks.map(async (b) => {
-      const { timestamp } = await client.getBlock({ blockNumber: BigInt(b) }).catch(() => ({ timestamp: 0n }));
-      times.set(b, Number(timestamp));
-    }),
-  );
+  await rpcBudget.map(blocks, async (b) => {
+    const { timestamp } = await rpcBudget
+      .run(() => client.getBlock({ blockNumber: BigInt(b) }))
+      .catch(() => ({ timestamp: 0n }));
+    times.set(b, Number(timestamp));
+  });
   events.forEach((e) => (e.time = times.get(e.block.toString())));
   events.sort((a, b) => (a.block === b.block ? 0 : a.block < b.block ? -1 : 1));
 
   return { events, entry, lifetimeFees0, lifetimeFees1, truncated };
+}
+
+// topics[0] of an event, memoised: the demux runs it once per event per call and it is a keccak hash
+// of a fixed signature.
+const topicCache = new Map<ReturnType<typeof parseAbiItem>, string>();
+function topicHash(event: ReturnType<typeof parseAbiItem>): string {
+  let hash = topicCache.get(event);
+  if (hash === undefined) {
+    hash = toEventSelector(event as Parameters<typeof toEventSelector>[0]).toLowerCase();
+    topicCache.set(event, hash);
+  }
+  return hash;
 }
 
 function safeDecode(l: unknown, event: ReturnType<typeof parseAbiItem>) {
