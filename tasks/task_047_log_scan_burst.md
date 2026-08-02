@@ -242,37 +242,71 @@ Secondary benefits: `truncated` disappears entirely (an index has full history, 
 capped" caveat and its distorted fee totals go away), and the `MAX_CHUNKS` ceiling — 200 × 10 000 =
 2 M blocks, **under a week on Arbitrum** — stops silently bounding how far back a position can be read.
 
-### Proposed endpoint
+### The endpoint — shipped 02.08.2026, live on prod
 
-Shaped like the existing one so it fits the same client:
+Built as `apiservice` task 008 on top of `grabber` task 056. **Public, no `Authorization` header.**
 
 ```
-GET /v2/positions/{chainId}/{manager}/{salt}/history
+GET https://api.envelop.is/v2/managers/{chain_id}/{manager_address}/history?salt=&page=&size=
+GET https://stage.api.envelop.is/v2/managers/{chain_id}/{manager_address}/history?salt=&page=&size=
 ```
 
-Response — a bare JSON object; all token amounts are **base-unit decimal strings** (they are `uint256`
-on-chain and JSON has no bigint), `time` is unix seconds:
+Machine-readable spec: **https://api.envelop.is/openapi.json** (`operationId: v2_manager_position_history`),
+rendered at https://api.envelop.is/docs. The docstring there is the authoritative contract; this
+section is the client-side reading of it.
+
+**Granularity moved from position to manager.** This section originally proposed
+`/v2/positions/{chainId}/{manager}/{salt}/history`; what shipped is keyed by manager and returns an
+**array** of the objects below, because a manager card shows several positions at once and per
+position would be N requests per screen. `?salt=` narrows it to exactly one and is the direct
+equivalent of the proposal.
 
 ```jsonc
-{
+[{
   "chain_id": 42161,
-  "manager_address": "0x467A…",
-  "salt": "0x…",                       // bytes32
-  "opened_at": 1749000000,             // unix s; the synthetic "open" marker
-  "entry_amount0": "1000000",          // from decoded allocate calldata
-  "entry_amount1": "500000000000000000",
-  "lifetime_fees0": "12345",
-  "lifetime_fees1": "6789",
+  "manager_address": "0x60723973…",
+  "salt": "0x8cd1b9d4…",               // bytes32
+  "pool_id": "0x70bf44c3…",            // NEW - see below
+  "opened_at": 1784711609,             // unix s, NULLABLE; the synthetic "open" marker
+  "entry_amount0": "7274",             // NULLABLE - see below
+  "entry_amount1": "4758831",
+  "lifetime_fees0": "0",               // never null
+  "lifetime_fees1": "0",
   "events": [
-    { "kind": "fees",     "time": 1749100000, "fees0": "100", "fees1": "200" },
-    { "kind": "recenter", "time": 1749200000, "tick_lower": -60, "tick_upper": 60 },
-    { "kind": "reinvest", "time": 1749300000 }
+    { "kind": "open",     "time": 1784711609 },
+    { "kind": "fees",     "time": 1784720000, "fees0": "100", "fees1": "200" },
+    { "kind": "recenter", "time": 1784726900, "tick_lower": 53400, "tick_upper": 75300 },
+    { "kind": "reinvest", "time": 1784730000 }
   ]
-}
+}]
 ```
 
-Ordering: ascending by `(block, log_index)`. Unknown fields are ignored by the client, so the index may
-return more (block numbers, tx hashes) without a client release.
+Ordering: ascending by `(block, log_index)`, and the `open` marker is always first. Unknown fields are
+ignored by the client, so the index may return more without a client release. Paging (`page` from 1,
+`size` default 20 / max 100) applies to **positions, never to events** — an event list is never cut,
+which is the whole point of replacing the scanner.
+
+Four things differ from what this section originally asked for, and each changes client code:
+
+* **`pool_id` is new, and for a Volatile manager it is the only place that link exists.** There the
+  salt is chosen by the caller and no manager event emits the `salt → poolId` pair. `PositionCard`
+  derives it locally today (`poolIdOf(p.key)`); on the oracle path it can be taken straight from here.
+* **`entry_amount0/1` may be `null`, and that is not zero** — it means the price to split the
+  liquidity by was unavailable at that block. Render the IL block only when both are present, the same
+  way it is suppressed today when `entry` is absent. `lifetime_fees0/1` are never null: no fee events
+  means exactly `"0"`.
+* **`time` and `opened_at` are nullable.** There is no block timestamp in the oracle's LP tables; times
+  are interpolated from `public.chain_time`, which has a feed only for chains **1 and 42161**. On
+  130 / 1301 / 8453 every timestamp comes back `null` and the `open` marker is omitted entirely —
+  `feeEvents.ts` already counts a falsy `time` into `omitted`, so this degrades the way it already
+  does, but on those three chains the chart is empty until the oracle's time grabbers are switched on.
+* **`entry_amount0/1` read lower than what the scanner computes, by design.** The index sums what the
+  allocate transactions actually deployed; `positionHistory.ts:164-185` sums `amount0Desired` /
+  `amount1Desired` from calldata, i.e. an upper bound. A gap in that direction is expected. A gap in
+  the other direction is a bug.
+
+`truncated` is not returned at all — an index has full history, so on the oracle path the field is
+simply absent and should be treated as `false`.
 
 ### The client contract — three-valued, not two
 
@@ -296,12 +330,39 @@ History needs **three** states, because it keeps one the manager list does not h
 A position that genuinely has no events yet and an index that is down must not look the same, or every
 freshly-opened position triggers the 79-request scan this task just finished shrinking.
 
-### Not now
+**How the shipped endpoint expresses that**, since it has no `source` field of its own — the proxy
+route has to map status codes onto it:
 
-No client code is written against an endpoint that does not exist. When it does, the caching pattern to
-copy is `/api/pools/[chainId]/route.ts` (`unstable_cache` + tags + an in-process `lastGood` +
-never-cache-an-empty), **not** `/api/managers` — position history is per-position rather than
-per-wallet, so unlike the manager list it is safe in a shared/CDN cache.
+| HTTP | meaning | maps to |
+|---|---|---|
+| `200` with rows, or `200 []`, or `events: []` | a real answer: the manager is known, this is all the index has | `source: "oracle"` — render, **do not** fall back |
+| `400` | chain has no LP indexing (body lists the ones that do) | `source: "unsupported"` |
+| `404` | address is not a known LP manager, or this manager has no position under that `salt` | `source: "unsupported"` |
+| `500` | index could not answer | `source: "unsupported"` |
+
+The asymmetry is deliberate on the oracle side: every error routes here to the scan, so an error is
+always recoverable. The one unrecoverable answer is a false `200 []`, which is why the endpoint
+rejects an unindexed chain and an unknown manager instead of returning an empty array for them.
+
+### Next — the client side, which is what remains
+
+The endpoint exists now, so this is no longer blocked. Still to build:
+
+1. A proxy route (`src/app/api/positions/[chainId]/[manager]/history/route.ts` or similar) that calls
+   the oracle, maps the status codes above onto `{ source, positions }`, and never lets the browser
+   talk to `api.envelop.is` directly — same reasoning as `/api/managers`, one place to normalise the
+   shape.
+2. Caching: copy `/api/pools/[chainId]/route.ts` (`unstable_cache` + tags + an in-process `lastGood` +
+   never-cache-an-empty), **not** `/api/managers` — position history is per-position rather than
+   per-wallet, so unlike the manager list it is safe in a shared/CDN cache.
+3. `usePositionHistory` gains the oracle path with the on-chain scan as fallback, keeping its manual
+   (`enabled: false`) trigger and `["positionHistory", chainId, manager, salt]` key.
+4. One call per **manager**, not per position — the card renders several positions from a single
+   response, which is the reason the granularity changed.
+
+Cross-check while both paths are alive: `lifetimeFees0/1` must match exactly. Note that as of
+02.08.2026 no `FeesCollected` has been emitted on 42161 at all, so every `lifetime_fees` is `"0"`
+today and that comparison cannot be made yet — the first real fee collection is the moment to do it.
 
 ---
 
