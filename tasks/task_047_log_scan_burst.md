@@ -492,3 +492,37 @@ under a 20/s budget) and Arbitrum is worse. The shared budget stops it stampedin
 stands. Its real answer is the oracle path (`/api/managers`), not concurrency tuning — the same
 argument as the History section above, for the same reason. Capping it instead would mean showing an
 incomplete manager list, which is worse than a slow one.
+
+---
+
+## The MCP half — closed 03.08.2026
+
+The web app was fixed and deployed on 02.08, but the MCP server ships as its own npm package built from
+a tag, and the only tag was `mcp-v0.5.0` (`acfccc5`, 30.07) — four days before `rpcBudget` existed. So
+every MCP user still had the unpaced scans this task measured at **102 requests / 19 per second / 35×
+HTTP 429** for one `list_operators`. Half the task was done and shipped; the other half was done and
+not shipped, which looks identical from the outside.
+
+A pre-release audit (10 agents, 4 axes, every finding adversarially re-checked; 46 of 50 survived) said
+not to publish as-is, and the reason is specific to *this* release: three blockers fire exactly when a
+provider throttles, i.e. in the condition the release claims to fix.
+
+Shipped in `mcp-v0.6.0` / skill `3.3.0`:
+
+* **The provider API key stopped leaking into the transcript.** Any unmapped RPC error returned viem's
+  raw `.message`, which carries `URL: …` with the key in the path.
+* **`execute_*` is no longer replayable.** A throw after the node accepted the transaction left the
+  intent live; the agent's documented reaction is to retry, and the retry sent a second real one.
+* **`list_operators` and the new history fallback are paced** by the shared `rpcBudget`, which is the
+  original point of this task.
+* **`get_position_history`** — the agent can finally answer "how much has this earned". It could only
+  see `fees0/fees1`, which are *uncollected* and reset by every claim/reinvest/recenter.
+
+Two gates were added so the shipped-vs-fixed gap cannot reopen silently: `ci-publish.sh` refuses a tag
+that is not an ancestor of `master` and runs the root test suite (a tag pipeline runs neither `test` nor
+`mcp-typecheck` — both gate on `$CI_COMMIT_BRANCH`, which a tag has not got), and `skill.check.ts` fails
+when a published skill version's bytes change.
+
+Still open, from the same audit: `mcp/` has no test runner at all (`vitest.config.ts` covers `src/**`
+only), `list_operators` discards the scan's `truncated` flag — so under throttling a **revoked** operator
+can be reported as active — and concurrent `execute_*` calls are not serialized.
