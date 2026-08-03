@@ -159,6 +159,24 @@ Found in this order: `$MCP_CONFIG` → `--config <path>` → `./envelop-mcp-lp.j
 `execute` is per chain and defaults to `false`. Changing the config needs a reconnect to take effect —
 the server reads it at boot.
 
+**`maxAmountPerTx` is empty by default, and empty means no amount cap** — only the manager whitelist and
+`maxOpsPerHour` are in force. It also only ever applies to `allocate` legs. `setup_from_manager_url`
+returns `uncappedTokens`, the manager's managed tokens with their decimals, so the choice can be put in
+front of the human before `execute` is turned on.
+
+### Environment variables worth knowing
+
+| Variable | Default | What it does |
+|---|---|---|
+| `MCP_CONFIG` | search order above | Explicit config path |
+| `OPERATOR_KEYSTORE_PASSWORD` | — | Keystore passphrase; highest precedence |
+| `ENVELOP_API_URL` | `https://api.envelop.is` | Envelop oracle base URL, used by `get_position_history` |
+| `RPC_BUDGET_RPS` | `20` | Requests-per-second budget for log scans. `0` disables pacing |
+
+`RPC_BUDGET_RPS` is the one to reach for when a provider starts answering 429. `list_operators` and the
+on-chain fallback of `get_position_history` are log scans, and an unpaced scan was measured at 102
+requests with 35 rejections. Only set `0` against a local or unmetered node.
+
 ## On-chain prerequisites the human must do themselves
 
 Per chain, from the owner wallet in the app (manager → Operators / Oracle):

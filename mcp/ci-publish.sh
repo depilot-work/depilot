@@ -22,6 +22,31 @@ if [ "$want" != "$have" ]; then
   exit 1
 fi
 
+# package-lock carries its own copy of the version and `npm ci` does not compare them, so it drifts
+# silently and then ships a lockfile describing a different release than the package.
+locked=$(node -e 'process.stdout.write(require("./package-lock.json").version)')
+if [ "$locked" != "$have" ]; then
+  echo "package-lock.json version $locked does not match package.json $have — run npm install in mcp/" >&2
+  exit 1
+fi
+
+# The tag must be on master. `git tag mcp-v9 <any sha>` publishes from that sha, and a tag pipeline runs
+# neither `test` nor `mcp-typecheck` (both gate on $CI_COMMIT_BRANCH, which a tag pipeline has not got).
+# Without this, a branch that never passed review can go straight to the registry — and this artifact
+# signs transactions.
+if [ -n "${CI_COMMIT_SHA:-}" ]; then
+  git fetch --quiet origin master
+  if ! git merge-base --is-ancestor "$CI_COMMIT_SHA" origin/master; then
+    echo "$CI_COMMIT_TAG ($CI_COMMIT_SHA) is not an ancestor of origin/master — tag a merged commit" >&2
+    exit 1
+  fi
+fi
+
+# The bundle inlines ~900 lines of planner/ABI code shared with the UI (see build.mjs), and the only
+# tests covering it live in the root project. A tag pipeline skips the root `test` job, so run it here
+# rather than publish code whose shared half was never exercised.
+( cd .. && npm run test:run )
+
 npm run typecheck
 # The tag pipeline has no `changes:` rule, so mcp-typecheck does not run for it — without this line a tag
 # could publish a package whose skill has drifted from the server, which is the one thing check:skill is

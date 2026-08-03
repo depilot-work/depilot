@@ -3,6 +3,7 @@ import { makeClients, makeWalletClient, type Clients } from "./chain.js";
 import { resolveAddresses, type ChainAddresses } from "./addresses.js";
 import { requireChainConfig, resolveRpcUrl, type ChainConfig, type McpConfig } from "./config.js";
 import { IntentStore } from "./intents.js";
+import { redactUrls } from "./json.js";
 import { PolicyGuard } from "./policy.js";
 import { Reader } from "./reads.js";
 import { checkOperatorAuthorized, type OperatorStatus } from "./signer.js";
@@ -139,7 +140,8 @@ export class Runtime {
             chainId,
             execute: chain.execute,
             managers: [],
-            error: (e as Error).message,
+            // This one goes out inside an ok() envelope, so it does not pass through fail()'s redactor.
+            error: redactUrls((e as Error).message),
           };
         }
       }),

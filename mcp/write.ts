@@ -227,6 +227,15 @@ export class Writer {
     if (expectedOp && intent.op !== expectedOp) {
       throw new PolicyError("intent_op_mismatch", `Intent ${intentId} is a "${intent.op}" plan, not "${expectedOp}".`);
     }
+    // An id whose transaction already went to a node is spent, whatever happened to the response.
+    // Retrying it is the one mistake that costs real money twice.
+    if (intent.broadcast) {
+      throw new PolicyError(
+        "intent_already_broadcast",
+        `Intent ${intentId} was already broadcast${intent.broadcast.hash ? ` as ${intent.broadcast.hash}` : ""}. ` +
+          `Check that transaction before doing anything else — if it landed, the operation is done. Never re-execute this id.`,
+      );
+    }
     this.policy.requireExecuteEnabled();
     this.policy.requireManager(intent.manager);
     this.policy.requireChain(intent.chainId);
@@ -246,6 +255,13 @@ export class Writer {
     this.policy.requireRateLimit(Date.now());
     await this.simulate(intent.manager, intent.abi, intent.functionName, intent.args);
 
+    // Both of these happen BEFORE the send, and that ordering is the whole point. If the send throws
+    // after the node accepted the transaction, the op is still counted against the ops/hour budget and
+    // the id is already spent — the failure mode we can survive is "counted an op that never landed",
+    // not "sent the same allocate twice".
+    this.policy.recordOp(Date.now());
+    intent.broadcast = { at: Date.now() };
+
     const hash = await this.clients.walletClient.writeContract({
       address: intent.manager,
       abi: intent.abi,
@@ -254,7 +270,7 @@ export class Writer {
       chain: this.clients.chain,
       account: this.account,
     });
-    this.policy.recordOp(Date.now());
+    intent.broadcast.hash = hash;
     this.store.delete(intent.id);
 
     // Best-effort confirmation + event decode.

@@ -35,6 +35,7 @@ invariants nobody can act on. Quote `errorName` to the human, then act on the ta
 | `intent_not_found` | Unknown or already-consumed `intentId` | Re-propose. Intents are single-use and process-local |
 | `intent_op_mismatch` | `execute_allocate` on a `recenter` intent (or similar) | Call the `execute_*` that matches the intent's `op` |
 | `intent_expired` | More than `intentTtlBlocks` blocks since the proposal | Re-propose and execute immediately — see the TTL note in SKILL.md |
+| `intent_already_broadcast` | An earlier `execute_*` on this id already handed the transaction to a node — the response failed, not the send | **Stop.** The message carries the tx hash when one is known. Check that transaction: if it landed, the operation is done and re-doing it spends real money twice. Never re-execute this id, and do not re-propose until you know |
 
 ## Simulation reverts — read `errorName`
 

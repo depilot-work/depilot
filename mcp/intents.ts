@@ -17,6 +17,16 @@ export interface Intent {
   // Per-token spend for the amount-cap re-check at execute time (empty for non-allocate ops).
   spendByToken: Record<string, string>;
   summary: unknown;
+  /**
+   * Set the instant before the transaction is handed to the node, and never cleared.
+   *
+   * `execute` used to broadcast, then record the op, then delete the intent. Anything thrown between
+   * the node accepting the transaction and that delete — a 429 on the response, a socket reset, a
+   * timeout — left the intent alive and uncounted, while the tool reported a generic failure. The
+   * agent's documented reaction to a failure is to try again, and the second try would have sent a
+   * second real transaction. This flag is what makes that impossible: once set, the id is spent.
+   */
+  broadcast?: { at: number; hash?: Hex };
 }
 
 // intentId = keccak256(abi.encode(chainId, manager, calldata, blockNumber)). Deterministic in the plan's

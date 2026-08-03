@@ -87,6 +87,23 @@ const ConfigSchema = z.object({
   frontend: z
     .object({ origin: z.url(), enabled: z.boolean().default(false) })
     .optional(),
+  // The Envelop oracle — the indexer behind api.envelop.is. Read-only, public, no key, and the ONLY
+  // source of a position's realised history (what it opened with, what it has actually earned): none
+  // of that is readable from contract state, and reconstructing it from logs costs hundreds of
+  // requests, which is the problem this replaces.
+  //
+  // Deliberately NOT folded into `frontend`. That block is advisory data from a web deployment and is
+  // off by default; this is primary indexed chain data from the project's own indexer, and turning it
+  // off by default would ship the feature disabled. What both share is the guarantee that matters:
+  // neither can supply calldata. Transactions are still built and simulated locally from RPC, so the
+  // worst a wrong answer here can do is mislead the agent about past earnings — never about what gets
+  // signed. Disable it and get_position_history falls back to the on-chain log scan.
+  oracle: z
+    .object({
+      baseUrl: z.url().default("https://api.envelop.is"),
+      enabled: z.boolean().default(true),
+    })
+    .prefault({}),
   chains: z.record(z.string(), ChainSchema).default({}),
 });
 
@@ -119,6 +136,7 @@ export type McpConfig = {
   policy: PolicyConfig;
   intentTtlBlocks: number;
   frontend?: { origin: string; enabled: boolean };
+  oracle: { baseUrl: string; enabled: boolean };
   chains: Record<number, ChainConfig>;
 };
 
@@ -169,6 +187,19 @@ export function findConfigPath(argv: readonly string[] = process.argv.slice(2)):
 }
 
 /**
+ * Validate a config object WITHOUT writing or loading it.
+ *
+ * `setup_write_config` accepts a caller-supplied object and used to write it verbatim, so a malformed
+ * one only surfaced on the next reconnect — as a server that boots straight into unconfigured mode,
+ * with the previous working config already overwritten. Validating first turns that into a tool error
+ * the agent can act on.
+ */
+export function validateConfigDraft(raw: unknown): { ok: true } | { ok: false; error: string } {
+  const parsed = ConfigSchema.safeParse(normalizeLegacy(raw));
+  return parsed.success ? { ok: true } : { ok: false, error: z.prettifyError(parsed.error) };
+}
+
+/**
  * Read + validate the config. Returns null when no config file exists yet — the server then boots in
  * unconfigured mode and exposes only the setup tools (a fresh `npx` install must not dead-end).
  * Throws only when a file exists but is broken, so a typo is loud instead of silently ignored.
@@ -206,6 +237,7 @@ export function loadConfig(argv?: readonly string[]): McpConfig | null {
     policy: data.policy,
     intentTtlBlocks: data.intentTtlBlocks,
     frontend: data.frontend,
+    oracle: data.oracle,
     chains,
   };
 }

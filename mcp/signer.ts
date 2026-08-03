@@ -2,6 +2,7 @@ import { privateKeyToAccount, nonceManager } from "viem/accounts";
 import type { Account, Hex, PublicClient } from "viem";
 import { StableLPManagerAbi } from "@abi/index";
 import type { ManagerEntry, McpConfig } from "./config.js";
+import { redactUrls } from "./json.js";
 import { pickActiveFile, resolvePassword, unlockFile, walletDir, type WalletSource } from "./wallet.js";
 
 // The operator key lives ONLY in memory — decrypted from a keystore or read from env, never logged and
@@ -49,7 +50,7 @@ export function resolveOperatorAccount(cfg: McpConfig): {
       // A keystore that cannot be opened (no password configured, wrong password) must not hide an
       // otherwise working env key — report why and carry on, so the agent can explain the fix.
       if (!process.env.OPERATOR_PRIVATE_KEY) throw e;
-      warnings.push(`Keystore ${file} unusable (${(e as Error).message}) — falling back to OPERATOR_PRIVATE_KEY.`);
+      warnings.push(`Keystore ${file} unusable (${redactUrls((e as Error).message)}) — falling back to OPERATOR_PRIVATE_KEY.`);
     }
   }
 

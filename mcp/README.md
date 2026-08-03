@@ -220,6 +220,25 @@ In-session, `/mcp` reconnects the server after a config edit — no client resta
 to stderr (stdout is the protocol channel): chains, operator address, key source, per-manager
 `authorized=true|false`.
 
+#### Environment variables
+
+| Variable | Default | What it does |
+|---|---|---|
+| `MCP_CONFIG` | search order above | Explicit config path (`--config <path>` is equivalent) |
+| `<CHAIN>_RPC_URL` | — | Per-chain endpoint when the config has no `rpcUrl`; the names are listed in `.env.example` |
+| `OPERATOR_KEYSTORE_PASSWORD` | — | Keystore passphrase; highest precedence — see the wallet section |
+| `OPERATOR_PRIVATE_KEY` | — | Fallback raw key. Prefer a keystore |
+| `ENVELOP_API_URL` | `https://api.envelop.is` | Envelop oracle base URL, used by `get_position_history` |
+| `RPC_BUDGET_RPS` | `20` | Requests-per-second budget for the log scans (`list_operators`, and the on-chain fallback of `get_position_history`). `0` disables pacing |
+| `RPC_METRICS_LOG` | — | Append one JSONL record per RPC request, for measuring traffic |
+
+`RPC_BUDGET_RPS` exists because an unpaced log scan is the heaviest thing this server does: one
+`list_operators` was measured at **102 requests, 19 of them inside a single second, and 35 answered
+HTTP 429** by the provider. That matters beyond politeness — a scan that absorbs a 429 drops a span, and
+a dropped `OperatorSet(op, false)` reports a *revoked* operator as still active. The budget is a token
+bucket plus an in-flight cap, shared by every scan in the process. Set `0` only against a local node or
+an unmetered endpoint; lower it if your provider still pushes back.
+
 ### 6. Install the agent skill
 
 `plugin/skills/envelop-mcp-lp/` is the operating manual for the agent, written for progressive disclosure: `SKILL.md` is the

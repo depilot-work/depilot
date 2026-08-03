@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, basename } from "node:path";
@@ -327,6 +328,26 @@ try {
     advertised?.endsWith(marketplaceUrlPath ?? " ") ?? false,
     `SKILL.md metadata.marketplace (${advertised ?? "missing"}) does not end in ${marketplaceUrlPath}`,
   );
+
+  // 10. A published version's bytes are immutable.
+  //
+  // The README states the rule ("bump the number, never rewrite a version in place") and nothing
+  // enforced it, so it was already broken once: 3.2.1 shipped, a references/ file was then edited under
+  // the same number, and the zip behind the same URL changed sha256. Anyone holding the first download
+  // has different bytes from anyone downloading now, and the .sha256 beside it describes neither.
+  //
+  // No git needed: public/skills/<name>-<version>.zip.sha256 IS the record of what went out under this
+  // number. If the generator now produces different bytes for the same number, the number must move.
+  const publishedDigest = join(here, `../public/skills/${skillName}-${skillVersion}.zip.sha256`);
+  if (existsSync(publishedDigest)) {
+    const was = readFileSync(publishedDigest, "utf8").trim().split(/\s+/)[0];
+    const now = createHash("sha256").update(readFileSync(generated(versionedZip))).digest("hex");
+    check(
+      was === now,
+      `skill ${skillVersion} was already published with different bytes (${was.slice(0, 12)}\u2026 recorded, ` +
+        `${now.slice(0, 12)}\u2026 now). A published version is immutable \u2014 bump metadata.version in SKILL.md.`,
+    );
+  }
 } catch (e) {
   failures.push(`scripts/gen-agent-dist.mjs failed: ${(e as Error).message.split("\n")[0]}`);
 }

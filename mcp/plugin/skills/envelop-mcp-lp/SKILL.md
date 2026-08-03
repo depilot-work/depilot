@@ -2,7 +2,7 @@
 name: envelop-mcp-lp
 description: Use for Envelop unisafe (unisafe.envelop.is) Uniswap v4 LP managers — both explaining the product to someone meeting it for the first time (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through the envelop-mcp-lp MCP server (StableLPManager / VolatileLPManager) — reading a portfolio, allocating idle balance, recentering a drifted position, claiming or reinvesting fees, diagnosing a failed operator swap, installing/connecting the server, or managing its operator wallet. Trigger on "unisafe", "manager NFT", "what is a manager", "recenter", "allocate", "claim fees", "reinvest", "LP position", or any envelop-mcp-lp tool call.
 metadata:
-  version: 3.2.1
+  version: 3.3.0
   audience: agents operating live on-chain LP positions
   server: envelop-mcp-lp (@envelop/mcp-lp)
   package: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
@@ -90,6 +90,11 @@ propose_<op>(chainId, …)  →  show the human the decoded plan  →  execute_<
   the human approves**; don't interleave other tool calls or long reasoning, or the intent expires.
 - Intents live only in this process: a server restart, a client reconnect, or any `use_wallet` drops
   every pending one. Re-propose, never retry an old id.
+- **If `execute_*` fails, do not assume nothing happened.** A failure thrown after the transaction
+  reached a node still spends money. The server marks such an id spent and answers a retry with
+  `intent_already_broadcast` plus the tx hash when it has one — treat that as "go check the chain",
+  never as "try again". Only `intent_expired`, `intent_not_found` and the policy refusals mean the
+  transaction definitely did not happen.
 - `execute_*` re-simulates at the current block and re-checks policy before broadcasting, so an expired or
   now-reverting plan is refused, not blind-fired.
 - Every failure comes back as JSON with a machine `reason` — read it and correct, don't retry verbatim.
@@ -110,6 +115,16 @@ Anything with a pre-swap (in `allocate` or `recenter`) passes the manager's orac
 `oracle_status` **before** proposing one; when it still fails, triage with
 [references/errors.md](references/errors.md) — never in a retry loop.
 
+## Answering "how much has this earned?"
+
+Use `get_position_history` — it is the only tool that knows. The `fees0`/`fees1` in `get_portfolio` and
+`list_positions` are **uncollected** fees, and every claim, reinvest and recenter resets them to zero;
+reporting them as earnings understates by everything ever collected. `get_position_history` returns
+`lifetimeFees0/1` (earned since opening), `entryAmount0/1` (what it was opened with — absent means
+unknown, never zero) and a timeline. It also carries `source`: `"chain"` means the index could not
+answer and a log scan was used, which may set `truncated: true` — then the numbers are floors. Details
+in [references/tools.md](references/tools.md).
+
 ## Hard rules
 
 - **Never ask for, accept, or repeat a raw private key in chat.** A keystore file path is the right
@@ -120,8 +135,12 @@ Anything with a pre-swap (in `allocate` or `recenter`) passes the manager's orac
 - A manager must be whitelisted for its chain in the config or every tool refuses it
   (`reason: "manager_not_whitelisted"`). Add it via `setup_from_manager_url` after asking — never by
   guessing an address.
-- Policy limits (`maxOpsPerHour` per chain, `maxLegsPerCall`, per-token caps) are absolute. When one
-  bites, report it — **don't** split a call into pieces to slip under a rate limit.
+- Policy limits (`maxOpsPerHour` per chain, `maxLegsPerCall`, per-token `maxAmountPerTx`) are absolute
+  **where they are set**. When one bites, report it — **don't** split a call into pieces to slip under
+  a rate limit. Note that `maxAmountPerTx` is opt-in and empty by default, and it only ever applies to
+  `allocate` legs (see [references/tools.md](references/tools.md)); an empty map means the manager
+  whitelist and the ops/hour limit are the only limits in force. `get_status` shows the live values —
+  read them rather than assuming a cap exists.
 - The optional `frontend` data source (pool discovery, USD prices) is **advisory only** and off by
   default. Calldata is always built locally; never treat a price from it as a reason to skip
   `oracle_status` or a simulation.

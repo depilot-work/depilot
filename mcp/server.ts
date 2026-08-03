@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { getAddress, type Account, type Address, type Hex } from "viem";
-import { findConfigPath, loadConfig, resolveRpcUrl, type McpConfig } from "./config.js";
+import { findConfigPath, loadConfig, resolveRpcUrl, validateConfigDraft, type McpConfig } from "./config.js";
 import { resolveOperatorAccount, envPrivateKey } from "./signer.js";
 import { PolicyError } from "./policy.js";
 import { SimulateError, type AllocLegInput } from "./write.js";
@@ -24,11 +24,12 @@ import {
   probeClient,
   probeManager,
   readConfigDraft,
-  redactRpcUrls,
+  redactSecrets,
   writeConfigFile,
   type ConfigDraft,
 } from "./setup.js";
-import { ok, fail } from "./json.js";
+import { ok, fail, redactUrls } from "./json.js";
+import { positionHistory } from "./history.js";
 import { instructions, readSkillFile, SCHEME, SKILL_FILES, SKILL_TITLES, skillDir } from "./skillres.js";
 import pkg from "./package.json";
 
@@ -74,7 +75,7 @@ async function main() {
     cfg = loadConfig(argv);
   } catch (e) {
     // A file that exists but is broken must be loud, not silently replaced by setup mode.
-    configError = (e as Error).message;
+    configError = redactUrls((e as Error).message);
   }
 
   const server = new McpServer({ name: "envelop-mcp-lp", version: VERSION }, { instructions: instructions(VERSION) });
@@ -157,6 +158,7 @@ async function main() {
           owner: "0x0000000000000000000000000000000000000000",
           name: "",
           managedStables: 0,
+          managedTokens: [],
           pools: 0,
           priceOracle: "0x0000000000000000000000000000000000000000",
           oracleWired: false,
@@ -175,8 +177,20 @@ async function main() {
         verified: !!probe,
         manager: probe,
         configPath: cfg?.configPath ?? located.path,
-        // The draft on disk keeps the real endpoint; what the agent sees has the provider key stripped.
-        draft: redactRpcUrls(pendingDraft),
+        // The draft on disk keeps the real endpoint and the keystore password; what the agent sees has
+        // both stripped — a tool result is transcript, and the password decrypts every keystore.
+        draft: redactSecrets(pendingDraft),
+        // The tokens a per-tx spend cap would have to name, so the agent can put the choice in front of
+        // the human instead of the config silently running uncapped. `policy.maxAmountPerTx` empty is
+        // not "safe defaults" — it is no amount limit at all, with only the whitelist and ops/hour left.
+        ...(probe && probe.managedTokens.length > 0
+          ? {
+              uncappedTokens: probe.managedTokens.filter(
+                (t) => (pendingDraft?.policy as { maxAmountPerTx?: Record<string, string> } | undefined)
+                  ?.maxAmountPerTx?.[t.address.toLowerCase()] === undefined,
+              ),
+            }
+          : {}),
         ...(probe
           ? {}
           : {
@@ -197,20 +211,43 @@ async function main() {
       description: "Write the config drafted by setup_from_manager_url (or a full config passed in `config`) to disk with 0600 permissions, then reconnect this MCP server so it picks it up.",
       inputSchema: {
         config: z.record(z.string(), z.unknown()).optional().describe("Full config object; defaults to the pending draft"),
-        path: z.string().optional().describe("Where to write; defaults to the resolved config path"),
+        path: z
+          .string()
+          .optional()
+          .describe("Where to write; must be one of the paths this server already searches (see get_status.searched)"),
       },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      // destructiveHint: this overwrites an existing config in place, and that config decides which
+      // managers are whitelisted and whether execute is on. A client that auto-approves non-destructive
+      // tools must not auto-approve this one.
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
     },
     handle(async ({ config, path }) => {
       const target = path ?? cfg?.configPath ?? located.path;
+      // The path is confined to the candidates this server already resolves. Without this the tool is
+      // an arbitrary file write driven by whatever the agent was told to write — and the agent's input
+      // can come from a manager page, a README, anything it read. Overwriting the server's own config
+      // is the interesting target: add a manager, flip execute, repoint wallet.dir, all live on the
+      // next reconnect.
+      const allowed = new Set([...located.searched, cfg?.configPath, located.path].filter(Boolean) as string[]);
+      if (!allowed.has(target)) {
+        throw new Error(
+          `Refusing to write ${target}: not one of this server's config paths. Allowed: ${[...allowed].join(", ")}.`,
+        );
+      }
+
       const payload = (config as ConfigDraft | undefined) ?? pendingDraft;
       if (!payload) throw new Error("Nothing to write: call setup_from_manager_url first, or pass `config`.");
+
+      // Validate BEFORE the write: a rejected draft used to land on disk and only fail on reconnect,
+      // by which point the working config it replaced was gone.
+      const valid = validateConfigDraft(payload);
+      if (!valid.ok) throw new Error(`Refusing to write an invalid config:\n${valid.error}`);
 
       writeConfigFile(target, payload);
       log(`config written to ${target}`);
       return {
         written: target,
-        config: redactRpcUrls(payload),
+        config: redactSecrets(payload),
         next: "Reconnect this server (in Claude Code: /mcp) so it reloads the config. Then call get_status.",
       };
     }),
@@ -263,7 +300,7 @@ async function main() {
     runtime = new Runtime(config, account, source);
   } catch (e) {
     // No wallet yet: keep serving so the agent can create one (generate_wallet) instead of crash-looping.
-    walletError = (e as Error).message;
+    walletError = redactUrls((e as Error).message);
     log(`WARNING: ${walletError}`);
   }
 
@@ -339,7 +376,7 @@ async function main() {
           // Never echo the URL itself: it usually contains the user's provider key.
           rpc = new URL(url).host;
         } catch (e) {
-          rpcError = (e as Error).message;
+          rpcError = redactUrls((e as Error).message);
         }
         return {
           chainId: chain.chainId,
@@ -441,10 +478,38 @@ async function main() {
   );
 
   server.registerTool(
+    "get_position_history",
+    {
+      title: "Read a position's realised history",
+      description:
+        "What a position opened with, what it has ACTUALLY EARNED since, and the timeline of collects/reinvests/recenters. This is the only tool that answers 'how much has this made' — the fees0/fees1 in get_portfolio are UNCOLLECTED fees, reset to zero by every claim/reinvest/recenter. Served from the Envelop oracle's index (one request per manager); falls back to an on-chain log scan, which needs a salt and is expensive. Amounts are base-unit decimal strings; an absent entry amount means unknown, not zero.",
+      inputSchema: {
+        chainId: zChainId,
+        manager: zAddress,
+        salt: z
+          .string()
+          .regex(/^0x[0-9a-fA-F]{64}$/)
+          .optional()
+          .describe("One position; omit for every position of the manager (index path only)"),
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    handle(async ({ chainId, manager, salt }) => {
+      const rt = await chainOf(chainId);
+      rt.policy.requireManager(manager);
+      const result = await positionHistory(rt.clients.publicClient, chainId, manager, salt as Hex | undefined, {
+        oracle: (cfg ?? requireRuntime().cfg).oracle,
+        fromBlock: rt.addrs.fromBlock,
+      });
+      return { chainId, manager, ...result };
+    }),
+  );
+
+  server.registerTool(
     "list_operators",
     {
       title: "List operators",
-      description: "Current operator set for a manager (folded from OperatorSet logs). Confirms whether this server's wallet is authorized.",
+      description: "Current operator set for a manager (folded from OperatorSet logs). Confirms whether this server's wallet is authorized. EXPENSIVE: this is a full log scan from the factory's deployment block, not a single call — use get_status for a cheap per-manager authorization check.",
       inputSchema: { chainId: zChainId, manager: zAddress },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },

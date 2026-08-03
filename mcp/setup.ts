@@ -66,6 +66,8 @@ export type ManagerProbe = {
   owner: Address;
   name: string;
   managedStables: number;
+  /** The managed tokens themselves — what a per-token spend cap would have to be keyed by. */
+  managedTokens: { address: Address; symbol: string; decimals: number }[];
   pools: number;
   priceOracle: Address;
   oracleWired: boolean;
@@ -103,6 +105,7 @@ export async function probeManager(client: PublicClient, chainId: number, manage
           owner: cfg.owner,
           name: cfg.name,
           managedStables: cfg.managed.length,
+          managedTokens: cfg.managed.map((m) => ({ address: m.currency, symbol: m.symbol, decimals: m.decimals })),
           pools: cfg.pools.length,
           priceOracle: cfg.priceOracle,
           oracleWired: cfg.priceOracle !== "0x0000000000000000000000000000000000000000",
@@ -127,6 +130,7 @@ export async function probeManager(client: PublicClient, chainId: number, manage
         owner: "0x0000000000000000000000000000000000000000",
         name: "",
         managedStables: 0,
+        managedTokens: [],
         pools: 0,
         priceOracle: "0x0000000000000000000000000000000000000000",
         oracleWired: false,
@@ -187,6 +191,24 @@ export function mergeIntoConfig(
   chains[key] = chain;
   draft.chains = chains;
 
+  // Write the policy block out explicitly, with the schema's own defaults, instead of leaving it
+  // absent and letting Zod fill it in silently. The values are identical either way — the difference
+  // is that the human reviewing this draft can SEE that `maxAmountPerTx` is empty, i.e. that no
+  // per-token spend cap is in force. An absent block reads as "defaults are fine"; `get_status` then
+  // echoes an empty cap map, which reads as "configured". It is neither.
+  if (draft.policy === undefined) {
+    draft.policy = {
+      maxOpsPerHour: 20,
+      maxLegsPerCall: 8,
+      defaultSlippageBps: 50,
+      // Per-token hard caps in base units, keyed by lower-cased token address. EMPTY MEANS NO CAP —
+      // only the manager whitelist and the ops/hour limit apply. Fill this in before turning
+      // `execute` on: uncappedTokens in the setup response lists this manager's managed tokens with
+      // their decimals.
+      maxAmountPerTx: {},
+    };
+  }
+
   if (input.frontendOrigin) {
     const frontend = (draft.frontend as Record<string, unknown>) ?? {};
     frontend.origin = input.frontendOrigin;
@@ -205,10 +227,19 @@ export function mergeIntoConfig(
 }
 
 /**
- * Copy of a config with every rpcUrl reduced to its host. The real value goes to disk; what comes back
- * through a tool result lands in the conversation transcript, and these URLs carry the provider key.
+ * Copy of a config safe to put in a tool result.
+ *
+ * Two classes of secret live in this file and BOTH have to go, because what comes back through a tool
+ * result lands in the conversation transcript:
+ *
+ *   * every `chains[*].rpcUrl` — these carry the provider API key;
+ *   * the whole `wallet` block — `wallet.password` is the passphrase that decrypts every keystore in
+ *     `wallet.dir` (see ConfigSchema). It gets here because `mergeIntoConfig` starts from a deep copy
+ *     of the config already on disk, so an existing password rides along into a draft the agent asked
+ *     to *review*. The block is dropped rather than masked: nothing the agent does with the draft —
+ *     confirming chains, managers, caps — needs it.
  */
-export function redactRpcUrls(config: ConfigDraft): ConfigDraft {
+export function redactSecrets(config: ConfigDraft): ConfigDraft {
   const clone = JSON.parse(JSON.stringify(config)) as ConfigDraft;
   const chains = clone.chains as Record<string, Record<string, unknown>> | undefined;
   for (const chain of Object.values(chains ?? {})) {
@@ -219,6 +250,12 @@ export function redactRpcUrls(config: ConfigDraft): ConfigDraft {
         chain.rpcUrl = "… (hidden)";
       }
     }
+  }
+  if (clone.wallet !== undefined) {
+    const wallet = clone.wallet as Record<string, unknown>;
+    // Keep the directory: it is not a secret and the agent quotes it back when telling the human where
+    // keystores live. Everything else in the block goes.
+    clone.wallet = typeof wallet.dir === "string" ? { dir: wallet.dir, "…": "(hidden)" } : "… (hidden)";
   }
   return clone;
 }

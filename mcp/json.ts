@@ -13,8 +13,31 @@ export function ok(value: unknown) {
   return { content: [{ type: "text" as const, text: toJson(value) }] };
 }
 
+// Every http(s) URL in a string reduced to its host.
+//
+// The provider RPC URL carries the operator's API key — usually in the PATH
+// (https://arb-mainnet.g.alchemy.com/v2/<KEY>), which is exactly the part viem's own error redaction
+// leaves alone: `getUrl` strips basic-auth userinfo and nothing else. viem then joins its
+// `metaMessages` (which include `URL: …`) into `Error.message`, so any unmapped RPC failure carries
+// the key. A tool result lands in the conversation transcript, so that is a key disclosed to the model
+// and to whatever stores the transcript.
+//
+// Applied at the envelope, not at each call site, deliberately: a catch added later gets this for free.
+export function redactUrls(text: string): string {
+  return text.replace(/\bhttps?:\/\/[^\s"'<>)\]},]+/gi, (raw) => {
+    try {
+      return new URL(raw).host;
+    } catch {
+      return "<redacted-url>";
+    }
+  });
+}
+
 // Structured error envelope — `isError` lets the agent see the failure and correct, instead of the
 // server throwing an opaque protocol error. `reason`/`errorName` are machine-readable.
 export function fail(payload: { error: string; reason?: string; errorName?: string; [k: string]: unknown }) {
-  return { isError: true as const, content: [{ type: "text" as const, text: toJson(payload) }] };
+  return {
+    isError: true as const,
+    content: [{ type: "text" as const, text: toJson({ ...payload, error: redactUrls(payload.error) }) }],
+  };
 }
