@@ -55,3 +55,11 @@ export function hasPoolDiscovery(chainId: number): boolean {
 
 /// Hourly refresh window for the discovered-pools cache (seconds).
 export const POOLS_REVALIDATE_SECONDS = 3600;
+
+/// Refresh window for the oracle-backed position-history cache (seconds).
+///
+/// Far shorter than the pools window because this is a user's own position: a recenter or a fee
+/// collection should show up on the card within a minute of the transaction, and the underlying
+/// indexer polls on a ten-second cycle. Cheap to keep short — one upstream request per manager, not
+/// the 183 RPC calls the on-chain scan it replaces would cost.
+export const HISTORY_REVALIDATE_SECONDS = 60;
