@@ -523,6 +523,18 @@ that is not an ancestor of `master` and runs the root test suite (a tag pipeline
 `mcp-typecheck` — both gate on `$CI_COMMIT_BRANCH`, which a tag has not got), and `skill.check.ts` fails
 when a published skill version's bytes change.
 
-Still open, from the same audit: `mcp/` has no test runner at all (`vitest.config.ts` covers `src/**`
-only), `list_operators` discards the scan's `truncated` flag — so under throttling a **revoked** operator
-can be reported as active — and concurrent `execute_*` calls are not serialized.
+All three follow-ups from that audit are now closed too:
+
+* **`mcp/` has a test suite** — 103 tests, wired as a second vitest project (Node, not jsdom) sharing the
+  app's aliases so it can reach the `src/lib/**` half the bundle inlines.
+* **`list_operators` surfaces `truncated`.** `fetchOperators` returns `{ operators, truncated }`; the
+  tool adds a warning and the web operators page a notice. The fold is last-write-wins, so a span
+  dropped under throttling that held `OperatorSet(op, false)` was reporting a **revoked** operator as
+  active — on the screen where someone decides whether to revoke one.
+* **`execute_*` is serialized per chain.** Three concurrent calls used to each check the ops/hour limit
+  against the same pre-broadcast list, and each simulate against a state none of the others had changed
+  yet. `chain.ts` had already claimed "the server executes intents one at a time" as the justification
+  for its nonce handling; now that is true.
+
+Each fix was checked by reverting it and confirming the new tests fail — three cases for the replay
+guard, two for the concurrency lock.

@@ -30,7 +30,7 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
 
   const { info, positions, isOwner, product } = useManagerView(manager, chainId);
   const isVol = product === "volatile";
-  const { operators, isLoading, setOperator, isPending, isConfirming, error } = useOperators(manager, chainId);
+  const { operators, truncated, isLoading, setOperator, isPending, isConfirming, error } = useOperators(manager, chainId);
   const burn = useNftTransfer(manager, chainId);
   const xfer = useNftTransfer(manager, chainId);
 
@@ -85,6 +85,16 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
 
       {!isOwner && info && (
         <Notice tone="warn">Connected wallet isn&apos;t the owner ({shortAddr(info.owner)}); changes will revert.</Notice>
+      )}
+
+      {truncated && (
+        // The list is folded last-write-wins from OperatorSet logs, and the scanner skips a span it
+        // cannot read rather than failing. A skipped revocation therefore shows an operator that is no
+        // longer authorized — on the very screen where someone decides whether to revoke one.
+        <Notice tone="warn">
+          Couldn&apos;t read the full log history, so this list may be incomplete — an operator shown here
+          might already have been revoked. Reload in a moment before acting on it.
+        </Notice>
       )}
 
       <div className="card divide-y divide-line">

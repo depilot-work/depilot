@@ -29,7 +29,17 @@ bare array of chain-id numbers, so don't index into it blindly.
 | `get_position_history` | `chainId`, `manager`, `salt?` | `{ source, positions: [{ salt, poolId, openedAt, entryAmount0/1, lifetimeFees0/1, events }] }` — the opening basket, fees **earned to date**, and a timeline of `open` / `fees` / `reinvest` / `recenter` |
 | `get_pool_price` | `chainId`, `currency0`, `currency1`, `fee`, `tickSpacing`, `hooks?` | `{ poolId, hasSource, sqrtPriceX96, tick, lpFee }`. `hasSource: false` means the chain has no `StateView` — allocate cannot size `minLiquidity` there |
 | `oracle_status` | `chainId`, `manager` | `{ oracle, wired, maxDeviationBps }` — call this **before** any pre-swap |
-| `list_operators` | `chainId`, `manager` | The manager's operator set, plus `operator` = this server's own address. **The one expensive read** — see Cost below |
+| `list_operators` | `chainId`, `manager` | The manager's operator set, plus `operator` = this server's own address, and `truncated` + `warning` when the scan was incomplete. **The one expensive read** — see Cost below |
+
+### `list_operators` can be wrong in one direction — check `truncated`
+
+The set is folded from `OperatorSet` logs, last write wins, and the scanner skips a span it cannot read
+rather than failing outright. A skipped span that held `OperatorSet(op, false)` leaves the earlier
+`true` as the last word, so a **revoked operator is listed as active**. That happens exactly when a
+provider is rate-limiting the scan — which, for this call, is common.
+
+When `truncated: true` comes back: say so, do not act on the list, and retry later or with a lower
+`RPC_BUDGET_RPS`. Never report "X is an operator" from a truncated read.
 
 ### Two fee numbers, and the one people actually ask about
 

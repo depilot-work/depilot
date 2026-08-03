@@ -93,6 +93,35 @@ export class Writer {
     private policy: PolicyGuard,
   ) {}
 
+  /**
+   * Serializes `execute` on this chain. One Writer exists per chain runtime, so this is a per-chain
+   * lock and two chains still proceed in parallel.
+   *
+   * Nothing in the MCP layer queues handlers: an agent that issues three `execute_claim_fees` in one
+   * turn gets three concurrent calls into here. Interleaved, they break two guarantees that read as
+   * absolute:
+   *
+   *   * the ops/hour budget — every one of them calls `requireRateLimit` against the same pre-broadcast
+   *     list, so three can pass a limit of one and all record afterwards;
+   *   * simulation — each simulates against a state none of the others has changed yet, so "it
+   *     simulated fine" stops meaning "it will succeed".
+   *
+   * `chain.ts` already asserted "the server executes intents one at a time" as a justification for its
+   * nonce handling. This is what makes that sentence true.
+   */
+  private queue: Promise<unknown> = Promise.resolve();
+
+  private serialize<T>(task: () => Promise<T>): Promise<T> {
+    // Chain onto the tail whether or not the previous task threw, so one failure cannot wedge the
+    // queue for the rest of the process's life.
+    const run = this.queue.then(task, task);
+    this.queue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
   private abiFor(type: ManagerType): Abi {
     return (type === "stable" ? StableLPManagerAbi : VolatileLPManagerAbi) as Abi;
   }
@@ -221,7 +250,14 @@ export class Writer {
   }
 
   // ---- execute_<op>(intentId) ----
-  async execute(intentId: string, expectedOp?: string) {
+  //
+  // Every check below — the broadcast guard, the rate limit, the simulation — is only meaningful if
+  // nothing else is between it and the send, so the whole body runs under the per-chain lock.
+  execute(intentId: string, expectedOp?: string) {
+    return this.serialize(() => this.executeSerialized(intentId, expectedOp));
+  }
+
+  private async executeSerialized(intentId: string, expectedOp?: string) {
     const intent = this.store.get(intentId);
     if (!intent) throw new PolicyError("intent_not_found", `No proposed intent ${intentId}. Propose again.`);
     if (expectedOp && intent.op !== expectedOp) {

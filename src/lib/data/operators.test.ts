@@ -19,7 +19,7 @@ describe("fetchOperators — folds OperatorSet logs (last per operator wins)", (
       getBlockNumber: vi.fn(async () => 100n),
       getLogs: vi.fn(async () => [ev(A, true), ev(B, true), ev(A, false)]),
     };
-    expect(await fetchOperators(client, MGR)).toEqual([getAddress(B)]);
+    expect(await fetchOperators(client, MGR)).toEqual({ operators: [getAddress(B)], truncated: false });
   });
 
   it("re-enabling after a disable keeps the operator", async () => {
@@ -27,7 +27,7 @@ describe("fetchOperators — folds OperatorSet logs (last per operator wins)", (
       getBlockNumber: vi.fn(async () => 100n),
       getLogs: vi.fn(async () => [ev(A, true), ev(A, false), ev(A, true)]),
     };
-    expect(await fetchOperators(client, MGR)).toEqual([getAddress(A)]);
+    expect(await fetchOperators(client, MGR)).toEqual({ operators: [getAddress(A)], truncated: false });
   });
 
   it("falls back to chunked paging when the full-range query throws", async () => {
@@ -42,12 +42,14 @@ describe("fetchOperators — folds OperatorSet logs (last per operator wins)", (
     };
     const out = await fetchOperators(client, MGR, { fromBlock: 0n });
     expect(call).toBeGreaterThan(1);
-    expect(out.sort()).toEqual([getAddress(A), getAddress(B)].sort());
+    expect(out.operators.sort()).toEqual([getAddress(A), getAddress(B)].sort());
+    // A full-range query the provider refused, then a clean chunked walk: nothing was skipped.
+    expect(out.truncated).toBe(false);
   });
 
   it("empty log set → no operators", async () => {
     const client = { getBlockNumber: vi.fn(async () => 1n), getLogs: vi.fn(async () => []) };
-    expect(await fetchOperators(client, MGR)).toEqual([]);
+    expect(await fetchOperators(client, MGR)).toEqual({ operators: [], truncated: false });
   });
 
   // Regression: the old copy of the chunked loop had no retry and no tolerance, so one failing span
@@ -67,7 +69,10 @@ describe("fetchOperators — folds OperatorSet logs (last per operator wins)", (
         return span === "0" ? [ev(A, true)] : span === "10000" ? [ev(B, true)] : [];
       }),
     };
-    expect((await fetchOperators(client, MGR, { fromBlock: 0n })).sort()).toEqual([getAddress(A), getAddress(B)].sort());
+    const r = await fetchOperators(client, MGR, { fromBlock: 0n });
+    expect(r.operators.sort()).toEqual([getAddress(A), getAddress(B)].sort());
+    // The span failed once and the retry succeeded, so the history IS complete.
+    expect(r.truncated).toBe(false);
   });
 
   it("keeps the operators it could read when a span fails permanently", async () => {
@@ -80,6 +85,12 @@ describe("fetchOperators — folds OperatorSet logs (last per operator wins)", (
         return fromBlock === 0n ? [ev(A, true)] : [];
       }),
     };
-    expect(await fetchOperators(client, MGR, { fromBlock: 0n })).toEqual([getAddress(A)]);
+    const partial = await fetchOperators(client, MGR, { fromBlock: 0n });
+    expect(partial.operators).toEqual([getAddress(A)]);
+    // The dangerous case, and the reason `truncated` is part of the result rather than a log line.
+    // The fold is last-write-wins over the whole history, so the span this scan could not read might
+    // have held `OperatorSet(A, false)` — leaving a REVOKED operator reported as active. Callers must
+    // be able to tell "these are the operators" from "these are the ones I could see".
+    expect(partial.truncated).toBe(true);
   });
 });

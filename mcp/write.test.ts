@@ -134,6 +134,93 @@ describe("execute — a failure AFTER the transaction reached the node", () => {
   });
 });
 
+describe("execute — concurrency", () => {
+  // Nothing in the MCP layer queues tool handlers, so an agent issuing three execute_* in one turn
+  // gets three concurrent calls. Interleaved, they defeat the rate limit (all three check it against
+  // the same pre-broadcast list) and hollow out simulation (each simulates a state none of the others
+  // has changed yet). chain.ts justifies its nonce handling with "the server executes intents one at a
+  // time"; these are what make that sentence true.
+
+  function slowHarness(maxOpsPerHour: number) {
+    let live = 0;
+    let peak = 0;
+    const cfg: ChainConfig = { ...chainCfg, policy: { ...chainCfg.policy, maxOpsPerHour } };
+    const writeContract = vi.fn(async () => {
+      live++;
+      peak = Math.max(peak, live);
+      await new Promise((r) => setTimeout(r, 5));
+      live--;
+      return HASH;
+    });
+    const clients = {
+      chain: { id: 42161, name: "Arbitrum One" },
+      publicClient: {
+        getBlockNumber: vi.fn(async () => 1000n),
+        simulateContract: vi.fn(async () => ({ request: {} })),
+        estimateContractGas: vi.fn(async () => 100_000n),
+        waitForTransactionReceipt: vi.fn(async () => ({ status: "success", blockNumber: 1001n, gasUsed: 1n, logs: [] })),
+      },
+      walletClient: { account: { address: "0x1111111111111111111111111111111111111111" }, writeContract },
+    };
+    const store = new IntentStore();
+    const policy = new PolicyGuard(cfg);
+    const writer = new Writer(clients as never, {} as never, cfg, store, policy);
+
+    const ids = [1, 2, 3].map((n) => {
+      const salt = `0x${String(n).repeat(64)}`.slice(0, 66) as Hex;
+      const id = computeIntentId({
+        chainId: 42161,
+        manager: MANAGER,
+        abi: ABI as unknown as Abi,
+        functionName: "claimFees",
+        callArgs: [salt],
+        blockNumber: 1000n,
+      });
+      store.put({
+        id,
+        op: "claim_fees",
+        manager: MANAGER,
+        managerType: "volatile",
+        chainId: 42161,
+        functionName: "claimFees",
+        args: [salt],
+        abi: ABI as unknown as Abi,
+        createdBlock: 1000n,
+        spendByToken: {},
+        summary: {},
+      });
+      return id;
+    });
+
+    return { writer, ids, writeContract, peak: () => peak };
+  }
+
+  it("never has two broadcasts in flight at once", async () => {
+    const h = slowHarness(20);
+    await Promise.all(h.ids.map((id) => h.writer.execute(id)));
+    expect(h.writeContract).toHaveBeenCalledTimes(3);
+    expect(h.peak()).toBe(1);
+  });
+
+  it("cannot be raced past the ops/hour limit", async () => {
+    // The concrete failure: with a budget of one, three concurrent executes used to all pass the check
+    // — each reading the same empty list — and only then record.
+    const h = slowHarness(1);
+    const results = await Promise.allSettled(h.ids.map((id) => h.writer.execute(id)));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(h.writeContract).toHaveBeenCalledTimes(1);
+    const refused = results.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+    expect(refused.every((r) => (r.reason as PolicyError).reason === "rate_limited")).toBe(true);
+  });
+
+  it("a failing execute does not wedge the queue behind it", async () => {
+    const h = slowHarness(20);
+    h.writeContract.mockRejectedValueOnce(new Error("boom"));
+    const results = await Promise.allSettled(h.ids.map((id) => h.writer.execute(id)));
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(2);
+  });
+});
+
 describe("execute — the refusals that DO mean nothing happened", () => {
   it("refuses an unknown id", async () => {
     const { writer } = harness();

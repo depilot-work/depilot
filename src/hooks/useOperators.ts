@@ -6,7 +6,7 @@ import { usePublicClient, useWriteContract, useWaitForTransactionReceipt } from 
 import type { Address } from "viem";
 import { StableLPManagerAbi } from "@abi/index";
 import { factoryFromBlock } from "@/lib/contracts";
-import { fetchOperators } from "@/lib/data/operators";
+import { fetchOperators, type OperatorSetResult } from "@/lib/data/operators";
 import type { SupportedChainId } from "@config/chains";
 
 // List current operators (folded from OperatorSet logs) + setOperator(addr, allowed). Owner-only.
@@ -14,7 +14,7 @@ export function useOperators(manager: Address | undefined, chainId?: number) {
   const cid = chainId as SupportedChainId | undefined;
   const client = usePublicClient({ chainId: cid });
 
-  const list = useQuery<Address[]>({
+  const list = useQuery<OperatorSetResult>({
     queryKey: ["operators", chainId, manager],
     enabled: !!client && !!manager,
     queryFn: () =>
@@ -42,7 +42,12 @@ export function useOperators(manager: Address | undefined, chainId?: number) {
   }, [receipt.isSuccess]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
-    operators: list.data ?? [],
+    operators: list.data?.operators ?? [],
+    // The scan skips a span it cannot read rather than failing outright, and the fold is
+    // last-write-wins — so an unread span that held `OperatorSet(op, false)` shows a REVOKED operator
+    // as active. The screen this feeds is where someone decides whether to revoke; it has to say when
+    // the answer is partial.
+    truncated: list.data?.truncated ?? false,
     isLoading: list.isLoading,
     setOperator,
     hash,

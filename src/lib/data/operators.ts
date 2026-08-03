@@ -18,16 +18,33 @@ function decodeOperatorSet(l: unknown) {
   }
 }
 
+export type OperatorSetResult = {
+  operators: Address[];
+  /**
+   * Part of the range was not read, so this list may be wrong — and wrong in the dangerous direction.
+   *
+   * The fold is last-write-wins over the whole history. A dropped span containing
+   * `OperatorSet(op, false)` leaves the earlier `OperatorSet(op, true)` as the last word, so a
+   * **revoked operator is reported as still active**. Spans get dropped when a provider throttles us
+   * (a span that fails twice is skipped rather than aborting the scan — deliberate, so one hiccup
+   * cannot blank the list), which is precisely the condition an operator screen gets used in.
+   *
+   * Callers must surface this. It is the difference between "these are the operators" and "these are
+   * the operators I was able to see".
+   */
+  truncated: boolean;
+};
+
 export async function fetchOperators(
   client: LogClient,
   manager: Address,
   opts: { fromBlock?: bigint; chunk?: bigint } = {},
-): Promise<Address[]> {
+): Promise<OperatorSetResult> {
   const latest = await client.getBlockNumber();
 
   // Topic-filtered on a single manager, so most providers will serve the whole range in one query;
   // chunking is the fallback for the range-limited ones (Base caps the span at 10k blocks).
-  const { logs } = await scanLogRange(
+  const { logs, truncated } = await scanLogRange(
     (lo, hi) => client.getLogs({ address: manager, event: OPERATOR_SET_EVENT, fromBlock: lo, toBlock: hi }),
     { from: opts.fromBlock ?? 0n, latest, chunk: opts.chunk, tryFullRange: true },
   );
@@ -40,5 +57,5 @@ export async function fetchOperators(
     const a = args.operator;
     if (a) state.set(a.toLowerCase(), { addr: a, allowed: args.allowed });
   }
-  return [...state.values()].filter((v) => v.allowed).map((v) => v.addr);
+  return { operators: [...state.values()].filter((v) => v.allowed).map((v) => v.addr), truncated };
 }

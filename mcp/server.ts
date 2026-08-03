@@ -516,11 +516,24 @@ async function main() {
     handle(async ({ chainId, manager }) => {
       const rt = await chainOf(chainId);
       rt.policy.requireManager(manager);
+      const { operators, truncated } = await rt.reader.operators(manager);
       return {
         chainId,
         manager,
         operator: requireRuntime().account.address,
-        operators: await rt.reader.operators(manager),
+        operators,
+        // Surfaced, never swallowed. The fold is last-write-wins, so a span dropped under throttling
+        // that held `OperatorSet(op, false)` leaves a REVOKED operator looking active — and this list
+        // is what a setOperator decision is made against.
+        ...(truncated
+          ? {
+              truncated: true,
+              warning:
+                "The log scan was incomplete (a provider likely rate-limited it), so this list may be " +
+                "missing revocations and can show an operator that is no longer authorized. Do not act " +
+                "on it — say so, and retry later or lower RPC_BUDGET_RPS.",
+            }
+          : {}),
       };
     }),
   );
