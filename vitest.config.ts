@@ -35,7 +35,10 @@ export default defineConfig({
           name: "mcp",
           environment: "node",
           globals: true,
-          setupFiles: [resolve(__dirname, "vitest.setup.ts")],
+          // mcp/vitest.setup.ts fails fast when mcp/node_modules is absent: the server runs on a
+          // different major of zod than the app, and without its own install the suite silently loads
+          // the root's and dies with a misleading TypeError deep inside config.ts.
+          setupFiles: [resolve(__dirname, "vitest.setup.ts"), resolve(__dirname, "mcp/vitest.setup.ts")],
           include: ["mcp/**/*.test.ts"],
           // mcp/ vendors its own node_modules for the bundle build, and dist/ is generated.
           exclude: ["**/node_modules/**", "mcp/dist/**"],

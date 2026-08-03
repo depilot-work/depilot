@@ -380,6 +380,7 @@ the UI.
 npm ci                      # repo root: provides viem + ox (peers here, one copy on purpose)
 cd mcp && npm ci            # server-only deps: MCP SDK, zod, tsx, esbuild
 npm run typecheck
+npm test                    # this package's vitest suite (runs as the `mcp` project of the root config)
 npm run selftest            # keystore layer vs the official Web3 Secret Storage vectors
 npm run check:skill         # the skill still matches the server (tools, policy reasons, links) AND the
                             # plugin/marketplace/site artifacts still agree — it runs ../scripts/gen-agent-dist.mjs
@@ -387,6 +388,20 @@ npm run build               # dist/server.mjs (+ .map, .LEGAL.txt) and a secret 
 npm start                   # run from source via tsx (Node 20+: tsx needs Array.toReversed)
 npm pack                    # what CI publishes on a mcp-v* tag
 ```
+
+> **Both installs are required, and the second one is not optional for the tests.** This package runs on
+> **zod v4** while the repo root is on **v3**; Node and Vite resolve from the importer outwards, so
+> `mcp/*.ts` finds `mcp/node_modules/zod` and `src/*.ts` finds the root's. Skip `cd mcp && npm ci` and
+> resolution falls through to the root — the suite then dies on `z.object(...).prefault is not a
+> function`, a v4-only API, pointing at a line in `config.ts` that is perfectly fine.
+> `mcp/vitest.setup.ts` checks for this up front and says so, rather than letting the TypeError be the
+> first symptom.
+
+Tests live beside the code they cover (`mcp/*.test.ts`) and run as the **`mcp` project** of the root
+`vitest.config.ts` — a Node environment, sharing the app's path aliases so a test can import the
+`src/lib/**` half the bundle inlines. `npm run test:run` at the root runs both projects;
+`npx vitest run --project mcp` runs only this one. `keystore.selftest.ts` stays out of vitest
+deliberately: its scrypt vectors burn ~2 s of CPU each by design.
 
 > **Inside `mcp/`, `npx -y @envelop/mcp-lp` does not fetch the published package.** This directory's own
 > `package.json` declares the `envelop-mcp-lp` bin, so `npm exec` resolves that *name* against the local

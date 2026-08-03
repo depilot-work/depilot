@@ -49,6 +49,10 @@ variables:
 #
 # Only `npm run coverage` runs, not `test:run` before it: `vitest run --coverage` is a strict superset
 # of `vitest run`, so the pair was executing the whole suite twice.
+# Both installs, deliberately: `npm run coverage` runs two vitest projects, and the mcp one resolves
+# zod v4 from mcp/node_modules while the app resolves zod v3 from the root (see the mcp-typecheck note
+# below). Without the second install the mcp suite loads the root's zod and dies on `.prefault is not a
+# function` — a v4-only API — which reads like a code bug and is not one.
 test:
   stage: test
   tags:
@@ -64,7 +68,7 @@ test:
       -e HOME=/tmp -e npm_config_cache=/tmp/.npm
       -v "$CI_PROJECT_DIR":/app -w /app
       node:20-alpine
-      sh -c "npm ci && npm run lint && npm run typecheck && npm run coverage && npm run build"
+      sh -c "npm ci && (cd mcp && npm ci) && npm run lint && npm run typecheck && npm run coverage && npm run build"
 
 # Typecheck the standalone MCP operator package (mcp/). It's a separate npm package with its own
 # deps (@modelcontextprotocol/sdk, zod v4) and tsconfig, deliberately EXCLUDED from the root tsconfig
