@@ -25,8 +25,10 @@ const cfgFor = (dir: string, n: number): McpConfig =>
     chains: {},
   }) satisfies McpConfig;
 
-// Standalone check for the keystore layer — `npx tsx keystore.selftest.ts`. NOT part of CI: the scrypt
-// vectors below burn ~2 s of CPU each by design, and the package has no test runner.
+// Standalone check for the keystore layer — `npx tsx keystore.selftest.ts`, and part of `npm run
+// selftest`, which CI does run. It stays OUT of the vitest suite (`npm test`) deliberately: the scrypt
+// vectors below burn ~2 s of CPU each by design, which is the point of them and the wrong thing to pay
+// on every watch-mode save.
 //
 // It pins the two things that would silently produce a WRONG (or unopenable) operator wallet:
 //  1. the official Web3 Secret Storage test vectors still decrypt to the documented private key with

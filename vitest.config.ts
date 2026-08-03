@@ -2,20 +2,46 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { resolve } from "path";
 
+// Shared by both projects below. The MCP server inlines ~900 lines of planner/ABI code from src/ at
+// build time (mcp/build.mjs) through exactly these aliases, so its tests need them too.
+const alias = {
+  "@": resolve(__dirname, "src"),
+  "@config": resolve(__dirname, "config"),
+  "@abi": resolve(__dirname, "abi"),
+};
+
 export default defineConfig({
   plugins: [react()],
-  resolve: {
-    alias: {
-      "@": resolve(__dirname, "src"),
-      "@config": resolve(__dirname, "config"),
-      "@abi": resolve(__dirname, "abi"),
-    },
-  },
+  resolve: { alias },
   test: {
-    environment: "jsdom",
-    globals: true,
-    setupFiles: ["./vitest.setup.ts"],
-    include: ["src/**/*.test.{ts,tsx}"],
+    // Two suites, two environments. The app renders components and needs jsdom; the MCP server is a
+    // Node process — it reads env vars and the filesystem and has no DOM — and testing it under jsdom
+    // would be testing something other than what ships.
+    projects: [
+      {
+        plugins: [react()],
+        resolve: { alias },
+        test: {
+          name: "app",
+          environment: "jsdom",
+          globals: true,
+          setupFiles: [resolve(__dirname, "vitest.setup.ts")],
+          include: ["src/**/*.test.{ts,tsx}"],
+        },
+      },
+      {
+        resolve: { alias },
+        test: {
+          name: "mcp",
+          environment: "node",
+          globals: true,
+          setupFiles: [resolve(__dirname, "vitest.setup.ts")],
+          include: ["mcp/**/*.test.ts"],
+          // mcp/ vendors its own node_modules for the bundle build, and dist/ is generated.
+          exclude: ["**/node_modules/**", "mcp/dist/**"],
+        },
+      },
+    ],
     coverage: {
       provider: "v8",
       reporter: ["text", "html"],
