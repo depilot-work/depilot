@@ -51,6 +51,32 @@ export function haircutOther(otherInS: bigint, haircutBps: number = WITHDRAW_HAI
   return (otherInS * (10_000n - BigInt(haircutBps))) / 10_000n;
 }
 
+/**
+ * Margin held back from a position's WHOLE value, on top of the other-side haircut.
+ *
+ * The haircut covers the swap; nothing covered the plan going stale. `amount` is an exact figure the
+ * contract must deliver, computed from one lens read, and by the time the transaction mines the pool
+ * has moved and the position holds a different mix — less of the requested side when its price rose.
+ * The haircut cannot absorb that: it discounts only the swapped half, so 40 bps of haircut is 20 bps
+ * of the total, and a full drain (`liquidityToPull == L`) has no over-pull room besides.
+ *
+ * With exact-output legs the margin buys an exact tolerance, and it is worth stating: the swap covers
+ * the deficit the plan predicted, so the whole of a move lands on the requested side, and
+ *
+ *     delivered − amount = sAmount · (driftBps − d)
+ *
+ * where `d` is how much of the requested side rotated away between the read and the block. So the
+ * plan survives a move up to `driftBps` and no further. The live failure was a 1.4% rotation; 150 bps
+ * clears it with room, and it costs nothing but dust — what is held back stays in the manager and
+ * what is over-delivered settles straight back to it.
+ */
+export const WITHDRAW_DRIFT_BPS = 150;
+
+/** Discount a deliverable value by the drift margin. */
+export function dampenForDrift(valueInS: bigint, driftBps: number = WITHDRAW_DRIFT_BPS): bigint {
+  return (valueInS * (10_000n - BigInt(driftBps))) / 10_000n;
+}
+
 // Withdraw `amount` of `requestedStable` from POSITIONS via withdrawTo (idle is NOT a source for
 // withdrawTo — the contract's delta check counts only freed liquidity + swaps; idle is moved separately
 // via the escape hatch). Balanced multi-position: per position pull liquidity worth the target value and
@@ -66,6 +92,7 @@ export function planWithdrawPositions(args: {
   dec: (a: Address) => number;
   slippageBps?: number; // swap price-limit guard; default WITHDRAW_SLIPPAGE_BPS
   haircutBps?: number; // discount applied to the other side when valuing/sizing; default derives from slippage
+  driftBps?: number; // margin held back from the whole value for staleness; default WITHDRAW_DRIFT_BPS
 }): { params?: WithdrawToParams; error?: string } {
   const { positions, requestedStable, amount, recipient, dec } = args;
   if (amount <= 0n) return { error: "Enter an amount." };
@@ -76,6 +103,7 @@ export function planWithdrawPositions(args: {
   // settles back to the manager as dust. (For a full exit with zero dust, use "Withdraw all".)
   const slip = args.slippageBps ?? WITHDRAW_SLIPPAGE_BPS;
   const haircut = args.haircutBps ?? withdrawHaircutBps(slip);
+  const drift = args.driftBps ?? WITHDRAW_DRIFT_BPS;
   const req = requestedStable.toLowerCase();
   void dec; // kept for API compatibility; valuation now uses the live pool price, not token decimals
 
@@ -98,7 +126,10 @@ export function planWithdrawPositions(args: {
     const sAmount = sIs0 ? p.amount0 : p.amount1;
     const otherAmount = sIs0 ? p.amount1 : p.amount0;
     const otherInS = haircutOther(otherToStable(otherAmount, p.sqrtPriceX96, sIs0), haircut);
-    ps.push({ salt: p.salt, poolId: poolIdOf(p.key), L: p.liquidity, sAmount, otherAmount, otherZeroForOne: !sIs0, sqrtP: p.sqrtPriceX96, valueInS: sAmount + otherInS });
+    // The drift margin applies to the WHOLE value, not just the swapped side: when the pool moves the
+    // requested side of the position shrinks too, and that is what `amount` is denominated in.
+    const valueInS = dampenForDrift(sAmount + otherInS, drift);
+    ps.push({ salt: p.salt, poolId: poolIdOf(p.key), L: p.liquidity, sAmount, otherAmount, otherZeroForOne: !sIs0, sqrtP: p.sqrtPriceX96, valueInS });
   }
   if (ps.length === 0) return { error: "No open position holds this stable." };
   ps.sort((a, b) => (a.valueInS < b.valueInS ? 1 : a.valueInS > b.valueInS ? -1 : 0));
@@ -116,10 +147,25 @@ export function planWithdrawPositions(args: {
     if (liq > p.L) liq = p.L;
     if (liq === 0n) liq = 1n;
     pulls.push({ salt: p.salt, liquidityToPull: liq });
-    const freedOther = (p.otherAmount * liq) / p.L; // amounts are linear in L at fixed price
-    if (freedOther > 0n) {
+    // Buy the shortfall, don't sell the snapshot. An exact-INPUT leg sized to the other side this read
+    // saw (`-freedOther`) sells exactly that much and no more: when the pool moves and the position
+    // frees a little extra of the other side, the extra sits unsold and settles to idle as dust — and
+    // it is precisely the balance that would have covered the requested side shrinking by the same
+    // move. A real withdraw reverted on that, 51 bps of the request stranded in 2 387 units of USDC.
+    // Exact OUTPUT (`amountSpecified > 0`, the form the manager's own comment prefers) instead buys
+    // the requested currency this position still owes and spends whatever that costs, so drift in the
+    // freed amounts stops mattering and the surplus dusts. The price limit still bounds the cost.
+    // Size the buy against a requested side assumed to have shrunk by the drift margin, not against
+    // the one this read saw. Dampening `amount` alone buys nothing here: a full drain cannot pull
+    // more, so a smaller `take` shrinks this purchase one-for-one and the delivered total tracks it
+    // down. Overbuying is what actually creates tolerance — `delivered − take = freedS·(drift − d)` —
+    // and dampening is what makes the overbuy affordable out of the freed other side.
+    const freedS = (p.sAmount * liq) / p.L; // amounts are linear in L at fixed price
+    const freedSAssumed = dampenForDrift(freedS, drift);
+    const needFromSwap = take > freedSAssumed ? take - freedSAssumed : 0n;
+    if (needFromSwap > 0n) {
       const limit = p.sqrtP ? swapPriceLimit(p.sqrtP, p.otherZeroForOne, slip) : 0n;
-      swaps.push({ poolId: p.poolId, zeroForOne: p.otherZeroForOne, amountSpecified: -freedOther, sqrtPriceLimitX96: limit });
+      swaps.push({ poolId: p.poolId, zeroForOne: p.otherZeroForOne, amountSpecified: needFromSwap, sqrtPriceLimitX96: limit });
     }
     remaining -= take;
   }
@@ -199,7 +245,8 @@ export function valueInRequested(positions: readonly PositionView[], requested: 
     const sIs0 = p.key.currency0.toLowerCase() === req;
     const sAmt = sIs0 ? p.amount0 : p.amount1;
     const otherAmt = sIs0 ? p.amount1 : p.amount0;
-    v += sAmt + haircutOther(otherToStable(otherAmt, p.sqrtPriceX96, sIs0));
+    // Same drift margin the planner sizes with, or MAX would offer an amount the plan then refuses.
+    v += dampenForDrift(sAmt + haircutOther(otherToStable(otherAmt, p.sqrtPriceX96, sIs0)));
   }
   return v;
 }

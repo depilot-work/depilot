@@ -61,14 +61,30 @@ error, and exposes `reverted` + the hash so the page can say what happened and l
 Everything else built on `useTxStatus` is fixed by the change itself: a revert simply stops
 confirming.
 
-**A (second commit).** Two changes, deliberately together:
+**A (second commit).** Two changes that only work as a pair — which took a failing test to see:
 
-1. *Ask for less than the model's maximum.* The deliverable estimate that feeds Available/MAX and the
-   pull sizing is discounted by a drift margin on the **whole** position value, not just the swapped
-   side — the requested side shrinks too when the pool moves. Over-delivery settles back to the
-   manager as dust, which is already the documented behaviour.
-2. *Swap for what is missing, not for what the snapshot held.* The other-side leg becomes **exact
-   output** of the requested currency still needed (which the contract's own comment calls the
-   preferred form), so whatever the position actually frees is what gets spent and the surplus dusts.
-   That removes the 51 bps term outright; the margin from (1) covers what remains — the price limit,
-   the pool fee, and the requested side's own drift.
+1. *Swap for what is missing, not for what the snapshot held.* The other-side leg becomes **exact
+   output** of the requested currency the position still owes (the form the manager's own comment
+   prefers), so whatever it actually frees is what gets spent and any surplus dusts. That removes the
+   51 bps term outright.
+2. *Ask for less than the model's maximum.* `WITHDRAW_DRIFT_BPS` (150) discounts the deliverable
+   estimate behind Available/MAX and the pull sizing — the **whole** position value, not just the
+   swapped side, because the requested side shrinks too when the pool moves.
+
+The first attempt applied (2) alone and the drift test failed, which is the useful part. Under a full
+drain there is no over-pull room, so a smaller `take` shrinks the exact-output buy one-for-one and the
+delivered total tracks straight down with it: `delivered − take = freedS_actual − freedS_planned`,
+margin or no margin. Tolerance has to come from **over-buying**: the leg is sized against a requested
+side assumed already drifted down by the margin, giving
+
+```
+delivered − take = freedS · (driftBps − d)
+```
+
+so the plan survives a rotation `d` up to `driftBps` and no further. Dampening is what makes that
+overbuy affordable — for a full drain the buy works out to `(1 − drift) · otherInS`, comfortably
+inside the freed other side. Both directions are pinned by tests, including the 1.4% rotation from the
+incident and the boundary beyond it.
+
+The over-buy is not a cost: it is delivered into the manager's own settle, so what the pool doesn't
+take back comes home as dust. The withdraw preview's "Dust → manager" now includes it.

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { positionView } from "@/test/fixtures";
-import { planWithdrawPositions, planWithdrawSimple, planCloseAll, otherToStable, valueInRequested, sumSide, WITHDRAW_HAIRCUT_BPS, type WithdrawToParams } from "./withdraw";
+import { planWithdrawPositions, planWithdrawSimple, planCloseAll, otherToStable, valueInRequested, sumSide, WITHDRAW_HAIRCUT_BPS, WITHDRAW_DRIFT_BPS, type WithdrawToParams } from "./withdraw";
+import { poolIdOf } from "./allocate";
 import type { PositionView, PoolKey } from "@/lib/types";
 
 const dec = (a: `0x${string}`) => (a.toLowerCase() === "0x6b175474e89094c44da98b954eedeac495271d0f" ? 18 : 6);
@@ -91,10 +92,29 @@ describe("planWithdrawPositions — balanced multi-position + swap", () => {
     expect(params?.pulls.length).toBe(1);
     expect(params?.pulls[0].salt).toBe(SALT);
     expect(params?.swaps.length).toBe(1);
-    // other side is currency1 (USDT) → sell token1 for token0 → zeroForOne=false; exact-in (negative).
+    // other side is currency1 (USDT) → buy token0 with token1 → zeroForOne=false; exact-OUT (positive).
     expect(params?.swaps[0].zeroForOne).toBe(false);
-    expect(params!.swaps[0].amountSpecified).toBeLessThan(0n);
+    expect(params!.swaps[0].amountSpecified).toBeGreaterThan(0n);
     expect(params?.amount).toBe(300_000_000n);
+  });
+
+  // task_050: the leg used to be exact-input sized to the other side THIS read saw, so a position that
+  // freed a little extra of it left that extra unsold — precisely the balance needed when the same
+  // move shrank the requested side. Exact output buys what is still owed and spends what it costs.
+  it("swaps for exactly the requested currency the position still owes", () => {
+    // 1000 USDC + 500 USDT at 1:1. Asking 1200 USDC leaves 200 to come from the USDT side.
+    const { params } = planWithdrawPositions({ positions: [pos()], requestedStable: USDC, amount: 1_200_000_000n, recipient: RECIP, dec });
+    // Sized against the requested side assumed already drifted down, so the buy carries the margin.
+    const freedUsdc = (1_000_000_000n * params!.pulls[0].liquidityToPull) / 1_000_000n;
+    const assumed = (freedUsdc * (10_000n - BigInt(WITHDRAW_DRIFT_BPS))) / 10_000n;
+    expect(params!.swaps[0].amountSpecified).toBe(1_200_000_000n - assumed);
+  });
+
+  it("plans no swap when the pull frees the whole amount on the requested side", () => {
+    // A position holding only the requested stable: the pull frees it all, nothing to convert.
+    const oneSided = pos({ amount1: 0n });
+    const { params } = planWithdrawPositions({ positions: [oneSided], requestedStable: USDC, amount: 400_000_000n, recipient: RECIP, dec });
+    expect(params?.swaps.length).toBe(0);
   });
 
   it("requested = currency1 (USDT) → swaps token0→token1 (zeroForOne)", () => {
@@ -129,9 +149,11 @@ describe("planWithdrawPositions — balanced multi-position + swap", () => {
   });
 });
 
-// Estimate the requested-stable actually delivered by a plan, given a worst-case per-swap loss (bps):
-// for each pull, the freed requested side is delivered 1:1 and the freed other side is swapped at
-// (1 − lossBps). Conservative lower bound on `got`. (All tokens here are 6dp, so $1-par == raw.)
+// Estimate the requested-stable a plan actually delivers, given a worst-case per-swap loss (bps) and
+// the position state AT EXECUTION (which need not be the state the plan was built from — that
+// difference is the whole of task_050). Legs are exact-OUTPUT: the swap buys the requested currency it
+// asks for, paying `amountSpecified · (1 + loss)` of the freed other side, and can only deliver what
+// that side affords. Conservative lower bound on `got`. (All tokens here are 6dp, so $1-par == raw.)
 function estimateDelivered(
   params: WithdrawToParams,
   positions: readonly PositionView[],
@@ -148,18 +170,37 @@ function estimateDelivered(
     const liq = pull.liquidityToPull;
     const freedS = (sSide * liq) / p.liquidity;
     const freedOther = (other * liq) / p.liquidity;
-    const proceeds = (freedOther * BigInt(10_000 - lossBps)) / 10_000n;
-    got += freedS + proceeds;
+    const swap = params.swaps.find((s) => s.poolId === poolIdOf(p.key));
+    const want = swap ? swap.amountSpecified : 0n;
+    const cost = (want * 10_000n) / BigInt(10_000 - lossBps); // other side spent to buy `want`
+    got += freedS + (cost <= freedOther ? want : (freedOther * BigInt(10_000 - lossBps)) / 10_000n);
   }
   return got;
+}
+
+/** The same positions after the pool has moved `bps` against the withdrawal: value rotates out of the
+ *  requested side and into the other one, which is exactly what killed the live transaction. */
+function afterDrift(positions: readonly PositionView[], requested: `0x${string}`, bps: number): PositionView[] {
+  const req = requested.toLowerCase();
+  return positions.map((p) => {
+    const sIs0 = p.key.currency0.toLowerCase() === req;
+    const sSide = sIs0 ? p.amount0 : p.amount1;
+    const move = (sSide * BigInt(bps)) / 10_000n;
+    return sIs0
+      ? { ...p, amount0: p.amount0 - move, amount1: p.amount1 + move }
+      : { ...p, amount1: p.amount1 - move, amount0: p.amount0 + move };
+  });
 }
 
 describe("planWithdrawPositions — haircut makes full drains deliverable (no AmountNotDelivered)", () => {
   // Mirrors the live revert: an amount that fully drains the largest position (liq caps at L, no
   // over-pull room) then partially pulls the next. With the other side valued at a haircut, even at
   // the worst-case swap loss the freed sides still clear the requested amount.
+  // Distinct pools: swaps are keyed by poolId, so two positions in one pool cannot be told apart when
+  // estimating what each leg delivers.
+  const k2: PoolKey = { ...k, fee: 500, tickSpacing: 10 };
   const big = pos({ salt: SALT, amount0: 1_500_000_000n, amount1: 1_500_000_000n, liquidity: 1_000_000n }); // value ≈ 2994
-  const small = pos({ salt: SALT2, amount0: 500_000_000n, amount1: 500_000_000n, liquidity: 500_000n }); // value ≈ 998
+  const small = pos({ salt: SALT2, key: k2, amount0: 500_000_000n, amount1: 500_000_000n, liquidity: 500_000n }); // value ≈ 998
   const AMOUNT = 3_500_000_000n; // drains `big` fully, then ~506 of `small`
 
   it("plans both pulls, largest first, draining the largest fully", () => {
@@ -178,12 +219,49 @@ describe("planWithdrawPositions — haircut makes full drains deliverable (no Am
     expect(estimateDelivered(params!, [small, big], USDT, WITHDRAW_HAIRCUT_BPS)).toBeGreaterThanOrEqual(AMOUNT);
   });
 
-  it("MAX (total haircut-discounted value) is fully withdrawable", () => {
-    // Available shown to the user = Σ valueInS (with haircut). Withdrawing exactly that must not revert.
-    const max = 2_994_000_000n + 998_000_000n; // big.valueInS + small.valueInS at 40bps haircut
+  it("MAX (what Available offers) is fully withdrawable", () => {
+    // Available shown to the user is valueInRequested — haircut AND drift margin. Withdrawing exactly
+    // that must not revert, or MAX is a button that plans a failing transaction.
+    const max = valueInRequested([small, big], USDT);
     const { params, error } = planWithdrawPositions({ positions: [small, big], requestedStable: USDT, amount: max, recipient: RECIP, dec });
     expect(error).toBeUndefined();
     expect(estimateDelivered(params!, [small, big], USDT, WITHDRAW_HAIRCUT_BPS)).toBeGreaterThanOrEqual(max);
+  });
+
+  // The live failure: the plan is built from one read, and by the time it mines the positions hold
+  // less of the requested side. Before task_050 a 1.4% rotation was fatal; the drift margin has to
+  // carry a MAX withdraw through more than that.
+  it("survives the pool moving between the plan and the block", () => {
+    const max = valueInRequested([small, big], USDT);
+    const { params } = planWithdrawPositions({ positions: [small, big], requestedStable: USDT, amount: max, recipient: RECIP, dec });
+    const moved = afterDrift([small, big], USDT, 100); // 1% out of the requested side
+    expect(estimateDelivered(params!, moved, USDT, WITHDRAW_HAIRCUT_BPS)).toBeGreaterThanOrEqual(max);
+  });
+
+  it("still delivers when the drift is bigger than the one that killed the live withdraw", () => {
+    const max = valueInRequested([small, big], USDT);
+    const { params } = planWithdrawPositions({ positions: [small, big], requestedStable: USDT, amount: max, recipient: RECIP, dec });
+    const moved = afterDrift([small, big], USDT, 140); // the 1.4% rotation from the incident
+    expect(estimateDelivered(params!, moved, USDT, WITHDRAW_HAIRCUT_BPS)).toBeGreaterThanOrEqual(max);
+  });
+
+  // The margin is a bound, not a guarantee — pinned so the constant cannot be lowered by accident.
+  it("tolerates drift up to the margin and no further", () => {
+    const max = valueInRequested([small, big], USDT);
+    const { params } = planWithdrawPositions({ positions: [small, big], requestedStable: USDT, amount: max, recipient: RECIP, dec });
+    const inside = estimateDelivered(params!, afterDrift([small, big], USDT, WITHDRAW_DRIFT_BPS), USDT, WITHDRAW_HAIRCUT_BPS);
+    const beyond = estimateDelivered(params!, afterDrift([small, big], USDT, WITHDRAW_DRIFT_BPS * 2), USDT, WITHDRAW_HAIRCUT_BPS);
+    expect(inside).toBeGreaterThanOrEqual(max);
+    expect(beyond).toBeLessThan(max);
+  });
+
+  it("over-delivers when nothing moves, and the surplus is the margin", () => {
+    const max = valueInRequested([small, big], USDT);
+    const { params } = planWithdrawPositions({ positions: [small, big], requestedStable: USDT, amount: max, recipient: RECIP, dec });
+    // Surplus = Σ freedS · drift; it settles back to the manager rather than being lost.
+    const surplus = estimateDelivered(params!, [small, big], USDT, WITHDRAW_HAIRCUT_BPS) - max;
+    expect(surplus).toBeGreaterThan(0n);
+    expect(surplus).toBeLessThanOrEqual((2_000_000_000n * BigInt(WITHDRAW_DRIFT_BPS)) / 10_000n);
   });
 });
 
@@ -242,8 +320,11 @@ describe("sumSide", () => {
 describe("valueInRequested", () => {
   it("requested side at par + haircut-discounted other side (1:1 price)", () => {
     // sqrtPriceX96 = 2^96 → other side values 1:1; haircut = 40bps.
-    const v = valueInRequested([pos()], USDC); // 1000 USDC + haircut(500 USDT)
-    expect(v).toBe(1_000_000_000n + (500_000_000n * (10_000n - BigInt(WITHDRAW_HAIRCUT_BPS))) / 10_000n);
+    // 1000 USDC + haircut(500 USDT), the whole then held back by the drift margin (task_050) — this
+    // is what Available/MAX offers, so it has to match what the planner will actually promise.
+    const v = valueInRequested([pos()], USDC);
+    const haircut = 1_000_000_000n + (500_000_000n * (10_000n - BigInt(WITHDRAW_HAIRCUT_BPS))) / 10_000n;
+    expect(v).toBe((haircut * (10_000n - BigInt(WITHDRAW_DRIFT_BPS))) / 10_000n);
   });
   it("returns 0 when requested is undefined", () => {
     expect(valueInRequested([pos()], undefined)).toBe(0n);

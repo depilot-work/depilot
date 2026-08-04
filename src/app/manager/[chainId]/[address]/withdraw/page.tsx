@@ -18,7 +18,7 @@ import { Notice } from "@/components/ui/Notice";
 import { PreviewRow } from "@/components/ui/DataRow";
 import { WithdrawResult } from "@/components/manager/WithdrawResult";
 import { SourceRow, DestCard } from "@/components/manager/WithdrawControls";
-import { planWithdrawPositions, planCloseAll, valueInRequested, sumSide, WITHDRAW_HAIRCUT_BPS } from "@/lib/planner/withdraw";
+import { planWithdrawPositions, planCloseAll, valueInRequested, sumSide, WITHDRAW_HAIRCUT_BPS, WITHDRAW_DRIFT_BPS } from "@/lib/planner/withdraw";
 import { fmtAmount, shortAddr } from "@/lib/format";
 import { PageLoading } from "@/components/ui/Loading";
 import { friendlyError } from "@/lib/errors";
@@ -185,9 +185,11 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
 
   const destLabel = dest === "wallet" ? "my wallet" : dest === "manager" ? "Manager" : shortAddr(recipient || "0x", 6, 4);
   const positionsCount = planPos?.params?.pulls.length ?? 0;
-  // Upper bound on the over-delivery that settles back to the manager: the haircut applied to the
-  // swapped (other-side ≈ half) portion. Most is consumed by the actual swap loss, so real dust is less.
-  const previewDust = ((positionAmount / 2n) * BigInt(WITHDRAW_HAIRCUT_BPS)) / 10000n;
+  // Upper bound on the over-delivery that settles back to the manager, over the two sides that
+  // produce it (each ≈ half the pull): the haircut on the swapped side, most of which the actual swap
+  // loss eats, plus the drift margin the leg deliberately over-buys on the requested side — that one
+  // comes back in full when the pool doesn't move (task_050).
+  const previewDust = ((positionAmount / 2n) * BigInt(WITHDRAW_HAIRCUT_BPS + WITHDRAW_DRIFT_BPS)) / 10000n;
   const showPreview = !!parsed && parsed > 0n && parsed <= available && !planError && (idleUse > 0n || !!planPos?.params);
   const err = flow.error;
   const explorer = CHAIN_BY_ID[chainId]?.blockExplorers?.default?.url;
