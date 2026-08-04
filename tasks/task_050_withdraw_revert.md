@@ -88,3 +88,39 @@ incident and the boundary beyond it.
 
 The over-buy is not a cost: it is delivered into the manager's own settle, so what the pool doesn't
 take back comes home as dust. The withdraw preview's "Dust → manager" now includes it.
+
+## From review
+
+Seven follow-ups, six of them real.
+
+**The carry of an adopted Top-up amount was render-only** (task_049's mitigation, tightened here).
+Displaying `amounts[matched.salt]` on the adopting row without writing it under the row's own key
+built a leg the idle split had never heard of — no slice, so it sized against the whole residual — and
+left the original entry live under the old key, ready to return as a second leg the moment the price
+drifted off the overlap threshold. It is a state write now: move the figure, clear the old key.
+
+**Three hooks never went through `useTxStatus`** and were still on `receipt.isSuccess`:
+`useCreateManagerBase`, `useDeposit`, `useOperators`. The first is the same class and worse — a
+reverted `create` still returned `createdAddress`, so the app navigated to a manager that was never
+deployed. The commit message's "every one of the thirteen hooks" was wrong: twelve route through it.
+
+**A revert mid-sequence claimed nothing had moved.** A mixed withdrawal is `[idle, positions]`; when
+the idle transfer lands and `withdrawTo` then reverts, funds *have* gone to the recipient. The flow now
+keeps the hashes that succeeded and the notice names them.
+
+**`planCloseAll` was outside the fix entirely** — no haircut, no margin, no swaps, full drain, so
+"Withdraw all" reverts on exactly the composition move that killed the sized withdraw. It carries the
+drift margin now, and the sweep that follows it dampens the freed side it was computed from (an ERC-20
+transfer for more than the manager ends up holding just reverts, and that step runs after the close
+has already succeeded).
+
+**The swap's price limit did not cover the margin.** It is set off the plan-time price and the adverse
+drift pushes straight at it, so v4 could revert on a crossed limit before any of the 150 bps was
+spent. The limit is `slip + drift` now — the margin is unusable otherwise.
+
+**The MCP positions read failed open.** One transient RPC error silently restored both behaviours
+task_049 removed. It raises `positions_unavailable` instead, and the proposal summary carries each
+leg's `salt` and a `topUp` flag so an agent can see when "open here" became "top up 0xabc…".
+
+**Rejected:** nothing. The one weak finding — that the Advanced slider showed the seed while the row
+targeted the adopted ticks — was real too; the slider renders the row's actual range now.

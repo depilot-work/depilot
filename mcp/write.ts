@@ -76,6 +76,8 @@ export interface AllocLegInput {
 
 type BuiltLeg = {
   leg: AllocLeg | VolatileAllocLeg;
+  /** The leg lands on a position that already exists (volatile: adopted by range). */
+  topUp?: boolean;
   currency0: Address;
   currency1: Address;
   poolId: Hex;
@@ -139,8 +141,22 @@ export class Writer {
     }
 
     // The manager's open positions, read once for the whole batch: a volatile leg without an explicit
-    // salt has to know what is already on its range before it can derive one (see buildLeg).
-    const open = entry.type === "volatile" ? await this.reader.portfolio(input.manager).catch(() => undefined) : undefined;
+    // salt has to know what is already on its range before it can derive one (see buildLeg). This read
+    // must not fail open — without it the salt falls back to the plain range derivation, which is
+    // exactly the two behaviours buildLeg exists to prevent: a twin opened beside a recentered
+    // position, and a salt that is live at another range so the leg reverts RangeMismatch and takes
+    // the whole batch with it. Surface the failure instead.
+    let open: readonly PositionView[] | undefined;
+    if (entry.type === "volatile") {
+      try {
+        open = await this.reader.portfolio(input.manager);
+      } catch (e) {
+        throw new PolicyError(
+          "positions_unavailable",
+          `Could not read the manager's open positions (${e instanceof Error ? e.message : String(e)}). A volatile allocate needs them to tell an open from a top-up; retry, or pass an explicit salt per leg.`,
+        );
+      }
+    }
 
     const built: BuiltLeg[] = [];
     for (const li of input.legs) built.push(await this.buildLeg(entry.type, li, open));
@@ -165,6 +181,10 @@ export class Writer {
 
     const summaryLegs = built.map((b) => ({
       poolId: b.poolId,
+      // The leg's identity, not just its geometry: buildLeg may have turned "open at this band" into
+      // "top up 0xabc…", and without the salt that shows up only as ticks the agent didn't ask for.
+      salt: "salt" in b.leg ? b.leg.salt : undefined, // volatile only; a Stable leg is keyed by poolId
+      topUp: b.topUp,
       currency0: b.currency0,
       currency1: b.currency1,
       tickLower: b.tickLower,
@@ -382,7 +402,7 @@ export class Writer {
         salt: li.salt ?? adopt?.salt ?? freeSaltForRange(open, price.poolId, legLower, legUpper),
         preSwap: li.preSwap,
       });
-      return { leg, currency0: li.currency0, currency1: li.currency1, poolId: price.poolId, tickLower: legLower, tickUpper: legUpper, sqrtPriceX96: price.sqrtPriceX96 };
+      return { leg, topUp: !!adopt, currency0: li.currency0, currency1: li.currency1, poolId: price.poolId, tickLower: legLower, tickUpper: legUpper, sqrtPriceX96: price.sqrtPriceX96 };
     }
 
     // Stable AllocLeg: poolId-keyed, ticks feed only the minLiquidity estimate. A pre-swap mirrors the

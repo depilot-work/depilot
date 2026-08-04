@@ -18,7 +18,7 @@ import { Notice } from "@/components/ui/Notice";
 import { PreviewRow } from "@/components/ui/DataRow";
 import { WithdrawResult } from "@/components/manager/WithdrawResult";
 import { SourceRow, DestCard } from "@/components/manager/WithdrawControls";
-import { planWithdrawPositions, planCloseAll, valueInRequested, sumSide, WITHDRAW_HAIRCUT_BPS, WITHDRAW_DRIFT_BPS } from "@/lib/planner/withdraw";
+import { planWithdrawPositions, planCloseAll, valueInRequested, sumSide, dampenForDrift, WITHDRAW_HAIRCUT_BPS, WITHDRAW_DRIFT_BPS } from "@/lib/planner/withdraw";
 import { fmtAmount, shortAddr } from "@/lib/format";
 import { PageLoading } from "@/components/ui/Loading";
 import { friendlyError } from "@/lib/errors";
@@ -174,8 +174,11 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
         const sideSum = sumSide(allPositions, s);
         const cur = idle.balances[i] ?? 0n;
         const delivered = s.toLowerCase() === requested.toLowerCase() ? close.params!.amount : 0n;
-        // current idle + freed position side − delivered (safe lower bound; fee dust stays behind)
-        const amt = cur + sideSum - delivered;
+        // current idle + freed position side − delivered. `sideSum` is read from the lens and the
+        // positions keep moving until the close mines, so the freed part carries the same drift margin
+        // the close itself does — an ERC-20 transfer for more than the manager ends up holding just
+        // reverts, and this step runs after the close has already succeeded.
+        const amt = cur + dampenForDrift(sideSum) - delivered;
         return { stable: s, amount: amt > 0n ? amt : 0n };
       });
       steps.push({ kind: "idle", items: sweep, recipient: recip });
@@ -346,15 +349,24 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
                 empty-handed and the withdrawal looks like it silently did nothing. */}
             {flow.reverted && !err && (
               <Notice tone="danger">
-                The transaction reverted — nothing was withdrawn and no funds moved. Prices moved
-                between planning and mining; re-enter the amount to plan it against the current state.
-                {flow.revertedHash && explorer && (
-                  <>
-                    {" "}
-                    <a className="underline" href={`${explorer}/tx/${flow.revertedHash}`} target="_blank" rel="noreferrer">
-                      View transaction
-                    </a>
-                  </>
+                {flow.landed.length > 0
+                  ? "This step of the withdrawal reverted. Earlier steps already went through, so some funds have moved — check the transactions below before retrying."
+                  : "The transaction reverted — nothing was withdrawn and no funds moved."}{" "}
+                Prices moved between planning and mining; re-enter the amount to plan it against the
+                current state.
+                {explorer && (
+                  <span className="mt-1 block">
+                    {flow.landed.map((h) => (
+                      <a key={h} className="mr-3 underline" href={`${explorer}/tx/${h}`} target="_blank" rel="noreferrer">
+                        Completed step {shortAddr(h, 6, 4)}
+                      </a>
+                    ))}
+                    {flow.revertedHash && (
+                      <a className="underline" href={`${explorer}/tx/${flow.revertedHash}`} target="_blank" rel="noreferrer">
+                        Reverted transaction
+                      </a>
+                    )}
+                  </span>
                 )}
               </Notice>
             )}

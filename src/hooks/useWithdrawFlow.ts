@@ -109,9 +109,15 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
   // re-enables — with the friendly error for a write failure, and `reverted` for the on-chain one
   // (which carries no error at all: the write succeeded, the transaction did not).
   const reverted = idleHook.reverted || posHook.reverted;
+  // Steps that already landed before the failure. A mixed withdrawal is [idle, positions]: when the
+  // idle transfer succeeds and `withdrawTo` then reverts, funds HAVE moved, so neither the message nor
+  // the record may claim otherwise. Kept in state (not the ref, which the abort clears) so the page
+  // can name them after the sequence is gone.
+  const [landed, setLanded] = useState<Hex[]>([]);
   useEffect(() => {
     if ((idleHook.error || posHook.error || reverted) && steps) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- aborting the step machine on a failed write is the whole point of this effect
+      // Aborting the step machine on a failed write is the whole point of this effect.
+      setLanded(hashesRef.current);
       setSteps(null);
       hashesRef.current = [];
     }
@@ -125,5 +131,23 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
   // indistinguishable from "nothing happened".
   const revertedHash = posHook.reverted ? posHook.hash : idleHook.reverted ? idleHook.hash : undefined;
 
-  return { startSteps, steps, stepIdx, phaseKind, busy, error, reverted, revertedHash, result, dismissResult: () => setResult(null) };
+  function startSequence(s: WithdrawSeqStep[], evt: WithdrawEvt) {
+    setLanded([]); // a new attempt is not still carrying the last one's partial result
+    startSteps(s, evt);
+  }
+
+  return {
+    startSteps: startSequence,
+    steps,
+    stepIdx,
+    phaseKind,
+    busy,
+    error,
+    reverted,
+    revertedHash,
+    /** Transactions that succeeded before the failure — empty means nothing moved. */
+    landed,
+    result,
+    dismissResult: () => setResult(null),
+  };
 }

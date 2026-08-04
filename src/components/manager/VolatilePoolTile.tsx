@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import type { Address, Hex } from "viem";
 import { usePoolSlot0 } from "@/hooks/usePoolSlot0";
 import { RangeSlider } from "@/components/manager/RangeSlider";
@@ -100,6 +100,22 @@ export function VolatilePoolTile({
   // batch, and `deriveVolatileAllocationPlan.dupSalts` would (rightly) block it.
   const topUps = positions.filter((p) => p.salt !== matched?.salt);
 
+  // Adoption takes over a position's Top-up row, so move any figure typed there onto the row that now
+  // owns it. This has to be a real state write, not a value the adopting row merely displays: the
+  // batch keys everything by rowId, so a displayed-only figure builds a leg that the idle split has
+  // never heard of (no slice ⇒ sized against the whole residual), and the original entry lives on
+  // under the old key — ready to come back as a second, unintended leg the moment the price drifts
+  // off the overlap threshold and the Top-up row remounts.
+  const adoptedSalt = matched?.salt;
+  useEffect(() => {
+    if (!adoptedSalt) return;
+    const carried = amounts[adoptedSalt];
+    if (!carried) return;
+    if (!amounts[newRowId]) onAmt(newRowId, carried);
+    onAmt(adoptedSalt, "");
+    // Keyed on the adoption itself: depending on `amounts` would re-fire this on every keystroke.
+  }, [adoptedSalt]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const rowProps = {
     poolKey: pc.key,
     sqrtPriceX96: sqrt,
@@ -169,9 +185,7 @@ export function VolatilePoolTile({
           salt={matched?.salt ?? openSalt}
           topup={!!matched}
           positionLabel={matched ? `#${shortAddr(matched.salt, 4, 4)}` : undefined}
-          // Adopting a position takes over its Top-up row, so carry anything already typed there
-          // rather than orphaning it under a key no rendered row reads.
-          value={amounts[newRowId] ?? (matched ? (amounts[matched.salt] ?? "") : "")}
+          value={amounts[newRowId] ?? ""}
           onAmt={(v) => onAmt(newRowId, v)}
           onChange={(s) => onRowChange(newRowId, s)}
         />
@@ -181,15 +195,19 @@ export function VolatilePoolTile({
         </div>
       )}
 
-      {advanced && tick !== undefined && effLower !== undefined && effUpper !== undefined && (
+      {/* The slider shows the range the row will actually use — `rowLower/rowUpper`, which is the
+          adopted position's when one was adopted. Showing the seed there would put a band on screen
+          that no leg targets, and dragging it flips the row back to opening a new position (`exact`),
+          which is a fine thing to want but must not happen by contradiction. */}
+      {advanced && tick !== undefined && rowLower !== undefined && rowUpper !== undefined && (
         <div className="rounded-[12px] border border-line2 bg-bg px-4 py-3.5">
           <RangeSlider
             curTick={tick}
             tickSpacing={pc.key.tickSpacing}
-            lower={effLower}
-            upper={effUpper}
-            onLower={(v) => onRange({ lower: v, upper: effUpper })}
-            onUpper={(v) => onRange({ lower: effLower, upper: v })}
+            lower={rowLower}
+            upper={rowUpper}
+            onLower={(v) => onRange({ lower: v, upper: rowUpper })}
+            onUpper={(v) => onRange({ lower: rowLower, upper: v })}
             priceAt={priceAt}
             domainHalf={Math.max((seed ? seed.tickUpper - seed.tickLower : pc.key.tickSpacing * 200) * 2, pc.key.tickSpacing * 50)}
           />

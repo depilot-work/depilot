@@ -67,8 +67,12 @@ export function useCreateManagerBase(params: {
     isPending,
     error,
     isConfirming: receipt.isLoading,
-    isConfirmed: receipt.isSuccess,
+    // Mined AND succeeded. `receipt.isSuccess` only means a receipt arrived — viem resolves it for a
+    // reverted transaction too — and handing back a `createdAddress` for a create that reverted sends
+    // the user to a manager that was never deployed (task_050).
+    isConfirmed: receipt.data?.status === "success",
+    reverted: receipt.data?.status === "reverted",
     // The created clone equals the predicted (deterministic) address.
-    createdAddress: receipt.isSuccess ? predictedAddress : undefined,
+    createdAddress: receipt.data?.status === "success" ? predictedAddress : undefined,
   };
 }

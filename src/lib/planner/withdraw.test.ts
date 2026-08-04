@@ -292,7 +292,9 @@ describe("planCloseAll", () => {
     expect(params?.pulls[0].liquidityToPull).toBe(1_000_000n); // full liquidity
     expect(params?.pulls[1].liquidityToPull).toBe(500_000n);
     expect(params?.swaps).toEqual([]);
-    expect(params?.amount).toBe(1_100_000_000n); // 1000e6 + 100e6 USDC side
+    // 1000e6 + 100e6 USDC sides, less the drift margin: a close-all has no swaps and no over-pull
+    // room, so promising the whole snapshot figure reverts the moment the pool moves (task_050).
+    expect(params?.amount).toBe((1_100_000_000n * (10_000n - BigInt(WITHDRAW_DRIFT_BPS))) / 10_000n);
   });
 
   it("errors when no position holds the requested stable", () => {

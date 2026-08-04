@@ -36,10 +36,12 @@ export function useOperators(manager: Address | undefined, chainId?: number) {
     });
   }
 
-  // Refresh the list once a change confirms.
+  // Refresh the list once a change confirms — succeeded, not merely mined (task_050): refetching after
+  // a reverted setOperator just re-reads the state that is already on screen and reads as "it worked".
+  const confirmed = receipt.data?.status === "success";
   useEffect(() => {
-    if (receipt.isSuccess) list.refetch();
-  }, [receipt.isSuccess]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (confirmed) list.refetch();
+  }, [confirmed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
     operators: list.data?.operators ?? [],

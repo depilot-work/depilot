@@ -35,7 +35,9 @@ export function useDeposit(manager: Address | undefined, chainId?: number) {
     hash,
     isPending: erc20.isPending || send.isPending,
     isConfirming: receipt.isLoading,
-    isConfirmed: receipt.isSuccess,
+    // Mined AND succeeded — `receipt.isSuccess` is true for a revert as well (task_050).
+    isConfirmed: receipt.data?.status === "success",
+    reverted: receipt.data?.status === "reverted",
     error: erc20.error ?? send.error,
     reset: () => {
       erc20.reset();

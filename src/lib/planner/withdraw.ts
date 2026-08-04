@@ -164,7 +164,13 @@ export function planWithdrawPositions(args: {
     const freedSAssumed = dampenForDrift(freedS, drift);
     const needFromSwap = take > freedSAssumed ? take - freedSAssumed : 0n;
     if (needFromSwap > 0n) {
-      const limit = p.sqrtP ? swapPriceLimit(p.sqrtP, p.otherZeroForOne, slip) : 0n;
+      // The limit has to leave room for the same movement the margin is sized for, or the margin can
+      // never be spent: the price limit is set off the PLAN-TIME price and the adverse drift pushes
+      // straight at it — the requested side getting scarcer in the pool is exactly what shrinks
+      // `freedS` and moves the price against this swap. v4 reverts on a limit already crossed before
+      // any of the margin comes into play. On a wide volatile band 150 bps of composition is tens of
+      // bps of price, so `slip` alone is not enough.
+      const limit = p.sqrtP ? swapPriceLimit(p.sqrtP, p.otherZeroForOne, slip + drift) : 0n;
       swaps.push({ poolId: p.poolId, zeroForOne: p.otherZeroForOne, amountSpecified: needFromSwap, sqrtPriceLimitX96: limit });
     }
     remaining -= take;
@@ -179,19 +185,27 @@ export function planCloseAll(args: {
   positions: readonly PositionView[];
   requestedStable: Address;
   recipient: Address;
+  driftBps?: number;
 }): { params?: WithdrawToParams; error?: string } {
   const { positions, requestedStable, recipient } = args;
   const req = requestedStable.toLowerCase();
   const pulls: WithdrawStep[] = [];
-  let amount = 0n;
+  let side = 0n;
   for (const p of positions) {
     if (p.liquidity <= 0n) continue;
     pulls.push({ salt: p.salt, liquidityToPull: p.liquidity });
-    if (p.key.currency0.toLowerCase() === req) amount += p.amount0;
-    else if (p.key.currency1.toLowerCase() === req) amount += p.amount1;
+    if (p.key.currency0.toLowerCase() === req) side += p.amount0;
+    else if (p.key.currency1.toLowerCase() === req) side += p.amount1;
   }
   if (pulls.length === 0) return { error: "No open positions to close." };
-  if (amount === 0n) return { error: "No position holds the requested stable." };
+  if (side === 0n) return { error: "No position holds the requested stable." };
+  // Deliver a shade under the requested side this read saw, not all of it. There are no swaps here to
+  // make up a shortfall and `liquidityToPull == liquidity` leaves no over-pull room, so `amount` is
+  // exact against a figure that stops being true the moment the pool moves — the same
+  // AmountNotDelivered the sized withdraw died on. What is held back is not lost: it settles to the
+  // manager and the sweep that follows a close-all collects it.
+  const amount = dampenForDrift(side, args.driftBps);
+  if (amount === 0n) return { error: "Position value is too small to withdraw." };
   return { params: { recipient, requestedCurrency: requestedStable, amount, pulls, swaps: [] } };
 }
 

@@ -32,6 +32,7 @@ invariants nobody can act on. Quote `errorName` to the human, then act on the ta
 | `position_not_found` | No open position with that salt | Re-read `list_positions`; the salt may be stale or from another manager |
 | `no_price_source` | The chain has no `StateView` address, so `minLiquidity` can't be sized | Nothing to retry. Report that allocate is unavailable on that chain |
 | `invalid_tick_spacing` | A leg's `tickSpacing` is not a positive integer | Do not guess it. Read the pool's real spacing from `get_manager_config` or `list_positions` and re-propose |
+| `positions_unavailable` | A volatile `allocate` could not read the manager's open positions | The read decides whether a leg opens a position or tops up the one already on that range, so it cannot be skipped. Retry; if it keeps failing, pass an explicit `salt` per leg (from `list_positions` to top up, or a fresh one to open) |
 | `intent_not_found` | Unknown or already-consumed `intentId` | Re-propose. Intents are single-use and process-local |
 | `intent_op_mismatch` | `execute_allocate` on a `recenter` intent (or similar) | Call the `execute_*` that matches the intent's `op` |
 | `intent_expired` | More than `intentTtlBlocks` blocks since the proposal | Re-propose and execute immediately — see the TTL note in SKILL.md |
