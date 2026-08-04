@@ -104,20 +104,26 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
       advance();
     }
   });
-  // A rejected/failed write never confirms, so the step machine would stay "busy" and lock the button.
-  // Abort the sequence on error so the form re-enables (the friendly error is still shown).
+  // A rejected write never confirms, and neither does a transaction that mined and reverted, so the
+  // step machine would stay "busy" and lock the button. Abort the sequence on either so the form
+  // re-enables — with the friendly error for a write failure, and `reverted` for the on-chain one
+  // (which carries no error at all: the write succeeded, the transaction did not).
+  const reverted = idleHook.reverted || posHook.reverted;
   useEffect(() => {
-    if ((idleHook.error || posHook.error) && steps) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- aborting the step machine on a write error is the whole point of this effect
+    if ((idleHook.error || posHook.error || reverted) && steps) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- aborting the step machine on a failed write is the whole point of this effect
       setSteps(null);
       hashesRef.current = [];
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally abort only on new errors, not on `steps` identity
-  }, [idleHook.error, posHook.error]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally abort only on new failures, not on `steps` identity
+  }, [idleHook.error, posHook.error, reverted]);
 
   const busy = steps !== null || idleHook.isPending || idleHook.isConfirming || posHook.isPending || posHook.isConfirming;
   const error = idleHook.error ?? posHook.error;
   const phaseKind = steps?.[stepIdx]?.kind;
+  // The hash of the reverted step, so the page can link it — a revert with no explorer link is
+  // indistinguishable from "nothing happened".
+  const revertedHash = posHook.reverted ? posHook.hash : idleHook.reverted ? idleHook.hash : undefined;
 
-  return { startSteps, steps, stepIdx, phaseKind, busy, error, result, dismissResult: () => setResult(null) };
+  return { startSteps, steps, stepIdx, phaseKind, busy, error, reverted, revertedHash, result, dismissResult: () => setResult(null) };
 }

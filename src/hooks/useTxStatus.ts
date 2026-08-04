@@ -19,6 +19,16 @@ export function useTxStatus(chainId?: number) {
   const { writeContract, data: hash, isPending, error, reset, variables } = useWriteContract();
   const receipt = useWaitForTransactionReceipt({ hash, chainId: cid });
 
+  // `receipt.isSuccess` means a receipt ARRIVED, not that the transaction did anything. viem's
+  // `waitForTransactionReceipt` resolves for a reverted transaction exactly as it does for a
+  // successful one — it never reads `receipt.status` — so treating isSuccess as confirmation reports
+  // a revert as a completed action. Withdraw did precisely that: an `AmountNotDelivered` revert
+  // toasted "Withdrawal complete" and replaced the form with an empty result panel, with no error
+  // anywhere (`error` here is the WRITE error, and the write succeeded). Every one of the thirteen
+  // hooks over this had the same hole.
+  const confirmed = receipt.data?.status === "success";
+  const reverted = receipt.data?.status === "reverted";
+
   return {
     /** Pass the ABI/functionName/args at the call site so they stay type-checked against the ABI. */
     writeContract,
@@ -31,7 +41,11 @@ export function useTxStatus(chainId?: number) {
       hash,
       isPending,
       isConfirming: receipt.isLoading,
-      isConfirmed: receipt.isSuccess,
+      /** Mined AND succeeded. A reverted transaction is never confirmed. */
+      isConfirmed: confirmed,
+      /** Mined and reverted. Nothing happened on chain, but the write itself did not fail — callers
+       *  that gate on `error` alone will hang, so anything with a step machine must watch this. */
+      reverted,
       error,
       reset,
     },

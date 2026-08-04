@@ -22,6 +22,7 @@ import { planWithdrawPositions, planCloseAll, valueInRequested, sumSide, WITHDRA
 import { fmtAmount, shortAddr } from "@/lib/format";
 import { PageLoading } from "@/components/ui/Loading";
 import { friendlyError } from "@/lib/errors";
+import { CHAIN_BY_ID } from "@config/chains";
 
 type Dest = "wallet" | "manager" | "custom";
 
@@ -189,6 +190,7 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
   const previewDust = ((positionAmount / 2n) * BigInt(WITHDRAW_HAIRCUT_BPS)) / 10000n;
   const showPreview = !!parsed && parsed > 0n && parsed <= available && !planError && (idleUse > 0n || !!planPos?.params);
   const err = flow.error;
+  const explorer = CHAIN_BY_ID[chainId]?.blockExplorers?.default?.url;
   const phaseKind = flow.phaseKind;
   const ctaLabel = busy
     ? phaseKind === "idle"
@@ -338,6 +340,22 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
             {!!parsed && parsed > available && <Notice tone="danger">Amount exceeds the available balance.</Notice>}
             {planError && <Notice tone="danger">{planError}</Notice>}
             {err && <Notice tone="danger">{friendlyError(err)}</Notice>}
+            {/* Mined and reverted: no write error to render, so without this the form just comes back
+                empty-handed and the withdrawal looks like it silently did nothing. */}
+            {flow.reverted && !err && (
+              <Notice tone="danger">
+                The transaction reverted — nothing was withdrawn and no funds moved. Prices moved
+                between planning and mining; re-enter the amount to plan it against the current state.
+                {flow.revertedHash && explorer && (
+                  <>
+                    {" "}
+                    <a className="underline" href={`${explorer}/tx/${flow.revertedHash}`} target="_blank" rel="noreferrer">
+                      View transaction
+                    </a>
+                  </>
+                )}
+              </Notice>
+            )}
             {sameAsManager && idleUse > 0n && (
               <Notice>Destination is the manager itself — idle stays put; only positions are unwound to idle.</Notice>
             )}
