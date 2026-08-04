@@ -245,26 +245,43 @@ const SAME_BAND = 0.9;
  * second position on the same band. One position split in two costs gas on every later operation and
  * splits its fee history for good.
  *
- * `exact` decides how close counts. A range the operator typed is honoured to the tick. An auto-seeded
- * band is not a request for those exact ticks — `rangeAroundTick` centres on `round(tick/spacing) *
- * spacing`, so a fraction of a percent of price movement slides the whole band by one spacing, and
- * exact matching would open a twin overlapping the original by 99%. There, the best-overlapping
- * position above {@link SAME_BAND} wins, and the caller must take its ticks as well as its salt —
- * the manager reverts `RangeMismatch` on a top-up that moves the range.
+ * How close counts depends on how the range was arrived at:
+ *
+ * - `exact` — the operator typed these ticks in Advanced. Honour them; only an exact match adopts.
+ * - `consolidate` — the caller has no range control at all (Lite mode). A second band in one pool
+ *   cannot be an intention there, because there is no way to express one, so the live position wins
+ *   whatever the overlap. Needs `tick`: "live" means the position contains the current price, since a
+ *   top-up of an out-of-range position cannot be two-sided and a fresh centred band is the right
+ *   answer. This is the case a real allocate got wrong — a ±4530 position against a ±6000 seed
+ *   overlaps 0.755, under the threshold, and a near-duplicate was opened beside it.
+ * - otherwise — an auto-seeded band with a range control available. It is not a request for those
+ *   exact ticks (`rangeAroundTick` centres on `round(tick/spacing) · spacing`, so a fraction of a
+ *   percent of price slides the band a whole spacing and exact matching would open a 99%-overlapping
+ *   twin), but a genuinely different width is a genuinely different position. {@link SAME_BAND}.
+ *
+ * The caller must take the returned position's ticks as well as its salt — the manager reverts
+ * `RangeMismatch` on a top-up that moves the range.
  */
 export function positionOnRange(
   positions: readonly PositionView[] | undefined,
   poolId: Hex,
   tickLower: number,
   tickUpper: number,
-  opts: { exact?: boolean } = {},
+  opts: { exact?: boolean; consolidate?: boolean; tick?: number } = {},
 ): PositionView | undefined {
   const open = positions?.filter((p) => p.liquidity > 0n && poolIdOf(p.key).toLowerCase() === poolId.toLowerCase()) ?? [];
   const exact = open.find((p) => p.tickLower === tickLower && p.tickUpper === tickUpper);
   if (exact || opts.exact) return exact;
-  return open.reduce<{ p?: PositionView; o: number }>((best, p) => {
+  const floor = opts.consolidate ? 0 : SAME_BAND;
+  const eligible =
+    opts.consolidate && opts.tick !== undefined
+      ? open.filter((p) => opts.tick! >= p.tickLower && opts.tick! < p.tickUpper)
+      : opts.consolidate
+        ? [] // consolidating without a live price would adopt a position the row cannot top up
+        : open;
+  return eligible.reduce<{ p?: PositionView; o: number }>((best, p) => {
     const o = rangeOverlap(p.tickLower, p.tickUpper, tickLower, tickUpper);
-    return o >= SAME_BAND && o > best.o ? { p, o } : best;
+    return o > 0 && o >= floor && o > best.o ? { p, o } : best;
   }, { o: 0 }).p;
 }
 

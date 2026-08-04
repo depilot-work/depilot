@@ -270,6 +270,36 @@ describe("positionOnRange", () => {
     const wide = positionView({ salt: ("0x" + "bb".repeat(32)) as `0x${string}`, key, tickLower: -205440, tickUpper: -196380, liquidity: 3n });
     expect(positionOnRange([wide], pid, -207060, -195060)).toBeUndefined();
   });
+
+  // task_052: that last case is right in Advanced, where the width is a choice, and wrong in Lite,
+  // where there is no range control at all — a second band cannot be an intention nobody can express.
+  // This is the allocate that opened 0x827c1fc5 beside 0x465f393b on the live manager.
+  describe("consolidate (Lite: no range control)", () => {
+    const live = positionView({ salt: ("0x" + "bb".repeat(32)) as `0x${string}`, key, tickLower: -205440, tickUpper: -196380, liquidity: 3n });
+
+    it("adopts the live position whatever the overlap", () => {
+      expect(positionOnRange([live], pid, -206940, -194940, { consolidate: true, tick: -200954 })?.salt).toBe(live.salt);
+    });
+
+    it("still opens when nothing in the pool holds the live price", () => {
+      // Price outside the position ⇒ a two-sided top-up is impossible; a fresh centred band is right.
+      expect(positionOnRange([live], pid, -100000, -88000, { consolidate: true, tick: -94000 })).toBeUndefined();
+    });
+
+    it("picks the best-overlapping live position when several qualify", () => {
+      const tighter = positionView({ salt: ("0x" + "cc".repeat(32)) as `0x${string}`, key, tickLower: -206880, tickUpper: -195000, liquidity: 4n });
+      const got = positionOnRange([live, tighter], pid, -206940, -194940, { consolidate: true, tick: -200954 });
+      expect(got?.salt).toBe(tighter.salt);
+    });
+
+    it("refuses to consolidate without a live price rather than guessing", () => {
+      expect(positionOnRange([live], pid, -206940, -194940, { consolidate: true })).toBeUndefined();
+    });
+
+    it("an operator's typed range still wins over consolidation", () => {
+      expect(positionOnRange([live], pid, -206940, -194940, { consolidate: true, tick: -200954, exact: true })).toBeUndefined();
+    });
+  });
 });
 
 // Review regression: `recenter` keeps a salt and moves its range, so saltForRange(R) can be live at

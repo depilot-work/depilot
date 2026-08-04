@@ -7,7 +7,7 @@ import { RangeSlider } from "@/components/manager/RangeSlider";
 import { VolatileAllocRow } from "@/components/manager/VolatileAllocRow";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { rangeAroundTick } from "@/lib/data/pools";
-import { priceAtTick, shortAddr } from "@/lib/format";
+import { fmtPrice, priceAtTick, shortAddr } from "@/lib/format";
 import { freeSaltForRange, positionOnRange } from "@/lib/planner/volatileAllocate";
 import type { RowIdleBudget } from "@/lib/planner/idleBudget";
 import type { VolatileRowState } from "@/lib/planner/volatileAllocPlan";
@@ -81,10 +81,21 @@ export function VolatilePoolTile({
   //
   // A range the operator typed in Advanced is honoured to the tick; the auto-seeded band is not a
   // request for exact ticks, and it slides a whole spacing on a fraction of a percent of price move.
+  //
+  // And in Lite there is no range control at all, so a second band in this pool cannot be something
+  // the user asked for — whatever is live on the price wins, whatever the overlap. A real allocate
+  // opened a near-duplicate exactly here: a ±4530 position against a ±6000 seed overlaps 0.755, just
+  // under the threshold that protects genuinely different widths in Advanced.
   const exact = range.lower !== undefined || range.upper !== undefined;
   const matched =
     effLower !== undefined && effUpper !== undefined
-      ? positionOnRange(positions, poolId, effLower, effUpper, { exact })
+      ? positionOnRange(positions, poolId, effLower, effUpper, { exact, consolidate: !advanced, tick })
+      : undefined;
+  // Not adopting, but this pool is not empty either: name what is already there rather than opening
+  // a second band silently. Advanced only — Lite has consolidated above.
+  const alsoHere =
+    !matched && advanced && tick !== undefined
+      ? positions.find((p) => p.liquidity > 0n && tick >= p.tickLower && tick < p.tickUpper)
       : undefined;
   // Adopting a position means taking its ticks too — the manager reverts RangeMismatch on a top-up
   // that moves the range.
@@ -206,6 +217,27 @@ export function VolatilePoolTile({
       ) : (
         <div className="rounded-[12px] border border-line bg-bg px-3.5 py-3 text-[11.5px] text-tx3">
           Fetching live price to seed a new-position range…
+        </div>
+      )}
+
+      {/* Advanced, opening beside a position that is already live on this price. Legitimate — a
+          different width is a different strategy — but never a surprise: say it, and offer the one
+          click that turns it into a top-up (pinning the range makes it an exact match, which adopts). */}
+      {alsoHere && (
+        <div className="flex flex-wrap items-center gap-2 rounded-[12px] border border-line2 bg-bg px-3.5 py-2.5 text-[11.5px] text-tx3">
+          <span>
+            This pool already has a live position{" "}
+            <span className="num text-tx2">
+              {fmtPrice(priceAt(alsoHere.tickLower))} – {fmtPrice(priceAt(alsoHere.tickUpper))}
+            </span>
+            . The row above opens a second one.
+          </span>
+          <button
+            className="btn-soft ml-auto px-2.5 py-1 text-[11px]"
+            onClick={() => onRange({ lower: alsoHere.tickLower, upper: alsoHere.tickUpper })}
+          >
+            Top up that one instead
+          </button>
         </div>
       )}
 
