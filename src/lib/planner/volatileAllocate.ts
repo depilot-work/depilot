@@ -159,20 +159,24 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
   // less than `usd` stays short. Measured against the LP need rather than the full half: the 3%
   // settle buffer is there to absorb exactly this, and a slice can only ever hit its target to within
   // one base unit of the token (a microdollar for a 6-decimal one), which is rounding, not a shortfall.
+  // The swap arrives net of the pool fee, so the short side is credited with what it will RECEIVE —
+  // on a 1% pool, counting the gross input here would clear the check by more than minLiquidity's
+  // whole tolerance.
+  const swapNet = (usd: number) => usd * (1 - p.key.fee / 1e6);
   let underfunded = false;
   let preSwap: VolatileAllocInput["preSwap"];
   if (val1 + EPS < half && val0 > half + EPS) {
     // token1 short → swap surplus token0 into token1, covering the deficit (capped by the surplus).
     zeroForOne = true;
     swapUsd = Math.min(half - val1, val0 - half);
-    underfunded = val1 + swapUsd + EPS < LP_FACTOR * half;
+    underfunded = val1 + swapNet(swapUsd) + EPS < LP_FACTOR * half;
     swapAmountIn = usdToUnits(swapUsd, p.price0, p.dec0);
     preSwap = { zeroForOne, swapAmountIn };
   } else if (val0 + EPS < half && val1 > half + EPS) {
     // token0 short → swap surplus token1 into token0.
     zeroForOne = false;
     swapUsd = Math.min(half - val0, val1 - half);
-    underfunded = val0 + swapUsd + EPS < LP_FACTOR * half;
+    underfunded = val0 + swapNet(swapUsd) + EPS < LP_FACTOR * half;
     swapAmountIn = usdToUnits(swapUsd, p.price1, p.dec1);
     preSwap = { zeroForOne, swapAmountIn };
   }

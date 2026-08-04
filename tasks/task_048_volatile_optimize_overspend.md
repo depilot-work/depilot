@@ -101,12 +101,25 @@ what is genuinely left, not what another row has already claimed). `VolatileAllo
 `amounts` — a pure function of user input, so no feedback loop with the derived rows — and
 `idle0`/`idle1` now reach each row as its own slice rather than the manager's whole balance.
 
-The split hands tokens out **in USD, capped at each row's remaining need, scarcest bucket first**. A
-plain pro-rata share per token is not enough: it leaves a row holding less than its own USD figure,
-which caps its pre-swap and walks straight into defect C. Draining the scarce side first lets the
-abundant one top every row up, and each slice lands on the row's figure exactly — which is precisely
-what Optimize's `fillSingleSided` phase assumes when it hands a pool more USD than the scarce side can
-cover.
+The slice has to be **worth what the row deploys** — a row funded below its own figure caps its
+pre-swap and walks straight into defect C — and which token pays for which row is a flow problem, not
+an ordering. Every greedy rule strands a bucket on some shape; the scarcest-first one this started as
+splits a shared stablecoin between two rows and only afterwards discovers that one of them had an
+exclusive bucket covering its own share, leaving the other short while the exclusive one sits unused
+(caught in review: pools WBTC/USDC + ETH/USDC over idle WBTC $100 / ETH $50 / USDC $100 blocked on
+"exceeds idle for USDC"). So the split runs an **integer max-flow** from token supplies to row demands
+in micro-dollars — Edmonds–Karp over a graph of a handful of nodes. It funds every row that can be
+funded, and when the batch asks for more than the manager holds it maximises what is funded and leaves
+the rest visibly short for the guard.
+
+`RowIdleBudget` also carries `max0`/`max1` — the slice **plus** the idle no row has claimed. Sizing
+uses the slice; the MAX button uses the ceiling. Offering the slice as MAX would hand back the figure
+already typed, since the slice is sized to exactly that.
+
+Only rows that actually emit a leg count as a claim. An amount can outlive its row — dragging the
+range until the live price falls outside it blanks the input but keeps the state, and a pool whose
+price hasn't loaded renders no row at all — and a stale figure would go on reserving idle nothing is
+going to spend.
 
 That restores the invariant the plan needs: in every branch of `buildVolatileAllocRow`,
 `used ≤ slice`, so `Σ used ≤ idle` by construction and Optimize can no longer produce a plan the
@@ -115,26 +128,20 @@ That restores the invariant the plan needs: in every branch of `buildVolatileAll
 ### Fix C — an under-funded row books its real need
 
 `buildVolatileAllocRow` now tests whether the deficit side, after the capped swap, actually reaches
-its LP need (`val + swapUsd ≥ 0.97 · half` — the same 97% the LP amounts use, so the settle buffer is
-what absorbs the rounding). When it doesn't, the row books `lp` instead of `idle` on that side and the
-overspend guard blocks the batch, which is the honest answer. The tolerance is the buffer rather than
-an epsilon on purpose: a slice can only hit its target to within one base unit of the token, which for
-a 6-decimal stable is a microdollar, and that is rounding, not a shortfall.
+its LP need (`val + swapUsd·(1 − fee) ≥ 0.97 · half` — the same 97% the LP amounts use, so the settle
+buffer is what absorbs the rounding). When it doesn't, the row books `lp` instead of `idle` on that
+side and the overspend guard blocks the batch, which is the honest answer. Two details that matter:
+the tolerance is the buffer rather than an epsilon, because a slice can only hit its target to within
+one base unit of the token — a microdollar for a 6-decimal stable, which is rounding, not a shortfall;
+and the swap is counted **net of the pool fee**, because on a 1% pool the gross figure clears the check
+by more than `minLiquidity`'s whole tolerance.
 
 ### Result on the reported manager
 
-Optimize now fills the same four pools and the batch clears the guard — and every leg's
-`amount*Desired` is covered by the slice plus its pre-swap output, so it settles rather than reverting:
-
-| pool | deploy | slice | pre-swap | desired 0 / 1 | available 0 / 1 |
-|---|---|---|---|---|---|
-| ETH/USDC 0.05% | $0.16 | $0.1600 | $0.0159 | $0.0776 / $0.0776 | $0.0800 / $0.0959 |
-| WBTC/USDC 0.05% | $0.37 | $0.3699 | $0.0022 | $0.1790 / $0.1794 | $0.1872 / $0.1849 |
-| WBTC/USDC 0.3% | $0.05 | $0.0494 | — | $0.0235 / $0.0242 | $0.0247 / $0.0247 |
-| ETH/USDC 0.3% | $0.33 | $0.3300 | $0.0327 | $0.1600 / $0.1600 | $0.1650 / $0.1977 |
-
-ETH draw 100.0% of idle, USDC 96.1%, WBTC 96.1%, `over: []`. The WBTC 0.3% leg is 37 base units where
-it used to be 382 122 091.
+Optimize fills the same four pools for the same $0.91, the batch clears the guard (`over: []`), and
+every leg's `amount*Desired` is covered by its slice plus its pre-swap output — so it settles rather
+than reverting. Draw: ETH 98.8% of idle, USDC 98.9%, WBTC 91.0%. The WBTC 0.3% leg is 37 base units
+where it used to be 382 122 091.
 
 `src/lib/planner/volatileOptimizeFeasible.test.ts` pins this end to end on the live fixture.
 

@@ -30,6 +30,8 @@ export function VolatileAllocRow({
   price1,
   idle0,
   idle1,
+  max0,
+  max1,
   slippageBps,
   priceAt,
   value,
@@ -51,8 +53,13 @@ export function VolatileAllocRow({
   sym1: string;
   price0?: number;
   price1?: number;
+  // This row's slice of idle — what it may size against. See lib/planner/idleBudget.ts.
   idle0: bigint;
   idle1: bigint;
+  // The MAX ceiling: the slice plus whatever no row has claimed. Sizing against `max*` would let the
+  // batch overdraw; offering `idle*` as MAX would offer back the figure already typed.
+  max0: bigint;
+  max1: bigint;
   slippageBps: number;
   priceAt: (tick: number) => number;
   value: string;
@@ -105,14 +112,16 @@ export function VolatileAllocRow({
     );
   }, [row, usd, topup]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Per-row deploy ceiling: value of both idle sides (a single side can fully fund via the pre-swap).
+  // Per-row deploy ceiling: value of both sides this row could still grow into — its own slice plus
+  // the idle no other row has claimed (a single side can fully fund via the pre-swap). Not `idle*`:
+  // the slice is sized to the figure already typed, so MAX would hand back that same number.
   const maxUsd = useMemo(() => {
     // valueUsd, not fmtAmount: this is the deploy ceiling, not a readout — a display formatter's dp
     // clamp would quietly zero a small 8/18-decimal idle and disable MAX with funds on the manager.
-    const v0 = price0 ? valueUsd(idle0, dec0, price0) : 0;
-    const v1 = price1 ? valueUsd(idle1, dec1, price1) : 0;
+    const v0 = price0 ? valueUsd(max0, dec0, price0) : 0;
+    const v1 = price1 ? valueUsd(max1, dec1, price1) : 0;
     return v0 + v1;
-  }, [idle0, idle1, price0, price1, dec0, dec1]);
+  }, [max0, max1, price0, price1, dec0, dec1]);
 
   const included = usd > 0;
   const rangeText = `${fmtPrice(priceAt(tickLower))} – ${fmtPrice(priceAt(tickUpper))}`;

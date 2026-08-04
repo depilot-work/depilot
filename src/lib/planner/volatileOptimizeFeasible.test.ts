@@ -39,7 +39,8 @@ const POOLS = [
 ].map((p) => ({ ...p, key: { currency0: p.c0, currency1: p.c1, fee: p.fee, tickSpacing: p.ts, hooks: HOOKS } }));
 
 /** The page's own pipeline: Optimize → per-row budget → row builder → the overspend guard. */
-function runOptimizeAndPlan() {
+function runOptimizeAndPlan(fixture = { pools: POOLS, idle }) {
+  const { pools: POOLS, idle } = fixture;
   const idleUsd: Record<string, number> = {};
   for (const [a, bal] of Object.entries(idle)) idleUsd[a] = Number(formatUnits(bal, DEC[a])) * PX[a];
 
@@ -112,5 +113,22 @@ describe("volatile Optimize produces a fundable batch", () => {
     const { plan } = runOptimizeAndPlan();
     // Pre-fix this was 382122285 against an idle of 335.
     expect(plan.consumed[WBTC.toLowerCase()]).toBeLessThan(1000n);
+  });
+
+  // Review regression: the greedy split that preceded the max-flow one stranded an exclusive bucket
+  // here — it divided the shared USDC before noticing the WBTC row could cover its own share from
+  // WBTC alone, and the ETH row came up short. Two pools, no ETH-heavy tail to hide it.
+  it("funds both rows when one pool has an exclusive bucket the other cannot use", () => {
+    const twoPools = [POOLS[1], POOLS[3]]; // WBTC/USDC 0.05% + ETH/USDC 0.3%
+    const { plan } = runOptimizeAndPlan({
+      pools: twoPools,
+      idle: {
+        [ETH.toLowerCase()]: 26_900_000_000_000_000n, // ≈ $50
+        [USDC.toLowerCase()]: 100_000_000n, // $100
+        [WBTC.toLowerCase()]: 157_600n, // ≈ $100
+      },
+    });
+    expect(plan.over).toEqual([]);
+    expect(plan.legs.length).toBe(2);
   });
 });

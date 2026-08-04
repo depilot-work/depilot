@@ -162,6 +162,21 @@ describe("buildVolatileAllocRow (single-USD sizing + balancing pre-swap)", () =>
     expect(r.used0 > idle0).toBe(true); // ⇒ deriveVolatileAllocationPlan.over blocks the batch
   });
 
+  // Regression (task_048 review): the swap arrives net of the pool fee. Crediting the short side with
+  // the gross input clears the check by more than minLiquidity's whole tolerance on a 1% pool.
+  it("counts the pre-swap net of the pool fee", () => {
+    const onePct: PoolKey = { ...ethUsdc, fee: 10_000 };
+    // $1000 row ⇒ $500 a side, $485 of LP. ETH holds $286 and USDC is $200 over, so the swap is
+    // capped at $200: gross, the ETH side reaches $485.90; net of 1% it reaches $484 and the leg
+    // would mint under minLiquidity.
+    const idle0 = parseUnits("0.1144", 18); // $286 of ETH
+    const idle1 = 700_000_000n; // $700 USDC
+    const gross = buildVolatileAllocRow({ ...rowBase, key: ethUsdc, usd: 1000, idle0, idle1 })!;
+    const net = buildVolatileAllocRow({ ...rowBase, key: onePct, usd: 1000, idle0, idle1 })!;
+    expect(gross.used0).toBe(idle0); // 0.05% pool: the swap covers it
+    expect(net.used0).toBe(net.lp0); // 1% pool: it does not, so the row books its real need
+  });
+
   it("does not call a row under-funded over one base unit of rounding", () => {
     // A 6-decimal slice can only hit its target to within a microdollar; that is not a shortfall.
     const idle0 = parseUnits("0.19999999", 18); // $499.99998 of ETH — a hair under the $500 half

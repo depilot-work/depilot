@@ -107,11 +107,23 @@ export function VolatileAllocate({
     return m;
   }, [tokens, get, priceGet]);
 
+  // Only amounts belonging to a row that actually emitted a leg count as a claim on idle. An amount
+  // can outlive its row: dragging the range so the live price falls outside it blanks the input but
+  // keeps the state, and a pool whose price hasn't loaded renders no row at all — either way the
+  // figure would go on reserving idle that nothing is going to spend, silently starving every other
+  // row. Membership in `rows` doesn't depend on the budget (a row builds whenever it has a USD amount,
+  // a range around the price and both prices), so reading it here is a filter, not a feedback loop.
+  const claimedAmounts = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const rowId of Object.keys(rows)) if (amounts[rowId]) m[rowId] = amounts[rowId];
+    return m;
+  }, [rows, amounts]);
+
   // Each row's disjoint slice of idle. Pools share token buckets, so a row sized against the WHOLE
   // idle double-counts it against its siblings — see idleBudget.ts.
   const budgets = useMemo(
-    () => splitIdleAcrossRows({ rows: rowSlots, amounts, idle, tokens: budgetTokens }),
-    [rowSlots, amounts, idle, budgetTokens],
+    () => splitIdleAcrossRows({ rows: rowSlots, amounts: claimedAmounts, idle, tokens: budgetTokens }),
+    [rowSlots, claimedAmounts, idle, budgetTokens],
   );
 
   const plan = deriveVolatileAllocationPlan({ rows, tokens, idle });

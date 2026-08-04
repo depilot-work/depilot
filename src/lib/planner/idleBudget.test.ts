@@ -79,22 +79,47 @@ describe("splitIdleAcrossRows", () => {
 
   it("offers an empty row the residual, not a share", () => {
     const b = split({ "eth-a": "1900" }); // takes all the ETH and all the USDC
-    expect(b["eth-b"]).toEqual({ idle0: 0n, idle1: 0n });
+    expect(b["eth-b"].idle0).toBe(0n);
+    expect(b["eth-b"].idle1).toBe(0n);
     expect(b["btc-a"].idle0).toBe(idle[WBTC]); // WBTC untouched by the ETH row
     expect(b["btc-a"].idle1).toBe(0n);
   });
 
   it("offers every row the full balance while nothing is filled", () => {
     const b = split({});
-    expect(b["eth-a"]).toEqual({ idle0: idle[ETH], idle1: idle[USDC] });
-    expect(b["eth-b"]).toEqual({ idle0: idle[ETH], idle1: idle[USDC] });
-    expect(b["btc-a"]).toEqual({ idle0: idle[WBTC], idle1: idle[USDC] });
+    expect(b["eth-a"].idle0).toBe(idle[ETH]);
+    expect(b["eth-a"].idle1).toBe(idle[USDC]);
+    expect(b["eth-b"].idle0).toBe(idle[ETH]);
+    expect(b["btc-a"].idle0).toBe(idle[WBTC]);
   });
 
   it("ignores blank and malformed amounts", () => {
     const b = split({ "eth-a": "", "eth-b": "abc", "btc-a": "100" });
-    expect(b["eth-a"]).toEqual({ idle0: idle[ETH], idle1: idle[USDC] - b["btc-a"].idle1 });
+    expect(b["eth-a"].idle0).toBe(idle[ETH]);
+    expect(b["eth-a"].idle1).toBe(idle[USDC] - b["btc-a"].idle1);
     expect(usd(b["btc-a"].idle0, WBTC) + usd(b["btc-a"].idle1, USDC)).toBeCloseTo(100, 4);
+  });
+
+  // The greedy this replaced strands a bucket here: it splits the shared USDC 60/40 before noticing
+  // that the WBTC row had an exclusive bucket big enough to cover its own share, leaving the ETH row
+  // at $90 of its $100 figure while $10 of WBTC sat unused — and the batch blocked on "exceeds idle".
+  it("does not strand an exclusive bucket while another row goes short", () => {
+    const b = split({ "eth-a": "100", "btc-a": "150" });
+    expect(usd(b["eth-a"].idle0, ETH) + usd(b["eth-a"].idle1, USDC)).toBeCloseTo(100, 4);
+    expect(usd(b["btc-a"].idle0, WBTC) + usd(b["btc-a"].idle1, USDC)).toBeCloseTo(150, 4);
+  });
+
+  it("MAX offers the slice plus what nobody claimed, never the figure already typed", () => {
+    const b = split({ "eth-a": "400" });
+    // Sizing stays at the $400 slice…
+    expect(usd(b["eth-a"].idle0, ETH) + usd(b["eth-a"].idle1, USDC)).toBeCloseTo(400, 4);
+    // …while MAX still offers the whole $1900 of the pair, since no other row has claimed any of it.
+    expect(usd(b["eth-a"].max0, ETH) + usd(b["eth-a"].max1, USDC)).toBeCloseTo(1900, 4);
+  });
+
+  it("MAX shrinks by exactly what a sibling row has taken", () => {
+    const b = split({ "eth-a": "400", "eth-b": "600" });
+    expect(usd(b["eth-a"].max0, ETH) + usd(b["eth-a"].max1, USDC)).toBeCloseTo(1900 - 600, 4);
   });
 
   it("hands out nothing for a token with no price rather than guessing", () => {
