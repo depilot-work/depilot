@@ -44,6 +44,7 @@ export function useOperators(manager: Address | undefined, chainId?: number) {
   }, [confirmed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
+    reverted: receipt.data?.status === "reverted",
     operators: list.data?.operators ?? [],
     // The scan skips a span it cannot read rather than failing outright, and the fold is
     // last-write-wins — so an unread span that held `OperatorSet(op, false)` shows a REVOKED operator

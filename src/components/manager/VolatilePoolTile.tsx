@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { Address, Hex } from "viem";
 import { usePoolSlot0 } from "@/hooks/usePoolSlot0";
 import { RangeSlider } from "@/components/manager/RangeSlider";
@@ -106,13 +106,27 @@ export function VolatilePoolTile({
   // never heard of (no slice ⇒ sized against the whole residual), and the original entry lives on
   // under the old key — ready to come back as a second, unintended leg the moment the price drifts
   // off the overlap threshold and the Top-up row remounts.
+  //
+  // It moves BOTH ways. Adoption is not a one-off: the seeded band tracks the live tick, so a pool
+  // that drifts ten spacings takes the overlap back under the threshold and the row reverts to opening
+  // a new position. Leaving the money on `:new` there is the duplicate this whole task exists to
+  // prevent — the user asked to top up P and would submit a second position beside it. And the money
+  // is never merged or dropped: two figures for one intent would deploy their sum, so a carry that
+  // cannot move (because the destination already holds one, e.g. after Optimize) leaves both keys
+  // alone rather than clearing the one the user typed.
   const adoptedSalt = matched?.salt;
+  const prevAdopted = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!adoptedSalt) return;
-    const carried = amounts[adoptedSalt];
-    if (!carried) return;
-    if (!amounts[newRowId]) onAmt(newRowId, carried);
-    onAmt(adoptedSalt, "");
+    const released = prevAdopted.current;
+    prevAdopted.current = adoptedSalt;
+    // Adopting: the figure lives under the position's key and the `:new` row now owns it.
+    // Releasing: it lives under `:new` and belongs back on the position's own Top-up row.
+    const [src, dst] = adoptedSalt ? [adoptedSalt, newRowId] : released ? [newRowId, released] : [];
+    if (!src || !dst) return;
+    const carried = amounts[src];
+    if (!carried || amounts[dst]) return; // nothing to move, or the destination already holds a figure
+    onAmt(dst, carried);
+    onAmt(src, "");
     // Keyed on the adoption itself: depending on `amounts` would re-fire this on every keystroke.
   }, [adoptedSalt]); // eslint-disable-line react-hooks/exhaustive-deps
 

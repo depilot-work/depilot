@@ -17,6 +17,7 @@ import { CopyButton } from "@/components/CopyButton";
 import { Notice } from "@/components/ui/Notice";
 import { shortAddr } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
+import { RevertNotice } from "@/components/ui/RevertNotice";
 
 export default function OperatorsPage(props: { params: Promise<{ chainId: string; address: string }> }) {
   const params = use(props.params);
@@ -30,7 +31,7 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
 
   const { info, positions, isOwner, product } = useManagerView(manager, chainId);
   const isVol = product === "volatile";
-  const { operators, truncated, isLoading, setOperator, isPending, isConfirming, error } = useOperators(manager, chainId);
+  const { operators, truncated, isLoading, setOperator, isPending, isConfirming, error, reverted } = useOperators(manager, chainId);
   const burn = useNftTransfer(manager, chainId);
   const xfer = useNftTransfer(manager, chainId);
 
@@ -149,6 +150,7 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
       </div>
 
       {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+      {reverted && !error && <RevertNotice what="the operator change" />}
 
       {isVol && <OracleSection manager={manager} chainId={chainId} isOwner={isOwner} />}
 

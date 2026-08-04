@@ -24,6 +24,7 @@ import { InfoHint } from "@/components/ui/InfoHint";
 import { chainShort } from "@config/chainMeta";
 import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
+import { RevertNotice } from "@/components/ui/RevertNotice";
 import { fmtAprWindow, fmtFeePct, fmtUsd } from "@/lib/format";
 import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import { isValidPoolConfig, isValidPoolKey, type PoolConfig, type PoolKey } from "@/lib/types";
@@ -112,7 +113,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
       : encodeFunctionData({ abi: VolatileLPManagerAbi, functionName: "initialize", args: [{ owner: address, name: nm, descriptor, pools: poolKeys }] });
   }, [isStable, address, name, nameTooLong, count, pools, poolKeys, descriptor, poolsEncodable]);
 
-  const { create, isPending, isConfirming, isConfirmed, createdAddress, error, reset } = useCreateManagerBase({
+  const { create, isPending, isConfirming, isConfirmed, createdAddress, error, reverted, reset } = useCreateManagerBase({
     impl,
     owner: address,
     chainId,
@@ -359,6 +360,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
             )}
 
             {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+            {reverted && !error && <RevertNotice what="creating the manager" />}
             <div className="flex justify-between pt-1">
               <button className="btn-secondary" onClick={() => setStep(1)}>Back</button>
               <button className="btn-accent" disabled={count === 0} onClick={() => setStep(3)}>Review ({count} selected)</button>
@@ -382,6 +384,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
               </Notice>
             )}
             {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+            {reverted && !error && <RevertNotice what="creating the manager" />}
             <div className="flex justify-between pt-1">
               <button className="btn-secondary" onClick={() => setStep(2)}>Back</button>
               <button

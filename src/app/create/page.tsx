@@ -83,7 +83,7 @@ export default function CreatePage() {
 
   // Universal-factory create: the predicted address binds keccak256(initData), so name + pools feed the
   // hook (not the create() call) and the prediction updates as the selection changes.
-  const { predictedAddress, create, hash, isPending, isConfirming, isConfirmed, createdAddress, error } =
+  const { predictedAddress, create, hash, isPending, isConfirming, isConfirmed, createdAddress, error, reverted } =
     useCreateManager({ owner, chainId, name: encodeManagerName(name), pools });
 
   // Navigate to the new manager once the tx confirms (and the created address is decoded).
@@ -193,6 +193,7 @@ export default function CreatePage() {
         }
         hash={hash}
         error={error}
+        reverted={reverted}
       />
     </div>
   );

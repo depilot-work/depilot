@@ -415,7 +415,7 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
                       : "Sends every idle stablecoin to the destination in one transaction."
                     : sameAsManager
                       ? "Closes every position; proceeds stay on the manager (idle is not swept)."
-                      : "Closes every position and sends all idle + freed stablecoins to the destination (2 transactions)."}
+                      : `Closes every position and sends idle + freed stablecoins to the destination (2 transactions). A margin of ~${(WITHDRAW_DRIFT_BPS / 100).toFixed(1)}% stays behind as idle on the manager — the amounts are fixed when you sign and the pools keep moving until the block lands, so asking for the last of it is what makes the transaction revert. Withdraw again to collect it.`}
                 </p>
               </div>
             )}

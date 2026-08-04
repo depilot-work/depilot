@@ -60,15 +60,21 @@ export function haircutOther(otherInS: bigint, haircutBps: number = WITHDRAW_HAI
  * The haircut cannot absorb that: it discounts only the swapped half, so 40 bps of haircut is 20 bps
  * of the total, and a full drain (`liquidityToPull == L`) has no over-pull room besides.
  *
- * With exact-output legs the margin buys an exact tolerance, and it is worth stating: the swap covers
- * the deficit the plan predicted, so the whole of a move lands on the requested side, and
+ * With exact-output legs the margin buys an exact tolerance:
  *
  *     delivered − amount = sAmount · (driftBps − d)
  *
- * where `d` is how much of the requested side rotated away between the read and the block. So the
- * plan survives a move up to `driftBps` and no further. The live failure was a 1.4% rotation; 150 bps
- * clears it with room, and it costs nothing but dust — what is held back stays in the manager and
- * what is over-delivered settles straight back to it.
+ * **`d` is COMPOSITION drift, not price.** How much of the requested side rotated away — and a
+ * concentrated position's composition is the leveraged quantity, moving several times faster than the
+ * price that drives it (roughly 5× on a ±20% band, more as the band narrows). So 150 bps of tolerance
+ * here is a fraction of a percent of price on a real volatile position, and less on a tight one. It is
+ * sized against the incident this came from — a 1.4% rotation — not against any particular price move,
+ * and it is not a claim that the plan survives a 1.5% price swing. It doesn't.
+ *
+ * What it costs is dust: what is held back stays in the manager, and what is over-delivered settles
+ * straight back to it. What it does NOT cover is the other direction — the requested side growing and
+ * the other side shrinking — which is bounded separately, by capping each swap at what its own freed
+ * side can pay for.
  */
 export const WITHDRAW_DRIFT_BPS = 150;
 
@@ -113,6 +119,7 @@ export function planWithdrawPositions(args: {
     L: bigint;
     sAmount: bigint;
     otherAmount: bigint;
+    sIs0: boolean; // the requested currency is this pool's currency0
     otherZeroForOne: boolean; // selling the OTHER side into the requested stable
     sqrtP: bigint;
     valueInS: bigint; // sAmount + other side at live price, haircut-discounted (deliverable value)
@@ -129,7 +136,7 @@ export function planWithdrawPositions(args: {
     // The drift margin applies to the WHOLE value, not just the swapped side: when the pool moves the
     // requested side of the position shrinks too, and that is what `amount` is denominated in.
     const valueInS = dampenForDrift(sAmount + otherInS, drift);
-    ps.push({ salt: p.salt, poolId: poolIdOf(p.key), L: p.liquidity, sAmount, otherAmount, otherZeroForOne: !sIs0, sqrtP: p.sqrtPriceX96, valueInS });
+    ps.push({ salt: p.salt, poolId: poolIdOf(p.key), L: p.liquidity, sAmount, otherAmount, sIs0, otherZeroForOne: !sIs0, sqrtP: p.sqrtPriceX96, valueInS });
   }
   if (ps.length === 0) return { error: "No open position holds this stable." };
   ps.sort((a, b) => (a.valueInS < b.valueInS ? 1 : a.valueInS > b.valueInS ? -1 : 0));
@@ -162,15 +169,28 @@ export function planWithdrawPositions(args: {
     // and dampening is what makes the overbuy affordable out of the freed other side.
     const freedS = (p.sAmount * liq) / p.L; // amounts are linear in L at fixed price
     const freedSAssumed = dampenForDrift(freedS, drift);
-    const needFromSwap = take > freedSAssumed ? take - freedSAssumed : 0n;
+    let needFromSwap = take > freedSAssumed ? take - freedSAssumed : 0n;
+    // …but never more than the position's own freed other side can pay for. The margin above is
+    // one-directional: it assumes value rotates OUT of the requested side. When the pool moves the
+    // other way the requested side grows and the other side shrinks — faster than the price does,
+    // since a concentrated position's composition is the leveraged quantity — and a buy fixed in
+    // calldata then costs more of the other currency than `_pullLiquidity` freed. The manager does
+    // not fail loudly there: `_settleManaged` nets the shortfall out of idle (the audit note at
+    // BaseLPManager.sol:250 names that silence H-6), so the withdrawal would quietly convert idle at
+    // a fee, or revert on the settle transfer when idle is short. Cap the buy at what the freed side
+    // affords, haircut and margin included; the amount margin covers the delivery.
+    const freedOther = (p.otherAmount * liq) / p.L;
+    const affordable = dampenForDrift(haircutOther(otherToStable(freedOther, p.sqrtP, p.sIs0), haircut), drift);
+    if (needFromSwap > affordable) needFromSwap = affordable;
     if (needFromSwap > 0n) {
-      // The limit has to leave room for the same movement the margin is sized for, or the margin can
-      // never be spent: the price limit is set off the PLAN-TIME price and the adverse drift pushes
-      // straight at it — the requested side getting scarcer in the pool is exactly what shrinks
-      // `freedS` and moves the price against this swap. v4 reverts on a limit already crossed before
-      // any of the margin comes into play. On a wide volatile band 150 bps of composition is tens of
-      // bps of price, so `slip` alone is not enough.
-      const limit = p.sqrtP ? swapPriceLimit(p.sqrtP, p.otherZeroForOne, slip + drift) : 0n;
+      // Stays at `slip`. A previous pass widened it to `slip + drift` on the argument that the limit
+      // is set off the PLAN-TIME price, so adverse movement eats it before the margin is ever spent —
+      // true, but the cure was worse: `slip + drift` is 175 bps of sqrt, ~3.5% of price, and because
+      // `AmountNotDelivered` only checks the swap's OUTPUT, a swap executed at the limit still
+      // delivers `amount` while the extra cost comes silently out of the freed side and then idle.
+      // That is a 3.5% sandwich window guarded by nothing. A crossed limit reverts the whole
+      // withdrawal, which is a loud, free, retryable failure — the right side to fail on.
+      const limit = p.sqrtP ? swapPriceLimit(p.sqrtP, p.otherZeroForOne, slip) : 0n;
       swaps.push({ poolId: p.poolId, zeroForOne: p.otherZeroForOne, amountSpecified: needFromSwap, sqrtPriceLimitX96: limit });
     }
     remaining -= take;
@@ -202,8 +222,13 @@ export function planCloseAll(args: {
   // Deliver a shade under the requested side this read saw, not all of it. There are no swaps here to
   // make up a shortfall and `liquidityToPull == liquidity` leaves no over-pull room, so `amount` is
   // exact against a figure that stops being true the moment the pool moves — the same
-  // AmountNotDelivered the sized withdraw died on. What is held back is not lost: it settles to the
-  // manager and the sweep that follows a close-all collects it.
+  // AmountNotDelivered the sized withdraw died on.
+  //
+  // What is held back does NOT come back in the same click, and the button's copy says so. The sweep
+  // that follows a close-all is built from the same stale read and dampened for the same reason, so
+  // the margin stays as idle on the manager until the next withdrawal. Sweeping it would mean naming a
+  // figure nobody can know until the close has already mined, and that transfer reverting after a
+  // successful close is a worse outcome than a remainder the user can see and collect.
   const amount = dampenForDrift(side, args.driftBps);
   if (amount === 0n) return { error: "Position value is too small to withdraw." };
   return { params: { recipient, requestedCurrency: requestedStable, amount, pulls, swaps: [] } };

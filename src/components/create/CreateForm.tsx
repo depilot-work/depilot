@@ -227,6 +227,7 @@ export function SubmitPanel({
   label,
   hash,
   error,
+  reverted,
 }: {
   predictedAddress?: Address;
   canSubmit: boolean;
@@ -235,6 +236,8 @@ export function SubmitPanel({
   label: string;
   hash?: string;
   error?: unknown;
+  /** Mined and reverted. Carries no `error` (the write succeeded), so without this the panel is mute. */
+  reverted?: boolean;
 }) {
   return (
     <div className="panel space-y-2 p-4">
@@ -246,6 +249,11 @@ export function SubmitPanel({
       </button>
       {hash && <div className="num text-xs text-muted">tx: {hash}</div>}
       {error != null && <div className="text-xs text-danger">{(error as Error).message}</div>}
+      {reverted && error == null && (
+        <div className="text-xs text-danger">
+          The transaction reverted — no manager was created. Nothing changed on chain; retrying is safe.
+        </div>
+      )}
     </div>
   );
 }

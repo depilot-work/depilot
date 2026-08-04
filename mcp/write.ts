@@ -146,8 +146,10 @@ export class Writer {
     // exactly the two behaviours buildLeg exists to prevent: a twin opened beside a recentered
     // position, and a salt that is live at another range so the leg reverts RangeMismatch and takes
     // the whole batch with it. Surface the failure instead.
+    // Only when some leg leaves its salt to be derived — a fully-specified proposal never consults it,
+    // and rejecting one over a transient RPC hiccup would tell the agent to do what it already did.
     let open: readonly PositionView[] | undefined;
-    if (entry.type === "volatile") {
+    if (entry.type === "volatile" && input.legs.some((l) => !l.salt)) {
       try {
         open = await this.reader.portfolio(input.manager);
       } catch (e) {

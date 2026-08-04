@@ -245,6 +245,25 @@ describe("planWithdrawPositions — haircut makes full drains deliverable (no Am
     expect(estimateDelivered(params!, moved, USDT, WITHDRAW_HAIRCUT_BPS)).toBeGreaterThanOrEqual(max);
   });
 
+  // Review regression: the margin only ever assumed value rotating OUT of the requested side. Moving
+  // the other way shrinks the freed other side, and a buy fixed in calldata then costs more of it than
+  // the pull frees — which `_settleManaged` covers out of idle without a word (BaseLPManager H-6).
+  it("never buys more than the freed other side can pay for", () => {
+    const max = valueInRequested([small, big], USDT);
+    const { params } = planWithdrawPositions({ positions: [small, big], requestedStable: USDT, amount: max, recipient: RECIP, dec });
+    for (const p of [small, big]) {
+      const pull = params!.pulls.find((x) => x.salt === p.salt)!;
+      const swap = params!.swaps.find((s) => s.poolId === poolIdOf(p.key));
+      if (!swap) continue;
+      // The other side is currency0 here (USDT is requested), 1:1 price.
+      const freedOther = (p.amount0 * pull.liquidityToPull) / p.liquidity;
+      // Even after the other side shrinks by the margin, it still covers the buy plus the swap loss.
+      const shrunk = (freedOther * (10_000n - BigInt(WITHDRAW_DRIFT_BPS))) / 10_000n;
+      const cost = (swap.amountSpecified * 10_000n) / BigInt(10_000 - WITHDRAW_HAIRCUT_BPS);
+      expect(cost).toBeLessThanOrEqual(shrunk);
+    }
+  });
+
   // The margin is a bound, not a guarantee — pinned so the constant cannot be lowered by accident.
   it("tolerates drift up to the margin and no further", () => {
     const max = valueInRequested([small, big], USDT);

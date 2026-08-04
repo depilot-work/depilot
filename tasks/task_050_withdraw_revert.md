@@ -124,3 +124,43 @@ leg's `salt` and a `topUp` flag so an agent can see when "open here" became "top
 
 **Rejected:** nothing. The one weak finding — that the Advanced slider showed the seed while the row
 targeted the adopted ticks — was real too; the slider renders the row's actual range now.
+
+## From the second review
+
+The margin model was one-directional and the previous round's price-limit fix was an over-correction.
+
+**The exact-output leg was bounded by nothing.** `needFromSwap` came only from the requested side, so
+when the pool moved the OTHER way — requested side growing, other side shrinking, and composition moves
+faster than price on a concentrated band — the buy fixed in calldata cost more of the other currency
+than `_pullLiquidity` freed. `_settleManaged` covers that out of idle without a word; the audit note at
+`BaseLPManager.sol:250` names that exact silence H-6. Each swap is now capped at what its own freed
+side affords, haircut and margin included, so the plan can no longer reach past the position it is
+unwinding. The tests could not see it because `afterDrift` only ever rotated value out of the requested
+side; the direction is pinned now.
+
+**The price limit is back to `slip`.** Widening it to `slip + drift` was 175 bps of sqrt — ~3.5% of
+price — and since `AmountNotDelivered` only checks the swap's OUTPUT, a swap executed at the limit
+still delivers `amount` while the extra cost comes silently out of the freed side and then idle. That
+is a 3.5% sandwich window guarded by nothing. A crossed limit reverts the whole withdrawal instead:
+loud, free, retryable.
+
+**`WITHDRAW_DRIFT_BPS` is composition, not price**, and the doc now says so. A concentrated position's
+composition moves several times faster than the price driving it, so 150 bps of tolerance is a fraction
+of a percent of price on a real band. The earlier claim that it "clears the 1.4% incident with room"
+was true only in the units the incident was measured in.
+
+**"Withdraw all" leaves the margin behind**, and the button now says so rather than promising to send
+everything. Sweeping it would mean naming a figure nobody can know until the close has mined.
+
+**The adoption carry moves both ways and never deletes.** It cleared the source unconditionally while
+carrying only into an empty destination, so a figure typed into a Top-up row vanished if Optimize had
+already filled `:new`. And it only ran on adoption — releasing (the band drifting back off the overlap
+threshold) left the money on `:new`, which is the duplicate position task_049 exists to prevent.
+
+**`reverted` had no consumers.** Three flows went from a false success to total silence: a reverted
+`createManager` re-enabled the button with no message at all. Create, deposit and operators render it
+now. It was also sticky — derived from each hook's last receipt — so a retry ran under the previous
+failure's banner; the flow resets the hooks it is about to re-fire.
+
+**The MCP positions read is gated on need.** A proposal where every leg carries an explicit salt never
+consults it, so a transient RPC error no longer rejects one.

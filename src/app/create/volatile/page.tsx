@@ -61,7 +61,7 @@ export default function CreateVolatilePage() {
     [selected],
   );
 
-  const { predictedAddress, create, hash, isPending, isConfirming, isConfirmed, createdAddress, error } =
+  const { predictedAddress, create, hash, isPending, isConfirming, isConfirmed, createdAddress, error, reverted } =
     useCreateVolatileManager({ owner, chainId, name: encodeManagerName(name), pools });
 
   useOnConfirmed(isConfirmed && !!createdAddress, () => {
@@ -143,6 +143,7 @@ export default function CreateVolatilePage() {
         label={isPending ? "Confirm in wallet…" : isConfirming ? "Creating…" : "Create volatile manager"}
         hash={hash}
         error={error}
+        reverted={reverted}
       />
     </div>
   );
