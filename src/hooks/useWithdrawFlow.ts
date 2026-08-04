@@ -11,10 +11,14 @@ import { track } from "@/lib/analytics";
 import { decodeTransferFlows, flowsToList, type Flow, type TransferFilter } from "@/lib/tx/transfers";
 import type { WithdrawToParams } from "@/lib/planner/withdraw";
 
-// One step of a sequenced withdrawal: mixed flows run idle via the escape hatch, positions via withdrawTo.
+// One step of a sequenced withdrawal: mixed flows run idle via the escape hatch, positions via
+// withdrawTo. A step carries a PLANNER, not a plan — see `fireStep`. Both may refuse, which aborts the
+// sequence with the reason rather than signing something built from state that has moved on.
+export type IdlePlan = { items?: { stable: Address; amount: bigint }[]; recipient?: Address; error?: string };
+export type PositionsPlan = { params?: WithdrawToParams; error?: string };
 export type WithdrawSeqStep =
-  | { kind: "idle"; items: { stable: Address; amount: bigint }[]; recipient: Address }
-  | { kind: "positions"; params: WithdrawToParams };
+  | { kind: "idle"; plan: () => Promise<IdlePlan> }
+  | { kind: "positions"; plan: () => Promise<PositionsPlan> };
 export type WithdrawEvt = { kind: "idle" | "positions" | "all"; usd?: number };
 export type WithdrawResultData = { toRecipient: Flow[]; toManager: Flow[] };
 
@@ -37,6 +41,9 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
   const evtRef = useRef<WithdrawEvt | null>(null);
   // Post-tx breakdown (decoded from the executed transactions' Transfer events).
   const [result, setResult] = useState<WithdrawResultData | null>(null);
+  // A step that could not be planned against fresh state — distinct from a write error and from a
+  // revert: nothing was sent at all.
+  const [planError, setPlanError] = useState<string | null>(null);
 
   // Decode the executed transactions' ERC20 Transfer events into recipient/manager flows.
   // Declared before `advance` (which calls it) so the reference is not a forward one.
@@ -63,23 +70,41 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
     setResult({ toRecipient: flowsToList(f.toRecipient ?? {}), toManager: flowsToList(f.toManager ?? {}) });
   }
 
-  function fireStep(s: WithdrawSeqStep) {
-    if (s.kind === "idle") idleHook.withdrawIdleBatch(s.items, s.recipient);
-    else if (s.params) posHook.withdraw(s.params);
+  /**
+   * Build this step's transaction and send it — in that order, at this moment.
+   *
+   * `withdrawTo` takes an EXACT amount plus exact swap legs and refuses to deliver less, and a full
+   * drain has no over-pull room, so a plan is only as good as the read behind it. Planning at render
+   * time meant signing a prediction as old as the form had been open — and in a mixed sequence the
+   * second step was planned before the first transaction had even been sent. Planning here makes it a
+   * block or two old instead (task_051). A planner that refuses aborts the sequence with its reason;
+   * nothing gets signed against state that has moved past it.
+   */
+  async function fireStep(s: WithdrawSeqStep) {
+    const plan = await s.plan().catch((e) => ({ error: e instanceof Error ? e.message : "Could not read the manager." }));
+    if (plan.error || (s.kind === "idle" ? !("items" in plan && plan.items?.length && plan.recipient) : !("params" in plan && plan.params))) {
+      setPlanError(plan.error ?? "The withdrawal no longer fits the manager's current state. Re-enter the amount.");
+      setSteps(null);
+      hashesRef.current = [];
+      return;
+    }
+    if (s.kind === "idle" && "items" in plan) idleHook.withdrawIdleBatch(plan.items!, plan.recipient!);
+    else if ("params" in plan) posHook.withdraw(plan.params!);
   }
   function startSteps(s: WithdrawSeqStep[], evt: WithdrawEvt) {
     if (!s.length) return;
     evtRef.current = evt;
+    setPlanError(null);
     setSteps(s);
     setStepIdx(0);
-    fireStep(s[0]);
+    void fireStep(s[0]);
   }
   function advance() {
     if (!steps) return;
     const next = stepIdx + 1;
     if (next < steps.length) {
       setStepIdx(next);
-      fireStep(steps[next]);
+      void fireStep(steps[next]);
     } else {
       toast("Withdrawal complete");
       if (evtRef.current) {
@@ -151,6 +176,8 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
     error,
     reverted,
     revertedHash,
+    /** A step refused to plan against current state; nothing was signed. */
+    planError,
     /** Transactions that succeeded before the failure — empty means nothing moved. */
     landed,
     result,

@@ -52,6 +52,43 @@ Shape (to be settled in the task, not here):
 - With the margin smaller, re-examine whether `planCloseAll` can sweep its own remainder after all —
   the reason it cannot today is that the held-back amount is large enough to matter.
 
+## What was done
+
+`WithdrawSeqStep` carries a **planner**, not a plan. `useWithdrawFlow.fireStep` awaits it and only then
+signs, so each transaction is built from a read taken when that step fires. In a mixed sequence that
+matters twice over: the positions step used to be planned before the idle transaction had even been
+sent, and it now plans after that transaction has confirmed. A planner may refuse — `planError` aborts
+the sequence and says why, instead of signing something the fresh read no longer supports.
+
+`useManagerInfo.refetch()` is awaitable and returns the freshly read view (the lens path answers in one
+call); `viewFromConfig` / `idleOf` are the mapping, lifted out of the hook's memo so a read can be used
+outside render.
+
+**"Withdraw all" no longer strands its margin.** The sweep is the second transaction, so its planner
+runs after the close has landed — the freed sides are already idle by then and it simply takes every
+non-zero balance. It no longer has to guess `current + freed − delivered` from a read taken before the
+close was sent, which is the only reason task_050 had to dampen it. `planCloseAll` keeps its margin
+(it is still the first transaction, still exact, still no over-pull room); what it holds back now comes
+out in the sweep behind it.
+
+## The margin was measured, and stays at 150 bps
+
+The task guessed the margin could come down "well under 150 bps" once the window is seconds. The
+measurement says otherwise. Sampling `UniLens.positions` on the live Arbitrum manager across eight
+consecutive ~240-block windows (≈60 s each, the realistic wallet-confirm-plus-inclusion window):
+
+| position | worst move of the requested side in one window |
+|---|---|
+| `0xec7f913d` ETH/USDC 0.05% | **131.7 bps** |
+| `0x8cd1b9d4` WBTC/USDC 0.3% | 94.5 bps |
+| `0x465f393b` ETH/USDC 0.3% | 26.8 bps |
+| `0x66b90d67`, `0xce627237` (dust, tens of base units) | 155–270 bps, almost all integer granularity |
+
+So a single minute already eats most of 150 bps on a real volatile position. Planning at signing removes
+the *unbounded* staleness — a form open for an hour — but not the signing window itself, and the margin
+is sized for that window, not for the form. **Do not lower it on intuition.** Re-measure on a stable
+manager before considering a per-product value.
+
 ## What this does not need
 
 A contract change. `withdrawTo`'s exactness is the right shape for an owner-only drain — the caller

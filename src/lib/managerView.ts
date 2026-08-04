@@ -1,5 +1,5 @@
 import type { Address } from "viem";
-import type { ManagerPool, ManagerView, PoolKey } from "@/lib/types";
+import type { ManagerConfig, ManagerPool, ManagerView, PoolKey } from "@/lib/types";
 
 // Pure assembly of a ManagerView from raw manager reads. Mirrors the on-chain UniLens.managerInfo, but
 // built from direct reads so the portfolio survives a stale/incompatible deployed lens (the arbitrum
@@ -43,6 +43,33 @@ export function assembleManagerView(args: {
  * balance) followed by the unmanaged idle tokens. Deposit/allocate keep using `managedStables` alone —
  * only the idle panel, withdraw, and TVL use this union.
  */
+/**
+ * The lens's `managerConfig` in the shape the pages consume. Extracted so a *fresh* read can be mapped
+ * outside React's render — `useManagerInfo.refetch()` returns one, and the withdraw flow plans against
+ * it at signing time rather than against whatever the form last rendered (task_051).
+ */
+export function viewFromConfig(config: ManagerConfig): ManagerView {
+  return {
+    owner: config.owner,
+    protocolFeeBps: config.protocolFeeBps,
+    treasury: config.treasury,
+    managedStables: config.managed.map((m) => m.currency),
+    idleBalances: config.managed.map((m) => m.idle),
+    // Keep the price + depth the lens already returned per pool: it is the fallback price source where
+    // StateView is absent or still in flight. The range stays undefined — the manager does not expose it.
+    pools: config.pools.map((p) => ({ key: p.key, sqrtPriceX96: p.sqrtPriceX96, liquidity: p.liquidity })),
+    idleExtra: config.extra.map((e) => ({ token: e.currency, balance: e.idle })),
+  };
+}
+
+/** One token's idle balance out of a view's managed + unmanaged halves (0 when it holds none). */
+export function idleOf(v: ManagerView | undefined, token: Address): bigint {
+  const t = token.toLowerCase();
+  const { tokens, balances } = idleView(v);
+  const i = tokens.findIndex((a) => a.toLowerCase() === t);
+  return i >= 0 ? (balances[i] ?? 0n) : 0n;
+}
+
 export function idleView(v?: ManagerView): { tokens: Address[]; balances: bigint[] } {
   const tokens = [...(v?.managedStables ?? []), ...(v?.idleExtra ?? []).map((e) => e.token)];
   const balances = [...(v?.idleBalances ?? []), ...(v?.idleExtra ?? []).map((e) => e.balance)];

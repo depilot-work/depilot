@@ -10,7 +10,7 @@ import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { useWithdrawFlow, type WithdrawSeqStep } from "@/hooks/useWithdrawFlow";
-import { idleView } from "@/lib/managerView";
+import { idleOf, idleView } from "@/lib/managerView";
 import { useMode } from "@/mode/ModeProvider";
 import { ManagerNav } from "@/components/ManagerNav";
 import { OptimizeChip } from "@/components/ai/OptimizeChip";
@@ -18,7 +18,7 @@ import { Notice } from "@/components/ui/Notice";
 import { PreviewRow } from "@/components/ui/DataRow";
 import { WithdrawResult } from "@/components/manager/WithdrawResult";
 import { SourceRow, DestCard } from "@/components/manager/WithdrawControls";
-import { planWithdrawPositions, planCloseAll, valueInRequested, sumSide, dampenForDrift, WITHDRAW_HAIRCUT_BPS, WITHDRAW_DRIFT_BPS } from "@/lib/planner/withdraw";
+import { planWithdrawPositions, planCloseAll, valueInRequested, WITHDRAW_HAIRCUT_BPS, WITHDRAW_DRIFT_BPS } from "@/lib/planner/withdraw";
 import { fmtAmount, shortAddr } from "@/lib/format";
 import { PageLoading } from "@/components/ui/Loading";
 import { friendlyError } from "@/lib/errors";
@@ -46,8 +46,8 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
   const advanced = mode === "advanced";
   const search = useSearchParams();
 
-  const { data: info } = useManagerInfo(manager, chainId);
-  const { data: positions } = usePortfolio(manager, chainId);
+  const { data: info, refetch: refetchInfo } = useManagerInfo(manager, chainId);
+  const { data: positions, refetch: refetchPositions } = usePortfolio(manager, chainId);
   // Idle union: managed stables + unmanaged idle (idleExtra) — so stray tokens the user sent in (e.g.
   // USDT into a USDC/ETH manager) are selectable and recoverable via the idle-withdraw escape hatch.
   const idle = useMemo(() => idleView(info), [info]);
@@ -136,11 +136,39 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
   const submittable =
     !!parsed && parsed > 0n && recipientValid && !busy && !planError && (idleStep || !!planPos?.params) && parsed <= available;
 
+  // The plan the form shows is an estimate. What gets signed is planned when the step fires, from a
+  // read taken then — `withdrawTo` demands an exact amount and refuses to deliver less, so a plan as
+  // old as the open form is a prediction, and in a mixed sequence the positions step used to be
+  // planned before the idle transaction had even been sent (task_051).
+  const selected = advanced ? deselected : undefined;
+  async function freshPositionsPlan(req: Address, want: bigint) {
+    const fresh = (await refetchPositions()).data ?? allPositions;
+    const usable = fresh.filter(
+      (p) =>
+        p.liquidity > 0n &&
+        (p.key.currency0.toLowerCase() === req.toLowerCase() || p.key.currency1.toLowerCase() === req.toLowerCase()) &&
+        !selected?.has(p.salt.toLowerCase()),
+    );
+    return planWithdrawPositions({ positions: usable, requestedStable: req, amount: want, recipient: recipient as Address, dec });
+  }
+
   function execute() {
     if (!requested || !parsed) return;
+    const req = requested;
     const s: WithdrawSeqStep[] = [];
-    if (idleStep) s.push({ kind: "idle", items: [{ stable: requested, amount: idleUse }], recipient: recipient as Address });
-    if (positionAmount > 0n && planPos?.params) s.push({ kind: "positions", params: planPos.params });
+    if (idleStep) {
+      s.push({
+        kind: "idle",
+        plan: async () => {
+          const fresh = await refetchInfo();
+          const bal = idleOf(fresh ?? info, req);
+          const send = idleUse < bal ? idleUse : bal;
+          if (send <= 0n) return { error: "The manager no longer holds idle of that token." };
+          return { items: [{ stable: req, amount: send }], recipient: recipient as Address };
+        },
+      });
+    }
+    if (positionAmount > 0n) s.push({ kind: "positions", plan: () => freshPositionsPlan(req, positionAmount) });
     flow.startSteps(s, { kind: positionAmount > 0n ? "positions" : "idle", usd: Number(amount) || undefined });
   }
 
@@ -154,35 +182,41 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
     if (!recipientValid || !hasAnything) return;
     const recip = recipient as Address;
 
+    // Sweep whatever the manager actually holds, read when the step fires. After a close-all that is
+    // the second transaction, so by then the freed sides have already landed in idle and the sweep can
+    // take all of them — it no longer has to guess `current + freed − delivered` from a read taken
+    // before the close was even sent, and no longer leaves the close's drift margin behind (task_051
+    // undoes that part of task_050, which only existed because the figure had to be guessed).
+    const sweepAll = async () => {
+      const fresh = await refetchInfo();
+      const { tokens, balances } = idleView(fresh ?? info);
+      const items = tokens.map((s, i) => ({ stable: s, amount: balances[i] ?? 0n })).filter((x) => x.amount > 0n);
+      if (!items.length) return { error: "The manager holds no idle to sweep." };
+      return { items, recipient: recip };
+    };
+
     if (allPositions.length === 0) {
       // Idle-only manager: sweep every idle balance (managed + unmanaged) in one batch tx. When the
       // target IS the manager, idle is already there ⇒ nothing to do.
       if (sameAsManager) return;
-      const sweep = idle.tokens.map((s, i) => ({ stable: s, amount: idle.balances[i] ?? 0n }));
-      flow.startSteps([{ kind: "idle", items: sweep, recipient: recip }], { kind: "all" });
+      flow.startSteps([{ kind: "idle", plan: sweepAll }], { kind: "all" });
       return;
     }
 
     if (!requested) return;
-    const close = planCloseAll({ positions: allPositions, requestedStable: requested, recipient: recip });
-    if (!close.params) return;
+    const req = requested;
     // Close every position across all pools. Sweep idle (current + freed sides) to the recipient only
     // when the target isn't the manager — a self-transfer of idle back to the manager is a no-op.
-    const steps: WithdrawSeqStep[] = [{ kind: "positions", params: close.params }];
-    if (!sameAsManager) {
-      const sweep = idle.tokens.map((s, i) => {
-        const sideSum = sumSide(allPositions, s);
-        const cur = idle.balances[i] ?? 0n;
-        const delivered = s.toLowerCase() === requested.toLowerCase() ? close.params!.amount : 0n;
-        // current idle + freed position side − delivered. `sideSum` is read from the lens and the
-        // positions keep moving until the close mines, so the freed part carries the same drift margin
-        // the close itself does — an ERC-20 transfer for more than the manager ends up holding just
-        // reverts, and this step runs after the close has already succeeded.
-        const amt = cur + dampenForDrift(sideSum) - delivered;
-        return { stable: s, amount: amt > 0n ? amt : 0n };
-      });
-      steps.push({ kind: "idle", items: sweep, recipient: recip });
-    }
+    const steps: WithdrawSeqStep[] = [
+      {
+        kind: "positions",
+        plan: async () => {
+          const fresh = (await refetchPositions()).data ?? allPositions;
+          return planCloseAll({ positions: fresh, requestedStable: req, recipient: recip });
+        },
+      },
+    ];
+    if (!sameAsManager) steps.push({ kind: "idle", plan: sweepAll });
     flow.startSteps(steps, { kind: "all" });
   }
 
@@ -345,6 +379,8 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
             {!!parsed && parsed > available && <Notice tone="danger">Amount exceeds the available balance.</Notice>}
             {planError && <Notice tone="danger">{planError}</Notice>}
             {err && <Notice tone="danger">{friendlyError(err)}</Notice>}
+            {/* Refused at signing: the fresh read no longer supports the plan, so nothing was sent. */}
+            {flow.planError && !err && <Notice tone="danger">{flow.planError}</Notice>}
             {/* Mined and reverted: no write error to render, so without this the form just comes back
                 empty-handed and the withdrawal looks like it silently did nothing. */}
             {flow.reverted && !err && (
@@ -415,7 +451,7 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
                       : "Sends every idle stablecoin to the destination in one transaction."
                     : sameAsManager
                       ? "Closes every position; proceeds stay on the manager (idle is not swept)."
-                      : `Closes every position and sends idle + freed stablecoins to the destination (2 transactions). A margin of ~${(WITHDRAW_DRIFT_BPS / 100).toFixed(1)}% stays behind as idle on the manager — the amounts are fixed when you sign and the pools keep moving until the block lands, so asking for the last of it is what makes the transaction revert. Withdraw again to collect it.`}
+                      : "Closes every position, then sends every idle balance — including the freed sides — to the destination (2 transactions). The sweep is sized after the close has landed, so nothing is left behind."}
                 </p>
               </div>
             )}

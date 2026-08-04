@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
-import { assembleManagerView, idleView } from "./managerView";
+import { assembleManagerView, idleOf, idleView, viewFromConfig } from "./managerView";
 import type { PoolKey } from "./types";
 
 const OWNER = "0xB72993EbB94dc20E4140AFc99A4BC5E42D3d93B2" as Address;
@@ -82,5 +82,41 @@ describe("idleView", () => {
 
   it("returns empty arrays for an undefined view", () => {
     expect(idleView(undefined)).toEqual({ tokens: [], balances: [] });
+  });
+});
+
+// task_051: the withdraw flow plans against a read taken at signing, and this is the mapping it uses
+// to turn that read into the shape the planners consume — outside React's render.
+describe("viewFromConfig / idleOf", () => {
+  const config = {
+    owner: OWNER,
+    protocolFeeBps: 1000,
+    treasury: TREASURY,
+    oracleType: 3001n,
+    positionDescriptor: NATIVE,
+    priceOracle: NATIVE,
+    name: "m",
+    managed: [
+      { currency: NATIVE, decimals: 18, symbol: "ETH", idle: 7n },
+      { currency: USDC, decimals: 6, symbol: "USDC", idle: 11n },
+    ],
+    extra: [{ currency: USDT, decimals: 6, symbol: "USDT", idle: 3n }],
+    pools: [{ key: key(NATIVE, USDC, 500, 10), sqrtPriceX96: 1n, liquidity: 2n }],
+  } as unknown as Parameters<typeof viewFromConfig>[0];
+
+  it("maps managed idle, unmanaged idle and pool prices", () => {
+    const v = viewFromConfig(config);
+    expect(v.managedStables).toEqual([NATIVE, USDC]);
+    expect(v.idleBalances).toEqual([7n, 11n]);
+    expect(v.idleExtra).toEqual([{ token: USDT, balance: 3n }]);
+    expect(v.pools[0].sqrtPriceX96).toBe(1n);
+  });
+
+  it("finds a token's idle across both halves, and 0 for one it does not hold", () => {
+    const v = viewFromConfig(config);
+    expect(idleOf(v, NATIVE)).toBe(7n);
+    expect(idleOf(v, USDT)).toBe(3n); // unmanaged half
+    expect(idleOf(v, WBTC)).toBe(0n);
+    expect(idleOf(undefined, USDC)).toBe(0n);
   });
 });

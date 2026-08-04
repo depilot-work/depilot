@@ -8,7 +8,7 @@ import { stablecoinsFor } from "@config/stablecoins";
 import { deploymentAddresses } from "@/lib/contracts";
 import type { SupportedChainId } from "@config/chains";
 import { isNative, NATIVE_ADDRESS, type ManagerConfig, type ManagerView, type PoolKey } from "@/lib/types";
-import { assembleManagerView } from "@/lib/managerView";
+import { assembleManagerView, viewFromConfig } from "@/lib/managerView";
 
 // Manager config + idle balances. PRIMARY path: one `UniLens.managerConfig(manager, extraTokens)` call
 // (owner/fee/treasury + managed stables with idle + configured pools + any unmanaged stray idle). FALLBACK
@@ -97,20 +97,7 @@ export function useManagerInfo(manager?: Address, chainId?: number) {
 
   const data = useMemo<ManagerView | undefined>(() => {
     // Happy path: map the lens config to the ManagerView shape the pages already consume.
-    if (config) {
-      return {
-        owner: config.owner,
-        protocolFeeBps: config.protocolFeeBps,
-        treasury: config.treasury,
-        managedStables: config.managed.map((m) => m.currency),
-        idleBalances: config.managed.map((m) => m.idle),
-        // Keep the price + depth the lens already returned per pool: it is the fallback price source
-        // where StateView is absent or still in flight. The range stays undefined — the manager does
-        // not expose it (see ManagerPool).
-        pools: config.pools.map((p) => ({ key: p.key, sqrtPriceX96: p.sqrtPriceX96, liquidity: p.liquidity })),
-        idleExtra: config.extra.map((e) => ({ token: e.currency, balance: e.idle })),
-      };
-    }
+    if (config) return viewFromConfig(config);
     if (!directReady || !meta.data) return undefined;
     const balMap = new Map<string, bigint>();
     erc20Idle.forEach((a, i) => balMap.set(a.toLowerCase(), (balances.data?.[i]?.result as bigint | undefined) ?? 0n));
@@ -127,14 +114,24 @@ export function useManagerInfo(manager?: Address, chainId?: number) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config, directReady, meta.data, lists.data, balances.data, native.data, managedStables, dPools, extras, erc20Idle, hasNative]);
 
-  const refetch = () => {
-    cfgQuery.refetch();
+  /**
+   * Refresh, and hand back the freshly read view. Awaitable and returning on purpose: the withdraw
+   * flow plans against manager state read at signing time, and reading `data` from the closure after
+   * awaiting would give whatever the last render captured (task_051). Only the lens path can answer
+   * synchronously like this; the direct fallback still refreshes, but returns undefined and the caller
+   * falls back to rendered state.
+   */
+  const refetch = async (): Promise<ManagerView | undefined> => {
+    const fresh = await cfgQuery.refetch();
     if (useDirect) {
       meta.refetch();
       lists.refetch();
       balances.refetch();
       if (hasNative) native.refetch();
+      return undefined;
     }
+    const c = fresh.data as ManagerConfig | undefined;
+    return c ? viewFromConfig(c) : undefined;
   };
   return { data, config, isLoading: cfgQuery.isLoading || meta.isLoading || lists.isLoading, isError: cfgQuery.isError && meta.isError, refetch };
 }
