@@ -1,7 +1,7 @@
-import { encodeAbiParameters, formatUnits, keccak256, parseUnits, type Hex } from "viem";
+import { encodeAbiParameters, formatUnits, keccak256, type Hex } from "viem";
 import type { PoolKey, PositionView } from "@/lib/types";
 import { poolIdOf, getSqrtRatioAtTick, getLiquidityForAmounts, swapPriceLimit } from "./allocate";
-import { trimDecimals } from "./allocateRow";
+import { usdToUnits } from "./units";
 
 // VolatileLPManager.allocate leg builder. Unlike Stable's AllocLeg (poolId-keyed, fixed pool range),
 // a volatile leg carries a caller-chosen `salt`, a PER-CALL `tickLower`/`tickUpper`, and a `minAmountOut`
@@ -23,6 +23,12 @@ export type VolatileAllocLeg = {
 
 const Q96 = 1n << 96n;
 const SALT_ABI = [{ type: "bytes32" }, { type: "int24" }, { type: "int24" }] as const;
+
+// The LP sits at 97% of each target half, leaving 3% as a settle buffer. Named because the row's
+// "can this side actually be funded?" test has to measure against the same number.
+const LP_NUM = 97n;
+const LP_DEN = 100n;
+const LP_FACTOR = Number(LP_NUM) / Number(LP_DEN);
 
 // Deterministic salt for a (pool, range): keccak256(abi.encode(poolId, tickLower, tickUpper)). Same
 // pool+range → same salt, so an allocate at an existing (pool, range) tops up that position on-chain
@@ -109,6 +115,11 @@ export type VolatileRowInput = {
   sym1: string;
   price0?: number; // USD per whole token0 (undefined ⇒ can't size)
   price1?: number;
+  // This row's SLICE of the manager's idle, not the whole balance. Pools share token buckets, so
+  // handing every row the full idle makes each of them believe it owns all of it: two rows on the
+  // same token both take the no-pre-swap branch, both draw their half, and the batch overspends —
+  // which is exactly what the `over` guard used to catch after Optimize. `splitIdleAcrossRows`
+  // (./idleBudget) hands out disjoint slices; a lone row still gets the entire balance.
   idle0: bigint;
   idle1: bigint;
   slippageBps?: number; // default 50
@@ -128,10 +139,10 @@ export type VolatileRowResult = {
 export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | null {
   if (p.usd <= 0 || !p.price0 || !p.price1) return null;
   const half = p.usd / 2;
-  const need0 = parseUnits(trimDecimals((half / p.price0).toString()), p.dec0);
-  const need1 = parseUnits(trimDecimals((half / p.price1).toString()), p.dec1);
-  const lp0 = (need0 * 97n) / 100n; // LP at 97% to leave a settle buffer
-  const lp1 = (need1 * 97n) / 100n;
+  const need0 = usdToUnits(half, p.price0, p.dec0);
+  const need1 = usdToUnits(half, p.price1, p.dec1);
+  const lp0 = (need0 * LP_NUM) / LP_DEN; // LP at 97% to leave a settle buffer
+  const lp1 = (need1 * LP_NUM) / LP_DEN;
 
   // Balancing pre-swap. Value each idle side (USD) against the target half. When one side has less than
   // half and the other has a surplus, swap the surplus side's excess into the short side to rebalance —
@@ -144,18 +155,25 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
   let zeroForOne = false;
   let swapAmountIn = 0n;
   let swapUsd = 0;
+  // The swap is capped by what the surplus side actually holds, so a row whose two sides are worth
+  // less than `usd` stays short. Measured against the LP need rather than the full half: the 3%
+  // settle buffer is there to absorb exactly this, and a slice can only ever hit its target to within
+  // one base unit of the token (a microdollar for a 6-decimal one), which is rounding, not a shortfall.
+  let underfunded = false;
   let preSwap: VolatileAllocInput["preSwap"];
   if (val1 + EPS < half && val0 > half + EPS) {
     // token1 short → swap surplus token0 into token1, covering the deficit (capped by the surplus).
     zeroForOne = true;
     swapUsd = Math.min(half - val1, val0 - half);
-    swapAmountIn = parseUnits(trimDecimals((swapUsd / p.price0).toString()), p.dec0);
+    underfunded = val1 + swapUsd + EPS < LP_FACTOR * half;
+    swapAmountIn = usdToUnits(swapUsd, p.price0, p.dec0);
     preSwap = { zeroForOne, swapAmountIn };
   } else if (val0 + EPS < half && val1 > half + EPS) {
     // token0 short → swap surplus token1 into token0.
     zeroForOne = false;
     swapUsd = Math.min(half - val0, val1 - half);
-    swapAmountIn = parseUnits(trimDecimals((swapUsd / p.price1).toString()), p.dec1);
+    underfunded = val0 + swapUsd + EPS < LP_FACTOR * half;
+    swapAmountIn = usdToUnits(swapUsd, p.price1, p.dec1);
     preSwap = { zeroForOne, swapAmountIn };
   }
 
@@ -173,6 +191,10 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
   // Idle consumed per side. No swap: each side pays its own LP (both sides had ≥ half). With a
   // rebalancing swap, the SURPLUS side pays its LP plus the swap input, and the DEFICIT side contributes
   // all of its idle (the swap output tops it up to the LP need).
+  //
+  // Unless the capped swap leaves the deficit side short of its LP need. Then the leg mints under
+  // `minLiquidity` and the transaction reverts — so book the honest need instead of "all of idle" and
+  // let the batch's overspend guard say so before the wallet does.
   let used0: bigint;
   let used1: bigint;
   if (swapAmountIn === 0n) {
@@ -180,10 +202,10 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
     used1 = lp1;
   } else if (zeroForOne) {
     used0 = swapAmountIn + lp0; // surplus side: swap input + its own LP
-    used1 = p.idle1; // deficit side: all its idle is consumed (swap output covers the rest)
+    used1 = underfunded ? lp1 : p.idle1; // deficit side: all its idle (swap output covers the rest)
   } else {
     used1 = swapAmountIn + lp1;
-    used0 = p.idle0;
+    used0 = underfunded ? lp0 : p.idle0;
   }
   return { leg, swapUsd, swapShort: swapUsd > 0 ? (zeroForOne ? p.sym1 : p.sym0) : "", used0, used1, lp0, lp1 };
 }

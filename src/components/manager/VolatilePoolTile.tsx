@@ -8,6 +8,7 @@ import { VolatileAllocRow } from "@/components/manager/VolatileAllocRow";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { rangeAroundTick } from "@/lib/data/pools";
 import { priceAtTick, shortAddr } from "@/lib/format";
+import type { RowIdleBudget } from "@/lib/planner/idleBudget";
 import type { VolatileRowState } from "@/lib/planner/volatileAllocPlan";
 import type { ManagerPool, PositionView } from "@/lib/types";
 
@@ -19,8 +20,7 @@ export function VolatilePoolTile({
   poolId,
   chainId,
   positions,
-  idle0,
-  idle1,
+  budgets,
   get,
   price0,
   price1,
@@ -37,8 +37,9 @@ export function VolatilePoolTile({
   poolId: Hex;
   chainId: number;
   positions: readonly PositionView[]; // already filtered to this pool, liquidity > 0
-  idle0: bigint;
-  idle1: bigint;
+  // Per-row slice of idle for the WHOLE batch, keyed by rowId (see lib/planner/idleBudget.ts). Rows
+  // in one pool share token buckets with rows in every other pool, so the split cannot be made here.
+  budgets: Record<string, RowIdleBudget>;
   get: (a: Address) => { symbol: string; decimals: number };
   price0?: number;
   price1?: number;
@@ -81,12 +82,13 @@ export function VolatilePoolTile({
     sym1: t1.symbol,
     price0,
     price1,
-    idle0,
-    idle1,
     slippageBps,
     priceAt,
     optimizeRun,
   };
+  // A row with no budget entry yet (state not settled) sizes against nothing rather than against the
+  // whole balance — under-filling a row is a correctable input, overspending is a blocked batch.
+  const budgetOf = (rowId: string): RowIdleBudget => budgets[rowId] ?? { idle0: 0n, idle1: 0n };
 
   return (
     <div className="space-y-2.5 rounded-[14px] border border-line bg-s1 p-4">
@@ -114,6 +116,7 @@ export function VolatilePoolTile({
         <VolatileAllocRow
           key={p.salt}
           {...rowProps}
+          {...budgetOf(p.salt)}
           tickLower={p.tickLower}
           tickUpper={p.tickUpper}
           salt={p.salt}
@@ -129,6 +132,7 @@ export function VolatilePoolTile({
       {effLower !== undefined && effUpper !== undefined && effLower < effUpper ? (
         <VolatileAllocRow
           {...rowProps}
+          {...budgetOf(newRowId)}
           tickLower={effLower}
           tickUpper={effUpper}
           topup={false}

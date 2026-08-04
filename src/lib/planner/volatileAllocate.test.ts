@@ -147,6 +147,30 @@ describe("buildVolatileAllocRow (single-USD sizing + balancing pre-swap)", () =>
     expect(r.used0 <= idle0).toBe(true);
     expect(r.used1 <= idle1).toBe(true);
   });
+
+  // Regression (task_048): the pre-swap can only move what the surplus side holds, so a row asked to
+  // deploy more than its two sides are worth stays short of its LP need. Booking "all of idle" there
+  // hid the shortfall from the overspend guard and shipped a leg that mints under minLiquidity.
+  it("books the real need when the pre-swap cannot cover the deficit", () => {
+    // $1200 row ⇒ $600 a side. ETH is short by $200, USDC is over by only $100, so the swap moves
+    // $100 and the ETH side still lands at $500 against an LP need of $582.
+    const idle0 = parseUnits("0.16", 18); // $400 of ETH
+    const idle1 = 700_000_000n; // $700 USDC
+    const r = buildVolatileAllocRow({ ...rowBase, usd: 1200, idle0, idle1 })!;
+    expect(r.swapUsd).toBeGreaterThan(0); // it still swaps everything it can
+    expect(r.used0).toBe(r.lp0); // …and reports the ETH it truly needs, which is more than idle0
+    expect(r.used0 > idle0).toBe(true); // ⇒ deriveVolatileAllocationPlan.over blocks the batch
+  });
+
+  it("does not call a row under-funded over one base unit of rounding", () => {
+    // A 6-decimal slice can only hit its target to within a microdollar; that is not a shortfall.
+    const idle0 = parseUnits("0.19999999", 18); // $499.99998 of ETH — a hair under the $500 half
+    const idle1 = 500_000_010n; // $500.00001 USDC — a hair over it
+    const r = buildVolatileAllocRow({ ...rowBase, usd: 1000, idle0, idle1 })!;
+    expect(r.swapUsd).toBeGreaterThan(0);
+    expect(r.used0).toBe(idle0); // deficit side still books its slice, not a phantom need
+    expect(r.used1 <= idle1).toBe(true);
+  });
 });
 
 describe("rangeMatchesPosition", () => {

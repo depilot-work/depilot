@@ -1,6 +1,6 @@
-import { parseUnits } from "viem";
 import type { PoolKey } from "@/lib/types";
 import { planAllocLeg, swapPriceLimit, type AllocLeg } from "./allocate";
+import { usdToUnits } from "./units";
 
 // Pure leg-sizing for a single Allocate row (extracted from the component for testability).
 // $1-par, half/half split; LP at 97% to leave a settle buffer; if one side's idle balance is
@@ -54,19 +54,14 @@ function atDecimals(amount: bigint, from: number, to: number): bigint {
   return to > from ? amount * 10n ** BigInt(to - from) : amount / 10n ** BigInt(from - to);
 }
 
-// parseUnits needs a sane decimal string; cap fractional digits. Shared with volatileAllocate, which
-// had a byte-identical copy under a different name — the 6-digit cap has to move in one place.
-export function trimDecimals(s: string): string {
-  const [i, f = ""] = s.split(".");
-  return f ? `${i}.${f.slice(0, 6)}` : i;
-}
-
 export function buildAllocLeg(p: AllocRowInput): AllocRowResult | null {
   if (p.usd <= 0) return null;
   const bps = p.slippageBps ?? 50;
-  const halfStr = trimDecimals((p.usd / 2).toString());
-  const need0 = parseUnits(halfStr, p.dec0);
-  const need1 = parseUnits(halfStr, p.dec1);
+  // $1-par: the USD half IS the token amount. `usdToUnits` rather than a decimal string — the string
+  // route silently truncated anything past 6 fractional digits and broke outright on the exponential
+  // notation `Number.toString` produces below 1e-6 (see lib/planner/units.ts).
+  const need0 = usdToUnits(p.usd / 2, 1, p.dec0);
+  const need1 = usdToUnits(p.usd / 2, 1, p.dec1);
   const lp0 = (need0 * 97n) / 100n;
   const lp1 = (need1 * 97n) / 100n;
 

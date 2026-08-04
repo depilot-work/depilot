@@ -17,6 +17,7 @@ import { useToast } from "@/components/ui/Toast";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { deriveVolatileAllocationPlan, type VolatileRowState } from "@/lib/planner/volatileAllocPlan";
 import { optimizeVolatileAllocate } from "@/lib/planner/optimizeVolatileAllocate";
+import { splitIdleAcrossRows, type BudgetRow, type BudgetToken } from "@/lib/planner/idleBudget";
 import { fmtUsd } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
 import type { ManagerView, PositionView } from "@/lib/types";
@@ -84,6 +85,34 @@ export function VolatileAllocate({
     });
     return m;
   }, [positions]);
+
+  // Every row the tiles will render (top-up per open position + one open-new), with the pair it draws
+  // from. Enumerated here rather than inside the tiles because the idle split is a batch-wide decision.
+  const rowSlots = useMemo(() => {
+    const out: BudgetRow[] = [];
+    pools.forEach((pc) => {
+      const id = poolIdOf(pc.key);
+      const pair = { c0: pc.key.currency0, c1: pc.key.currency1 };
+      (byPool.get(id.toLowerCase()) ?? []).forEach((p) => out.push({ rowId: p.salt, ...pair }));
+      out.push({ rowId: `${id}:new`, ...pair });
+    });
+    return out;
+  }, [pools, byPool]);
+
+  // Decimals + USD price per token the split reasons in — it hands idle out in dollars so a slice is
+  // worth what its row deploys, not merely a pro-rata share of each bucket.
+  const budgetTokens = useMemo(() => {
+    const m: Record<string, BudgetToken> = {};
+    tokens.forEach((a) => (m[a.toLowerCase()] = { decimals: get(a).decimals, price: priceGet(a) }));
+    return m;
+  }, [tokens, get, priceGet]);
+
+  // Each row's disjoint slice of idle. Pools share token buckets, so a row sized against the WHOLE
+  // idle double-counts it against its siblings — see idleBudget.ts.
+  const budgets = useMemo(
+    () => splitIdleAcrossRows({ rows: rowSlots, amounts, idle, tokens: budgetTokens }),
+    [rowSlots, amounts, idle, budgetTokens],
+  );
 
   const plan = deriveVolatileAllocationPlan({ rows, tokens, idle });
   const over = plan.over;
@@ -196,8 +225,7 @@ export function VolatileAllocate({
               poolId={id}
               chainId={chainId}
               positions={byPool.get(id.toLowerCase()) ?? []}
-              idle0={idle[pc.key.currency0.toLowerCase()] ?? 0n}
-              idle1={idle[pc.key.currency1.toLowerCase()] ?? 0n}
+              budgets={budgets}
               get={get}
               price0={priceGet(pc.key.currency0)}
               price1={priceGet(pc.key.currency1)}
