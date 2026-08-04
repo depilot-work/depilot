@@ -221,7 +221,22 @@ export function rangeMatchesPosition(pos: PositionView, poolId: Hex, tickLower: 
 }
 
 /**
- * The open position an "open new" row at this (pool, range) would land on top of, if any.
+ * How much two tick ranges are the same band: |intersection| / |union|. 0 when disjoint, 1 when equal.
+ */
+export function rangeOverlap(aLower: number, aUpper: number, bLower: number, bUpper: number): number {
+  const inter = Math.min(aUpper, bUpper) - Math.max(aLower, bLower);
+  if (inter <= 0) return 0;
+  const union = Math.max(aUpper, bUpper) - Math.min(aLower, bLower);
+  return union > 0 ? inter / union : 0;
+}
+
+// Two bands this alike are the same position in every sense that matters — the difference is the
+// seed centre having moved by a tick spacing, not a change of strategy. Well clear of a genuinely
+// different width: on ETH/USDC 0.3% the manager's ±4530 and ±6000 bands overlap 0.76.
+const SAME_BAND = 0.9;
+
+/**
+ * The open position an "open new" row at this (pool, range) should top up instead of sitting beside.
  *
  * The manager decides open-vs-top-up by salt alone, and an open-new row derives its salt from the
  * range — so a range that already has a position normally tops it up with no help from the UI. That
@@ -230,16 +245,51 @@ export function rangeMatchesPosition(pos: PositionView, poolId: Hex, tickLower: 
  * second position on the same band. One position split in two costs gas on every later operation and
  * splits its fee history for good.
  *
- * Matching on pool + range instead of on the salt is what closes that: the caller adopts the returned
- * position's salt, and the row becomes a genuine top-up. The first match wins — two open positions on
- * one range is the state this exists to stop creating, and when it already exists (see task_049) the
- * batch can only address one of them anyway.
+ * `exact` decides how close counts. A range the operator typed is honoured to the tick. An auto-seeded
+ * band is not a request for those exact ticks — `rangeAroundTick` centres on `round(tick/spacing) *
+ * spacing`, so a fraction of a percent of price movement slides the whole band by one spacing, and
+ * exact matching would open a twin overlapping the original by 99%. There, the best-overlapping
+ * position above {@link SAME_BAND} wins, and the caller must take its ticks as well as its salt —
+ * the manager reverts `RangeMismatch` on a top-up that moves the range.
  */
 export function positionOnRange(
   positions: readonly PositionView[] | undefined,
   poolId: Hex,
   tickLower: number,
   tickUpper: number,
+  opts: { exact?: boolean } = {},
 ): PositionView | undefined {
-  return positions?.find((p) => p.liquidity > 0n && rangeMatchesPosition(p, poolId, tickLower, tickUpper));
+  const open = positions?.filter((p) => p.liquidity > 0n && poolIdOf(p.key).toLowerCase() === poolId.toLowerCase()) ?? [];
+  const exact = open.find((p) => p.tickLower === tickLower && p.tickUpper === tickUpper);
+  if (exact || opts.exact) return exact;
+  return open.reduce<{ p?: PositionView; o: number }>((best, p) => {
+    const o = rangeOverlap(p.tickLower, p.tickUpper, tickLower, tickUpper);
+    return o >= SAME_BAND && o > best.o ? { p, o } : best;
+  }, { o: 0 }).p;
+}
+
+/**
+ * A salt free to open a NEW position at this range — normally `saltForRange`, which is what makes an
+ * allocate into an occupied band merge with what is there.
+ *
+ * It is not always free. `recenter` keeps a position's salt and moves its range, so `saltForRange(R)`
+ * can be live at some other range R′ — and the manager answers a top-up that moves the range with
+ * `RangeMismatch`, reverting the whole batch, every other pool's leg included. (Callers reach this
+ * only when {@link positionOnRange} found nothing, so a collision here always means a different
+ * range.) Re-derive until the salt is unclaimed: the operator asked to open at this range, and a
+ * stale hash collision is no reason to refuse.
+ */
+export function freeSaltForRange(
+  positions: readonly PositionView[] | undefined,
+  poolId: Hex,
+  tickLower: number,
+  tickUpper: number,
+): Hex {
+  const taken = new Set((positions ?? []).filter((p) => p.liquidity > 0n).map((p) => p.salt.toLowerCase()));
+  let salt = saltForRange(poolId, tickLower, tickUpper);
+  // Bounded for form's sake — one rehash has already left every live salt behind.
+  for (let i = 0; taken.has(salt.toLowerCase()) && i < 32; i++) {
+    salt = keccak256(encodeAbiParameters([{ type: "bytes32" }, { type: "uint256" }], [salt, BigInt(i)]));
+  }
+  return salt;
 }

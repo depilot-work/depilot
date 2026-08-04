@@ -7,6 +7,7 @@ import {
   estimateSwapOut,
   rangeMatchesPosition,
   positionOnRange,
+  freeSaltForRange,
   buildVolatileAllocRow,
 } from "./volatileAllocate";
 import { poolIdOf } from "./allocate";
@@ -245,5 +246,53 @@ describe("positionOnRange", () => {
   it("picks the position on the range out of several in the pool", () => {
     const elsewhere = positionView({ salt: ("0x" + "aa".repeat(32)) as `0x${string}`, key, tickLower: -600, tickUpper: -300, liquidity: 9n });
     expect(positionOnRange([elsewhere, recentered], pid, -60, 60)?.salt).toBe(recentered.salt);
+  });
+
+  // Review regression: the seeded band centres on round(tick/spacing)*spacing, so a fraction of a
+  // percent of price movement slides it a whole spacing. Exact-tick matching would open a twin
+  // overlapping the original by 99% — the same split position the task exists to prevent.
+  it("adopts a position the drifted seed still covers", () => {
+    // -66…54 against the position's -60…60: overlap 114/126 = 0.90, the seed centre one tick over.
+    expect(positionOnRange([recentered], pid, -66, 54)?.salt).toBe(recentered.salt);
+  });
+
+  it("leaves a genuinely different band alone", () => {
+    expect(positionOnRange([recentered], pid, -120, 0)).toBeUndefined(); // overlap 60/180 = 0.33
+  });
+
+  it("honours an operator's typed range to the tick", () => {
+    expect(positionOnRange([recentered], pid, -66, 54, { exact: true })).toBeUndefined();
+    expect(positionOnRange([recentered], pid, -60, 60, { exact: true })?.salt).toBe(recentered.salt);
+  });
+
+  it("does not adopt across a real change of width", () => {
+    // The manager's own ETH/USDC 0.3% bands: ±4530 vs ±6000 overlap 0.76, well under the threshold.
+    const wide = positionView({ salt: ("0x" + "bb".repeat(32)) as `0x${string}`, key, tickLower: -205440, tickUpper: -196380, liquidity: 3n });
+    expect(positionOnRange([wide], pid, -207060, -195060)).toBeUndefined();
+  });
+});
+
+// Review regression: `recenter` keeps a salt and moves its range, so saltForRange(R) can be live at
+// some other range — and the manager answers RangeMismatch, reverting every leg in the batch.
+describe("freeSaltForRange", () => {
+  const pid = poolIdOf(key);
+  const derived = saltForRange(pid, -60, 60);
+
+  it("is saltForRange when nothing holds it", () => {
+    expect(freeSaltForRange([], pid, -60, 60)).toBe(derived);
+    expect(freeSaltForRange(undefined, pid, -60, 60)).toBe(derived);
+  });
+
+  it("steps off a salt a recentered position kept while moving away", () => {
+    // The position now sits at -600…-300, but still owns the salt this range derives.
+    const moved = positionView({ salt: derived, key, tickLower: -600, tickUpper: -300, liquidity: 7n });
+    const salt = freeSaltForRange([moved], pid, -60, 60);
+    expect(salt).not.toBe(derived);
+    expect(salt).toBe(freeSaltForRange([moved], pid, -60, 60)); // deterministic
+  });
+
+  it("ignores a closed position holding the salt", () => {
+    const closed = positionView({ salt: derived, key, tickLower: -600, tickUpper: -300, liquidity: 0n });
+    expect(freeSaltForRange([closed], pid, -60, 60)).toBe(derived);
   });
 });

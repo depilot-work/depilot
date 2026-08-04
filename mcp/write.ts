@@ -14,7 +14,7 @@ import {
   swapPriceLimit,
   type AllocLeg,
 } from "@/lib/planner/allocate";
-import { planVolatileAllocLeg, type VolatileAllocLeg } from "@/lib/planner/volatileAllocate";
+import { freeSaltForRange, planVolatileAllocLeg, positionOnRange, type VolatileAllocLeg } from "@/lib/planner/volatileAllocate";
 import {
   defaultRecenterRange,
   planRecenter,
@@ -22,7 +22,7 @@ import {
   type RecenterParams,
 } from "@/lib/planner/recenter";
 import { rangeAroundTick, usableSpacing } from "./ticks.js";
-import type { PoolKey } from "@/lib/types";
+import type { PoolKey, PositionView } from "@/lib/types";
 import type { Clients } from "./chain.js";
 import type { ChainConfig, ManagerEntry, ManagerType } from "./config.js";
 import { PolicyError, PolicyGuard, sumSpendByToken } from "./policy.js";
@@ -138,8 +138,12 @@ export class Writer {
       throw new PolicyError("no_allocate_from", "allocateFrom is Stable-only; Volatile draws from idle balances.");
     }
 
+    // The manager's open positions, read once for the whole batch: a volatile leg without an explicit
+    // salt has to know what is already on its range before it can derive one (see buildLeg).
+    const open = entry.type === "volatile" ? await this.reader.portfolio(input.manager).catch(() => undefined) : undefined;
+
     const built: BuiltLeg[] = [];
-    for (const li of input.legs) built.push(await this.buildLeg(entry.type, li));
+    for (const li of input.legs) built.push(await this.buildLeg(entry.type, li, open));
 
     const legs = built.map((b) => b.leg);
     const functionName = input.from && entry.type === "stable" ? "allocateFrom" : "allocate";
@@ -326,7 +330,7 @@ export class Writer {
 
   // ---- internals ----
 
-  private async buildLeg(type: ManagerType, li: AllocLegInput): Promise<BuiltLeg> {
+  private async buildLeg(type: ManagerType, li: AllocLegInput, open?: readonly PositionView[]): Promise<BuiltLeg> {
     // tickSpacing comes straight from the model. Anything that is not a positive integer makes every
     // derived tick NaN, and NaN reaches viem's int24 encoder as BigInt(NaN) — a RangeError thrown
     // from deep inside encoding, with nothing in the message pointing back at the bad input. Reject
@@ -357,18 +361,28 @@ export class Writer {
     const tickUpper = li.tickUpper ?? band.tickUpper;
 
     if (type === "volatile") {
+      // No explicit salt ⇒ the leg would derive one from the range, and the manager merges by salt
+      // alone. Two ways that goes wrong, both because `recenter` keeps a position's salt while moving
+      // its range: a position already sitting on this band has a salt the range does not derive (so
+      // the leg opens a twin beside it), and the salt the range DOES derive may be live elsewhere (so
+      // the leg reverts RangeMismatch and takes the whole batch with it). Adopt what is on the range;
+      // failing that, take a salt nothing holds. An explicit salt from the agent is left alone.
+      // Ticks come from the adopted position — a top-up may not move the range.
+      const adopt = li.salt ? undefined : positionOnRange(open, price.poolId, tickLower, tickUpper, { exact: li.tickLower !== undefined || li.tickUpper !== undefined });
+      const legLower = adopt?.tickLower ?? tickLower;
+      const legUpper = adopt?.tickUpper ?? tickUpper;
       const leg = planVolatileAllocLeg({
         key,
-        tickLower,
-        tickUpper,
+        tickLower: legLower,
+        tickUpper: legUpper,
         sqrtPriceX96: price.sqrtPriceX96,
         amount0Desired: li.amount0Desired,
         amount1Desired: li.amount1Desired,
         slippageBps,
-        salt: li.salt,
+        salt: li.salt ?? adopt?.salt ?? freeSaltForRange(open, price.poolId, legLower, legUpper),
         preSwap: li.preSwap,
       });
-      return { leg, currency0: li.currency0, currency1: li.currency1, poolId: price.poolId, tickLower, tickUpper, sqrtPriceX96: price.sqrtPriceX96 };
+      return { leg, currency0: li.currency0, currency1: li.currency1, poolId: price.poolId, tickLower: legLower, tickUpper: legUpper, sqrtPriceX96: price.sqrtPriceX96 };
     }
 
     // Stable AllocLeg: poolId-keyed, ticks feed only the minLiquidity estimate. A pre-swap mirrors the

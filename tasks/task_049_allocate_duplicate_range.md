@@ -57,6 +57,39 @@ Rows can now be unmounted by that switch, so `VolatileAllocRow` must retract its
 without it a hidden row leaves a phantom entry in the batch forever (latent before this task: rows
 already unmount when a position closes or a pool leaves the config).
 
+## From review
+
+Three more holes in the same rule, all found reviewing the first commit.
+
+**The mirror case reverts the whole batch.** Adopting covers "a position sits on my range under a
+foreign salt". The opposite — "nothing sits on my range, but the salt my range derives is live at a
+*different* range" — is the same recenter, seen from the other side, and `_addLiquidityV` answers it
+with `RangeMismatch`, killing every leg in the transaction including other pools'. `freeSaltForRange`
+re-derives until the salt is unclaimed: the operator asked to open at this range, and a stale hash
+collision is no reason to refuse.
+
+**Exact-tick matching does not survive the price moving.** `rangeAroundTick` centres on
+`round(tick / tickSpacing) * tickSpacing`, so a fraction of a percent of price movement slides the
+seeded band by a whole spacing and equality stops matching — a twin overlapping the original by 99%,
+which is the outcome this task exists to prevent. `positionOnRange` now takes the best position
+overlapping by ≥ 0.9 (intersection over union). A range the operator *typed* in Advanced is still
+honoured to the tick (`exact`), because that is a request, not a seed. Adopting takes the position's
+ticks as well as its salt — a top-up may not move the range.
+
+**The MCP operator path had the same bug**, and this manager is operator-driven, so
+`propose_allocate` is where it was most likely to recur. `Writer.buildLeg` now reads the manager's
+positions once per batch and applies the same adopt-or-free-salt rule to any leg whose salt the agent
+left off.
+
+Also carried over: an amount typed into a Top-up row that the open-new row then adopts is displayed by
+the adopting row rather than orphaned under a key nothing reads.
+
+Checked and rejected: the review also reported master's typecheck as red, on the grounds that
+`budgetOf`'s fallback lost `max0`/`max1`. `tsc` types `a ?? b` as the non-nullable left operand and
+never checks `b` here — verified by restoring the old line and running `npm run typecheck` clean, and
+corroborated by pipeline #217 passing. The fallback was still worth completing (it would have produced
+`NaN` if it were ever reachable, which it is not: every rendered row has a budget entry).
+
 ## Not in scope
 
 The duplicate that already exists on Arbitrum. Merging two positions on the same range is not an

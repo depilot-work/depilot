@@ -8,7 +8,7 @@ import { VolatileAllocRow } from "@/components/manager/VolatileAllocRow";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { rangeAroundTick } from "@/lib/data/pools";
 import { priceAtTick, shortAddr } from "@/lib/format";
-import { positionOnRange } from "@/lib/planner/volatileAllocate";
+import { freeSaltForRange, positionOnRange } from "@/lib/planner/volatileAllocate";
 import type { RowIdleBudget } from "@/lib/planner/idleBudget";
 import type { VolatileRowState } from "@/lib/planner/volatileAllocPlan";
 import type { ManagerPool, PositionView } from "@/lib/types";
@@ -77,10 +77,25 @@ export function VolatilePoolTile({
   // and an open-new row derives its salt from the range — so a match would normally top up on its own.
   // It doesn't after a `recenter`, which repoints a position's range while keeping its original salt:
   // the position then sits on a range whose derived salt belongs to nobody, and allocating there opens
-  // a SECOND position on the same band. Compare pool + range instead of salt, and adopt the salt of
-  // whatever is already there.
+  // a SECOND position on the same band. Compare pool + range instead of salt, and adopt what is there.
+  //
+  // A range the operator typed in Advanced is honoured to the tick; the auto-seeded band is not a
+  // request for exact ticks, and it slides a whole spacing on a fraction of a percent of price move.
+  const exact = range.lower !== undefined || range.upper !== undefined;
   const matched =
-    effLower !== undefined && effUpper !== undefined ? positionOnRange(positions, poolId, effLower, effUpper) : undefined;
+    effLower !== undefined && effUpper !== undefined
+      ? positionOnRange(positions, poolId, effLower, effUpper, { exact })
+      : undefined;
+  // Adopting a position means taking its ticks too — the manager reverts RangeMismatch on a top-up
+  // that moves the range.
+  const rowLower = matched?.tickLower ?? effLower;
+  const rowUpper = matched?.tickUpper ?? effUpper;
+  // Not adopting? Then the salt has to be one no live position holds. `saltForRange` alone can collide
+  // with a recentered position that kept it while moving away, and that reverts the whole batch.
+  const openSalt =
+    matched || rowLower === undefined || rowUpper === undefined
+      ? undefined
+      : freeSaltForRange(positions, poolId, rowLower, rowUpper);
   // Every position except the one the open-new row has adopted — two rows on one salt collide in the
   // batch, and `deriveVolatileAllocationPlan.dupSalts` would (rightly) block it.
   const topUps = positions.filter((p) => p.salt !== matched?.salt);
@@ -145,16 +160,18 @@ export function VolatilePoolTile({
       {/* Open-new row (editable range under Advanced) — or a top-up, when this range already has a
           position. Keyed `:new` either way: Optimize fills that key, and money aimed at this pool
           must not fall into a hole just because the band happens to be occupied. */}
-      {effLower !== undefined && effUpper !== undefined && effLower < effUpper ? (
+      {rowLower !== undefined && rowUpper !== undefined && rowLower < rowUpper ? (
         <VolatileAllocRow
           {...rowProps}
           {...budgetOf(newRowId)}
-          tickLower={effLower}
-          tickUpper={effUpper}
-          salt={matched?.salt}
+          tickLower={rowLower}
+          tickUpper={rowUpper}
+          salt={matched?.salt ?? openSalt}
           topup={!!matched}
           positionLabel={matched ? `#${shortAddr(matched.salt, 4, 4)}` : undefined}
-          value={amounts[newRowId] ?? ""}
+          // Adopting a position takes over its Top-up row, so carry anything already typed there
+          // rather than orphaning it under a key no rendered row reads.
+          value={amounts[newRowId] ?? (matched ? (amounts[matched.salt] ?? "") : "")}
           onAmt={(v) => onAmt(newRowId, v)}
           onChange={(s) => onRowChange(newRowId, s)}
         />
