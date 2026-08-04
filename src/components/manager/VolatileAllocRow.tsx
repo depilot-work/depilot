@@ -112,6 +112,14 @@ export function VolatileAllocRow({
     );
   }, [row, usd, topup]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Retract the leg when the row goes away. A row can be unmounted with a live leg — its position
+  // closed, its pool left the manager's config, or the open-new row adopted its salt — and without
+  // this the batch keeps billing for a row nobody can see or edit. Unmount only (empty deps): the
+  // effect above already keeps `rows` current while the row is alive, and `onChange` only ever
+  // forwards this row's id, so capturing the first closure is safe.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => () => onChange(null), []);
+
   // Per-row deploy ceiling: value of both sides this row could still grow into — its own slice plus
   // the idle no other row has claimed (a single side can fully fund via the pre-swap). Not `idle*`:
   // the slice is sized to the figure already typed, so MAX would hand back that same number.

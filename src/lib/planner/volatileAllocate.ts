@@ -219,3 +219,27 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
 export function rangeMatchesPosition(pos: PositionView, poolId: Hex, tickLower: number, tickUpper: number): boolean {
   return poolIdOf(pos.key).toLowerCase() === poolId.toLowerCase() && pos.tickLower === tickLower && pos.tickUpper === tickUpper;
 }
+
+/**
+ * The open position an "open new" row at this (pool, range) would land on top of, if any.
+ *
+ * The manager decides open-vs-top-up by salt alone, and an open-new row derives its salt from the
+ * range — so a range that already has a position normally tops it up with no help from the UI. That
+ * breaks after a `recenter`, which repoints a position's range while keeping its ORIGINAL salt: the
+ * position then occupies a range whose derived salt belongs to nobody, and allocating there opens a
+ * second position on the same band. One position split in two costs gas on every later operation and
+ * splits its fee history for good.
+ *
+ * Matching on pool + range instead of on the salt is what closes that: the caller adopts the returned
+ * position's salt, and the row becomes a genuine top-up. The first match wins — two open positions on
+ * one range is the state this exists to stop creating, and when it already exists (see task_049) the
+ * batch can only address one of them anyway.
+ */
+export function positionOnRange(
+  positions: readonly PositionView[] | undefined,
+  poolId: Hex,
+  tickLower: number,
+  tickUpper: number,
+): PositionView | undefined {
+  return positions?.find((p) => p.liquidity > 0n && rangeMatchesPosition(p, poolId, tickLower, tickUpper));
+}

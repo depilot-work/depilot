@@ -6,6 +6,7 @@ import {
   saltForRange,
   estimateSwapOut,
   rangeMatchesPosition,
+  positionOnRange,
   buildVolatileAllocRow,
 } from "./volatileAllocate";
 import { poolIdOf } from "./allocate";
@@ -196,5 +197,53 @@ describe("rangeMatchesPosition", () => {
     expect(rangeMatchesPosition(pos(), pid, -60, 60)).toBe(true);
     expect(rangeMatchesPosition(pos(), pid, -120, 120)).toBe(false);
     expect(rangeMatchesPosition(pos({ tickUpper: 120 }), pid, -60, 60)).toBe(false);
+  });
+});
+
+// task_049: an open-new row must land ON an existing position when the range already has one, not
+// beside it. Matching by salt cannot see that after a recenter, which keeps the original salt.
+describe("positionOnRange", () => {
+  const pid = poolIdOf(key);
+  const other: PoolKey = { ...key, fee: 500, tickSpacing: 10 };
+  const recentered = positionView({
+    salt: ("0x" + "ec".repeat(32)) as `0x${string}`, // NOT saltForRange(pid, -60, 60)
+    key,
+    tickLower: -60,
+    tickUpper: 60,
+    liquidity: 5n,
+  });
+
+  it("finds a position sitting on the range whatever its salt is", () => {
+    const found = positionOnRange([recentered], pid, -60, 60);
+    expect(found?.salt).toBe(recentered.salt);
+    // …and that salt is emphatically not the one the range derives, which is the whole failure mode.
+    expect(saltForRange(pid, -60, 60)).not.toBe(recentered.salt);
+  });
+
+  it("adopting it produces a leg that tops up rather than opening a twin", () => {
+    const found = positionOnRange([recentered], pid, -60, 60)!;
+    const leg = planVolatileAllocLeg({
+      key,
+      tickLower: -60,
+      tickUpper: 60,
+      sqrtPriceX96: Q96,
+      amount0Desired: 1000n,
+      amount1Desired: 1000n,
+      salt: found.salt,
+    });
+    expect(leg.salt).toBe(recentered.salt);
+  });
+
+  it("does not match another pool, another range, or a closed position", () => {
+    expect(positionOnRange([recentered], poolIdOf(other), -60, 60)).toBeUndefined();
+    expect(positionOnRange([recentered], pid, -120, 120)).toBeUndefined();
+    expect(positionOnRange([positionView({ ...recentered, liquidity: 0n })], pid, -60, 60)).toBeUndefined();
+    expect(positionOnRange(undefined, pid, -60, 60)).toBeUndefined();
+    expect(positionOnRange([], pid, -60, 60)).toBeUndefined();
+  });
+
+  it("picks the position on the range out of several in the pool", () => {
+    const elsewhere = positionView({ salt: ("0x" + "aa".repeat(32)) as `0x${string}`, key, tickLower: -600, tickUpper: -300, liquidity: 9n });
+    expect(positionOnRange([elsewhere, recentered], pid, -60, 60)?.salt).toBe(recentered.salt);
   });
 });

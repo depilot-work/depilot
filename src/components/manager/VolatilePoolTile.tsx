@@ -8,6 +8,7 @@ import { VolatileAllocRow } from "@/components/manager/VolatileAllocRow";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { rangeAroundTick } from "@/lib/data/pools";
 import { priceAtTick, shortAddr } from "@/lib/format";
+import { positionOnRange } from "@/lib/planner/volatileAllocate";
 import type { RowIdleBudget } from "@/lib/planner/idleBudget";
 import type { VolatileRowState } from "@/lib/planner/volatileAllocPlan";
 import type { ManagerPool, PositionView } from "@/lib/types";
@@ -72,6 +73,18 @@ export function VolatilePoolTile({
   const effUpper = range.upper ?? seed?.tickUpper;
 
   const newRowId = `${poolId}:new`;
+  // An open position already on the open-new range. The manager decides open-vs-top-up purely by salt,
+  // and an open-new row derives its salt from the range — so a match would normally top up on its own.
+  // It doesn't after a `recenter`, which repoints a position's range while keeping its original salt:
+  // the position then sits on a range whose derived salt belongs to nobody, and allocating there opens
+  // a SECOND position on the same band. Compare pool + range instead of salt, and adopt the salt of
+  // whatever is already there.
+  const matched =
+    effLower !== undefined && effUpper !== undefined ? positionOnRange(positions, poolId, effLower, effUpper) : undefined;
+  // Every position except the one the open-new row has adopted — two rows on one salt collide in the
+  // batch, and `deriveVolatileAllocationPlan.dupSalts` would (rightly) block it.
+  const topUps = positions.filter((p) => p.salt !== matched?.salt);
+
   const rowProps = {
     poolKey: pc.key,
     sqrtPriceX96: sqrt,
@@ -88,7 +101,8 @@ export function VolatilePoolTile({
   };
   // A row with no budget entry yet (state not settled) sizes against nothing rather than against the
   // whole balance — under-filling a row is a correctable input, overspending is a blocked batch.
-  const budgetOf = (rowId: string): RowIdleBudget => budgets[rowId] ?? { idle0: 0n, idle1: 0n };
+  const budgetOf = (rowId: string): RowIdleBudget =>
+    budgets[rowId] ?? { idle0: 0n, idle1: 0n, max0: 0n, max1: 0n };
 
   return (
     <div className="space-y-2.5 rounded-[14px] border border-line bg-s1 p-4">
@@ -112,7 +126,7 @@ export function VolatilePoolTile({
       </div>
 
       {/* Top-up rows: one per existing position in this pool (range pinned, salt = pos.salt). */}
-      {positions.map((p) => (
+      {topUps.map((p) => (
         <VolatileAllocRow
           key={p.salt}
           {...rowProps}
@@ -128,14 +142,18 @@ export function VolatilePoolTile({
         />
       ))}
 
-      {/* Open-new row (editable range under Advanced). */}
+      {/* Open-new row (editable range under Advanced) — or a top-up, when this range already has a
+          position. Keyed `:new` either way: Optimize fills that key, and money aimed at this pool
+          must not fall into a hole just because the band happens to be occupied. */}
       {effLower !== undefined && effUpper !== undefined && effLower < effUpper ? (
         <VolatileAllocRow
           {...rowProps}
           {...budgetOf(newRowId)}
           tickLower={effLower}
           tickUpper={effUpper}
-          topup={false}
+          salt={matched?.salt}
+          topup={!!matched}
+          positionLabel={matched ? `#${shortAddr(matched.salt, 4, 4)}` : undefined}
           value={amounts[newRowId] ?? ""}
           onAmt={(v) => onAmt(newRowId, v)}
           onChange={(s) => onRowChange(newRowId, s)}
