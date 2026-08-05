@@ -2,8 +2,10 @@
 
 import { useState } from "react";
 import dynamic from "next/dynamic";
+import { useSearchParams } from "next/navigation";
 import { useAccount, useChainId } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
+import { parseCreateProduct } from "@/lib/create/initData";
 import { useManagers } from "@/hooks/useManagers";
 import { ManagerCard } from "@/components/ManagerCard";
 import { Notice } from "@/components/ui/Notice";
@@ -26,8 +28,24 @@ export function ManagersHub() {
   const { data, isLoading, error } = useManagers();
   const managers = data?.managers;
   const [createOpen, setCreateOpen] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
 
   const canCreate = isConnected && deployed;
+
+  // /app?create=stable|volatile — the landing's product CTAs. It is an intent, not a command: creating
+  // needs a wallet on a supported chain, so the wizard opens the moment that becomes true, which for a
+  // cold visitor off the landing is the moment they finish connecting.
+  //
+  // It LATCHES into the same state the button sets rather than staying derived, so that a wallet that
+  // locks or switches to an unsupported chain mid-transaction cannot unmount the wizard and take the
+  // pending hash, the selection and the success screen with it. Adjusting state during render is the
+  // documented React pattern; this converges after one pass.
+  const wanted = parseCreateProduct(useSearchParams().get("create"));
+  if (!createOpen && !dismissed && wanted !== undefined && canCreate) setCreateOpen(true);
+  const close = () => {
+    setCreateOpen(false);
+    setDismissed(true);
+  };
 
   return (
     <div className="space-y-6">
@@ -38,9 +56,19 @@ export function ManagersHub() {
         </button>
       </div>
 
-      {createOpen && <CreateManagerModal open chainId={chainId} onClose={() => setCreateOpen(false)} />}
+      {createOpen && (
+        <CreateManagerModal open chainId={chainId} initialProduct={wanted} onClose={close} />
+      )}
 
-      {!isConnected && <Notice title="Connect a wallet">Connect a wallet to view and create managers.</Notice>}
+      {/* Someone who arrived from a landing CTA asked for a specific thing — say it back, so the
+          connect step reads as part of that flow rather than a wall. */}
+      {!isConnected && (
+        <Notice title="Connect a wallet">
+          {wanted
+            ? `Connect a wallet to create your ${wanted === "volatile" ? "Volatile" : "Stable"} manager.`
+            : "Connect a wallet to view and create managers."}
+        </Notice>
+      )}
 
       {/* The wallet's chain gates *creating*, not listing: the oracle answers for every chain, so
           someone connected to an unsupported network still sees what they own. */}

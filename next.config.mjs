@@ -47,6 +47,18 @@ const nextConfig = {
       },
     ];
   },
+  // /create and /create/volatile were standalone pages until the wizard became the one create flow on
+  // /app; the params open it with the product preselected. Temporary (307), not permanent: a 308 is
+  // cached indefinitely and painful to undo, and the only thing it would buy is crawler equity these
+  // routes never had — both were noindex and robots-disallowed. The audience is bookmarks and the
+  // pinned agent-skill zips that shipped these paths. Next merges the incoming query into the
+  // destination, so ?mode=advanced rides along.
+  async redirects() {
+    return [
+      { source: "/create", destination: "/app?create=stable", permanent: false },
+      { source: "/create/volatile", destination: "/app?create=volatile", permanent: false },
+    ];
+  },
 };
 
 export default nextConfig;

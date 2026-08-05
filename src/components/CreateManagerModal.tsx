@@ -3,16 +3,29 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAccount } from "wagmi";
-import { encodeFunctionData, type Address, type Hex } from "viem";
+import { isAddress, type Address } from "viem";
 import { usePoolDiscovery } from "@/hooks/usePoolDiscovery";
 import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
 import { useTokenList } from "@/hooks/useTokenList";
-import { useCreateManagerBase } from "@/hooks/useCreateManagerBase";
-import { deploymentAddresses, isVolatileCapable } from "@/lib/contracts";
-import { StableLPManagerAbi, VolatileLPManagerAbi } from "@abi/index";
-import { defaultTickRange, rangeAroundTick, MAX_POOLS, poolCandidateKey, type PoolCandidate } from "@/lib/data/pools";
+import { useCreateManager } from "@/hooks/useCreateManager";
+import { useMode } from "@/mode/ModeProvider";
+import { isVolatileCapable } from "@/lib/contracts";
+import { poolsEncodable } from "@/lib/create/initData";
+import {
+  addSelected,
+  patchRange,
+  poolIssue,
+  removeSelected,
+  toPoolConfig,
+  toPoolKey,
+  selectionKey,
+  toggleSelected,
+  type SelectedPool,
+} from "@/lib/create/selection";
+import { recenterAutoRanges, MAX_POOLS } from "@/lib/data/pools";
 import { ManualPoolEntry } from "@/components/manager/ManualPoolEntry";
 import { NoPoolsFound } from "@/components/manager/NoPoolsFound";
+import { SelectedPools } from "@/components/create/SelectedPools";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { track } from "@/lib/analytics";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
@@ -21,15 +34,14 @@ import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { CheckIcon } from "@/components/ui/Icon";
 import { Notice } from "@/components/ui/Notice";
 import { InfoHint } from "@/components/ui/InfoHint";
+import { CopyButton } from "@/components/CopyButton";
 import { chainShort } from "@config/chainMeta";
 import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
 import { RevertNotice } from "@/components/ui/RevertNotice";
-import { fmtAprWindow, fmtFeePct, fmtUsd } from "@/lib/format";
-import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
-import { isValidPoolConfig, isValidPoolKey, type PoolConfig, type PoolKey } from "@/lib/types";
-
-const ZERO: Address = "0x0000000000000000000000000000000000000000";
+import { fmtAprWindow, fmtFeePct, fmtUsd, shortAddr } from "@/lib/format";
+import { nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
+import type { Product } from "@/lib/product";
 // Presets are parked: the cards stay visible as a roadmap but select nothing. They used to be a
 // blind "top-N of whatever discovery returned", which on a thin or momentarily empty chain read as
 // three identical (or three empty) rows with no way to tell curation from a failed fetch.
@@ -38,16 +50,38 @@ const PRESETS = [
   { key: "balanced", label: "Balanced", blurb: "A pair of complementary pools" },
   { key: "aggressive", label: "Aggressive", blurb: "Several pools, higher fee tiers" },
 ] as const;
-type Mode = "presets" | "select" | "manual";
+type Tab = "presets" | "select" | "manual";
 
-export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; chainId: number; onClose: () => void }) {
+export function CreateManagerModal({
+  open,
+  chainId,
+  initialProduct,
+  onClose,
+}: {
+  open: boolean;
+  chainId: number;
+  /** From /app?create=… — an explicit request, so step 1 can say when the chain can't honour it. */
+  initialProduct?: Product;
+  onClose: () => void;
+}) {
   const router = useRouter();
   const { address } = useAccount();
+  const { mode } = useMode();
+  const advanced = mode === "advanced";
+  const volCapable = isVolatileCapable(chainId);
+
   // Product fork (Step 1): Stable (stable pairs, one fixed range per pool) vs Volatile (any V4 pair,
   // per-allocation ranges, many positions per pool). Volatile is gated on the chain having a volatileImpl.
-  const [product, setProduct] = useState<"stable" | "volatile">("stable");
+  //
+  // ManagersHub renders `{createOpen && <CreateManagerModal open …/>}`, so closing UNMOUNTS this
+  // component and every open starts from these initialisers — which is why there is no reset effect
+  // (there was one, and it could only ever run on mount). Anyone hoisting this to a permanently
+  // mounted modal with an `open` toggle has to bring the reset back, or state leaks between opens.
+  const [product, setProduct] = useState<Product>(() =>
+    initialProduct === "volatile" && volCapable ? "volatile" : "stable",
+  );
   const isStable = product === "stable";
-  const volCapable = isVolatileCapable(chainId);
+
   // Stable → discovered stable pools; Volatile → top-TVL V4 pools (the Uniswap Explore source).
   const discovery = usePoolDiscovery(chainId, isStable);
   // No discovery source at all on this chain (testnets — the mainnets are covered by the explore
@@ -58,98 +92,89 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
 
   const [step, setStep] = useState(1);
   const [name, setName] = useState("");
-  const [mode, setMode] = useState<Mode>("select");
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [manualPools, setManualPools] = useState<PoolCandidate[]>([]);
+  const [ownerOverride, setOwnerOverride] = useState("");
+  const [tab, setTab] = useState<Tab>(() => (comingSoon ? "manual" : "select"));
 
-  // Declared before the create hook / confirm callback so the reference is not a forward one.
-  const selected: PoolCandidate[] = useMemo(() => {
-    if (mode === "manual") return manualPools;
-    if (mode === "presets") return []; // parked — a preset picks no pools
-    return candidates.filter((c) => picked.has(poolCandidateKey(c)));
-  }, [mode, picked, manualPools, candidates]);
+  // ONE selection, shared by every tab. It used to be a Set of discovery keys plus a separate array of
+  // manual pools, and `selected` read only the one belonging to the open tab — so picking three pools
+  // and then adding a fourth by hand deployed a one-pool manager. Every mutation goes through the pure
+  // helpers in lib/create/selection, which hold the dedupe and the 8-pool cap.
+  const [selected, setSelected] = useState<SelectedPool[]>([]);
+
+  // The wallet can switch chains with the wizard open, and a pool selection is chain-scoped: those
+  // token addresses mean something else, or nothing, on the next chain. Encoding them would deploy a
+  // manager whose pools do not exist there. It used to clear itself by accident — the selection was
+  // derived from the discovery result, which refetched — and now it has to be said out loud. Adjusting
+  // during render is React's documented pattern for "reset when a prop changes" (see IntegerInput).
+  const [lastChain, setLastChain] = useState(chainId);
+  if (chainId !== lastChain) {
+    setLastChain(chainId);
+    setSelected([]);
+    setStep(1);
+    setTab(comingSoon ? "manual" : "select");
+    // Re-read the deep link on the new chain: someone told to "switch network to create a Volatile
+    // manager" must land on Volatile, not on the Stable we downgraded them to.
+    setProduct(initialProduct === "volatile" && volCapable ? "volatile" : "stable");
+  }
+  // Volatile on a chain with no volatileImpl leaves `impl` undefined, which silently disables
+  // prediction and makes Deploy a no-op. Clear the selection with it — a pool picked for one product
+  // has no business seeding the other (the same reason pickProduct clears).
+  if (product === "volatile" && !volCapable) {
+    setProduct("stable");
+    setSelected([]);
+  }
 
   const count = selected.length;
+  const atCap = count >= MAX_POOLS;
+  const selectedKeys = useMemo(() => new Set(selected.map(selectionKey)), [selected]);
 
-  // Live tick per selected pool → range centered on the price (handles cross-decimal / depeg).
-  const selectedPoolIds = useMemo(
-    () => selected.map((c) => poolIdOf({ currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO })),
-    [selected],
-  );
-  const { ticks, isLoading: ticksLoading } = usePoolsLiquidity(selectedPoolIds, chainId);
+  // Advanced only, as on the old create pages: the NFT goes to this address instead of the connected
+  // wallet. It feeds the factory's nonce → predictManagerAddress, so it moves the predicted address.
+  const overrideValid = ownerOverride === "" || isAddress(ownerOverride);
+  const owner = advanced && isAddress(ownerOverride) ? (ownerOverride as Address) : address;
+
+  // Live tick per selected pool → range centered on the price (handles cross-decimal / depeg). Volatile
+  // has no range at creation, so it reads no ticks at all — one multicall less per selection change.
+  const poolIds = useMemo(() => (isStable ? selected.map((s) => poolIdOf(toPoolKey(s))) : []), [isStable, selected]);
+  const { ticks, isLoading: ticksLoading } = usePoolsLiquidity(poolIds, chainId);
+
+  // Re-center every still-automatic range once its live tick lands. `ticks` is a fresh object on every
+  // render (usePoolsLiquidity builds it inline), so this effect re-runs constantly and terminates only
+  // because recenterAutoRanges returns the SAME array when nothing moved. Keep that contract.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- re-centering auto ranges on the live tick is the effect's purpose
+    setSelected((prev) => recenterAutoRanges(prev, ticks));
+  }, [ticks]);
 
   // Name is optional (blank ⇒ contract default) but, if given, must fit bytes32.
   const nameTooLong = nameByteLength(name) > MAX_NAME_BYTES;
 
-  // Stable: StablePoolInit[] with each range centered on the live tick (fallback: decimal-aware default).
-  const pools: PoolConfig[] = useMemo(
-    () =>
-      selected.map((c) => {
-        const key = { currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO };
-        const t = ticks[poolIdOf(key).toLowerCase()];
-        const range = t !== undefined ? rangeAroundTick(c.tickSpacing, t) : defaultTickRange(c.tickSpacing, c.decimals0, c.decimals1);
-        return { key, ...range };
-      }),
-    [selected, ticks],
-  );
-  // Volatile: pool KEYS only (ranges are chosen per allocate call, not at creation).
-  const poolKeys: PoolKey[] = useMemo(
-    () => selected.map((c) => ({ currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO })),
-    [selected],
-  );
+  const pools = useMemo(() => selected.map(toPoolConfig), [selected]);
+  // Volatile reads the same PoolConfig[]; buildInitData drops the ranges for it. A pool whose numbers
+  // cannot be encoded — an unresolved tickSpacing from discovery, and therefore a degenerate range —
+  // is reported here so step 3 can explain itself; the encoder refuses it either way.
+  const encodable = poolsEncodable(product, pools);
+  const firstIssue = selected.map((s) => poolIssue(s, product)).find(Boolean);
 
-  // Universal-factory create, product-aware: pick impl + encode the product's initialize. The CREATE2
-  // salt binds keccak256(initData), so name + selection feed the hook reactively (prediction stays live).
-  const impl = isStable ? deploymentAddresses(chainId).impl : deploymentAddresses(chainId).volatileImpl;
-  const descriptor = deploymentAddresses(chainId).descriptor ?? ZERO;
-  // A pool whose numbers cannot be encoded (unresolved tickSpacing from discovery, and therefore a
-  // degenerate range) must never reach encodeFunctionData — it would throw mid-render.
-  const poolsEncodable = isStable ? pools.every(isValidPoolConfig) : poolKeys.every(isValidPoolKey);
-  const initData = useMemo<Hex | undefined>(() => {
-    if (!address || count === 0 || nameTooLong || !poolsEncodable) return undefined;
-    const nm = encodeManagerName(name);
-    return isStable
-      ? encodeFunctionData({ abi: StableLPManagerAbi, functionName: "initialize", args: [{ owner: address, name: nm, descriptor, pools }] })
-      : encodeFunctionData({ abi: VolatileLPManagerAbi, functionName: "initialize", args: [{ owner: address, name: nm, descriptor, pools: poolKeys }] });
-  }, [isStable, address, name, nameTooLong, count, pools, poolKeys, descriptor, poolsEncodable]);
+  const { predictedAddress, create, hash, isPending, isConfirming, isConfirmed, createdAddress, error, reverted } =
+    useCreateManager({ product, owner, chainId, name, pools });
 
-  const { create, isPending, isConfirming, isConfirmed, createdAddress, error, reverted, reset } = useCreateManagerBase({
-    impl,
-    owner: address,
-    chainId,
-    initData,
-  });
-
-  // reset when (re)opened; chains without discovery open straight into the Manual tab
-  useEffect(() => {
-    if (open) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- resetting the wizard when the modal reopens is the effect's purpose
-      setStep(1);
-      setName("");
-      setProduct("stable");
-      setMode(comingSoon ? "manual" : "select");
-      setPicked(new Set());
-      setManualPools([]);
-      reset();
-    }
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const explorer = CHAIN_BY_ID[chainId]?.blockExplorers?.default?.url;
 
   useOnConfirmed(isConfirmed && !!createdAddress, () => {
-    track("create_manager", { chain_id: chainId, pool_count: selected.length, manager: createdAddress });
+    track("create_manager", { chain_id: chainId, pool_count: count, manager: createdAddress });
     setStep(4);
   });
 
-  // Manual pool entry builds a full PoolCandidate (currency0 < currency1 already sorted by the picker);
-  // dedupe by key and cap at MAX_POOLS.
-  function addManualPool(cand: PoolCandidate) {
-    setManualPools((prev) =>
-      prev.length >= MAX_POOLS || prev.some((p) => poolCandidateKey(p) === poolCandidateKey(cand)) ? prev : [...prev, cand],
-    );
+  // Switching product clears the selection: a pool discovered under the volatile source is a valid
+  // pool either way, but carrying an ETH/USDC pick into a Stable manager is a foot-gun.
+  function pickProduct(next: Product) {
+    setProduct(next);
+    setSelected([]);
   }
-  const removeManualPool = (k: string) => setManualPools((prev) => prev.filter((p) => poolCandidateKey(p) !== k));
 
   function deploy() {
-    if (!address || count === 0 || nameTooLong || !poolsEncodable) return;
+    if (!owner || count === 0 || nameTooLong || !encodable) return;
     create();
   }
 
@@ -196,7 +221,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
                     <button
                       key={pr}
                       disabled={disabled}
-                      onClick={() => !disabled && setProduct(pr)}
+                      onClick={() => !disabled && pickProduct(pr)}
                       className={`flex-1 rounded-[8px] px-3 py-1.5 leading-tight transition ${
                         product === pr ? "bg-s3 text-tx" : "text-tx3 hover:text-tx"
                       } ${disabled ? "cursor-not-allowed opacity-60 hover:text-tx3" : ""}`}
@@ -212,6 +237,14 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
                   ? "Pegged pairs (USDC/USDT…). One fixed range per pool, set now — lower-touch, steady fees."
                   : "Any V4 pair (ETH/USDC…). You pick the price range per allocation and can hold several ranges per pool — more control, more active."}
               </div>
+              {/* Asked for Volatile from the landing, landed on a chain that has no volatileImpl. Say
+                  so — silently starting a Stable manager is how someone creates the wrong product. */}
+              {initialProduct === "volatile" && !volCapable && (
+                <Notice tone="warn">
+                  Volatile managers aren&apos;t on {CHAIN_BY_ID[chainId]?.name ?? "this network"} yet — this
+                  will be a Stable one. Switch network to create a Volatile manager.
+                </Notice>
+              )}
             </Field>
             <Field label="Manager name">
               <input
@@ -228,6 +261,23 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
                   : "Optional · stored on-chain · leave blank for the default name."}
               </div>
             </Field>
+            {advanced && (
+              <Field label="Owner (advanced)">
+                <input
+                  className={`num w-full rounded-[11px] border bg-bg px-3 py-2.5 text-[13px] outline-none placeholder:text-tx3 ${
+                    overrideValid ? "border-line2" : "border-danger"
+                  }`}
+                  placeholder={address ?? "0x…"}
+                  value={ownerOverride}
+                  onChange={(e) => setOwnerOverride(e.target.value)}
+                />
+                <div className={`text-[11.5px] ${overrideValid ? "text-tx3" : "text-danger"}`}>
+                  {overrideValid
+                    ? "Defaults to the connected wallet. Receives the singleton NFT — and with it the funds."
+                    : "Not a valid address — the NFT will go to the connected wallet."}
+                </div>
+              </Field>
+            )}
             <Field label="Network">
               <div className="flex items-center justify-between rounded-[11px] border border-line bg-s2 px-3 py-2.5 text-[13.5px]">
                 <span>{CHAIN_BY_ID[chainId]?.name ?? chainShort(chainId)}</span>
@@ -243,15 +293,15 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
         {step === 2 && (
           <>
             <div className="flex rounded-[11px] border border-line2 bg-bg p-1 text-[12.5px] font-semibold">
-              {(["presets", "select", "manual"] as Mode[]).map((md) => {
+              {(["presets", "select", "manual"] as Tab[]).map((md) => {
                 const soon = comingSoon && md !== "manual"; // discovery-backed modes; Manual always works
                 return (
                   <button
                     key={md}
                     disabled={soon}
-                    onClick={() => !soon && setMode(md)}
+                    onClick={() => !soon && setTab(md)}
                     className={`flex-1 rounded-[8px] px-3 py-1.5 leading-tight transition ${
-                      mode === md ? "bg-s3 text-tx" : "text-tx3 hover:text-tx"
+                      tab === md ? "bg-s3 text-tx" : "text-tx3 hover:text-tx"
                     } ${soon ? "cursor-not-allowed opacity-60 hover:text-tx3" : ""}`}
                   >
                     {md === "presets" ? "Presets" : md === "select" ? "Select pools" : "Manual"}
@@ -261,11 +311,13 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
               })}
             </div>
 
-            {mode === "manual" ? (
+            {tab === "manual" ? (
+              // key={product}: the fee/spacing defaults are seeded into its own state, so the form has
+              // to remount when the product changes or it keeps offering 100/1 for an ETH pair.
               <ManualPoolEntry
-                pools={manualPools}
-                onAdd={addManualPool}
-                onRemove={removeManualPool}
+                key={product}
+                pools={selected}
+                onAdd={(c) => setSelected((l) => addSelected(l, c))}
                 tokens={tokens}
                 chainId={chainId}
                 discovered={candidates}
@@ -277,7 +329,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
                 Pool discovery is coming soon on {CHAIN_BY_ID[chainId]?.name ?? "this network"}. Use the
                 Manual tab to add a pool by its tokens &amp; fee.
               </Notice>
-            ) : mode === "presets" ? (
+            ) : tab === "presets" ? (
               <div className="space-y-2">
                 <Notice>
                   Curated presets are coming soon. Pick your pools on <b>Select pools</b>, or add one by
@@ -324,22 +376,19 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
                   <NoPoolsFound chainId={chainId} tried={discovery.tried} stableOnly={isStable} />
                 ) : (
                   candidates.map((c) => {
-                    const k = poolCandidateKey(c);
-                    const on = picked.has(k);
+                    const k = selectionKey(c);
+                    const on = selectedKeys.has(k);
+                    // At the cap, only the already-selected rows stay live — so a full manager can
+                    // still be rearranged, but a ninth pool cannot be picked (the contract takes 8).
+                    const blocked = atCap && !on;
                     return (
                       <button
                         key={k}
-                        onClick={() =>
-                          setPicked((s) => {
-                            const n = new Set(s);
-                            if (on) n.delete(k);
-                            else n.add(k);
-                            return n;
-                          })
-                        }
+                        disabled={blocked}
+                        onClick={() => setSelected((l) => toggleSelected(l, c))}
                         className={`flex w-full items-center gap-3 rounded-[11px] border px-3 py-2.5 text-left transition ${
                           on ? "border-accent-line bg-accent-soft" : "border-line bg-bg hover:border-line2"
-                        }`}
+                        } ${blocked ? "cursor-not-allowed opacity-45 hover:border-line" : ""}`}
                       >
                         <TokenGlyphStack tokens={[{ address: c.currency0, symbol: c.symbol0 ?? "?" }, { address: c.currency1, symbol: c.symbol1 ?? "?" }]} chainId={chainId} size={22} />
                         <span className="font-display text-[13px] font-semibold">{c.symbol0}/{c.symbol1}</span>
@@ -359,8 +408,18 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
               </>
             )}
 
+            {/* One list under every tab: what the manager will actually be created with. */}
+            <SelectedPools
+              pools={selected}
+              chainId={chainId}
+              product={product}
+              editable={advanced}
+              onPatch={(k, field, v) => setSelected((l) => patchRange(l, k, field, v))}
+              onRemove={(k) => setSelected((l) => removeSelected(l, k))}
+            />
+
             {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
-            {reverted && !error && <RevertNotice what="creating the manager" />}
+            {reverted && !error && <RevertNotice what="creating the manager" hash={hash} explorer={explorer} />}
             <div className="flex justify-between pt-1">
               <button className="btn-secondary" onClick={() => setStep(1)}>Back</button>
               <button className="btn-accent" disabled={count === 0} onClick={() => setStep(3)}>Review ({count} selected)</button>
@@ -375,22 +434,59 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
               <Row k="Type" v={isStable ? "Stable" : "Volatile"} />
               <Row k="Network" v={CHAIN_BY_ID[chainId]?.name ?? chainShort(chainId)} />
               <Row k="Pools" v={String(count)} />
+              {/* Only when it is NOT you: an override is easy to leave in the field by accident, and
+                  the NFT is the manager — whoever holds it holds the funds. */}
+              {owner && address && owner.toLowerCase() !== address.toLowerCase() && (
+                <Row k="Owner" v={shortAddr(owner)} mono />
+              )}
               <Row k="Deploy cost" v="~ gas only" />
+              {/* The address is known before the transaction (CREATE2 on keccak256(initData)), which
+                  is how you can fund a manager that does not exist yet. It moves with any change to
+                  the name or the selection, so it lives here rather than on step 1. */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-tx3">Predicted address</span>
+                <span className="flex items-center gap-1.5">
+                  <span className="num font-semibold text-tx">
+                    {predictedAddress ? (advanced ? predictedAddress : shortAddr(predictedAddress)) : "…"}
+                  </span>
+                  {predictedAddress && <CopyButton value={predictedAddress} title="Copy predicted address" />}
+                </span>
+              </div>
+              {hash && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-tx3">Transaction</span>
+                  {explorer ? (
+                    <a
+                      className="num text-accent underline underline-offset-2"
+                      href={`${explorer}/tx/${hash}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {shortAddr(hash)}
+                    </a>
+                  ) : (
+                    <span className="num text-tx">{shortAddr(hash)}</span>
+                  )}
+                </div>
+              )}
             </div>
-            {!poolsEncodable && (
+            {/* Name the actual reason. "Missing tick spacing" was the only reason while ranges were
+                derived automatically; Advanced can hand-edit a tick now, and telling someone to swap a
+                perfectly good pool because they typed one off the spacing grid is a dead end. */}
+            {!encodable && (
               <Notice tone="warn">
-                One of the selected pools is missing its tick spacing, so its range cannot be computed.
-                Go back and pick a different pool, or add it from the Manual tab.
+                {firstIssue ?? "One of the selected pools cannot be encoded."} Go back to <b>Pools</b> — the
+                row is marked.
               </Notice>
             )}
             {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
-            {reverted && !error && <RevertNotice what="creating the manager" />}
+            {reverted && !error && <RevertNotice what="creating the manager" hash={hash} explorer={explorer} />}
             <div className="flex justify-between pt-1">
               <button className="btn-secondary" onClick={() => setStep(2)}>Back</button>
               <button
                 className="btn-accent"
                 disabled={
-                  isPending || isConfirming || count === 0 || nameTooLong || !poolsEncodable || (isStable && ticksLoading)
+                  isPending || isConfirming || count === 0 || nameTooLong || !encodable || (isStable && ticksLoading)
                 }
                 onClick={deploy}
               >
@@ -412,6 +508,30 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
               <CheckIcon size={30} />
             </div>
             <div className="font-display text-[18px] font-semibold">Manager deployed</div>
+            {createdAddress && (
+              <div className="flex items-center gap-1.5 text-[12.5px]">
+                <span className="num text-tx2">{shortAddr(createdAddress)}</span>
+                <CopyButton value={createdAddress} title="Copy manager address" />
+              </div>
+            )}
+            {/* Someone who used the owner override paid the gas and does not own the result. The
+                manager page they are about to land on renders read-only, which is baffling unsaid. */}
+            {owner && address && owner.toLowerCase() !== address.toLowerCase() && (
+              <div className="text-[12px] text-tx3">
+                The manager NFT went to <span className="num">{shortAddr(owner)}</span> — you paid the gas,
+                that address owns the funds.
+              </div>
+            )}
+            {hash && explorer && (
+              <a
+                className="num text-[12px] text-accent underline underline-offset-2"
+                href={`${explorer}/tx/${hash}`}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                View transaction
+              </a>
+            )}
             <button
               className="btn-accent mt-1"
               onClick={() => { onClose(); router.push(`/manager/${chainId}/${createdAddress}`); }}
@@ -433,11 +553,11 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
     </div>
   );
 }
-function Row({ k, v }: { k: string; v: string }) {
+function Row({ k, v, mono = false }: { k: string; v: string; mono?: boolean }) {
   return (
     <div className="flex items-center justify-between">
       <span className="text-tx3">{k}</span>
-      <span className="font-semibold text-tx">{v}</span>
+      <span className={`font-semibold text-tx${mono ? " num" : ""}`}>{v}</span>
     </div>
   );
 }

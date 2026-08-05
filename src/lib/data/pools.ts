@@ -45,7 +45,11 @@ export function isV4PoolId(id: string | undefined | null): boolean {
 // StableLPManager caps a manager at 8 pools.
 export const MAX_POOLS = 8;
 // Stable identity for a candidate (dedupe / selection key): the sorted-agnostic tokens + fee.
-export const poolCandidateKey = (p: PoolCandidate) => `${p.currency0}-${p.currency1}-${p.fee}`;
+// Lowercased on purpose: discovery hands back lowercase subgraph ids while the token list behind
+// manual entry hands back checksummed ones, so a case-sensitive key would let the same pool be added
+// twice — burning two of the manager's eight slots and encoding the pool twice into initData.
+export const poolCandidateKey = (p: PoolCandidate) =>
+  `${p.currency0.toLowerCase()}-${p.currency1.toLowerCase()}-${p.fee}`;
 
 // Annualized fee APR (%) from average daily fees and TVL. The formula lives in lib/valuation.ts (one
 // home, one isFinite guard) — re-exported under the name the discovery modules already import.

@@ -89,16 +89,19 @@ for (const tab of ["deposit", "allocate", "withdraw", "operators"]) {
   });
 }
 
-await scenario(browser, "create-stable", async (p) => {
-  await p.goto(`${BASE}/create?mode=advanced`);
+// Renamed from create-stable / create-volatile deliberately: the wizard is a modal on /app now, so
+// these numbers include the manager-list fan-out on top of discovery and are NOT comparable to the
+// old standalone-page runs. The modal only mounts after connect(), so the settle covers both.
+await scenario(browser, "app-create-stable", async (p) => {
+  await p.goto(`${BASE}/app?create=stable&mode=advanced`);
   await connect(p);
-  await settle(p, 10_000);
+  await settle(p, 12_000);
 });
 
-await scenario(browser, "create-volatile", async (p) => {
-  await p.goto(`${BASE}/create/volatile?mode=advanced`);
+await scenario(browser, "app-create-volatile", async (p) => {
+  await p.goto(`${BASE}/app?create=volatile&mode=advanced`);
   await connect(p);
-  await settle(p, 10_000);
+  await settle(p, 12_000);
 });
 
 await scenario(browser, "pool-page", async (p) => {
