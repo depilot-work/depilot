@@ -6,15 +6,23 @@ export type Faq = { q: string; a: string };
 export const FAQ_ITEMS: Faq[] = [
   {
     q: "What is unisafe?",
-    a: "unisafe is an NFT-owned vault (a “Manager”) that holds your stablecoins and earns auto-compounding fees by providing liquidity to stablecoin pools on Uniswap v4. Whoever holds the Manager NFT controls the funds.",
+    a: "unisafe is an NFT-owned vault (a “Manager”) that holds your tokens and earns fees by providing liquidity on Uniswap v4. A Stable manager holds stablecoins and earns auto-compounding fees in stablecoin pools; a Volatile manager runs any other Uniswap v4 pair, such as ETH/USDC. Whoever holds the Manager NFT controls the funds.",
   },
   {
     q: "How does unisafe work?",
-    a: "Create a Manager (minted as an NFT), fund it with stablecoins, deploy them to one or more Uniswap v4 stable pools in a single transaction, then collect or reinvest the fees and withdraw to any address at any time.",
+    a: "Create a Manager (minted as an NFT) and choose its type — Stable for pegged pairs, Volatile for any other Uniswap v4 pair. Fund it with tokens, deploy them to up to eight pools in a single transaction, then collect or compound the fees and withdraw to any address at any time.",
+  },
+  {
+    q: "Stable or Volatile — which manager should I pick?",
+    a: "Pick Stable if you want to earn on pegged pairs like USDC/USDT with the least upkeep: you set one price range per pool when the Manager is created, it stays fixed, each pool holds one position, and reinvest compounds the earned fees for you. Pick Volatile if you want to provide liquidity to any other Uniswap v4 pair — ETH/USDC, WBTC/USDC and so on: you choose the price range each time you allocate, you can hold several ranges in the same pool at once, and recenter moves a position to a new range in a single transaction. Volatile has no reinvest, so you compound by claiming fees and allocating them again. The trade-off is upkeep and risk: a volatile pair moves, so a position can drift out of its range and stop earning until you recenter, and holding both sides of a moving pair can end up worth less than simply holding the tokens — the app computes that impermanent loss for each position. The type is chosen when the Manager is created and cannot be changed afterwards, so if you want both, create one of each.",
+  },
+  {
+    q: "What is a Volatile manager?",
+    a: "A Volatile manager is the same NFT-owned contract wallet as a Stable one, configured for pairs that are not pegged to each other — any hookless Uniswap v4 pool, such as ETH/USDC or WBTC/USDC. Instead of one fixed range per pool, you choose the price range every time you allocate, and a pool can hold several positions at different ranges at the same time. When the price moves away, recenter rebuilds a position at a new range — remove, optional balancing swap, re-add — in one transaction. There is no reinvest on Volatile: you claim the earned fees to the Manager balance and allocate them wherever you want them next. Volatile managers are available on Ethereum, Unichain, Arbitrum and Base.",
   },
   {
     q: "Which stablecoins and chains are supported?",
-    a: "Major stablecoins such as USDC, USDT and DAI, on Ethereum, Unichain, Arbitrum and Base.",
+    a: "Major stablecoins such as USDC, USDT and DAI, on Ethereum, Unichain, Arbitrum and Base. Volatile managers run on the same four networks and take any hookless Uniswap v4 pair, including ETH/USDC and WBTC/USDC.",
   },
   {
     q: "What are the fees?",
@@ -22,7 +30,7 @@ export const FAQ_ITEMS: Faq[] = [
   },
   {
     q: "Is unisafe safe and non-custodial?",
-    a: "Yes. Each Manager is your own separate smart-contract wallet, deployed just for you, that is itself a singleton ERC-721 NFT — whoever holds that one NFT controls the wallet and is the only address that can move its funds. unisafe uses hookless Uniswap v4 pools only and never takes custody of your principal.",
+    a: "Yes. Each Manager is your own separate smart-contract wallet, deployed just for you, that is itself a singleton ERC-721 NFT — whoever holds that one NFT controls the wallet and is the only address that can move its funds. Both Stable and Volatile managers use hookless Uniswap v4 pools only, and unisafe never takes custody of your principal.",
   },
   {
     q: "How do I earn yield on stablecoins?",
@@ -34,7 +42,7 @@ export const FAQ_ITEMS: Faq[] = [
   },
   {
     q: "Can I delegate management to an operator?",
-    a: "Yes. The owner can authorize operator addresses to allocate, reinvest and claim fees on the Manager’s behalf, without the ability to withdraw funds.",
+    a: "Yes. The owner can authorize operator addresses to allocate, recenter, reinvest and claim fees on the Manager’s behalf. An operator can never withdraw funds, change the price oracle or authorize another operator.",
   },
   {
     q: "Can I use unisafe with an AI agent?",
@@ -46,6 +54,6 @@ export const FAQ_ITEMS: Faq[] = [
   },
   {
     q: "What is a Manager NFT?",
-    a: "Each Manager is a singleton NFT. Transferring the NFT transfers control of all the stablecoins and positions it holds.",
+    a: "Each Manager is a singleton NFT. Transferring the NFT transfers control of all the tokens and positions it holds.",
   },
 ];

@@ -3,7 +3,7 @@ import { APP_DESCRIPTION, APP_NAME } from "@config/app";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: `${APP_NAME} — StableLP manager on Uniswap v4`,
+    name: `${APP_NAME} — Stable & Volatile LP managers on Uniswap v4`,
     short_name: APP_NAME,
     description: APP_DESCRIPTION,
     start_url: "/",

@@ -28,19 +28,23 @@ function Chips({ syms }: { syms: string[] }) {
   );
 }
 
+// Worded to be true of both products: step 3 used to promise "one position per pool" and step 4
+// "reinvest", and both are Stable-only (a Volatile manager holds several ranges per pool and has no
+// reinvest — it compounds by allocating claimed fees). The chips stay stablecoin glyphs on purpose:
+// they illustrate the Stable path, which is still what the hero leads with.
 const STEPS: { icon: ReactNode; title: string; desc: string; syms: string[] }[] = [
-  { icon: <WalletIcon />, title: "Stables on your wallet", desc: "Start with any stablecoin in your own wallet.", syms: ["USDC"] },
-  { icon: <ShieldPlusIcon />, title: "Create & Fund", desc: "Create a Manager (an NFT) and move your stablecoin onto its balance.", syms: ["USDC"] },
-  { icon: <ShareNodesIcon />, title: "Deploy to Uniswap pools", desc: "Open one position per pool from idle balances — in a single transaction.", syms: ["USDC", "USDT", "DAI", "FRAX"] },
-  { icon: <RefreshIcon />, title: "Earn & compound fees", desc: "Collect fees to the Manager or reinvest them back into the position.", syms: ["USDC", "USDT", "DAI", "FRAX"] },
-  { icon: <ExitIcon />, title: "Withdraw anytime", desc: "Exit to any stablecoin, sent to any address you choose.", syms: ["USDC", "USDT", "DAI", "FRAX"] },
+  { icon: <WalletIcon />, title: "Tokens in your wallet", desc: "Start with the tokens you already hold, in your own wallet.", syms: ["USDC"] },
+  { icon: <ShieldPlusIcon />, title: "Create & Fund", desc: "Create a Manager (an NFT) — Stable or Volatile — and move tokens onto its balance.", syms: ["USDC"] },
+  { icon: <ShareNodesIcon />, title: "Deploy to Uniswap pools", desc: "Open positions from idle balance across your pools — in a single transaction.", syms: ["USDC", "USDT", "DAI", "FRAX"] },
+  { icon: <RefreshIcon />, title: "Earn & compound fees", desc: "Collect fees to the Manager, or put them back to work in the position.", syms: ["USDC", "USDT", "DAI", "FRAX"] },
+  { icon: <ExitIcon />, title: "Withdraw anytime", desc: "Exit to the token you choose, sent to any address.", syms: ["USDC", "USDT", "DAI", "FRAX"] },
 ];
 
 export function HowItWorks() {
   return (
     <section id="how-it-works" className="scroll-mt-24">
       <div className="mb-3 text-[11px] font-bold uppercase tracking-[.12em] text-accent">How it works</div>
-      <h2 className="mb-5 font-display text-[20px] font-semibold">From idle stablecoins to compounding yield</h2>
+      <h2 className="mb-5 font-display text-[20px] font-semibold">From idle balance to compounding fees</h2>
 
       <div className="relative rounded-[18px] border border-line bg-gradient-to-b from-s1 to-[#0C0F14] px-2.5 pb-6 pt-6">
         {/* Connector arcs — one SVG per gap, anchored in the SAME responsive system as the badges/triangles
