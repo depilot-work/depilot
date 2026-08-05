@@ -31,7 +31,6 @@ import {
   ZERO,
 } from "@/components/create/CreateForm";
 import { shortAddr } from "@/lib/format";
-import { encodeManagerName } from "@/lib/name";
 import type { PoolConfig } from "@/lib/types";
 
 type SelectedPool = PoolCandidate & { tickLower: number; tickUpper: number; autoRange?: boolean };
@@ -84,7 +83,7 @@ export default function CreatePage() {
   // Universal-factory create: the predicted address binds keccak256(initData), so name + pools feed the
   // hook (not the create() call) and the prediction updates as the selection changes.
   const { predictedAddress, create, hash, isPending, isConfirming, isConfirmed, createdAddress, error, reverted } =
-    useCreateManager({ owner, chainId, name: encodeManagerName(name), pools });
+    useCreateManager({ product: "stable", owner, chainId, name, pools });
 
   // Navigate to the new manager once the tx confirms (and the created address is decoded).
   useOnConfirmed(isConfirmed && !!createdAddress, () => {

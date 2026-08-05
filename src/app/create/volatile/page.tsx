@@ -9,7 +9,7 @@ import { useAccount, useChainId } from "wagmi";
 import { isVolatileCapable } from "@/lib/contracts";
 import { useMode } from "@/mode/ModeProvider";
 import { usePoolDiscovery } from "@/hooks/usePoolDiscovery";
-import { useCreateVolatileManager } from "@/hooks/useCreateVolatileManager";
+import { useCreateManager } from "@/hooks/useCreateManager";
 import { type PoolCandidate } from "@/lib/data/pools";
 import { track } from "@/lib/analytics";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
@@ -27,8 +27,7 @@ import {
   ZERO,
 } from "@/components/create/CreateForm";
 import { shortAddr } from "@/lib/format";
-import { encodeManagerName } from "@/lib/name";
-import type { PoolKey } from "@/lib/types";
+import type { PoolConfig } from "@/lib/types";
 
 export default function CreateVolatilePage() {
   const router = useRouter();
@@ -48,21 +47,26 @@ export default function CreateVolatilePage() {
   // Volatile discovery: any hookless pair (not stable-filtered).
   const discovery = usePoolDiscovery(chainId, false);
 
-  // Volatile init takes pool KEYS only — no per-pool ranges (ranges are chosen per allocate call).
-  const pools: PoolKey[] = useMemo(
+  // Volatile init takes pool KEYS only — ranges are chosen per allocate call, so the zeroes below are
+  // carried for the shared input shape and dropped by buildInitData.
+  const pools: PoolConfig[] = useMemo(
     () =>
       selected.map((s) => ({
-        currency0: s.currency0,
-        currency1: s.currency1,
-        fee: s.fee,
-        tickSpacing: s.tickSpacing,
-        hooks: ZERO,
+        key: {
+          currency0: s.currency0,
+          currency1: s.currency1,
+          fee: s.fee,
+          tickSpacing: s.tickSpacing,
+          hooks: ZERO,
+        },
+        tickLower: 0,
+        tickUpper: 0,
       })),
     [selected],
   );
 
   const { predictedAddress, create, hash, isPending, isConfirming, isConfirmed, createdAddress, error, reverted } =
-    useCreateVolatileManager({ owner, chainId, name: encodeManagerName(name), pools });
+    useCreateManager({ product: "volatile", owner, chainId, name, pools });
 
   useOnConfirmed(isConfirmed && !!createdAddress, () => {
     track("create_manager", { chain_id: chainId, pool_count: selected.length, manager: createdAddress });

@@ -1,39 +1,39 @@
 "use client";
 
 import { useMemo } from "react";
-import { encodeFunctionData, type Address, type Hex } from "viem";
-import { StableLPManagerAbi } from "@abi/index";
+import type { Address } from "viem";
 import { deploymentAddresses } from "@/lib/contracts";
+import { buildInitData } from "@/lib/create/initData";
 import { useCreateManagerBase } from "@/hooks/useCreateManagerBase";
-import { isValidPoolConfig, type PoolConfig } from "@/lib/types";
+import type { Product } from "@/lib/product";
+import type { PoolConfig } from "@/lib/types";
 
-const ZERO: Address = "0x0000000000000000000000000000000000000000";
-
-// StableLPManager create via the universal factory. `name` is bytes32 (see @/lib/name); bytes32(0) ⇒
-// the contract's default name. `pools` are StablePoolInit tuples ({key, tickLower, tickUpper}) — Stable
-// pins one fixed range per pool at init. Descriptor defaults to the chain's deployed descriptor.
+// Create either product through the universal factory. One hook, because the only thing that differs
+// is which implementation address is cloned and which ABI encodes `initialize` — and the second of
+// those now lives in lib/create/initData.ts, the single encoding site.
+//
+// initData feeds the hook rather than the create() call because the factory's CREATE2 salt binds
+// keccak256(initData): the predicted address must be derived from the exact bytes that will be sent,
+// so the name and the pool selection have to reach the prediction reactively.
 export function useCreateManager(args: {
+  product: Product;
   owner?: Address;
   chainId?: number;
-  name: Hex;
+  /** Raw name string — bytes32 encoding, and its length guard, belong to buildInitData. */
+  name: string;
+  /** Both products take the same shape; Volatile ignores the ranges. */
   pools: PoolConfig[];
   descriptor?: Address;
 }) {
-  const { owner, chainId, name, pools, descriptor } = args;
-  const impl = chainId !== undefined ? deploymentAddresses(chainId).impl : undefined;
-  const desc = descriptor ?? (chainId !== undefined ? deploymentAddresses(chainId).descriptor : undefined) ?? ZERO;
+  const { product, owner, chainId, name, pools, descriptor } = args;
+  const addrs = chainId !== undefined ? deploymentAddresses(chainId) : undefined;
+  const impl = product === "stable" ? addrs?.impl : addrs?.volatileImpl;
+  const desc = descriptor ?? addrs?.descriptor;
 
-  // Encoding runs on every render, so an unencodable pool (NaN tick from a half-typed field, a pool
-  // whose spacing never resolved) would throw a RangeError out of render and blank the page. Bail to
-  // `undefined` instead: the caller shows "…" for the predicted address and keeps Create disabled.
-  const initData = useMemo<Hex | undefined>(() => {
-    if (!owner || pools.length === 0 || !pools.every(isValidPoolConfig)) return undefined;
-    return encodeFunctionData({
-      abi: StableLPManagerAbi,
-      functionName: "initialize",
-      args: [{ owner, name, descriptor: desc, pools }],
-    });
-  }, [owner, name, desc, pools]);
+  const initData = useMemo(
+    () => buildInitData({ product, owner, name, descriptor: desc, pools }),
+    [product, owner, name, desc, pools],
+  );
 
   return useCreateManagerBase({ impl, owner, chainId, initData });
 }

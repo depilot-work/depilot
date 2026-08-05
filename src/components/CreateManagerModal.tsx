@@ -3,13 +3,13 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAccount } from "wagmi";
-import { encodeFunctionData, type Address, type Hex } from "viem";
+import type { Address } from "viem";
 import { usePoolDiscovery } from "@/hooks/usePoolDiscovery";
 import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
 import { useTokenList } from "@/hooks/useTokenList";
-import { useCreateManagerBase } from "@/hooks/useCreateManagerBase";
-import { deploymentAddresses, isVolatileCapable } from "@/lib/contracts";
-import { StableLPManagerAbi, VolatileLPManagerAbi } from "@abi/index";
+import { useCreateManager } from "@/hooks/useCreateManager";
+import { isVolatileCapable } from "@/lib/contracts";
+import { poolsEncodable } from "@/lib/create/initData";
 import { defaultTickRange, rangeAroundTick, MAX_POOLS, poolCandidateKey, type PoolCandidate } from "@/lib/data/pools";
 import { ManualPoolEntry } from "@/components/manager/ManualPoolEntry";
 import { NoPoolsFound } from "@/components/manager/NoPoolsFound";
@@ -26,8 +26,8 @@ import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
 import { RevertNotice } from "@/components/ui/RevertNotice";
 import { fmtAprWindow, fmtFeePct, fmtUsd } from "@/lib/format";
-import { encodeManagerName, nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
-import { isValidPoolConfig, isValidPoolKey, type PoolConfig, type PoolKey } from "@/lib/types";
+import { nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
+import type { PoolConfig } from "@/lib/types";
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
 // Presets are parked: the cards stay visible as a roadmap but select nothing. They used to be a
@@ -92,32 +92,18 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
       }),
     [selected, ticks],
   );
-  // Volatile: pool KEYS only (ranges are chosen per allocate call, not at creation).
-  const poolKeys: PoolKey[] = useMemo(
-    () => selected.map((c) => ({ currency0: c.currency0, currency1: c.currency1, fee: c.fee, tickSpacing: c.tickSpacing, hooks: ZERO })),
-    [selected],
-  );
+  // Volatile reads the same PoolConfig[]; buildInitData drops the ranges for it (they are chosen per
+  // allocate call, not at creation). A pool whose numbers cannot be encoded — an unresolved
+  // tickSpacing from discovery, and therefore a degenerate range — is reported here so step 3 can
+  // explain itself; the encoder refuses it either way rather than throwing mid-render.
+  const encodable = poolsEncodable(product, pools);
 
-  // Universal-factory create, product-aware: pick impl + encode the product's initialize. The CREATE2
-  // salt binds keccak256(initData), so name + selection feed the hook reactively (prediction stays live).
-  const impl = isStable ? deploymentAddresses(chainId).impl : deploymentAddresses(chainId).volatileImpl;
-  const descriptor = deploymentAddresses(chainId).descriptor ?? ZERO;
-  // A pool whose numbers cannot be encoded (unresolved tickSpacing from discovery, and therefore a
-  // degenerate range) must never reach encodeFunctionData — it would throw mid-render.
-  const poolsEncodable = isStable ? pools.every(isValidPoolConfig) : poolKeys.every(isValidPoolKey);
-  const initData = useMemo<Hex | undefined>(() => {
-    if (!address || count === 0 || nameTooLong || !poolsEncodable) return undefined;
-    const nm = encodeManagerName(name);
-    return isStable
-      ? encodeFunctionData({ abi: StableLPManagerAbi, functionName: "initialize", args: [{ owner: address, name: nm, descriptor, pools }] })
-      : encodeFunctionData({ abi: VolatileLPManagerAbi, functionName: "initialize", args: [{ owner: address, name: nm, descriptor, pools: poolKeys }] });
-  }, [isStable, address, name, nameTooLong, count, pools, poolKeys, descriptor, poolsEncodable]);
-
-  const { create, isPending, isConfirming, isConfirmed, createdAddress, error, reverted, reset } = useCreateManagerBase({
-    impl,
+  const { create, isPending, isConfirming, isConfirmed, createdAddress, error, reverted, reset } = useCreateManager({
+    product,
     owner: address,
     chainId,
-    initData,
+    name,
+    pools,
   });
 
   // reset when (re)opened; chains without discovery open straight into the Manual tab
@@ -149,7 +135,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
   const removeManualPool = (k: string) => setManualPools((prev) => prev.filter((p) => poolCandidateKey(p) !== k));
 
   function deploy() {
-    if (!address || count === 0 || nameTooLong || !poolsEncodable) return;
+    if (!address || count === 0 || nameTooLong || !encodable) return;
     create();
   }
 
@@ -377,7 +363,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
               <Row k="Pools" v={String(count)} />
               <Row k="Deploy cost" v="~ gas only" />
             </div>
-            {!poolsEncodable && (
+            {!encodable && (
               <Notice tone="warn">
                 One of the selected pools is missing its tick spacing, so its range cannot be computed.
                 Go back and pick a different pool, or add it from the Manual tab.
@@ -390,7 +376,7 @@ export function CreateManagerModal({ open, chainId, onClose }: { open: boolean; 
               <button
                 className="btn-accent"
                 disabled={
-                  isPending || isConfirming || count === 0 || nameTooLong || !poolsEncodable || (isStable && ticksLoading)
+                  isPending || isConfirming || count === 0 || nameTooLong || !encodable || (isStable && ticksLoading)
                 }
                 onClick={deploy}
               >
