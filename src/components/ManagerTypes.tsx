@@ -22,7 +22,7 @@ const CARDS: {
       "One position per pool. Reinvest puts the earned fees straight back into it, so the position compounds on its own.",
       "Lower-touch by design: if the price leaves that range, the pool simply waits — it can’t be allocated to until the price comes back.",
     ],
-    cta: { label: "Create a Stable manager →", href: "/create" },
+    cta: { label: "Create a Stable manager →", href: "/app?create=stable" },
   },
   {
     title: "Volatile — any Uniswap v4 pair, on your ranges",
@@ -35,7 +35,7 @@ const CARDS: {
     // Said out loud on the card, not buried in the FAQ: a volatile pair is the one place where doing
     // nothing costs money, and the app already computes the IL this line refers to.
     note: "Volatile pairs move. A position can drift out of its range and stop earning until you recenter, and holding both sides of a moving pair can end up worth less than simply holding the tokens — the app computes that impermanent loss for every position, against having held.",
-    cta: { label: "Create a Volatile manager →", href: "/create/volatile" },
+    cta: { label: "Create a Volatile manager →", href: "/app?create=volatile" },
   },
 ];
 

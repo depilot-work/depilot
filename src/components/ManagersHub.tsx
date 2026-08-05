@@ -2,8 +2,10 @@
 
 import { useState } from "react";
 import dynamic from "next/dynamic";
+import { useSearchParams } from "next/navigation";
 import { useAccount, useChainId } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
+import { parseCreateProduct } from "@/lib/create/initData";
 import { useManagers } from "@/hooks/useManagers";
 import { ManagerCard } from "@/components/ManagerCard";
 import { Notice } from "@/components/ui/Notice";
@@ -25,22 +27,44 @@ export function ManagersHub() {
   const deployed = isChainDeployed(chainId);
   const { data, isLoading, error } = useManagers();
   const managers = data?.managers;
-  const [createOpen, setCreateOpen] = useState(false);
+  const [clicked, setClicked] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
 
   const canCreate = isConnected && deployed;
+
+  // /app?create=stable|volatile — the landing's product CTAs. It is an intent, not a command: with no
+  // wallet the wizard cannot open at all, so it opens the moment creating becomes possible, which for
+  // a cold visitor off the landing is the moment they finish connecting. Pure derivation, no effect —
+  // and dismissing it once is final for the session, because the button is right there.
+  const wanted = parseCreateProduct(useSearchParams().get("create"));
+  const createOpen = canCreate && (clicked || (wanted !== undefined && !dismissed));
+  const close = () => {
+    setClicked(false);
+    setDismissed(true);
+  };
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h2 className="font-display text-[22px] font-semibold leading-none">Your managers</h2>
-        <button className="btn-accent" disabled={!canCreate} onClick={() => setCreateOpen(true)}>
+        <button className="btn-accent" disabled={!canCreate} onClick={() => setClicked(true)}>
           Create manager
         </button>
       </div>
 
-      {createOpen && <CreateManagerModal open chainId={chainId} onClose={() => setCreateOpen(false)} />}
+      {createOpen && (
+        <CreateManagerModal open chainId={chainId} initialProduct={dismissed ? undefined : wanted} onClose={close} />
+      )}
 
-      {!isConnected && <Notice title="Connect a wallet">Connect a wallet to view and create managers.</Notice>}
+      {/* Someone who arrived from a landing CTA asked for a specific thing — say it back, so the
+          connect step reads as part of that flow rather than a wall. */}
+      {!isConnected && (
+        <Notice title="Connect a wallet">
+          {wanted
+            ? `Connect a wallet to create your ${wanted === "volatile" ? "Volatile" : "Stable"} manager.`
+            : "Connect a wallet to view and create managers."}
+        </Notice>
+      )}
 
       {/* The wallet's chain gates *creating*, not listing: the oracle answers for every chain, so
           someone connected to an unsupported network still sees what they own. */}
@@ -73,7 +97,7 @@ export function ManagersHub() {
               <ManagerCard key={`${m.chainId}:${m.manager}`} manager={m.manager} chainId={m.chainId} />
             ))}
             <button
-              onClick={() => setCreateOpen(true)}
+              onClick={() => setClicked(true)}
               disabled={!canCreate}
               className="flex min-h-[160px] flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-line2 text-tx3 transition hover:border-accent-line hover:text-accent disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:border-line2 disabled:hover:text-tx3"
             >
