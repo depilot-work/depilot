@@ -2,8 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { Address } from "viem";
-import { MAX_POOLS, poolCandidateKey, type PoolCandidate } from "@/lib/data/pools";
-import { fmtFeePct } from "@/lib/format";
+import { MAX_POOLS, type PoolCandidate } from "@/lib/data/pools";
 import { TokenSearchSelect } from "@/components/manager/TokenSearchSelect";
 import type { ListedToken } from "@/lib/data/tokenList";
 
@@ -16,10 +15,12 @@ function sortPair(x: Address, y: Address): [Address, Address] {
 // Manual pool entry — pick two tokens by symbol (search over the chain token list), plus fee +
 // tickSpacing. If the picked pair+fee matches a discovered pool, its tickSpacing + poolId are inherited.
 // Builds a full PoolCandidate (symbols + decimals) so downstream range/preview logic has what it needs.
+//
+// `pools` is the wizard's whole selection, not just what was added here: it is read for the 8-pool cap
+// only. The list itself is rendered once, by SelectedPools, under every tab.
 export function ManualPoolEntry({
   pools,
   onAdd,
-  onRemove,
   tokens,
   chainId,
   feeDefault = 100,
@@ -28,7 +29,6 @@ export function ManualPoolEntry({
 }: {
   pools: PoolCandidate[];
   onAdd: (p: PoolCandidate) => void;
-  onRemove: (key: string) => void;
   tokens: ListedToken[];
   chainId: number;
   feeDefault?: number;
@@ -109,18 +109,6 @@ export function ManualPoolEntry({
       <button className="btn-soft w-full" disabled={!valid} onClick={submit}>
         {full ? `Max ${MAX_POOLS} pools` : "Add pool"}
       </button>
-
-      {pools.length > 0 && (
-        <div className="space-y-1.5">
-          {pools.map((p) => (
-            <div key={poolCandidateKey(p)} className="flex items-center gap-2 rounded-[11px] border border-line bg-bg px-3 py-2 text-[12.5px]">
-              <span className="text-tx">{p.symbol0 ?? p.currency0.slice(0, 6)}/{p.symbol1 ?? p.currency1.slice(0, 6)}</span>
-              <span className="num text-tx3">{fmtFeePct(p.fee)} · sp {p.tickSpacing}</span>
-              <button className="ml-auto text-[16px] text-tx3 hover:text-danger" aria-label="Remove" onClick={() => onRemove(poolCandidateKey(p))}>×</button>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
