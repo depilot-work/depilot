@@ -2,8 +2,9 @@
 
 import { IntegerInput } from "@/components/ui/IntegerInput";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
-import { poolCandidateKey, MAX_POOLS } from "@/lib/data/pools";
-import type { SelectedPool } from "@/lib/create/selection";
+import { MAX_POOLS } from "@/lib/data/pools";
+import { poolIssue, selectionKey, type SelectedPool } from "@/lib/create/selection";
+import type { Product } from "@/lib/product";
 import { fmtFeePct, shortAddr } from "@/lib/format";
 
 // The wizard's one selected-pools list, shared by every Pools tab. It replaces two separate lists —
@@ -15,15 +16,15 @@ import { fmtFeePct, shortAddr } from "@/lib/format";
 export function SelectedPools({
   pools,
   chainId,
-  showRange,
+  product,
   editable,
   onPatch,
   onRemove,
 }: {
   pools: SelectedPool[];
   chainId: number;
-  /** Stable only — Volatile has no range at creation. */
-  showRange: boolean;
+  /** Ranges are shown for Stable only — Volatile has no range at creation. */
+  product: Product;
   /** Advanced mode: the ticks become inputs. Hand-editing one freezes that pool's range. */
   editable: boolean;
   onPatch: (key: string, field: "tickLower" | "tickUpper", value: number) => void;
@@ -43,9 +44,18 @@ export function SelectedPools({
         </div>
       ) : (
         pools.map((p) => {
-          const k = poolCandidateKey(p);
+          const k = selectionKey(p);
+          const showRange = product === "stable";
+          // Named on the row that carries it: an unencodable pool blocks Deploy two steps later, and
+          // "one of the selected pools" is not something anyone can act on.
+          const issue = poolIssue(p, product);
           return (
-            <div key={k} className="flex flex-wrap items-center gap-2 rounded-[11px] border border-line bg-bg px-3 py-2">
+            <div
+              key={k}
+              className={`flex flex-wrap items-center gap-2 rounded-[11px] border bg-bg px-3 py-2 ${
+                issue ? "border-danger" : "border-line"
+              }`}
+            >
               <TokenGlyphStack
                 tokens={[
                   { address: p.currency0, symbol: p.symbol0 ?? "?" },
@@ -76,6 +86,7 @@ export function SelectedPools({
               >
                 ×
               </button>
+              {issue && <div className="w-full text-[11px] text-danger">{issue}</div>}
             </div>
           );
         })

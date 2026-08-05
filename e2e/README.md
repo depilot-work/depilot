@@ -48,7 +48,7 @@ output is now gated (Docker only), `next start` serves a local build correctly:
 ```bash
 npm run build:e2e && npm run start:e2e     # terminal 1 (server on :3210)
 npm run shot -- /manager/42161/0xMANAGER   # terminal 2 → PNG in e2e/shots/ (gitignored)
-npm run shot -- / /create /manager/…/withdraw   # several routes at once
+npm run shot -- / "/app?create=volatile" /manager/…/withdraw   # several routes at once
 ```
 
 The helper auto-connects the E2E mock owner wallet so owner-gated screens (deposit/allocate/withdraw/

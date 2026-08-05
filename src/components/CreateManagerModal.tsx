@@ -14,13 +14,15 @@ import { poolsEncodable } from "@/lib/create/initData";
 import {
   addSelected,
   patchRange,
+  poolIssue,
   removeSelected,
   toPoolConfig,
   toPoolKey,
+  selectionKey,
   toggleSelected,
   type SelectedPool,
 } from "@/lib/create/selection";
-import { recenterAutoRanges, MAX_POOLS, poolCandidateKey } from "@/lib/data/pools";
+import { recenterAutoRanges, MAX_POOLS } from "@/lib/data/pools";
 import { ManualPoolEntry } from "@/components/manager/ManualPoolEntry";
 import { NoPoolsFound } from "@/components/manager/NoPoolsFound";
 import { SelectedPools } from "@/components/create/SelectedPools";
@@ -78,10 +80,6 @@ export function CreateManagerModal({
   const [product, setProduct] = useState<Product>(() =>
     initialProduct === "volatile" && volCapable ? "volatile" : "stable",
   );
-  // The wallet can switch chains mid-wizard. Volatile on a chain with no volatileImpl leaves `impl`
-  // undefined, which silently disables prediction and makes Deploy a no-op — so correct it during
-  // render (React's "adjust state when something changes" pattern, as in IntegerInput).
-  if (product === "volatile" && !volCapable) setProduct("stable");
   const isStable = product === "stable";
 
   // Stable → discovered stable pools; Volatile → top-TVL V4 pools (the Uniswap Explore source).
@@ -102,9 +100,33 @@ export function CreateManagerModal({
   // and then adding a fourth by hand deployed a one-pool manager. Every mutation goes through the pure
   // helpers in lib/create/selection, which hold the dedupe and the 8-pool cap.
   const [selected, setSelected] = useState<SelectedPool[]>([]);
+
+  // The wallet can switch chains with the wizard open, and a pool selection is chain-scoped: those
+  // token addresses mean something else, or nothing, on the next chain. Encoding them would deploy a
+  // manager whose pools do not exist there. It used to clear itself by accident — the selection was
+  // derived from the discovery result, which refetched — and now it has to be said out loud. Adjusting
+  // during render is React's documented pattern for "reset when a prop changes" (see IntegerInput).
+  const [lastChain, setLastChain] = useState(chainId);
+  if (chainId !== lastChain) {
+    setLastChain(chainId);
+    setSelected([]);
+    setStep(1);
+    setTab(comingSoon ? "manual" : "select");
+    // Re-read the deep link on the new chain: someone told to "switch network to create a Volatile
+    // manager" must land on Volatile, not on the Stable we downgraded them to.
+    setProduct(initialProduct === "volatile" && volCapable ? "volatile" : "stable");
+  }
+  // Volatile on a chain with no volatileImpl leaves `impl` undefined, which silently disables
+  // prediction and makes Deploy a no-op. Clear the selection with it — a pool picked for one product
+  // has no business seeding the other (the same reason pickProduct clears).
+  if (product === "volatile" && !volCapable) {
+    setProduct("stable");
+    setSelected([]);
+  }
+
   const count = selected.length;
   const atCap = count >= MAX_POOLS;
-  const selectedKeys = useMemo(() => new Set(selected.map(poolCandidateKey)), [selected]);
+  const selectedKeys = useMemo(() => new Set(selected.map(selectionKey)), [selected]);
 
   // Advanced only, as on the old create pages: the NFT goes to this address instead of the connected
   // wallet. It feeds the factory's nonce → predictManagerAddress, so it moves the predicted address.
@@ -132,6 +154,7 @@ export function CreateManagerModal({
   // cannot be encoded — an unresolved tickSpacing from discovery, and therefore a degenerate range —
   // is reported here so step 3 can explain itself; the encoder refuses it either way.
   const encodable = poolsEncodable(product, pools);
+  const firstIssue = selected.map((s) => poolIssue(s, product)).find(Boolean);
 
   const { predictedAddress, create, hash, isPending, isConfirming, isConfirmed, createdAddress, error, reverted } =
     useCreateManager({ product, owner, chainId, name, pools });
@@ -353,7 +376,7 @@ export function CreateManagerModal({
                   <NoPoolsFound chainId={chainId} tried={discovery.tried} stableOnly={isStable} />
                 ) : (
                   candidates.map((c) => {
-                    const k = poolCandidateKey(c);
+                    const k = selectionKey(c);
                     const on = selectedKeys.has(k);
                     // At the cap, only the already-selected rows stay live — so a full manager can
                     // still be rearranged, but a ninth pool cannot be picked (the contract takes 8).
@@ -389,7 +412,7 @@ export function CreateManagerModal({
             <SelectedPools
               pools={selected}
               chainId={chainId}
-              showRange={isStable}
+              product={product}
               editable={advanced}
               onPatch={(k, field, v) => setSelected((l) => patchRange(l, k, field, v))}
               onRemove={(k) => setSelected((l) => removeSelected(l, k))}
@@ -447,10 +470,13 @@ export function CreateManagerModal({
                 </div>
               )}
             </div>
+            {/* Name the actual reason. "Missing tick spacing" was the only reason while ranges were
+                derived automatically; Advanced can hand-edit a tick now, and telling someone to swap a
+                perfectly good pool because they typed one off the spacing grid is a dead end. */}
             {!encodable && (
               <Notice tone="warn">
-                One of the selected pools is missing its tick spacing, so its range cannot be computed.
-                Go back and pick a different pool, or add it from the Manual tab.
+                {firstIssue ?? "One of the selected pools cannot be encoded."} Go back to <b>Pools</b> — the
+                row is marked.
               </Notice>
             )}
             {error && <Notice tone="danger">{friendlyError(error)}</Notice>}

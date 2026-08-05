@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
-import { addSelected, patchRange, removeSelected, toSelected, toggleSelected } from "@/lib/create/selection";
-import { recenterAutoRanges, poolCandidateKey, type PoolCandidate } from "@/lib/data/pools";
+import {
+  addSelected,
+  patchRange,
+  poolIssue,
+  removeSelected,
+  selectionKey,
+  toSelected,
+  toggleSelected,
+} from "@/lib/create/selection";
+import { recenterAutoRanges, type PoolCandidate } from "@/lib/data/pools";
 import { poolIdOf } from "@/lib/planner/allocate";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
@@ -38,7 +46,7 @@ describe("addSelected", () => {
     const checksummed = cand(USDT.toUpperCase().replace("0X", "0x") as Address, {
       currency0: USDC.toUpperCase().replace("0X", "0x") as Address,
     });
-    expect(poolCandidateKey(lower)).toBe(poolCandidateKey(checksummed));
+    expect(selectionKey(lower)).toBe(selectionKey(checksummed));
     const one = addSelected([], lower);
     expect(addSelected(one, checksummed)).toBe(one);
   });
@@ -65,7 +73,7 @@ describe("removeSelected", () => {
 describe("patchRange with recenterAutoRanges", () => {
   it("opts only the edited pool out of auto re-centering", () => {
     const list = [cand(USDT), other(1)].reduce(addSelected, []);
-    const edited = patchRange(list, poolCandidateKey(list[0]), "tickLower", -50);
+    const edited = patchRange(list, selectionKey(list[0]), "tickLower", -50);
 
     expect(edited[0].tickLower).toBe(-50);
     expect(edited[0].autoRange).toBe(false);
@@ -92,5 +100,40 @@ describe("toSelected", () => {
     const s = toSelected(cand(USDT, { tickSpacing: 10, decimals0: 18, decimals1: 6 }));
     expect(s.tickUpper).toBeLessThan(-200_000);
     expect(s.autoRange).toBe(true);
+  });
+});
+
+describe("selectionKey", () => {
+  // Same pair, same fee, different spacing are two real pools on v4 — and keying without the spacing
+  // is what made a candidate with an unresolved (0) spacing impossible to replace from the Manual tab.
+  it("separates pools that differ only by tick spacing", () => {
+    const broken = cand(USDT, { tickSpacing: 0 });
+    const fixed = cand(USDT, { tickSpacing: 1 });
+    expect(selectionKey(broken)).not.toBe(selectionKey(fixed));
+    const list = addSelected([], broken);
+    const both = addSelected(list, fixed);
+    expect(both).toHaveLength(2);
+  });
+});
+
+describe("poolIssue", () => {
+  it("names an unresolved tick spacing for either product", () => {
+    const p = toSelected(cand(USDT, { tickSpacing: 0 }));
+    expect(poolIssue(p, "stable")).toMatch(/Tick spacing is unknown/);
+    expect(poolIssue(p, "volatile")).toMatch(/Tick spacing is unknown/);
+  });
+
+  it("is silent for volatile on a range it will never read", () => {
+    const p = { ...toSelected(cand(USDT, { tickSpacing: 10 })), tickLower: 5, tickUpper: 5 };
+    expect(poolIssue(p, "volatile")).toBeUndefined();
+    expect(poolIssue(p, "stable")).toBeDefined();
+  });
+
+  // The two hand-edit mistakes Advanced can now make, which the old copy blamed on tick spacing.
+  it("distinguishes an inverted range from one off the spacing grid", () => {
+    const base = toSelected(cand(USDT, { tickSpacing: 10 }));
+    expect(poolIssue({ ...base, tickLower: 100, tickUpper: 100 }, "stable")).toMatch(/lower tick must be below/i);
+    expect(poolIssue({ ...base, tickLower: 105, tickUpper: 200 }, "stable")).toMatch(/multiples of 10/);
+    expect(poolIssue({ ...base, tickLower: -100, tickUpper: 200 }, "stable")).toBeUndefined();
   });
 });

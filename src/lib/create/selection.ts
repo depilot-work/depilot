@@ -1,6 +1,7 @@
 import type { Address } from "viem";
-import { MAX_POOLS, defaultTickRange, poolCandidateKey, type PoolCandidate } from "@/lib/data/pools";
-import type { PoolConfig, PoolKey } from "@/lib/types";
+import { MAX_POOLS, defaultTickRange, type PoolCandidate } from "@/lib/data/pools";
+import type { Product } from "@/lib/product";
+import { isValidPoolConfig, isValidPoolKey, type PoolConfig, type PoolKey } from "@/lib/types";
 
 // The create wizard's pool selection, as pure data. The modal used to keep two disjoint selections —
 // a Set of discovery keys and an array of manually-entered pools — and read only one of them
@@ -12,6 +13,16 @@ import type { PoolConfig, PoolKey } from "@/lib/types";
 // PositionCard, SplitBar and DivergingBars already pay for — see docs/audit-2026-08.md).
 
 const ZERO: Address = "0x0000000000000000000000000000000000000000";
+
+/**
+ * Selection identity. Deliberately NOT `poolCandidateKey`, which stops at pair+fee: a PoolKey carries
+ * tickSpacing too, so same-pair-same-fee-different-spacing are two real pools on v4. Without the
+ * spacing here, a candidate whose spacing never resolved (gateway pools carry `0`) could not be
+ * replaced by re-adding it from the Manual tab — the add would be rejected as a duplicate, silently,
+ * and the wizard would sit unencodable with no way out.
+ */
+export const selectionKey = (p: { currency0: Address; currency1: Address; fee: number; tickSpacing: number }) =>
+  `${p.currency0.toLowerCase()}-${p.currency1.toLowerCase()}-${p.fee}-${p.tickSpacing}`;
 
 export type SelectedPool = PoolCandidate & {
   tickLower: number;
@@ -39,20 +50,36 @@ export function toPoolConfig(p: SelectedPool): PoolConfig {
  */
 export function addSelected(list: SelectedPool[], p: PoolCandidate): SelectedPool[] {
   if (list.length >= MAX_POOLS) return list;
-  const k = poolCandidateKey(p);
-  if (list.some((s) => poolCandidateKey(s) === k)) return list;
+  const k = selectionKey(p);
+  if (list.some((s) => selectionKey(s) === k)) return list;
   return [...list, toSelected(p)];
 }
 
 export function removeSelected(list: SelectedPool[], key: string): SelectedPool[] {
-  const next = list.filter((s) => poolCandidateKey(s) !== key);
+  const next = list.filter((s) => selectionKey(s) !== key);
   return next.length === list.length ? list : next;
 }
 
 /** Deselect if present (allowed even at the cap, so a full selection can still be swapped around). */
 export function toggleSelected(list: SelectedPool[], p: PoolCandidate): SelectedPool[] {
-  const k = poolCandidateKey(p);
-  return list.some((s) => poolCandidateKey(s) === k) ? removeSelected(list, k) : addSelected(list, p);
+  const k = selectionKey(p);
+  return list.some((s) => selectionKey(s) === k) ? removeSelected(list, k) : addSelected(list, p);
+}
+
+/**
+ * Why this pool cannot be encoded, in the user's terms — `undefined` when it is fine.
+ *
+ * There are three separate reasons and they need three separate answers. The wizard used to state only
+ * the first ("missing tick spacing, pick a different pool"), which was true while ranges were derived
+ * automatically; now that Advanced can hand-edit a tick, that message would send someone to replace a
+ * perfectly good pool because they typed a number off the spacing grid.
+ */
+export function poolIssue(p: SelectedPool, product: Product): string | undefined {
+  if (!isValidPoolKey(toPoolKey(p))) return "Tick spacing is unknown for this pool — remove it and add it from the Manual tab.";
+  if (product !== "stable") return undefined; // Volatile carries no range at creation
+  if (isValidPoolConfig(toPoolConfig(p))) return undefined;
+  if (p.tickLower >= p.tickUpper) return "The lower tick must be below the upper one.";
+  return `Both ticks must be multiples of ${p.tickSpacing}.`;
 }
 
 /** Hand-editing a tick opts the pool out of auto re-centering — for that pool only. */
@@ -62,5 +89,5 @@ export function patchRange(
   field: "tickLower" | "tickUpper",
   value: number,
 ): SelectedPool[] {
-  return list.map((s) => (poolCandidateKey(s) === key ? { ...s, [field]: value, autoRange: false } : s));
+  return list.map((s) => (selectionKey(s) === key ? { ...s, [field]: value, autoRange: false } : s));
 }
