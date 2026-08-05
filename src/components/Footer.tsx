@@ -11,6 +11,9 @@ export function Footer() {
           <Link href="/" className="hover:text-tx">
             Home
           </Link>
+          <Link href="/#managers" className="hover:text-tx">
+            Stable &amp; Volatile
+          </Link>
           <Link href="/#how-it-works" className="hover:text-tx">
             How it works
           </Link>
