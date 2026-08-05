@@ -11,8 +11,12 @@ const POOL_ID = "0x0fb0e40cec3bb23e13abc585958a93c796fbea56955e19a23727a716a0423
 const ROUTES: Record<string, string> = {
   landing: "/",
   app: "/app",
-  create: "/create",
-  "create-volatile": "/create/volatile",
+  // The create wizard is a modal on /app now, opened by the same ?create= deep link the landing CTAs
+  // use — snap() connects the mock wallet, which is what lets it open. The mock connects on the first
+  // supported chain (Unichain Sepolia), which has no pool index, so step 1 and the Manual tab it opens
+  // into are deterministic; steps 2-4 need clicks and live discovery, and stay uncovered.
+  "app-create-stable": "/app?create=stable",
+  "app-create-volatile": "/app?create=volatile",
   "manager-portfolio": `/manager/1/${MANAGER}`,
   "manager-allocate": `/manager/1/${MANAGER}/allocate`,
   "manager-deposit": `/manager/1/${MANAGER}/deposit`,
