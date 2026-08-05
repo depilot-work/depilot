@@ -27,12 +27,12 @@ all present **with JavaScript disabled**.
 
 ## 3. Indexing & crawl directives
 
-- [ ] `curl -s $BASE/robots.txt` — `Allow: /`; `Disallow: /api/ /create /manager/ /pool/ /position/`;
+- [ ] `curl -s $BASE/robots.txt` — `Allow: /`; `Disallow: /api/ /manager/ /pool/ /position/ /charts`;
       explicit groups for GPTBot, OAI-SearchBot, ClaudeBot, anthropic-ai, PerplexityBot,
       Google-Extended, Applebot-Extended, CCBot, Bytespider; `Sitemap:` line present.
 - [ ] `curl -s $BASE/sitemap.xml` — contains `<loc>https://unisafe.envelop.is/</loc>`.
 - [ ] `noindex` on app routes:
-      `curl -s $BASE/create | grep '<meta name="robots"'` → `noindex, follow`;
+      `curl -s $BASE/app | grep '<meta name="robots"'` → `noindex, follow`;
       same for `$BASE/manager/1/0x0...0`, `/pool/...`, `/position/...`. Home `/` → `index, follow`.
 - [ ] **Google Search Console** (https://search.google.com/search-console): add/verify the property,
       submit `sitemap.xml`, run **URL Inspection** on `/` → "URL is on Google / indexable", check the

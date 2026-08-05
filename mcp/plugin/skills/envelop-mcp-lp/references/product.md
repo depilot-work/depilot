@@ -39,7 +39,7 @@ tool here — hand the human the link.
 
 | Step | Where | What happens | Who may |
 |---|---|---|---|
-| **Create** | *browser* — `/app` → Create, or `/create` (Stable) / `/create/volatile` | Picks type, name, chain and up to **8 pools**; the factory deploys a clone at a predicted address and mints the NFT to the owner. Cost: gas only | anyone (the NFT goes to the chosen owner) |
+| **Create** | *browser* — `/app` → **Create**; deep links `/app?create=stable` and `/app?create=volatile` open it on that product | Picks type, name, chain and up to **8 pools**; the factory deploys a clone at a predicted address and mints the NFT to the owner. Cost: gas only | anyone (the NFT goes to the chosen owner) |
 | **Fund** | *browser* — `/manager/<chainId>/<address>/deposit` | A plain ERC-20 `transfer` onto the manager. No approval step; the balance sits **idle** until allocated | anyone can send funds in |
 | **Allocate** | `/manager/<chainId>/<address>/allocate`, or `propose_allocate` here | Turns idle balance into positions — one **leg** per pool, all in a single transaction. A leg may pre-swap one side into the other so a single token can fund both | owner **or operator** |
 | **Monitor** | `/manager/<chainId>/<address>`, or `get_portfolio` / `list_positions` | Total value managed, how many positions are in range, average APR, per-position **uncollected** fees, and on demand the impermanent loss versus having simply held | anyone (it is public chain data) |
