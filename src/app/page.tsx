@@ -2,6 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { CopyButton } from "@/components/CopyButton";
 import { HowItWorks } from "@/components/HowItWorks";
+import { ManagerTypes } from "@/components/ManagerTypes";
 import { TreasurySection } from "@/components/TreasurySection";
 import { JsonLd, faqSchema, softwareAppSchema } from "@/components/seo/JsonLd";
 import { FAQ_ITEMS } from "@/content/landing";
@@ -40,7 +41,8 @@ export default function HomePage() {
           <p className="mt-4 max-w-[620px] text-[15px] leading-relaxed text-tx2 sm:text-[16px]">
             unisafe is an NFT-owned vault for your stablecoins. Deposit USDC, USDT or DAI, deploy them to Uniswap v4
             stable pools in one transaction, and earn auto-compounding fees — across Ethereum, Unichain, Arbitrum and
-            Base. Withdraw to any address, anytime.
+            Base. The same vault runs any other Uniswap v4 pair, ETH/USDC included, as a Volatile manager. Withdraw to
+            any address, anytime.
           </p>
           <div className="mt-7 flex flex-wrap items-center gap-3">
             <Link href="/app" className="btn-accent">
@@ -49,12 +51,17 @@ export default function HomePage() {
             <Link href="#how-it-works" className="btn-secondary">
               How it works
             </Link>
+            <Link href="#managers" className="text-[13.5px] text-tx2 underline underline-offset-4 hover:text-tx">
+              Stable or Volatile?
+            </Link>
             <Link href="#ai" className="text-[13.5px] text-tx2 underline underline-offset-4 hover:text-tx">
               Or start from your AI agent
             </Link>
           </div>
         </div>
       </section>
+
+      <ManagerTypes />
 
       {/* AI agents — the skill first (no keys, nothing connected), the operator server second. The two
           cards are the two real levels of access, in that order, because one of them costs nothing to try. */}
@@ -134,7 +141,7 @@ export default function HomePage() {
       {/* Supported chains & stablecoins */}
       <section id="chains" className="scroll-mt-24">
         <div className="mb-3 text-[11px] font-bold uppercase tracking-[.12em] text-accent">Supported networks</div>
-        <h2 className="mb-5 font-display text-[20px] font-semibold">Stablecoins and chains unisafe supports</h2>
+        <h2 className="mb-5 font-display text-[20px] font-semibold">Networks, stablecoins and pairs unisafe supports</h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {CHAINS.map((c) => (
             <div key={c.id} className="flex items-center gap-3 rounded-[13px] border border-line bg-s1 px-4 py-3.5">
@@ -145,8 +152,10 @@ export default function HomePage() {
           ))}
         </div>
         <p className="mt-4 text-[13.5px] leading-relaxed text-tx2">
-          unisafe works with major USD stablecoins including {STABLES.join(", ")}. Liquidity is provided only to
-          hookless Uniswap v4 stable/stable pools — pools with hooks are rejected for safety.
+          Stable managers work with the major USD stablecoins — {STABLES.join(", ")} — in stable/stable pools.
+          Volatile managers run on the same networks and take any other Uniswap v4 pair, ETH/USDC and WBTC/USDC
+          included. Either way, liquidity only ever goes into hookless Uniswap v4 pools: pools with hooks are
+          rejected, on both products.
         </p>
       </section>
 
@@ -156,7 +165,7 @@ export default function HomePage() {
         <h2 className="mb-5 font-display text-[20px] font-semibold">Non-custodial, with fees only on what you earn</h2>
         <div className="grid gap-3 sm:grid-cols-3">
           {[
-            { t: "No deposit or withdrawal fee", d: "You keep 100% of your principal. unisafe never charges to move your stablecoins in or out." },
+            { t: "No deposit or withdrawal fee", d: "You keep 100% of your principal. unisafe never charges to move tokens in or out." },
             { t: "10% protocol fee on earned fees", d: "A 10% fee applies only to the trading fees you earn — the remaining 90% stays in your Manager." },
             { t: "You hold the keys", d: "Each Manager is your own contract-wallet — a singleton ERC-721 NFT. Only the NFT holder can move funds; operators can manage but never withdraw." },
           ].map((f) => (
