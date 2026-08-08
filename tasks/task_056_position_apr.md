@@ -10,7 +10,16 @@ happened to produce the same symptom, and fixing either alone would have left th
 
 `config/subgraphs.ts:33` reads `process.env.THEGRAPH_API_KEY`. The deploy job wrote
 `NEXT_PUBLIC_THEGRAPH_API_KEY` into `.env` (`.gitlab-ci.yml:140`), and a repo-wide grep found **zero
-readers** of that name in `src/`, `config/`, `scripts/` or `mcp/`. Probed against the live site:
+readers** of that name in `src/`, `config/`, `scripts/` or `mcp/`.
+
+It is worse than a misnamed reference. Checking the project's CI/CD variables shows
+`NEXT_PUBLIC_THEGRAPH_API_KEY` **has never existed** — while a correctly-named, working
+`THEGRAPH_API_KEY` has been sitting there unused the whole time. So the deploy job expanded an
+undefined variable to an empty string, wrote `NEXT_PUBLIC_THEGRAPH_API_KEY=` into `.env`, and never
+wrote the name the code reads at all. Nothing needs to be created; the reference was simply pointed
+at a name nobody ever set.
+
+Probed against the live site:
 
 ```
 GET /api/pools/8453  → {"source":"empty","pools":[],"tried":["explore","topV4"]}
@@ -49,9 +58,12 @@ is gone from the CI file, `Dockerfile` and `docker-compose.yaml`. It is a **serv
 value: the subgraph is only ever queried from route handlers, so it arrives through the compose
 `env_file` and never enters an image layer.
 
-> **Deploy step, not done by this commit:** add a masked, protected `THEGRAPH_API_KEY` CI/CD variable
-> in GitLab. Until it exists the deploy writes an empty value, which is exactly today's behaviour —
-> no regression, but no fix either.
+> **No CI/CD variable needs creating.** `THEGRAPH_API_KEY` already exists on the project with a
+> working value — verified by pointing the local server at the same key, which returns 13 Base pools
+> through `/api/pools/8453` with `tried: ["subgraph"]`. Merging this branch is the whole fix.
+>
+> Marking that variable masked and protected is worthwhile but is hygiene, not a dependency; it is
+> queued in `docs/devops-queue.md` §1.
 
 **Part B — a second APR source.**
 
@@ -110,7 +122,7 @@ Avg APR tile: `9.25% / over 24h`. Fee-bar panel: still the honest "not indexed o
 sentence. Unichain (`/api/pool/130/0x77ea9d…`) returns a gateway APR plus `poolError`, proving the
 degradation path — its subgraph is genuinely broken upstream right now.
 
-Post-deploy, once the CI variable exists:
+Post-deploy:
 
 ```
 curl -s $BASE/api/pools/8453 | head -c 200   # source:"subgraph", tried contains "subgraph", pools non-empty
