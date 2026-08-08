@@ -18,10 +18,10 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
 # NEXT_PUBLIC_* are inlined into the client bundle at build time, so they must be ARGs here.
-ARG NEXT_PUBLIC_THEGRAPH_API_KEY
+# THEGRAPH_API_KEY is deliberately NOT among them: it is read server-side at request time
+# (config/subgraphs.ts) and arrives through the runtime env_file, so it never enters an image layer.
 ARG NEXT_PUBLIC_DEFAULT_CHAIN_ID=130
 ARG NEXT_PUBLIC_GTM_ID
-ENV NEXT_PUBLIC_THEGRAPH_API_KEY=$NEXT_PUBLIC_THEGRAPH_API_KEY
 ENV NEXT_PUBLIC_DEFAULT_CHAIN_ID=$NEXT_PUBLIC_DEFAULT_CHAIN_ID
 ENV NEXT_PUBLIC_GTM_ID=$NEXT_PUBLIC_GTM_ID
 

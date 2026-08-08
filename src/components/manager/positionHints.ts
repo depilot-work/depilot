@@ -16,6 +16,17 @@
 // The capital-efficiency formula is the v3 whitepaper's, mirrored in PositionCard's `capEff`.
 
 export const POSITION_HINTS = {
+  // — manager hero —
+  // The one number on this page that was explained nowhere in the product: not in the UI, not in the
+  // FAQ, only inside the agent skill's "three different APRs" note. It is also the one people compare
+  // against the figure drawn in the NFT artwork, which is computed from something else entirely.
+  avgApr:
+    "The fee APR of the pools this Manager is in, averaged and weighted by how much of your money " +
+    "sits in each. A pool's fee APR is its recent trading fees over its total value locked, " +
+    "annualized; the window beside the number — 24h or 14d — is how many days of fees that average " +
+    "covers, and depends on the data source for this network. It describes the pools, not your " +
+    "positions: a position outside its range earns nothing while this stays positive. It is also not " +
+    "the APR drawn inside the Manager NFT, which is computed on-chain from your own uncollected fees.",
   // — section headings —
   composition:
     "The two token amounts this position holds right now, and what each is worth. A concentrated " +

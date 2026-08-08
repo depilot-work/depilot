@@ -18,8 +18,8 @@ import { feesPanelState } from "@/lib/charts/poolFees";
 import { Swatch } from "@/components/charts/Swatch";
 import { SERIES } from "@/components/charts/tokens";
 import { poolIdOf } from "@/lib/planner/allocate";
-import { fmtAge, fmtAmount, fmtDateTime, fmtPoolSharePct, fmtUsd, inRange, priceAtTick, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
-import { feeAprPct, poolSharePct } from "@/lib/valuation";
+import { fmtAge, fmtAmount, fmtAprWindow, fmtDateTime, fmtPoolSharePct, fmtUsd, inRange, priceAtTick, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
+import { poolSharePct } from "@/lib/valuation";
 import { valueUsd } from "@/lib/pricing/usd";
 import { impermanentLossDetail } from "@/lib/data/positionHistory";
 import type { PositionView } from "@/lib/types";
@@ -53,9 +53,11 @@ export function PositionCard({
   const t1 = get(p.key.currency1);
   const ok = inRange(p);
   const poolId = useMemo(() => poolIdOf(p.key), [p.key]);
-  // `hasSource`/`isPending`/`isError` were already on the hook and ignored; the fees panel needs all
-  // three to tell "no analytics on this chain" apart from "loading" and from "pool not indexed".
-  const { data: pool, isPending, isError, hasSource } = usePool(chainId, poolId);
+  // `hasFeeHistory`/`isPending`/`isError` were already on the hook and ignored; the fees panel needs
+  // all three to tell "no analytics on this chain" apart from "loading" and from "pool not indexed".
+  // `hasFeeHistory` is the subgraph-only flag and stays that way — the wider `hasApr` must not reach
+  // the fees panel, or Arbitrum's honest "not indexed here" turns into a blank chart.
+  const { pool, apr, isPending, isError, hasFeeHistory } = usePool(chainId, poolId);
 
   // Real USD when the pricing service knows the token, else the legacy $1-par stable fallback.
   const usd = (raw: bigint, token: Address, decimals: number): number => {
@@ -67,8 +69,7 @@ export function PositionCard({
   const totalUsd = usd0 + usd1;
   const feesUsd = usd(p.fees0, p.key.currency0, t0.decimals) + usd(p.fees1, p.key.currency1, t1.decimals);
 
-  const apr = feeAprPct(pool?.days, pool?.tvlUsd ?? 0);
-  const feesState = feesPanelState({ hasSource, isPending, isError, days: pool?.days, poolResolved: !isPending && !isError });
+  const feesState = feesPanelState({ hasSource: hasFeeHistory, isPending, isError, days: pool?.days, poolResolved: !isPending && !isError });
 
   // Human price (token1 per token0) accounting for decimals; tick→price.
   // Bind the decimals as primitives, not via t0/t1 inside the closure: a closure capturing the meta
@@ -160,11 +161,19 @@ export function PositionCard({
         <div className="ml-auto flex flex-wrap items-center gap-x-5 gap-y-2.5">
           <div className="text-right">
             <div className="num font-display text-[18px] font-semibold leading-none">{fmtUsd(totalUsd)}</div>
+            {/* The window rides along with the figure (fmtAprWindow → "4.11% APR · 24h"): the same
+                label is a 14-day average where a subgraph serves the chain and a single day of volume
+                where it comes from the explore gateway, and printing one number for both silently
+                equates them. */}
             <div
-              className={`num mt-1 text-[12px] leading-none ${apr !== undefined ? "text-accent" : "cursor-help text-tx3"}`}
-              title={apr === undefined ? "Fee APR needs pool analytics — not available on this network" : undefined}
+              className={`num mt-1 cursor-help text-[12px] leading-none ${apr ? "text-accent" : "text-tx3"}`}
+              title={
+                apr
+                  ? `Fee APR of the pool: its fees over the last ${apr.windowDays === 1 ? "24 hours" : `${apr.windowDays} days`}, over its total value locked, annualized. It describes the pool, not this position — a position outside its range earns nothing while this number stays positive.`
+                  : "Fee APR needs pool analytics — no source has data for this pool"
+              }
             >
-              {apr !== undefined ? `${apr.toFixed(2)}% APR` : "APR —"}
+              {apr ? fmtAprWindow(apr.pct, apr.windowDays) : "APR —"}
             </div>
           </div>
           <div className="text-right" title={`Unclaimed fees: ${feesBreakdown}`}>
