@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fmtAmount, stableToUsd, fmtUsd, fmtBps, fmtFeePct, fmtAprWindow, fmtPoolSharePct, fmtPrice, shortAddr, fmtDate, fmtAge, tickFromSqrtPriceX96, inRange } from "./format";
+import { fmtAmount, stableToUsd, fmtUsd, fmtBps, fmtFeePct, fmtAprWindow, aprWindowSuffix, fmtPoolSharePct, fmtPrice, shortAddr, fmtDate, fmtAge, tickFromSqrtPriceX96, inRange } from "./format";
 
 const Q96 = 1n << 96n;
 
@@ -123,6 +123,17 @@ describe("fmtAprWindow — APR with the window it averages", () => {
   it("omits the suffix on a zero window", () => expect(fmtAprWindow(4, 0)).toBe("4.00% APR"));
   it("shows a dash when there is no APR at all", () => expect(fmtAprWindow(undefined, 7)).toBe("— APR"));
   it("renders a zero APR as a number, not a dash", () => expect(fmtAprWindow(0, 1)).toBe("0.00% APR · 24h"));
+});
+
+// The tail on its own, for surfaces whose label already says "APR" — without it the pool page reads
+// "Fee APR: 4.11% APR · 24h".
+describe("aprWindowSuffix", () => {
+  it("spells a one-day window 24h, matching fmtAprWindow", () => expect(aprWindowSuffix(1)).toBe(" · 24h"));
+  it("spells a multi-day window in days", () => expect(aprWindowSuffix(14)).toBe(" · 14d"));
+  it("is empty when there is no window", () => expect(aprWindowSuffix()).toBe(""));
+  it("is empty on a zero window", () => expect(aprWindowSuffix(0)).toBe(""));
+  it("agrees with fmtAprWindow on every window it renders", () =>
+    [1, 3, 7, 14].forEach((d) => expect(fmtAprWindow(4, d)).toBe(`4.00% APR${aprWindowSuffix(d)}`)));
 });
 
 describe("fmtPoolSharePct", () => {

@@ -174,6 +174,40 @@ export async function fetchGatewayPools(
   return opts.first ? out.slice(0, opts.first) : out;
 }
 
+/// Per-pool fee APR and TVL for a whole chain, keyed by lowercase poolId.
+///
+/// This is {@link fetchGatewayPools} with everything discovery needs stripped out, because looking a
+/// *known* poolId up needs none of it. No `resolvePoolKeyParams` (that is ~180 keccaks per pool, and
+/// its only product — fee and tickSpacing — is already known to whoever holds the position), no
+/// stable filter, no `first`/`minTvlUsd` caps: a manager's pool must be findable here whatever it
+/// trades and however small it is, or the caller would be told "no data" for a pool the gateway is
+/// quite happy to describe.
+///
+/// Same APR methodology as the discovery path — 1-day volume × the gateway's *reported* (effective)
+/// fee, over TVL — so a pool that appears in both surfaces reads the same number in both.
+export async function fetchGatewayPoolAprs(
+  chainId: number,
+): Promise<Record<string, { tvlUsd?: number; aprPct?: number }>> {
+  const url = exploreStatsUrl(chainId);
+  if (!url) return {};
+
+  const res = await fetch(url, { headers: EXPLORE_HEADERS });
+  if (!res.ok) throw new Error(`explore gateway ${res.status}`);
+  const json = (await res.json()) as { stats?: { poolStats?: GwPool[] } };
+
+  const out: Record<string, { tvlUsd?: number; aprPct?: number }> = {};
+  for (const p of json.stats?.poolStats ?? []) {
+    if (p.protocolVersion !== "V4") continue;
+    if (!isV4PoolId(p.id)) continue; // bytes32 ⇒ V4; a V2/V3 address must never answer for a poolId
+    const tvl = p.totalLiquidity?.value;
+    out[p.id.toLowerCase()] = {
+      tvlUsd: tvl,
+      aprPct: feeAprPct((p.volume1Day?.value ?? 0) * (Number(p.feeTier ?? 0) / 1e6), tvl),
+    };
+  }
+  return out;
+}
+
 /// Stable/stable-only gateway discovery (the Stable product surface). Thin wrapper over
 /// {@link fetchGatewayPools}.
 export function fetchGatewayStablePools(

@@ -1,7 +1,11 @@
 # Deploy unisafe (stablelp-ui) to the Hetzner host (88.99.35.38) behind the host Traefik.
 # The `envshell-ha` runner is a shell executor on the server (has Docker + access to /home/devops).
 # Required CI/CD variables (Settings → CI/CD → Variables; mark masked, ideally protected):
-#   NEXT_PUBLIC_THEGRAPH_API_KEY   The Graph API key (build-time, baked into the client bundle)
+#   THEGRAPH_API_KEY               The Graph API key. SERVER-SIDE RUNTIME — the subgraph is only ever
+#                                  queried from /api/pool and /api/pools, so the key must never be
+#                                  NEXT_PUBLIC_ (that would inline a paid key into the client bundle).
+#                                  It was NEXT_PUBLIC_THEGRAPH_API_KEY until task_056, and nothing in
+#                                  the codebase ever read that name — see the task file.
 #   NEXT_PUBLIC_DEFAULT_CHAIN_ID   optional; default 130 (Unichain mainnet)
 #   NEXT_PUBLIC_GTM_ID             optional; Google Tag Manager container id (build-time, baked in)
 #   MAINNET_RPC_URL, ARBITRUM_RPC_URL, BASE_RPC_URL,
@@ -137,7 +141,7 @@ deploy:
     # 2. Materialize the env file from masked CI variables (build args + runtime RPC URLs).
     - |
       cat > .env <<EOF
-      NEXT_PUBLIC_THEGRAPH_API_KEY=${NEXT_PUBLIC_THEGRAPH_API_KEY}
+      THEGRAPH_API_KEY=${THEGRAPH_API_KEY}
       NEXT_PUBLIC_DEFAULT_CHAIN_ID=${NEXT_PUBLIC_DEFAULT_CHAIN_ID:-130}
       NEXT_PUBLIC_GTM_ID=${NEXT_PUBLIC_GTM_ID}
       MAINNET_RPC_URL=${MAINNET_RPC_URL}

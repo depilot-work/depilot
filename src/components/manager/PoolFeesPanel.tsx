@@ -14,10 +14,15 @@ import { fmtDate, fmtUsd } from "@/lib/format";
 // The five not-ready states are deliberately distinct sentences. "This chain has no analytics source"
 // is not "this pool earned nothing", and neither is "still loading" — collapsing them is how a panel
 // ends up asserting zero, and "the source errored" is not "your pool is not indexed yet" — that one
-// was found live on Unichain and points the reader at the wrong problem. The wording is kept
-// consistent with the header's `APR —` tooltip, which already says fee analytics are missing here.
+// was found live on Unichain and points the reader at the wrong problem.
+//
+// "no-source" used to end "— the same reason APR shows a dash", and task_056 made that false: the APR
+// above now falls back to Uniswap's explore data, which publishes one day of volume and no per-day
+// history. So the panel is empty on a chain where the APR is not, and the sentence has to explain
+// exactly that rather than blame a shared cause that no longer exists.
 const EMPTY: Record<Exclude<FeesPanelState["kind"], "ready">, string> = {
-  "no-source": "Daily fees are not indexed on this network — the same reason APR shows a dash.",
+  "no-source":
+    "Daily fees are not indexed on this network. The APR above comes from a different source, which reports a single day of activity and no per-day history.",
   loading: "Loading daily fees…",
   "source-error": "Daily fees are temporarily unavailable — the analytics source returned an error.",
   "not-indexed": "This pool is not indexed by the analytics source yet.",

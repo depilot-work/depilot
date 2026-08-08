@@ -24,6 +24,8 @@ import { useAvgApr } from "@/hooks/useAvgApr";
 import { deploymentAddresses } from "@/lib/contracts";
 import { chainShort } from "@config/chainMeta";
 import { fmtUsd, inRange, shortAddr } from "@/lib/format";
+import { InfoHint } from "@/components/ui/InfoHint";
+import { POSITION_HINTS } from "@/components/manager/positionHints";
 import { planReinvestLeg } from "@/lib/planner/allocate";
 import { friendlyError } from "@/lib/errors";
 import { Notice } from "@/components/ui/Notice";
@@ -134,7 +136,16 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
             <div className="grid max-w-[460px] grid-cols-2 gap-2.5 sm:grid-cols-4">
               <HeroStat label="Pools" value={String(info?.pools.length ?? 0)} />
               <HeroStat label="In range" value={`${inRangeCount}/${positions?.length ?? 0}`} />
-              <HeroStat label="Avg APR" value={avgApr !== undefined ? `${avgApr.toFixed(2)}%` : "—"} accent />
+              <HeroStat
+                label="Avg APR"
+                value={avgApr ? `${avgApr.pct.toFixed(2)}%` : "—"}
+                // Own line, not an inline suffix: this tile is a quarter of a 460px grid, and
+                // "9.25% · 24h" wraps mid-value there — an orphaned "·" under the number. The window
+                // still has to be visible, because on Unichain and Base the same tile means 14 days.
+                sub={avgApr ? `over ${avgApr.windowDays === 1 ? "24h" : `${avgApr.windowDays}d`}` : undefined}
+                accent
+                hint={POSITION_HINTS.avgApr}
+              />
               <HeroStat label="Positions" value={String(positions?.length ?? 0)} />
             </div>
           </div>
@@ -219,13 +230,31 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   );
 }
 
-function HeroStat({ label, value, accent, mono }: { label: string; value: string; accent?: boolean; mono?: boolean }) {
+function HeroStat({
+  label,
+  value,
+  sub,
+  accent,
+  mono,
+  hint,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  accent?: boolean;
+  mono?: boolean;
+  hint?: string;
+}) {
   return (
     <div className="rounded-[13px] border border-line bg-white/[.025] px-4 py-3.5">
-      <div className="text-[11.5px] text-tx3">{label}</div>
+      <div className="flex items-center gap-1.5 text-[11.5px] text-tx3">
+        {label}
+        {hint && <InfoHint label={label} text={hint} />}
+      </div>
       <div className={`mt-1.5 font-display text-[19px] font-semibold ${mono ? "num" : ""} ${accent ? "text-accent" : ""}`}>
         {value}
       </div>
+      {sub && <div className="mt-0.5 text-[10.5px] text-tx3">{sub}</div>}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Address } from "viem";
-import { fetchGatewayStablePools, fetchTopV4Pools, resolvePoolKeyParams } from "./exploreGateway";
+import { fetchGatewayPoolAprs, fetchGatewayStablePools, fetchTopV4Pools, resolvePoolKeyParams } from "./exploreGateway";
 
 // Real Unichain USDC/USDT0 V4 pool — used to verify tickSpacing is recovered from the poolId.
 const USDC = "0x078D782b760474a361dDA0AF3839290b0EF57AD6";
@@ -287,5 +287,91 @@ describe("resolvePoolKeyParams", () => {
         625,
       ),
     ).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// fetchGatewayPoolAprs — the by-poolId lookup behind the position card's APR on chains with no
+// healthy V4 analytics subgraph (task_056). It is the discovery reader with every discovery filter
+// removed, and each of those removals is a behaviour worth pinning: a manager's pool has to be
+// findable here whatever it trades and however small it is.
+// ---------------------------------------------------------------------------------------------
+
+describe("fetchGatewayPoolAprs", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const ETH_USDC_ARB = "0x864abca0a6202dba775b9d60ac017c5b1b6b8b0b8b0b8b0b8b0b8b0b8b0b8b0b";
+  const TINY_ID = "0x" + "22".repeat(32);
+
+  const aprFixture = {
+    stats: {
+      poolStats: [
+        {
+          id: ETH_USDC_ARB,
+          protocolVersion: "V4",
+          feeTier: 500,
+          hook: { address: "" },
+          totalLiquidity: { value: 4_000_000 },
+          volume1Day: { value: 200_000_000 },
+          token0: gwToken("0x0000000000000000000000000000000000000000", "ETH", 3000),
+          token1: gwToken(USDC, "USDC"),
+        },
+        {
+          // Dust, non-stable, and far below any discovery cutoff — still has to answer, because the
+          // caller already holds a position in it and is asking about that specific pool.
+          id: TINY_ID,
+          protocolVersion: "V4",
+          feeTier: 3000,
+          hook: { address: "" },
+          totalLiquidity: { value: 40 },
+          volume1Day: { value: 4 },
+          token0: gwToken("0x00000000000000000000000000000000000000aa", "FOO", 7),
+          token1: gwToken(USDC, "USDC"),
+        },
+        {
+          // V3 rows share the response and are keyed by a 20-byte address; they must never answer
+          // for a bytes32 poolId.
+          id: "0x1111111111111111111111111111111111111111",
+          protocolVersion: "V3",
+          feeTier: 500,
+          totalLiquidity: { value: 9_000_000 },
+          volume1Day: { value: 9_000_000 },
+          token0: gwToken(USDC, "USDC"),
+          token1: gwToken(USDT0, "USDT0"),
+        },
+      ],
+    },
+  };
+
+  it("keys V4 pools by lowercase poolId and computes the same APR as discovery", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(aprFixture), { status: 200 })));
+
+    const map = await fetchGatewayPoolAprs(42161);
+    // dailyFees = 200e6 * 500/1e6 = 100_000; 100_000 / 4e6 * 365 * 100 = 912.5%
+    expect(map[ETH_USDC_ARB.toLowerCase()]?.aprPct).toBeCloseTo(912.5, 6);
+    expect(map[ETH_USDC_ARB.toLowerCase()]?.tvlUsd).toBe(4_000_000);
+  });
+
+  it("keeps pools every discovery filter would have dropped — dust, non-stable, unranked", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(aprFixture), { status: 200 })));
+    expect(await fetchGatewayPoolAprs(42161)).toHaveProperty(TINY_ID.toLowerCase());
+  });
+
+  it("never answers for a non-V4 pool", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(aprFixture), { status: 200 })));
+    const map = await fetchGatewayPoolAprs(42161);
+    expect(map["0x1111111111111111111111111111111111111111"]).toBeUndefined();
+    expect(Object.keys(map)).toHaveLength(2);
+  });
+
+  it("returns {} without a request for a chain the gateway does not serve", async () => {
+    vi.stubGlobal("fetch", vi.fn());
+    expect(await fetchGatewayPoolAprs(1301)).toEqual({});
+    expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock?.calls?.length ?? 0).toBe(0);
+  });
+
+  it("throws on an upstream error rather than reporting no APR anywhere", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 503 })));
+    await expect(fetchGatewayPoolAprs(42161)).rejects.toThrow(/explore gateway 503/);
   });
 });

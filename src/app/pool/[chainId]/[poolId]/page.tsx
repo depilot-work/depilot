@@ -5,7 +5,7 @@ import { Copyable } from "@/components/CopyButton";
 import { Stat, Field } from "@/components/ui/DataRow";
 import { SUPPORTED_CHAINS } from "@config/chains";
 import { V4_SUBGRAPH_IDS } from "@config/subgraphs";
-import { fmtDate, fmtUsd, shortAddr } from "@/lib/format";
+import { aprWindowSuffix, fmtDate, fmtUsd, shortAddr } from "@/lib/format";
 import { feeAprPct } from "@/lib/valuation";
 import { fetchPool, type PoolStats } from "@/lib/data/pools";
 
@@ -75,7 +75,7 @@ function PoolCard({ chainId, pool }: { chainId: number; pool: PoolStats }) {
       {/* Key stats */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="TVL" value={fmtUsd(pool.tvlUsd)} />
-        <Stat label="Fee APR" value={feeApr !== undefined ? `${feeApr.toFixed(2)}%` : "—"} />
+        <Stat label="Fee APR" value={feeApr !== undefined ? `${feeApr.toFixed(2)}%${aprWindowSuffix(pool.days.length)}` : "—"} />
         <Stat label="Volume (all)" value={fmtUsd(pool.volumeUsd)} />
         <Stat label="Fees (all)" value={fmtUsd(pool.feesUsd)} />
       </div>

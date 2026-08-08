@@ -69,9 +69,15 @@ export function fmtFeePct(feeTier: number): string {
 // A one-day window reads "24h" rather than "1d" — that is how the rest of the app spells it.
 export function fmtAprWindow(aprPct?: number, windowDays?: number): string {
   if (aprPct == null) return "— APR";
-  const apr = `${aprPct.toFixed(2)}% APR`;
-  if (!windowDays || windowDays <= 0) return apr;
-  return `${apr} · ${windowDays === 1 ? "24h" : `${windowDays}d`}`;
+  const suffix = aprWindowSuffix(windowDays);
+  return `${aprPct.toFixed(2)}% APR${suffix}`;
+}
+
+// The " · 24h" / " · 14d" tail on its own, for the places that already say "APR" in their label and
+// would otherwise read "Avg APR: 4.11% APR · 24h". Empty string when there is no window to state.
+export function aprWindowSuffix(windowDays?: number): string {
+  if (!windowDays || windowDays <= 0) return "";
+  return ` · ${windowDays === 1 ? "24h" : `${windowDays}d`}`;
 }
 
 // A position's share of a pool, as a percentage. `undefined` ⇒ there is no share to state (out of

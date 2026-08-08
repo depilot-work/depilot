@@ -3,28 +3,33 @@
 import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import type { Address } from "viem";
-import type { PoolStats } from "@/lib/data/pools";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { stableToUsd } from "@/lib/format";
 import { valueUsd } from "@/lib/pricing/usd";
-import { feeAprPct } from "@/lib/valuation";
+import { fetchPoolQuery, poolQueryKey, type PoolQuery } from "@/hooks/usePool";
 import type { MetaGet, PriceGet } from "@/lib/valuation";
 import type { PositionView } from "@/lib/types";
-import { V4_SUBGRAPH_IDS } from "@config/subgraphs";
+import { hasPoolDiscovery } from "@config/discovery";
 
-type RawPoolStats = Omit<PoolStats, "liquidity"> & { liquidity: string };
-
-// Position-value-weighted mean fee APR across a manager's open positions. Fetches each unique pool's
-// stats once (same /api/pool route + revival as usePool) and TVL-weights `feeAprPct` by position value.
-// Returns undefined when no position has pool analytics — the V4 subgraph is Unichain-only, so this
-// stays undefined on chains without a configured subgraph (ETH/Arbitrum/Base). No extra RPC: subgraph.
+// Position-value-weighted mean fee APR across a manager's open positions, plus the averaging window
+// those figures came from. Fetches each unique pool once through the same route, query key and
+// revival as usePool — literally the same functions, so the two hooks cannot disagree about the shape
+// of a cache entry they share.
+//
+// Gated on hasPoolDiscovery, not on a configured subgraph: /api/pool answers with a gateway fee APR
+// on the chains that have no healthy V4 analytics indexer, which is why this tile read "—" on
+// Ethereum and Arbitrum for as long as it existed.
+//
+// The window is returned rather than swallowed. Within one chain every position shares a source, so
+// it is a single honest number; the caller prints it next to the average the way the position cards
+// print theirs.
 export function useAvgApr(
   positions: readonly PositionView[] | undefined,
   chainId: number,
   get: MetaGet,
   price?: PriceGet,
-): number | undefined {
-  const hasSource = !!V4_SUBGRAPH_IDS[chainId];
+): { pct: number; windowDays: number } | undefined {
+  const hasSource = hasPoolDiscovery(chainId);
 
   // Unique poolIds (original case for the fetch), de-duped by lowercase.
   const poolIds = useMemo(() => {
@@ -38,35 +43,29 @@ export function useAvgApr(
 
   const results = useQueries({
     queries: poolIds.map((poolId) => ({
-      queryKey: ["pool", chainId, poolId],
+      queryKey: poolQueryKey(chainId, poolId),
       enabled: hasSource,
       staleTime: 60_000,
-      queryFn: async (): Promise<PoolStats | null> => {
-        const res = await fetch(`/api/pool/${chainId}/${poolId}`);
-        if (!res.ok) throw new Error(`pool ${res.status}`);
-        const { pool, error } = (await res.json()) as { pool: RawPoolStats | null; error?: string };
-        if (error) throw new Error(error);
-        return pool ? { ...pool, liquidity: BigInt(pool.liquidity) } : null;
-      },
+      queryFn: (): Promise<PoolQuery> => fetchPoolQuery(chainId, poolId),
     })),
   });
 
   // useQueries returns a NEW array identity on every render, so listing `results` in a dependency
   // array makes the memo below fire every time — which is what it used to do. Collapse the only part
-  // of it that matters (poolId → APR) into a primitive signature, and depend on that instead.
+  // of it that matters (poolId → APR + window) into a primitive signature, and depend on that instead.
   const aprSignature = poolIds
     .map((poolId, i) => {
-      const stats = results[i]?.data;
-      const apr = stats ? feeAprPct(stats.days, stats.tvlUsd ?? 0) : undefined;
-      return `${poolId.toLowerCase()}=${apr ?? ""}`;
+      const apr = results[i]?.data?.apr;
+      return `${poolId.toLowerCase()}=${apr?.pct ?? ""}:${apr?.windowDays ?? ""}`;
     })
     .join("|");
 
   const aprByPool = useMemo(() => {
-    const m = new Map<string, number>();
+    const m = new Map<string, { pct: number; windowDays: number }>();
     for (const entry of aprSignature ? aprSignature.split("|") : []) {
-      const [id, apr] = entry.split("=");
-      if (apr) m.set(id, Number(apr));
+      const [id, rest] = entry.split("=");
+      const [pct, windowDays] = (rest ?? "").split(":");
+      if (pct) m.set(id, { pct: Number(pct), windowDays: Number(windowDays) || 0 });
     }
     return m;
   }, [aprSignature]);
@@ -82,14 +81,18 @@ export function useAvgApr(
 
     let weighted = 0;
     let totalWeight = 0;
+    // The narrowest window in the mix, so the label can never claim more days than the shakiest
+    // input actually had. In practice one chain means one source and they are all equal.
+    let windowDays = 0;
     for (const p of positions) {
       const apr = aprByPool.get(poolIdOf(p.key).toLowerCase());
       if (apr === undefined) continue;
       const w = usd(p.amount0, p.key.currency0) + usd(p.amount1, p.key.currency1);
       if (w <= 0) continue;
-      weighted += apr * w;
+      weighted += apr.pct * w;
       totalWeight += w;
+      windowDays = windowDays === 0 ? apr.windowDays : Math.min(windowDays, apr.windowDays);
     }
-    return totalWeight > 0 ? weighted / totalWeight : undefined;
+    return totalWeight > 0 ? { pct: weighted / totalWeight, windowDays } : undefined;
   }, [positions, aprByPool, hasSource, get, price]);
 }

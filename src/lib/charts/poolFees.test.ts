@@ -127,3 +127,20 @@ describe("feesPanelState — the six things the panel can say", () => {
     if (s.kind === "ready") expect(s.series.days).toBe(2);
   });
 });
+
+// Regression for task_056. That task widened the APR gate to "subgraph OR explore gateway" so cards
+// on Arbitrum stop reading "APR —". The fee-bar panel must NOT follow: only the subgraph carries
+// daily fee history, so on a gateway-only chain the honest answer is still "no source", not an empty
+// chart. usePool therefore hands feesPanelState `hasFeeHistory` (subgraph) and never `hasApr`.
+describe("feesPanelState — the APR fallback must not reach this panel", () => {
+  it("stays no-source on a chain with a gateway APR but no fee history", () => {
+    const state = feesPanelState({
+      hasSource: false, // hasFeeHistory: no V4 analytics subgraph for this chain (e.g. 42161)
+      isPending: false,
+      isError: false,
+      days: undefined,
+      poolResolved: true,
+    });
+    expect(state.kind).toBe("no-source");
+  });
+});

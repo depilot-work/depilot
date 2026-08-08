@@ -2,26 +2,56 @@
 
 import { useQuery } from "@tanstack/react-query";
 import type { PoolStats } from "@/lib/data/pools";
+import type { PoolApr } from "@/lib/data/poolApr";
 import { V4_SUBGRAPH_IDS } from "@config/subgraphs";
+import { hasPoolDiscovery } from "@config/discovery";
 
 // Single-pool stats via the server route /api/pool/<chainId>/<poolId> (V4 subgraph, key server-side).
-// `hasSource` is the client-safe check (subgraph id configured); the server returns null if the key
-// is missing. `liquidity` arrives as a string (bigint isn't JSON-serializable) and is revived here.
+// `liquidity` arrives as a string (bigint isn't JSON-serializable) and is revived here.
+//
+// TWO capability flags, and they are not interchangeable:
+//
+//   hasFeeHistory — a V4 analytics subgraph is configured for this chain. Only the subgraph carries
+//                   `days`, so this is what the 14-day fee-bar panel must gate on (feesPanelState in
+//                   src/lib/charts/poolFees.ts distinguishes "no source on this chain" from "loading"
+//                   and from "pool not indexed", and collapsing the two flags into one would silently
+//                   downgrade Arbitrum's honest explanation to a bare empty chart).
+//   hasApr        — some source can produce a fee APR: the subgraph, or the explore gateway. Strictly
+//                   wider than hasFeeHistory, which is the entire point of task_056.
+export type PoolQuery = { pool: PoolStats | null; apr?: PoolApr; poolError?: string };
 type RawPoolStats = Omit<PoolStats, "liquidity"> & { liquidity: string };
+type RawResponse = { pool: RawPoolStats | null; apr?: PoolApr; poolError?: string; error?: string };
+
+// Shared by usePool and useAvgApr so the two cannot drift into different shapes on the same cache key.
+export const poolQueryKey = (chainId: number, poolId: string) => ["pool", chainId, poolId] as const;
+
+export async function fetchPoolQuery(chainId: number, poolId: string): Promise<PoolQuery> {
+  const res = await fetch(`/api/pool/${chainId}/${poolId}`);
+  if (!res.ok) throw new Error(`pool ${res.status}`);
+  const { pool, apr, poolError, error } = (await res.json()) as RawResponse;
+  // `error` means nothing came back at all; `poolError` means the subgraph failed but the APR did
+  // not — a partial answer, so it must not throw and discard the part that worked.
+  if (error) throw new Error(error);
+  return { pool: pool ? { ...pool, liquidity: BigInt(pool.liquidity) } : null, apr, poolError };
+}
 
 export function usePool(chainId: number, poolId: string | undefined) {
-  const hasSource = !!V4_SUBGRAPH_IDS[chainId];
-  const q = useQuery<PoolStats | null>({
-    queryKey: ["pool", chainId, poolId],
-    enabled: hasSource && !!poolId,
+  const hasFeeHistory = !!V4_SUBGRAPH_IDS[chainId];
+  const hasApr = hasPoolDiscovery(chainId);
+  const q = useQuery<PoolQuery>({
+    queryKey: poolQueryKey(chainId, poolId ?? ""),
+    enabled: hasApr && !!poolId,
     staleTime: 60_000,
-    queryFn: async () => {
-      const res = await fetch(`/api/pool/${chainId}/${poolId}`);
-      if (!res.ok) throw new Error(`pool ${res.status}`);
-      const { pool, error } = (await res.json()) as { pool: RawPoolStats | null; error?: string };
-      if (error) throw new Error(error);
-      return pool ? { ...pool, liquidity: BigInt(pool.liquidity) } : null;
-    },
+    queryFn: () => fetchPoolQuery(chainId, poolId!),
   });
-  return { ...q, hasSource };
+  return {
+    ...q,
+    pool: q.data?.pool ?? undefined,
+    apr: q.data?.apr,
+    // A subgraph that answered with an error is a fee-history failure even though the request
+    // succeeded — the fees panel must say "source error", not "this pool isn't indexed".
+    isError: q.isError || q.data?.poolError !== undefined,
+    hasFeeHistory,
+    hasApr,
+  };
 }

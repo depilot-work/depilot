@@ -17,13 +17,13 @@ services:
     build:
       context: .
       args:
-        NEXT_PUBLIC_THEGRAPH_API_KEY: ${NEXT_PUBLIC_THEGRAPH_API_KEY}
         NEXT_PUBLIC_DEFAULT_CHAIN_ID: ${NEXT_PUBLIC_DEFAULT_CHAIN_ID:-130}
         NEXT_PUBLIC_GTM_ID: ${NEXT_PUBLIC_GTM_ID}
     image: unisafe:latest
     container_name: unisafe_prod
     restart: always
-    # Server-side RPC URLs (consumed by /api/rpc/<chainId>); written by CI from masked variables.
+    # Server-side secrets and endpoints, written by CI from masked variables: the RPC URLs consumed by
+    # /api/rpc/<chainId>, and THEGRAPH_API_KEY, which the subgraph routes read at request time.
     env_file:
       - .env
     networks:
