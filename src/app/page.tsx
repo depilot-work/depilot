@@ -1,5 +1,6 @@
 import Link from "next/link";
 import Image from "next/image";
+import { AgentTrustBoundary } from "@/components/AgentTrustBoundary";
 import { CopyButton } from "@/components/CopyButton";
 import { HowItWorks } from "@/components/HowItWorks";
 import { ManagerTypes } from "@/components/ManagerTypes";
@@ -19,6 +20,14 @@ const CHAINS = [
 ];
 const STABLES = ["USDC", "USDT", "DAI", "USDe", "PYUSD", "FRAX"];
 
+// The two products, above the fold. The section at #managers is where they are actually explained;
+// these are the one-line versions, so a visitor who came for ETH/USDC sees Volatile without scrolling.
+// Wording is lifted from ManagerTypes' CARDS on purpose — one vocabulary for one product.
+const HERO_PRODUCTS = [
+  { title: "Stable", line: "Pegged pairs on a range you set once.", pairs: "USDC/USDT · USDC/DAI · PYUSD/USDC" },
+  { title: "Volatile", line: "Any other v4 pair, on ranges you pick.", pairs: "ETH/USDC · WBTC/USDC" },
+];
+
 // One string per install block: the same value is rendered in <code> and handed to the copy button,
 // so the two can never drift apart.
 const CLAUDE_CODE_INSTALL = `/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}
@@ -33,16 +42,22 @@ export default function HomePage() {
         <div className="pointer-events-none absolute -top-40 left-[8%] h-72 w-[560px] rounded-full bg-accent-soft blur-[10px]" />
         <div className="relative max-w-[760px]">
           <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-accent-line bg-accent-soft px-3 py-1 text-[11.5px] font-semibold text-accent">
-            NFT-owned · Uniswap v4 · non-custodial
+            Stable &amp; Volatile · Uniswap v4 · non-custodial
           </div>
+          {/* The H1 is the phrase the site is indexed and ranked on — it does not change (see
+              docs/seo-post-deploy.md and tasks/task_053_landing_volatile_copy.md). Volatile reaches the
+              first screen through the badge, the H2 below and the two product plates instead, which
+              ADD "any pair" semantics rather than trading the stablecoin ones away. */}
           <h1 className="font-display text-[34px] font-semibold leading-[1.08] tracking-[-.02em] sm:text-[46px]">
             Keep your stablecoins safe and earn on Uniswap&nbsp;v4
           </h1>
+          <h2 className="mt-3 font-display text-[17px] font-semibold leading-snug text-tx2 sm:text-[19px]">
+            Any Uniswap v4 pair, not just stablecoins.
+          </h2>
           <p className="mt-4 max-w-[620px] text-[15px] leading-relaxed text-tx2 sm:text-[16px]">
-            unisafe is an NFT-owned vault for your stablecoins. Deposit USDC, USDT or DAI, deploy them to Uniswap v4
-            stable pools in one transaction, and earn auto-compounding fees — across Ethereum, Unichain, Arbitrum and
-            Base. The same vault runs any other Uniswap v4 pair, ETH/USDC included, as a Volatile manager. Withdraw to
-            any address, anytime.
+            unisafe is an NFT-owned vault for your liquidity. Deposit USDC, USDT or DAI and earn auto-compounding fees
+            in Uniswap v4 stable pools — or run any other v4 pair, ETH/USDC included, on ranges you choose. One
+            transaction to deploy, across Ethereum, Unichain, Arbitrum and Base. Withdraw to any address, anytime.
           </p>
           <div className="mt-7 flex flex-wrap items-center gap-3">
             <Link href="/app" className="btn-accent">
@@ -58,6 +73,21 @@ export default function HomePage() {
               Or start from your AI agent
             </Link>
           </div>
+
+          {/* Below the CTAs, not above them: the primary action stays the highest thing on a phone. */}
+          <div className="mt-7 grid gap-2.5 sm:grid-cols-2">
+            {HERO_PRODUCTS.map((p) => (
+              <Link
+                key={p.title}
+                href="#managers"
+                className="rounded-[13px] border border-line bg-s1/70 px-4 py-3.5 transition hover:border-accent-line"
+              >
+                <div className="text-[13.5px] font-semibold text-accent">{p.title}</div>
+                <div className="mt-1 text-[12.5px] leading-relaxed text-tx2">{p.line}</div>
+                <div className="mt-1.5 text-[11.5px] text-tx3">{p.pairs}</div>
+              </Link>
+            ))}
+          </div>
         </div>
       </section>
 
@@ -72,6 +102,10 @@ export default function HomePage() {
           unisafe ships an agent skill and an MCP server. Start with the skill — it takes no keys and no
           configuration — and add the server later if you want the agent to actually place transactions.
         </p>
+
+        {/* The picture goes first: "what can it do to my money" is the question people arrive with, and
+            the two cards below only answer it if they are still reading by then. */}
+        <AgentTrustBoundary />
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="rounded-[13px] border border-line bg-s1 px-4 py-4">
