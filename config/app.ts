@@ -56,6 +56,11 @@ export const APP_KEYWORDS = [
   "WBTC",
   "concentrated liquidity ranges",
   "non-custodial LP vault",
+  // What the landing now also explains at length: how the fee APR is computed, and that an AI agent
+  // can hold a bounded operator role. Both are things people search for in those words.
+  "Uniswap v4 fee APR",
+  "AI agent liquidity management",
+  "MCP server for DeFi",
 ];
 
 // External/social links (truthful only). sameAs for JSON-LD / footer linking.

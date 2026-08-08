@@ -1,22 +1,24 @@
 # unisafe
 
-> unisafe is an NFT-owned vault ("Manager") that keeps your stablecoins safe and earns auto-compounding fees by providing liquidity to stablecoin pools on Uniswap v4. Each Manager is your own separate smart-contract wallet that is itself a singleton ERC-721 NFT — whoever holds that one NFT controls the wallet and its funds. It is built by Envelop.
+> unisafe is an NFT-owned vault ("Manager") that keeps your tokens safe and earns trading fees by providing liquidity on Uniswap v4. A Stable manager holds stablecoins and earns auto-compounding fees in stablecoin pools; a Volatile manager runs any other Uniswap v4 pair, such as ETH/USDC. Each Manager is your own separate smart-contract wallet that is itself a singleton ERC-721 NFT — whoever holds that one NFT controls the wallet and its funds. It is built by Envelop.
 
-unisafe lets you deposit major stablecoins (USDC, USDT, DAI), deploy them to hookless Uniswap v4 stable pools in a single transaction, reinvest or claim the trading fees you earn, and withdraw to any address at any time. Supported chains: Ethereum, Unichain, Arbitrum and Base. There is no deposit or withdrawal fee; a 10% protocol fee applies only to earned trading fees.
+unisafe lets you deposit tokens, deploy them to hookless Uniswap v4 pools in a single transaction, reinvest or claim the trading fees you earn, and withdraw to any address at any time. Stable managers take major stablecoins (USDC, USDT, DAI) in stable/stable pools on a price range set once at creation; Volatile managers take any other v4 pair on ranges you pick each time you allocate, and reposition with recenter. Supported chains: Ethereum, Unichain, Arbitrum and Base. There is no deposit or withdrawal fee; a 10% protocol fee applies only to earned trading fees.
 
 ## How it works
-1. Start with stablecoins in your own wallet.
-2. Create a Manager (an NFT) and fund it with your stablecoins.
-3. Deploy idle balances to one or more Uniswap v4 stable pools — one position per pool, in a single transaction.
-4. Earn swap fees; reinvest to compound or claim them to the Manager.
-5. Withdraw to any stablecoin, sent to any address you choose.
+1. Start with tokens in your own wallet.
+2. Create a Manager (an NFT), choosing Stable or Volatile, and fund it.
+3. Deploy idle balances to up to eight Uniswap v4 pools in a single transaction.
+4. Earn swap fees; on Stable, reinvest to compound; on either, claim them to the Manager.
+5. Withdraw to the token you choose, sent to any address.
 
 ## Key facts
 - Non-custodial: only the Manager NFT holder can move funds; principal is never taken into custody.
+- Two products: Stable (pegged pairs, one frozen range per pool, reinvest compounds) and Volatile (any other v4 pair, a range per allocation, several per pool, recenter repositions, no reinvest).
 - Fees: no deposit/withdrawal fee; 10% protocol fee on earned trading fees only (90% stays in your Manager).
-- Pools: hookless Uniswap v4 stable/stable pools only.
-- Delegation: the owner can authorize operators to allocate/reinvest/claim, but operators cannot withdraw.
-- Chains: Ethereum, Unichain, Arbitrum, Base. Stablecoins: USDC, USDT, DAI and other majors.
+- Pools: hookless Uniswap v4 pools only, on both products — pools with hooks are rejected.
+- Delegation: the owner can authorize operators to allocate/recenter/reinvest/claim, but operators cannot withdraw, change the price oracle or add another operator.
+- Chains: Ethereum, Unichain, Arbitrum, Base. Stablecoins: USDC, USDT, DAI and other majors. Volatile pairs: ETH/USDC, WBTC/USDC and any other hookless v4 pool.
+- APR figures are fee estimates from recent pool activity, not promises, and describe the pool rather than your position.
 
 ## AI agents
 unisafe ships an agent skill (`envelop-mcp-lp`) and a local stdio MCP server, so an agent can both explain the product and — once the owner authorizes its address as an operator — allocate, recenter, claim and reinvest. An operator can never withdraw funds, change the price oracle or add another operator. In Claude Code both arrive as one plugin; other agents install just the skill; on claude.ai the skill folder is uploaded as a zip.
@@ -26,7 +28,8 @@ unisafe ships an agent skill (`envelop-mcp-lp`) and a local stdio MCP server, so
 
 ## Links
 - [unisafe app](https://unisafe.envelop.is/): landing page and app.
-- [Create a Manager](https://unisafe.envelop.is/create): start the create flow (requires a wallet).
+- [Create a Stable manager](https://unisafe.envelop.is/app?create=stable): opens the create wizard on the Stable product (requires a wallet).
+- [Create a Volatile manager](https://unisafe.envelop.is/app?create=volatile): opens the create wizard on the Volatile product (requires a wallet).
 - [Envelop](https://envelop.is): the team behind unisafe.
 - [Full description](https://unisafe.envelop.is/llms-full.txt): extended overview and FAQ.
 - [Plugin marketplace](https://unisafe.envelop.is/.claude-plugin/marketplace.json): Claude Code catalog for the unisafe plugin.
