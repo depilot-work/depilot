@@ -27,10 +27,12 @@ export const V4_SUBGRAPH_IDS: Record<number, string> = {
   // availability.
 };
 
-export function v4SubgraphUrl(chainId: number): string | null {
+// `key` is a parameter with the env as its default so callers that already hold an environment —
+// the /api/health probes, which are driven with an injected env in tests — do not have to mutate
+// process.env to ask what the URL would be.
+export function v4SubgraphUrl(chainId: number, key = process.env.THEGRAPH_API_KEY): string | null {
   const id = V4_SUBGRAPH_IDS[chainId];
   if (!id) return null;
-  const key = process.env.THEGRAPH_API_KEY;
   if (!key) return null;
   return `https://gateway.thegraph.com/api/${key}/subgraphs/id/${id}`;
 }
