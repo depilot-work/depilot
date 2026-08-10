@@ -11,6 +11,10 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   timeout: 90_000,
+  // The HTML report is what the CI job publishes as an artifact; without it a red `visual` job says
+  // "3 failed" and nothing about which pixels moved. `open: "never"` so a local run does not try to
+  // launch a browser from a terminal.
+  reporter: [["list"], ["html", { open: "never" }]],
   expect: {
     toHaveScreenshot: {
       maxDiffPixelRatio: 0.01,
@@ -30,7 +34,9 @@ export default defineConfig({
   webServer: {
     command: "npm run build:e2e && npm run start:e2e",
     url: `http://localhost:${PORT}`,
-    timeout: 240_000,
+    // Covers a cold `next build` inside the CI container, which is slower than a warm local one.
+    // A too-tight budget here fails the suite for a reason that has nothing to do with pixels.
+    timeout: 420_000,
     reuseExistingServer: !process.env.CI,
   },
 });

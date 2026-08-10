@@ -13,6 +13,7 @@
 
 stages:
   - test
+  - visual
   - mcp
   - deploy
 
@@ -20,9 +21,13 @@ variables:
   APP_DIR: /home/devops/unisafe
 
 # Paths whose changes should run CI. Anything NOT listed here — docs (**/*.md, docs/**), planning
-# notes + design screenshots (tasks/**), Playwright baseline snapshots (e2e/visual.spec.ts-snapshots/**),
-# and analytics/ tooling (eslint-ignored, not typechecked/tested) — produces no pipeline. Both jobs
-# reference this. Over-listing is safe; under-listing would silently skip a real change.
+# notes + design screenshots (tasks/**), and analytics/ tooling (eslint-ignored, not typechecked/
+# tested) — produces no pipeline. Every job references this. Over-listing is safe; under-listing
+# would silently skip a real change.
+#
+# The baseline snapshots ARE listed since task_059: they are the visual job's expected output, so a
+# commit that only re-baselines must run the job that judges the new baselines. Before that job
+# existed they were deliberately excluded, and the exclusion outlived its reason.
 .ci_paths: &ci_paths
   - "src/**/*"            # app code + bundled assets (icon.svg, fonts, globals.css) + in-tree unit tests
   - "config/**/*"        # typechecked / imported by src
@@ -31,7 +36,8 @@ variables:
   - "scripts/**/*"       # *.mjs is linted by `eslint .`
   - "mcp/**/*"           # standalone MCP operator package — typechecked by the mcp-typecheck job
   - ".claude-plugin/**"  # plugin marketplace catalog — copied into public/ by the prebuild generator
-  - "e2e/**/*.ts"        # visual.spec.ts is typechecked (NOT the *.png snapshots beside it)
+  - "e2e/**/*.ts"        # visual.spec.ts is typechecked
+  - "e2e/visual.spec.ts-snapshots/**"  # the visual job's baselines — a re-baseline must run it
   - "*.ts"               # root: next-env.d.ts, tailwind/vitest/playwright configs (all typechecked)
   - "*.mjs"              # root: next.config, postcss.config, eslint.config
   - "*.json"             # root: package.json, package-lock.json, tsconfig.json
@@ -73,6 +79,54 @@ test:
       -v "$CI_PROJECT_DIR":/app -w /app
       node:20-alpine
       sh -c "npm ci && (cd mcp && npm ci) && npm run lint && npm run typecheck && npm run coverage && npm run build"
+
+# Visual regression — 11 routes × 2 modes × 2 devices, diffed against the committed baselines.
+#
+# Until task_059 nothing ran this suite: it was maintained, re-baselined by task_045, and wired to no
+# job at all. That is how 30 of its 44 baselines had gone stale before anyone noticed — a suite that
+# nobody runs stops being able to tell a regression from the backlog.
+#
+# Own stage, like mcp-typecheck: the shell runner shares $CI_PROJECT_DIR, and a second job installing
+# into the same node_modules while `test` runs corrupts both.
+#
+# `allow_failure: true` is a deliberate two-week probation, not a permanent setting: the suite has
+# never run on this runner, and its flake rate under docker is unknown. Flip it to blocking once a
+# fortnight of pipelines shows it failing only when something really moved. (Whoever flips it: say so
+# in the commit, and delete this paragraph.)
+#
+# The playwright image is pinned to the @playwright/test version in package.json — browsers and
+# client must match, and a floating tag would silently re-baseline reality out from under the
+# snapshots. Bump both together.
+#
+# CI=true is passed explicitly: `docker run` inherits nothing, and playwright.config.ts keys
+# `reuseExistingServer` off it. Without it the suite would attach to whatever happens to be on :3210
+# instead of building its own bundle — the exact stale-server trap documented in the audit.
+visual:
+  stage: visual
+  tags:
+    - envshell-ha
+  allow_failure: true
+  rules:
+    - if: '$CI_COMMIT_BRANCH'
+      changes:
+        paths: *ci_paths
+  script:
+    - >
+      docker run --rm
+      -u "$(id -u):$(id -g)"
+      -e HOME=/tmp -e npm_config_cache=/tmp/.npm -e CI=true
+      -v "$CI_PROJECT_DIR":/app -w /app
+      mcr.microsoft.com/playwright:v1.61.1-noble
+      sh -c "npm ci && npx playwright test"
+  artifacts:
+    # `when: always` — the report is worth keeping on success too (it carries the timings that say
+    # whether the suite is drifting slower), and on failure it carries the actual/expected/diff PNGs
+    # without which a red job is unactionable.
+    when: always
+    paths:
+      - playwright-report/
+      - test-results/
+    expire_in: 1 week
 
 # Typecheck the standalone MCP operator package (mcp/). It's a separate npm package with its own
 # deps (@modelcontextprotocol/sdk, zod v4) and tsconfig, deliberately EXCLUDED from the root tsconfig
