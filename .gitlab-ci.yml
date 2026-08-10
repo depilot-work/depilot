@@ -101,6 +101,17 @@ test:
 # CI=true is passed explicitly: `docker run` inherits nothing, and playwright.config.ts keys
 # `reuseExistingServer` off it. Without it the suite would attach to whatever happens to be on :3210
 # instead of building its own bundle — the exact stale-server trap documented in the audit.
+#
+# The RPC variables are passed for the same "inherits nothing" reason, and they are not optional: the
+# suite renders LIVE data through /api/rpc (e2e/README.md), so with no upstream configured every
+# screen renders its empty state and the frame stops resembling the baseline. That is not a theory —
+# the job's first run failed 34 of 44 tests, and hiding `.env` from a local container run reproduced
+# 10 passed / 34 failed exactly. Locally the mounted `.env` supplies them, which is why the same
+# image passes on a workstation and failed here.
+#
+# Passed by NAME, not as `-e VAR="$VAR"`: docker then reads the value from the runner's environment
+# and it never appears in an expanded command line. (These project variables are currently unmasked —
+# see the hygiene queue — so keeping values out of job logs matters.)
 visual:
   stage: visual
   tags:
@@ -115,6 +126,8 @@ visual:
       docker run --rm
       -u "$(id -u):$(id -g)"
       -e HOME=/tmp -e npm_config_cache=/tmp/.npm -e CI=true
+      -e MAINNET_RPC_URL -e UNICHAIN_RPC_URL -e UNICHAIN_SEPOLIA_RPC_URL
+      -e ARBITRUM_RPC_URL -e BASE_RPC_URL -e THEGRAPH_API_KEY
       -v "$CI_PROJECT_DIR":/app -w /app
       mcr.microsoft.com/playwright:v1.61.1-noble
       sh -c "npm ci && npx playwright test"

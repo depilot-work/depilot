@@ -61,6 +61,28 @@ the backlog). A safety net nobody pulls on decays to decoration.
    a permanently ignored job, so the re-baseline is part of this task, not a separate one — but only
    after confirming, snapshot by snapshot, that each diff is explained by a landed change.
 
+9. **Give the job the RPC credentials — the suite renders live data.** The first CI run failed **34
+   of 44** tests, including routes nobody had touched:
+
+   ```
+   Expected an image 1280px by 996px, received 1280px by 995px. 176038 pixels (ratio 0.14) are different.
+   ```
+
+   The tempting reading is a rendering-environment difference — host font metrics against the
+   container's. It is not. Re-capturing all 44 baselines **inside the pinned image** changed **zero
+   files**: the image and the host render identically. What differs is data. The screens read live
+   through `/api/rpc`; locally the URLs come from `.env`, and in CI there is no `.env`, so every
+   screen renders its empty state.
+
+   Confirmed by experiment rather than by argument: hiding `.env` from a local container run
+   reproduced **10 passed / 34 failed**, the same split as CI.
+
+   Fix: pass `MAINNET_RPC_URL`, `UNICHAIN_RPC_URL`, `UNICHAIN_SEPOLIA_RPC_URL`, `ARBITRUM_RPC_URL`,
+   `BASE_RPC_URL`, `THEGRAPH_API_KEY` into the container **by name** (`-e VAR`, so no value ever
+   lands in an expanded command line — these variables are still unmasked, see the hygiene queue).
+   `e2e/run-in-image.mjs` + `npm run test:visual:ci` keep that reproduction one command away for the
+   next person, and `e2e/README.md` records the diagnostic.
+
 Out of scope: the 156 s of `waitForTimeout` the suite spends per run (audit 2.12).
 
 ## How to verify

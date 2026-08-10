@@ -18,12 +18,38 @@ to **not break the layout**. Diffs are pixel-based and tolerant of internal DOM 
 ## Commands
 
 ```bash
-npm run test:visual            # run the diff against committed baselines (fails on layout change)
-npm run test:visual:update     # re-capture baselines (after an intended visual change)
+npm run test:visual            # fast local check against the committed baselines
+npm run test:visual:ci         # the verdict: same container image CI judges with
+npm run test:visual:ci:update  # re-capture baselines (after an intended visual change)
 npx playwright show-report     # open the HTML diff report after a failure
 ```
 
-First-time setup on a fresh machine: `npx playwright install chromium`.
+First-time setup for the local run: `npx playwright install chromium`. The `:ci` variants need a
+local docker daemon and nothing else.
+
+### The suite needs RPC credentials, and silently lies without them
+
+The screens render **live** data through `/api/rpc`. With no upstream configured, every one of them
+renders its empty state instead — and the diff is then enormous and completely uninformative.
+
+The first CI run of the `visual` job failed **34 of 44** tests this way, including routes nobody had
+touched, e.g.
+
+```
+Expected an image 1280px by 996px, received 1280px by 995px. 176038 pixels (ratio 0.14) are different.
+```
+
+Locally the suite picks the RPC URLs up from `.env`, which is why the same code passed on a
+workstation and failed in CI, where no `.env` exists. Hiding `.env` from a local run reproduces the
+CI result exactly — worth remembering as the diagnostic, because the symptom (every screen slightly
+the wrong height) looks like a rendering-environment problem and is not one.
+
+`.gitlab-ci.yml` therefore passes `MAINNET_RPC_URL`, `UNICHAIN_RPC_URL`,
+`UNICHAIN_SEPOLIA_RPC_URL`, `ARBITRUM_RPC_URL`, `BASE_RPC_URL` and `THEGRAPH_API_KEY` into the
+container. A new chain in the suite's routes needs its variable added there too.
+
+`npm run test:visual:ci` runs the suite in the same image CI uses, mounting your `.env` — the fastest
+way to reproduce a CI-only failure before pushing again.
 
 ## Workflow for the audit tasks
 
