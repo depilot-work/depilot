@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { report } from "@/lib/report";
 import Link from "next/link";
 import { Notice } from "@/components/ui/Notice";
 
@@ -9,6 +10,7 @@ import { Notice } from "@/components/ui/Notice";
 export default function Error({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
     console.error(error);
+    report(error, "boundary");
   }, [error]);
 
   return (

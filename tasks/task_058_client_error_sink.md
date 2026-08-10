@@ -86,3 +86,36 @@ identically and writes nothing.
 
 Then: the daily duty run's UX section (`qa-workspace/quality/checklists/ux.md`) reads this file
 instead of saying "источник отсутствует".
+
+## What landed
+
+Verified against a local production server with `CLIENT_ERROR_LOG` set — seven identical reports,
+one wallet-noise report, then the same with the variable unset:
+
+```
+204 204 204 204 204 204 204     # always 204: a page that just crashed gets no second failure
+noise=204                        # accepted and dropped
+--- lines written: 5 ---         # throttle at 5 per (CF-Connecting-IP, fingerprint) per 10 min
+{"t":…,"kind":"boundary","type":"ContractFunctionExecutionError",
+ "value":"execution reverted for 0x…",                       # message redacted
+ "frames":[{"fn":"allocate","at":"/_next/static/chunks/app.js:4:120"}],
+ "route":"/manager/:n/:hex/allocate",                        # path pattern, not the wallet
+ "chainId":130,"version":"dev","fingerprint":"aebc27e0725a"}
+```
+
+A `cookie` field sent alongside does not appear in the record — the payload is built, not filtered.
+With the variable unset nothing is written and the endpoint behaves identically.
+
+Two things worth knowing for the next change here:
+
+* **`instrumentation.ts` is compiled for every runtime Next may start, edge included**, and the
+  build fails there on `node:fs`/`node:crypto`. The `process.env.NEXT_RUNTIME !== "nodejs"` guard
+  must come first *and* the import must stay dynamic — a top-level import is bundled for edge no
+  matter what guards its use.
+* **The container runs as uid 1001 and the bind-mounted directory belongs to the host user.** The
+  deploy job creates `logs/` with mode 0777 for that reason. Since the sink is fire-and-forget, a
+  permissions mistake here loses reports *silently* — if the file stays empty in production, suspect
+  ownership before suspecting the code.
+
+Rotation is a host concern and is not optional: `qa-workspace/ops/monitoring/logrotate-unisafe-client-errors`
+(`copytruncate`, because the writer never reopens the file), to be installed via `envelop-devops`.

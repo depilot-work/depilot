@@ -214,6 +214,7 @@ deploy:
     - |
       cat > .env <<EOF
       APP_COMMIT=${CI_COMMIT_SHORT_SHA}
+      CLIENT_ERROR_LOG=/app/logs/client-errors.ndjson
       THEGRAPH_API_KEY=${THEGRAPH_API_KEY}
       NEXT_PUBLIC_DEFAULT_CHAIN_ID=${NEXT_PUBLIC_DEFAULT_CHAIN_ID:-130}
       NEXT_PUBLIC_GTM_ID=${NEXT_PUBLIC_GTM_ID}
@@ -224,6 +225,12 @@ deploy:
       UNICHAIN_SEPOLIA_RPC_URL=${UNICHAIN_SEPOLIA_RPC_URL}
       EOF
     - chmod 600 .env
+    # 2b. Error-report directory for the CLIENT_ERROR_LOG above (task_058). The container runs as the
+    # image's `nextjs` user (uid 1001) while this directory belongs to the host user, and the runner
+    # cannot chown across that boundary — hence the permissive mode on this one directory. The sink
+    # is fire-and-forget, so getting this wrong loses reports silently rather than failing loudly.
+    # Rotation is a host concern: see the logrotate config in qa-workspace/ops/monitoring/.
+    - mkdir -p "$APP_DIR/logs" && chmod 0777 "$APP_DIR/logs"
     # 3. Build the image on the host and (re)start the container on the shared Traefik network.
     - docker compose up -d --build
     - docker image prune -f

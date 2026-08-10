@@ -26,6 +26,12 @@ services:
     # /api/rpc/<chainId>, and THEGRAPH_API_KEY, which the subgraph routes read at request time.
     env_file:
       - .env
+    # Client/server error reports (task_058), NOT container logs. They are deliberately kept out of
+    # stdout: `logging` below is a 200k × 10 ring shared with everything the app prints, so a noisy
+    # route would evict the evidence within minutes. The deploy job creates this directory and makes
+    # it writable by the image's `nextjs` user (uid 1001), which is not the host's.
+    volumes:
+      - ./logs:/app/logs
     networks:
       - hostenv_oracle
     logging: *short-logging
