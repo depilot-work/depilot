@@ -2,10 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import {
   aggregate,
   buildVersion,
+  discoveryChainIds,
   healthReport,
   probeChain,
+  probeDiscovery,
   probeSubgraph,
   probedChainIds,
+  subgraphChainIds,
   type HealthCheck,
 } from "@/lib/server/health";
 
@@ -107,9 +110,22 @@ describe("probeChain", () => {
 });
 
 describe("probeSubgraph", () => {
+  const PROBED = subgraphChainIds()[0];
+
   it("fails loudly when the key never reached the container (the task_056 state)", async () => {
-    const out = await probeSubgraph({ env: {} });
-    expect(out).toMatchObject({ ok: false, critical: true, detail: "THEGRAPH_API_KEY not set" });
+    const out = await probeSubgraph(PROBED, { env: {} });
+    expect(out).toMatchObject({ ok: false, detail: "THEGRAPH_API_KEY not set" });
+  });
+
+  it("is not critical — discovery outlives a dead subgraph, so this must not page", async () => {
+    const out = await probeSubgraph(PROBED, { env: {} });
+    expect(out.critical).toBe(false);
+    expect(out.name).toBe(`subgraph:${PROBED}`);
+  });
+
+  it("probes every configured subgraph, not just the primary chain", () => {
+    // Base reads discovery FROM its subgraph, so leaving it unprobed hid the outage that matters most.
+    expect(subgraphChainIds()).toEqual(expect.arrayContaining([130, 8453]));
   });
 
   it("passes on a live _meta block", async () => {
@@ -118,7 +134,7 @@ describe("probeSubgraph", () => {
       requested = String(url);
       return jsonResponse({ data: { _meta: { block: { number: 42 } } } });
     });
-    const out = await probeSubgraph({
+    const out = await probeSubgraph(PROBED, {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       env: { THEGRAPH_API_KEY: "deadbeef" },
     });
@@ -128,9 +144,24 @@ describe("probeSubgraph", () => {
     expect(requested).toContain("deadbeef");
   });
 
-  it("fails when the gateway answers without _meta — an authenticated 200 is not an answer", async () => {
-    const fetchImpl = vi.fn(async () => jsonResponse({ errors: [{ message: "bad key" }] }));
-    const out = await probeSubgraph({
+  it("carries the gateway's own reason instead of the useless 'no _meta block'", async () => {
+    // Verbatim shape of the 2026-08-11 outage: HTTP 200, no data, and the reason only in `errors`.
+    const message =
+      "bad indexers: {0x3b9ba748691f135b71582dc3292e5e3ed7e13341: Unavailable(no status: indexer not available), " +
+      "0xf92f430dd8567b0d466358c79594ab58d919a6d4: BadResponse(no attestation: indexing_error)}";
+    const fetchImpl = vi.fn(async () => jsonResponse({ errors: [{ message }] }));
+    const out = await probeSubgraph(PROBED, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      env: { THEGRAPH_API_KEY: "deadbeef" },
+    });
+    expect(out.ok).toBe(false);
+    expect(out.detail).toContain("indexer not available");
+    expect(out.detail!.length).toBeLessThanOrEqual(170); // must still fit an alert line
+  });
+
+  it("still says something when the body has neither data nor a usable error", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({}));
+    const out = await probeSubgraph(PROBED, {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       env: { THEGRAPH_API_KEY: "deadbeef" },
     });
@@ -139,11 +170,51 @@ describe("probeSubgraph", () => {
 
   it("reports a gateway HTTP failure", async () => {
     const fetchImpl = vi.fn(async () => jsonResponse({}, 429));
-    const out = await probeSubgraph({
+    const out = await probeSubgraph(PROBED, {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       env: { THEGRAPH_API_KEY: "deadbeef" },
     });
     expect(out).toMatchObject({ ok: false, detail: "gateway HTTP 429" });
+  });
+});
+
+describe("probeDiscovery", () => {
+  it("asks the app's own pools route — the URL the create flow actually fetches", async () => {
+    let requested = "";
+    const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+      requested = String(url);
+      return jsonResponse({ pools: [{ poolId: "0x1" }], source: "gateway" });
+    });
+    const out = await probeDiscovery(8453, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      env: { PORT: "3210" },
+    });
+    expect(requested).toBe("http://127.0.0.1:3210/api/pools/8453");
+    expect(out).toMatchObject({ name: "discovery:8453", ok: true, critical: true, detail: "1 pools via gateway" });
+  });
+
+  it("fails on an empty chain — that is the create flow being empty, which is an outage", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ pools: [], source: "empty" }));
+    const out = await probeDiscovery(1, { fetchImpl: fetchImpl as unknown as typeof fetch, env: {} });
+    expect(out).toMatchObject({ ok: false, detail: "no pools (source empty)" });
+  });
+
+  it("counts a stale snapshot as working — the fallback doing its job is not an outage", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ pools: [{ poolId: "0x1" }], source: "subgraph", stale: true }));
+    const out = await probeDiscovery(8453, { fetchImpl: fetchImpl as unknown as typeof fetch, env: {} });
+    expect(out.ok).toBe(true);
+    expect(out.detail).toContain("stale");
+  });
+
+  it("reports the route's own failure rather than swallowing it", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ error: "bad chainId" }, 400));
+    const out = await probeDiscovery(999, { fetchImpl: fetchImpl as unknown as typeof fetch, env: {} });
+    expect(out).toMatchObject({ ok: false, detail: "pools HTTP 400" });
+  });
+
+  it("skips testnets, which legitimately have nothing to discover", () => {
+    expect(discoveryChainIds()).not.toContain(1301);
+    expect(discoveryChainIds()).toEqual(expect.arrayContaining([1, 130, 8453, 42161]));
   });
 });
 
@@ -159,84 +230,96 @@ describe("buildVersion", () => {
 });
 
 describe("healthReport", () => {
-  it("probes every routable chain plus the subgraph, and fails when nothing critical answers", async () => {
-    const fetchImpl = vi.fn(async () => {
-      throw new Error("network down");
-    });
-    // `log` is stubbed in every case but the one that asserts on it — a probe failure prints, and
-    // six lines per case would bury the suite's own output.
-    const report = await healthReport({ fetchImpl: fetchImpl as unknown as typeof fetch, env: {}, log: () => {} });
+  // Every probe now speaks to a different upstream, so the stub routes by URL: the RPC batch, the
+  // Graph gateway, and the app's own pools route.
+  const allRpcEnv: Record<string, string> = Object.fromEntries(
+    ["MAINNET_RPC_URL", "UNICHAIN_RPC_URL", "UNICHAIN_SEPOLIA_RPC_URL", "ARBITRUM_RPC_URL", "BASE_RPC_URL"].map((k) => [
+      k,
+      "https://rpc.example/key",
+    ]),
+  );
+  const healthyEnv: Record<string, string> = { ...allRpcEnv, THEGRAPH_API_KEY: "key" };
+  const CHECK_COUNT = probedChainIds().length + subgraphChainIds().length + discoveryChainIds().length;
 
-    expect(report.checks).toHaveLength(probedChainIds().length + 1);
-    expect(report.status).toBe("fail");
-    expect(report.version).toBe("dev");
-    expect(report.checks.map((c) => c.name)).toContain("subgraph");
+  /** A world where every upstream answers; `broken` names the ones that should not. */
+  const upstream = (broken: { rpc?: boolean; subgraph?: boolean; discovery?: boolean } = {}) =>
+    vi.fn(async (url: string | URL | Request) => {
+      const u = String(url);
+      if (u.includes("rpc.example")) {
+        if (broken.rpc) throw new Error("network down");
+        return jsonResponse([{ id: 1, result: "0x1" }, { id: 2, result: "0x60" }]);
+      }
+      if (u.includes("127.0.0.1")) {
+        if (broken.discovery) return jsonResponse({ pools: [], source: "empty" });
+        return jsonResponse({ pools: [{ poolId: "0x1" }], source: "gateway" });
+      }
+      if (broken.subgraph) return jsonResponse({ errors: [{ message: "bad indexers: indexing_error" }] });
+      return jsonResponse({ data: { _meta: { block: { number: 42 } } } });
+    }) as unknown as typeof fetch;
+
+  // `log` is stubbed in every case but the one that asserts on it — a probe failure prints, and a
+  // dozen lines per case would bury the suite's own output.
+  const run = (fetchImpl: typeof fetch, env: Record<string, string | undefined>) =>
+    healthReport({ fetchImpl, env, log: () => {} });
+
+  it("probes every routable chain, every configured subgraph and every mainnet's discovery", async () => {
+    const report = await run(upstream(), healthyEnv);
+
+    expect(report.checks).toHaveLength(CHECK_COUNT);
+    expect(report.status).toBe("ok");
+    expect(report.checks.map((c) => c.name)).toEqual(
+      expect.arrayContaining(["rpc:130", "subgraph:130", "subgraph:8453", "discovery:8453"]),
+    );
   });
 
-  it("degrades — not fails — when only the subgraph is missing", async () => {
-    const fetchImpl = vi.fn(async () => jsonResponse([{ id: 1, result: "0x1" }, { id: 2, result: "0x60" }]));
-    const env = Object.fromEntries(
-      ["MAINNET_RPC_URL", "UNICHAIN_RPC_URL", "UNICHAIN_SEPOLIA_RPC_URL", "ARBITRUM_RPC_URL", "BASE_RPC_URL"].map(
-        (k) => [k, "https://rpc.example/key"],
-      ),
-    );
-    const report = await healthReport({ fetchImpl: fetchImpl as unknown as typeof fetch, env, log: () => {} });
+  it("fails when nothing critical answers", async () => {
+    const dead = vi.fn(async () => {
+      throw new Error("network down");
+    });
+    const report = await healthReport({ fetchImpl: dead as unknown as typeof fetch, env: {}, log: () => {} });
+
+    expect(report.status).toBe("fail");
+    expect(report.version).toBe("dev");
+  });
+
+  // The whole point of task_061: these two states used to be indistinguishable, and only one of them
+  // is worth waking someone for.
+  it("stays ok when a subgraph dies but discovery still answers — and still names it", async () => {
+    const report = await run(upstream({ subgraph: true }), healthyEnv);
+
+    expect(report.status).toBe("ok");
+    expect(report.failed).toEqual(["subgraph:130", "subgraph:8453"]);
+    expect(report.checks.find((c) => c.name === "subgraph:130")?.detail).toContain("indexing_error");
+  });
+
+  it("degrades when discovery itself comes back empty — that is the create flow being empty", async () => {
+    const report = await run(upstream({ discovery: true }), healthyEnv);
+
     expect(report.status).toBe("degraded");
-    expect(report.checks.find((c) => c.name === "subgraph")?.ok).toBe(false);
+    expect(report.failed).toEqual(discoveryChainIds().map((id) => `discovery:${id}`));
   });
 
   // The 2026-08-11 incident in one sentence: `status` said something was wrong and nothing said
-  // what. These four cases are the fix — a caller that reads only the head of the body still learns
-  // the name (task_060).
+  // what. These cases are the fix — a caller that reads only the head of the body still learns the
+  // name (task_060).
   describe("failed", () => {
-    const allRpcEnv = Object.fromEntries(
-      ["MAINNET_RPC_URL", "UNICHAIN_RPC_URL", "UNICHAIN_SEPOLIA_RPC_URL", "ARBITRUM_RPC_URL", "BASE_RPC_URL"].map(
-        (k) => [k, "https://rpc.example/key"],
-      ),
-    );
-    const healthyRpc = () => jsonResponse([{ id: 1, result: "0x1" }, { id: 2, result: "0x60" }]);
+    it("names the failing check, and survives a truncated body", async () => {
+      const report = await run(upstream({ subgraph: true }), healthyEnv);
 
-    it("names every failing check, and survives a truncated body", async () => {
-      const fetchImpl = vi.fn(async () => healthyRpc());
-      const report = await healthReport({
-        fetchImpl: fetchImpl as unknown as typeof fetch,
-        env: allRpcEnv,
-        log: () => {},
-      });
-
-      expect(report.failed).toEqual(["subgraph"]);
       // The head of the serialized body carries the answer — the property this exists for.
-      expect(JSON.stringify(report).slice(0, 60)).toContain("subgraph");
+      expect(JSON.stringify(report).slice(0, 60)).toContain("subgraph:130");
     });
 
     it("is empty when everything answered", async () => {
-      const fetchImpl = vi.fn(async (url: string) =>
-        String(url).includes("rpc.example")
-          ? healthyRpc()
-          : jsonResponse({ data: { _meta: { block: { number: 42 } } } }),
-      );
-      const report = await healthReport({
-        fetchImpl: fetchImpl as unknown as typeof fetch,
-        env: { ...allRpcEnv, THEGRAPH_API_KEY: "key" },
-        log: () => {},
-      });
+      const report = await run(upstream(), healthyEnv);
 
       expect(report.status).toBe("ok");
       expect(report.failed).toEqual([]);
     });
 
     it("names a non-critical failure the status deliberately ignores", async () => {
-      const { UNICHAIN_SEPOLIA_RPC_URL: _dropped, ...withoutTestnet } = allRpcEnv;
-      const fetchImpl = vi.fn(async (url: string) =>
-        String(url).includes("rpc.example")
-          ? healthyRpc()
-          : jsonResponse({ data: { _meta: { block: { number: 42 } } } }),
-      );
-      const report = await healthReport({
-        fetchImpl: fetchImpl as unknown as typeof fetch,
-        env: { ...withoutTestnet, THEGRAPH_API_KEY: "key" },
-        log: () => {},
-      });
+      const { UNICHAIN_SEPOLIA_RPC_URL: _dropped, ...withoutTestnet } = healthyEnv;
+      const report = await run(upstream(), withoutTestnet);
 
       // A flaky testnet is not an outage, but it is still something that broke.
       expect(report.status).toBe("ok");
@@ -245,28 +328,19 @@ describe("healthReport", () => {
 
     it("logs one line per failure and nothing when healthy", async () => {
       const lines: string[] = [];
-      const failing = vi.fn(async () => {
+      const dead = vi.fn(async () => {
         throw new Error("network down");
       });
-      await healthReport({ fetchImpl: failing as unknown as typeof fetch, env: {}, log: (l) => lines.push(l) });
+      await healthReport({ fetchImpl: dead as unknown as typeof fetch, env: {}, log: (l) => lines.push(l) });
 
-      expect(lines).toHaveLength(probedChainIds().length + 1);
+      expect(lines).toHaveLength(CHECK_COUNT);
       const first = JSON.parse(lines[0]) as { evt: string; name: string; detail: string | null };
       expect(first.evt).toBe("health.probe.failed");
       expect(first.name).toBe(`rpc:${probedChainIds()[0]}`);
       expect(first.detail).toBeTruthy();
 
       const quiet: string[] = [];
-      const healthy = vi.fn(async (url: string) =>
-        String(url).includes("rpc.example")
-          ? healthyRpc()
-          : jsonResponse({ data: { _meta: { block: { number: 42 } } } }),
-      );
-      await healthReport({
-        fetchImpl: healthy as unknown as typeof fetch,
-        env: { ...allRpcEnv, THEGRAPH_API_KEY: "key" },
-        log: (l) => quiet.push(l),
-      });
+      await healthReport({ fetchImpl: upstream(), env: healthyEnv, log: (l) => quiet.push(l) });
       expect(quiet).toEqual([]);
     });
   });
