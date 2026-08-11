@@ -208,7 +208,11 @@ deploy:
     # 1. Sync the repo to a stable host directory (stable compose project = no duplicate stacks).
     - mkdir -p "$APP_DIR"
     # --no-o --no-g: the runner user (gitlab-runner) can't chown/chgrp, so don't preserve owner/group.
-    - rsync -rlpt --delete --no-o --no-g --exclude='.git' --exclude='node_modules' --exclude='.next' --exclude='.env' ./ "$APP_DIR/"
+    # `logs` is excluded because it is NOT in the repository (it is gitignored): without the exclude,
+    # --delete removed the whole error-report directory on every single deploy and step 2b recreated
+    # it empty. That is why the 2026-08-11 incident had no evidence left to read — the sink from
+    # task_058 and the logrotate config pointed at it were both being reset several times a day.
+    - rsync -rlpt --delete --no-o --no-g --exclude='.git' --exclude='node_modules' --exclude='.next' --exclude='.env' --exclude='logs' ./ "$APP_DIR/"
     - cd "$APP_DIR"
     # 2. Materialize the env file from masked CI variables (build args + runtime RPC URLs).
     - |

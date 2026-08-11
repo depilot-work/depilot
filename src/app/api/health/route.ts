@@ -31,6 +31,7 @@ export async function GET(): Promise<NextResponse> {
     return NextResponse.json(
       {
         status: "fail",
+        failed: ["health"],
         version: process.env.APP_COMMIT || "dev",
         ms: 0,
         checks: [

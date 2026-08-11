@@ -48,4 +48,22 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
 USER nextjs
 EXPOSE 3000
+
+# Liveness for the host's docker-monitor and autoheal, which until task_060 saw only "the container is
+# running" — the 2 h 25 min degraded episode of 2026-08-11 was invisible to both.
+#
+# What this catches is deliberately narrower than what /api/health knows: the endpoint answers 503
+# only on `fail` (nothing critical responds), while `degraded` is a 200. So an unhealthy container
+# here means the app itself is unusable, NOT that one upstream is flaky — restarting a container
+# does not fix The Graph, it only hides that it broke. The degraded signal stays with the external
+# synthetic checker (qa-workspace/ops/monitoring/), which is off-box and can tell the difference.
+#
+# 5 min, not the Docker default 30 s: each check that misses the endpoint's 30 s cache costs a real
+# round of upstream RPC calls against paid providers. This cadence matches the external checker's,
+# so the probe traffic stays the same order of magnitude it already is.
+#
+# busybox wget (in the alpine base) exits non-zero on 5xx, which is the whole condition.
+HEALTHCHECK --interval=5m --timeout=10s --start-period=30s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1
+
 CMD ["node", "server.js"]

@@ -163,7 +163,9 @@ describe("healthReport", () => {
     const fetchImpl = vi.fn(async () => {
       throw new Error("network down");
     });
-    const report = await healthReport({ fetchImpl: fetchImpl as unknown as typeof fetch, env: {} });
+    // `log` is stubbed in every case but the one that asserts on it — a probe failure prints, and
+    // six lines per case would bury the suite's own output.
+    const report = await healthReport({ fetchImpl: fetchImpl as unknown as typeof fetch, env: {}, log: () => {} });
 
     expect(report.checks).toHaveLength(probedChainIds().length + 1);
     expect(report.status).toBe("fail");
@@ -178,8 +180,94 @@ describe("healthReport", () => {
         (k) => [k, "https://rpc.example/key"],
       ),
     );
-    const report = await healthReport({ fetchImpl: fetchImpl as unknown as typeof fetch, env });
+    const report = await healthReport({ fetchImpl: fetchImpl as unknown as typeof fetch, env, log: () => {} });
     expect(report.status).toBe("degraded");
     expect(report.checks.find((c) => c.name === "subgraph")?.ok).toBe(false);
+  });
+
+  // The 2026-08-11 incident in one sentence: `status` said something was wrong and nothing said
+  // what. These four cases are the fix — a caller that reads only the head of the body still learns
+  // the name (task_060).
+  describe("failed", () => {
+    const allRpcEnv = Object.fromEntries(
+      ["MAINNET_RPC_URL", "UNICHAIN_RPC_URL", "UNICHAIN_SEPOLIA_RPC_URL", "ARBITRUM_RPC_URL", "BASE_RPC_URL"].map(
+        (k) => [k, "https://rpc.example/key"],
+      ),
+    );
+    const healthyRpc = () => jsonResponse([{ id: 1, result: "0x1" }, { id: 2, result: "0x60" }]);
+
+    it("names every failing check, and survives a truncated body", async () => {
+      const fetchImpl = vi.fn(async () => healthyRpc());
+      const report = await healthReport({
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        env: allRpcEnv,
+        log: () => {},
+      });
+
+      expect(report.failed).toEqual(["subgraph"]);
+      // The head of the serialized body carries the answer — the property this exists for.
+      expect(JSON.stringify(report).slice(0, 60)).toContain("subgraph");
+    });
+
+    it("is empty when everything answered", async () => {
+      const fetchImpl = vi.fn(async (url: string) =>
+        String(url).includes("rpc.example")
+          ? healthyRpc()
+          : jsonResponse({ data: { _meta: { block: { number: 42 } } } }),
+      );
+      const report = await healthReport({
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        env: { ...allRpcEnv, THEGRAPH_API_KEY: "key" },
+        log: () => {},
+      });
+
+      expect(report.status).toBe("ok");
+      expect(report.failed).toEqual([]);
+    });
+
+    it("names a non-critical failure the status deliberately ignores", async () => {
+      const { UNICHAIN_SEPOLIA_RPC_URL: _dropped, ...withoutTestnet } = allRpcEnv;
+      const fetchImpl = vi.fn(async (url: string) =>
+        String(url).includes("rpc.example")
+          ? healthyRpc()
+          : jsonResponse({ data: { _meta: { block: { number: 42 } } } }),
+      );
+      const report = await healthReport({
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        env: { ...withoutTestnet, THEGRAPH_API_KEY: "key" },
+        log: () => {},
+      });
+
+      // A flaky testnet is not an outage, but it is still something that broke.
+      expect(report.status).toBe("ok");
+      expect(report.failed).toEqual(["rpc:1301"]);
+    });
+
+    it("logs one line per failure and nothing when healthy", async () => {
+      const lines: string[] = [];
+      const failing = vi.fn(async () => {
+        throw new Error("network down");
+      });
+      await healthReport({ fetchImpl: failing as unknown as typeof fetch, env: {}, log: (l) => lines.push(l) });
+
+      expect(lines).toHaveLength(probedChainIds().length + 1);
+      const first = JSON.parse(lines[0]) as { evt: string; name: string; detail: string | null };
+      expect(first.evt).toBe("health.probe.failed");
+      expect(first.name).toBe(`rpc:${probedChainIds()[0]}`);
+      expect(first.detail).toBeTruthy();
+
+      const quiet: string[] = [];
+      const healthy = vi.fn(async (url: string) =>
+        String(url).includes("rpc.example")
+          ? healthyRpc()
+          : jsonResponse({ data: { _meta: { block: { number: 42 } } } }),
+      );
+      await healthReport({
+        fetchImpl: healthy as unknown as typeof fetch,
+        env: { ...allRpcEnv, THEGRAPH_API_KEY: "key" },
+        log: (l) => quiet.push(l),
+      });
+      expect(quiet).toEqual([]);
+    });
   });
 });
