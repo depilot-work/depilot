@@ -6,7 +6,7 @@ import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { JsonLd, organizationSchema, websiteSchema } from "@/components/seo/JsonLd";
 import { GoogleTagManager } from "@next/third-parties/google";
-import { APP_DESCRIPTION, APP_KEYWORDS, APP_NAME, APP_SUMMARY, APP_TAGLINE, ENVELOP_URL, GTM_ID, SITE_URL } from "@config/app";
+import { APP_DESCRIPTION, APP_KEYWORDS, APP_NAME, APP_SUMMARY, APP_TAGLINE, BASE_APP_ID, ENVELOP_URL, GTM_ID, SITE_URL } from "@config/app";
 
 // Redesign typography: Space Grotesk (display), Hanken Grotesk (body), JetBrains Mono (data).
 const display = Space_Grotesk({ subsets: ["latin"], weight: ["500", "600", "700"], variable: "--font-display" });
@@ -32,6 +32,7 @@ export const metadata: Metadata = {
     googleBot: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1, "max-video-preview": -1 },
   },
   // app/icon.svg and app/apple-icon.tsx are picked up automatically; app/opengraph-image.tsx supplies OG/Twitter images.
+  other: { "base:app_id": BASE_APP_ID },
 };
 
 export const viewport: Viewport = { themeColor: "#0C0F14", colorScheme: "dark" };

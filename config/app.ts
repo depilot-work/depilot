@@ -15,6 +15,11 @@ export const GTM_ID = process.env.NEXT_PUBLIC_GTM_ID;
 // Canonical production origin (override per-env). Used for metadataBase, canonical, OG, sitemap, robots.
 export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://unisafe.envelop.is";
 
+// Base App (Coinbase) association id. Rendered as <meta name="base:app_id"> in the root layout —
+// that tag is how the Base App recognises this origin as a registered mini app; it must be present
+// on the HTML the crawler fetches, so it lives in the root metadata and not in a client component.
+export const BASE_APP_ID = "6a7acf6d547e633806294085";
+
 // Agent-skill distribution, generated into public/ by scripts/gen-agent-dist.mjs (npm run prebuild).
 // The marketplace catalog is a copy of the repo-root .claude-plugin/marketplace.json, so a branded
 // `/plugin marketplace add <this url>` resolves to the same git-subdir source as adding the repo itself.
