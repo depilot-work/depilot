@@ -55,8 +55,21 @@ export type ProbeOptions = {
 
 const DEFAULT_TIMEOUT_MS = 4_000;
 
-/** Chain used for the subgraph probe: Unichain is the app's primary and has a configured subgraph. */
-const SUBGRAPH_PROBE_CHAIN = 130;
+/**
+ * The discovery probe gets its own, longer budget.
+ *
+ * `/api/pools/<chain>` is cached for an hour (POOLS_REVALIDATE_SECONDS), so it is a serialization
+ * almost always — but the first call after a deploy misses that cache and runs real discovery
+ * upstream, which does not fit in 4 s. With the shared budget, every deploy would have produced a
+ * spurious `degraded` on the first probe: precisely the alert-that-means-nothing this task exists to
+ * remove. The container HEALTHCHECK allows 20 s, so this still leaves room.
+ */
+const DISCOVERY_TIMEOUT_MS = 8_000;
+
+/** Where the discovery probe asks the app about itself. The container listens on 0.0.0.0:$PORT. */
+function selfOrigin(env: Record<string, string | undefined>): string {
+  return `http://127.0.0.1:${env.PORT || "3000"}`;
+}
 
 /** Chains whose RPC is worth probing: everything the proxy can route (config/chains.ts). */
 export function probedChainIds(): number[] {
@@ -67,6 +80,22 @@ export function probedChainIds(): number[] {
 
 function isTestnet(chainId: number): boolean {
   return CHAIN_BY_ID[chainId]?.testnet === true;
+}
+
+/** Chains with a configured V4 subgraph (config/subgraphs.ts) — currently Unichain and Base. */
+export function subgraphChainIds(): number[] {
+  return Object.keys(V4_SUBGRAPH_IDS)
+    .map(Number)
+    .sort((a, b) => a - b);
+}
+
+/**
+ * Chains whose pool discovery is probed. Mainnets only: a testnet legitimately has nothing to
+ * discover (Unichain Sepolia answers `source: "empty"`), and a check that can only fail is an alarm
+ * that trains people to ignore alarms.
+ */
+export function discoveryChainIds(): number[] {
+  return probedChainIds().filter((id) => !isTestnet(id));
 }
 
 /** Round-trip a probe, so a thrown timeout still produces a check rather than a 500. */
@@ -135,18 +164,43 @@ export async function probeChain(chainId: number, opts: ProbeOptions = {}): Prom
 }
 
 /**
+ * A gateway error message, compacted into something that fits a check `detail`.
+ *
+ * The gateway answers HTTP 200 with GraphQL `errors` when no indexer can serve the subgraph, and the
+ * message names the reason: `bad indexers: {0x…: Unavailable(no status: indexer not available),
+ * 0x…: BadResponse(no attestation: indexing_error)}`. Before task_061 all of that arrived as the
+ * single word "no _meta block", and telling "the gateway refused" from "the indexer is broken"
+ * meant querying the gateway by hand while the state still held.
+ */
+function gatewayErrorDetail(errors: { message?: string }[]): string {
+  const message = errors.map((e) => e.message).find((m) => typeof m === "string" && m.length > 0);
+  if (!message) return "gateway errors";
+  const compact = message.replace(/\s+/g, " ").trim();
+  return `gateway: ${compact.length > 160 ? `${compact.slice(0, 159)}…` : compact}`;
+}
+
+/**
+ * One probe per configured subgraph.
+ *
  * The Graph key reaching the container is not a given: until task_056 the deploy job wrote a
  * variable name nothing read, so discovery ran for months on the gateway fallback alone. Probing
  * the key is therefore probing a real, previously-lived failure.
+ *
+ * **Not critical, since task_061.** Discovery falls back to the gateway's own index, so a dead
+ * subgraph is a real degradation of the fee history and APR without being an outage — and calling it
+ * critical is what made 10.8 % of a day's synthetic runs page about something no user could feel
+ * (2026-08-11). What the subgraph outage costs is now stated by `failed` even while `status` stays
+ * `ok`; what would be an outage is `discovery:<chain>` below. The earlier probe also only ever asked
+ * Unichain, so a broken Base subgraph — the chain that discovery actually reads FROM — was invisible.
  */
-export async function probeSubgraph(opts: ProbeOptions = {}): Promise<HealthCheck> {
+export async function probeSubgraph(chainId: number, opts: ProbeOptions = {}): Promise<HealthCheck> {
   const { fetchImpl = fetch, env = process.env, timeoutMs = DEFAULT_TIMEOUT_MS, now = Date.now } = opts;
 
-  return timed("subgraph", true, now, async () => {
+  return timed(`subgraph:${chainId}`, false, now, async () => {
     if (!env.THEGRAPH_API_KEY) return { ok: false, detail: "THEGRAPH_API_KEY not set" };
-    if (!V4_SUBGRAPH_IDS[SUBGRAPH_PROBE_CHAIN]) return { ok: false, detail: "no subgraph configured" };
+    if (!V4_SUBGRAPH_IDS[chainId]) return { ok: false, detail: "no subgraph configured" };
 
-    const url = v4SubgraphUrl(SUBGRAPH_PROBE_CHAIN, env.THEGRAPH_API_KEY);
+    const url = v4SubgraphUrl(chainId, env.THEGRAPH_API_KEY);
     if (!url) return { ok: false, detail: "no subgraph url" };
 
     const res = await fetchImpl(url, {
@@ -157,10 +211,44 @@ export async function probeSubgraph(opts: ProbeOptions = {}): Promise<HealthChec
     });
     if (!res.ok) return { ok: false, detail: `gateway HTTP ${res.status}` };
 
-    const body = (await res.json()) as { data?: { _meta?: { block?: { number?: number } } } };
+    const body = (await res.json()) as {
+      data?: { _meta?: { block?: { number?: number } } };
+      errors?: { message?: string }[];
+    };
     const block = body.data?._meta?.block?.number;
-    if (typeof block !== "number") return { ok: false, detail: "no _meta block" };
+    if (typeof block !== "number") {
+      return { ok: false, detail: body.errors?.length ? gatewayErrorDetail(body.errors) : "no _meta block" };
+    }
     return { ok: true, detail: `indexed to block ${block}` };
+  });
+}
+
+/**
+ * The product outcome, and the only thing here that deserves to be critical: can this chain list
+ * pools at all, from whichever source answers?
+ *
+ * It asks the app's own `/api/pools/<chainId>` rather than calling `discoverPools` directly, on
+ * purpose — that is the exact URL the create flow fetches, so the check covers the route, its cache
+ * and its stale-fallback too, not just the library underneath. The route caches discovery for an
+ * hour, so this costs a serialization, not an upstream round trip; the endpoint's own 30 s cache
+ * bounds the rest.
+ *
+ * `stale: true` still counts as ok: serving the last good snapshot is the fallback working, which is
+ * the difference between "degraded" and "the create flow is empty" that task_061 exists to draw.
+ */
+export async function probeDiscovery(chainId: number, opts: ProbeOptions = {}): Promise<HealthCheck> {
+  const { fetchImpl = fetch, env = process.env, timeoutMs = DISCOVERY_TIMEOUT_MS, now = Date.now } = opts;
+
+  return timed(`discovery:${chainId}`, true, now, async () => {
+    const res = await fetchImpl(`${selfOrigin(env)}/api/pools/${chainId}`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return { ok: false, detail: `pools HTTP ${res.status}` };
+
+    const body = (await res.json()) as { pools?: unknown[]; source?: string; stale?: boolean };
+    const count = Array.isArray(body.pools) ? body.pools.length : 0;
+    if (count === 0) return { ok: false, detail: `no pools (source ${body.source ?? "?"})` };
+    return { ok: true, detail: `${count} pools via ${body.source ?? "?"}${body.stale ? " (stale)" : ""}` };
   });
 }
 
@@ -198,7 +286,8 @@ export async function healthReport(opts: ProbeOptions = {}): Promise<HealthRepor
   const started = now();
   const checks = await Promise.all([
     ...probedChainIds().map((id) => probeChain(id, opts)),
-    probeSubgraph(opts),
+    ...subgraphChainIds().map((id) => probeSubgraph(id, opts)),
+    ...discoveryChainIds().map((id) => probeDiscovery(id, opts)),
   ]);
 
   const version = buildVersion(env);

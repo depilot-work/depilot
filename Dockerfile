@@ -63,7 +63,9 @@ EXPOSE 3000
 # so the probe traffic stays the same order of magnitude it already is.
 #
 # busybox wget (in the alpine base) exits non-zero on 5xx, which is the whole condition.
-HEALTHCHECK --interval=5m --timeout=10s --start-period=30s --retries=3 \
+# 20 s, not 10: since task_061 the endpoint also asks its own /api/pools per chain, and the first
+# call after a start misses that route's hourly cache and runs real discovery upstream.
+HEALTHCHECK --interval=5m --timeout=20s --start-period=30s --retries=3 \
   CMD wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1
 
 CMD ["node", "server.js"]
