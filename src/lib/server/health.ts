@@ -23,6 +23,18 @@ export type HealthStatus = "ok" | "degraded" | "fail";
 
 export type HealthReport = {
   status: HealthStatus;
+  /**
+   * Names of the checks that did not pass — critical or not. `status` says how much that matters;
+   * this says what broke.
+   *
+   * It sits second on purpose. JSON keeps insertion order, and the failing checks live at the END of
+   * `checks` (the array is ordered by chain id, and the mainnets people actually watch sort last).
+   * Anything that truncates the body — the 300-byte cut in the external synthetic checker, a log
+   * line, a chat client — therefore ate exactly the answer. In the 2 h 25 min degraded episode of
+   * 2026-08-11 the alert could not name the failed check for that reason, and nothing else had it
+   * either. A field before `version` cannot be lost that way (task_060).
+   */
+  failed: string[];
   version: string;
   ms: number;
   checks: HealthCheck[];
@@ -34,6 +46,11 @@ export type ProbeOptions = {
   /** Per-probe budget. The whole endpoint must answer even when an upstream hangs. */
   timeoutMs?: number;
   now?: () => number;
+  /**
+   * Where a failing probe is reported. Injected so the suite does not write into the runner's output,
+   * and so a caller can route these somewhere durable later.
+   */
+  log?: (line: string) => void;
 };
 
 const DEFAULT_TIMEOUT_MS = 4_000;
@@ -163,12 +180,47 @@ export function buildVersion(env: Record<string, string | undefined> = process.e
   return env.APP_COMMIT || "dev";
 }
 
+/**
+ * One NDJSON line per failing probe, on stdout.
+ *
+ * Until task_060 a probe failure left no trace anywhere: `timed()` folds the exception into the
+ * check result, and the container that saw the incident is gone at the next deploy. Volume is
+ * bounded by the route's 30 s cache — at most one report, so at most six lines, per half minute —
+ * which matters because the container's stdout is a 200k × 10 ring shared with everything the app
+ * prints (docker-compose.yaml), and a chatty line would evict the evidence it is meant to leave.
+ */
+function defaultLog(line: string): void {
+  console.warn(line);
+}
+
 export async function healthReport(opts: ProbeOptions = {}): Promise<HealthReport> {
-  const { now = Date.now, env = process.env } = opts;
+  const { now = Date.now, env = process.env, log = defaultLog } = opts;
   const started = now();
   const checks = await Promise.all([
     ...probedChainIds().map((id) => probeChain(id, opts)),
     probeSubgraph(opts),
   ]);
-  return { status: aggregate(checks), version: buildVersion(env), ms: now() - started, checks };
+
+  const version = buildVersion(env);
+  const failed = checks.filter((c) => !c.ok);
+  for (const c of failed) {
+    log(
+      JSON.stringify({
+        evt: "health.probe.failed",
+        name: c.name,
+        critical: c.critical,
+        ms: c.ms,
+        detail: c.detail ?? null,
+        version,
+      }),
+    );
+  }
+
+  return {
+    status: aggregate(checks),
+    failed: failed.map((c) => c.name),
+    version,
+    ms: now() - started,
+    checks,
+  };
 }
