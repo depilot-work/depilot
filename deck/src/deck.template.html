@@ -1,0 +1,504 @@
+<title>unisafe — NFT-owned liquidity on Uniswap v4</title>
+
+<style>
+  /* Typefaces are the product's own (next/font latin subsets, inlined — the artifact CSP blocks
+     font hosts). Space Grotesk display, Hanken Grotesk body, JetBrains Mono for anything numeric,
+     which is the same split the app uses for financial readouts. */
+  @font-face{font-family:"Space Grotesk";font-style:normal;font-weight:400 700;font-display:block;src:url({{FONT_DISPLAY}}) format("woff2")}
+  @font-face{font-family:"Hanken Grotesk";font-style:normal;font-weight:100 900;font-display:block;src:url({{FONT_SANS}}) format("woff2")}
+  @font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:100 800;font-display:block;src:url({{FONT_MONO}}) format("woff2")}
+
+  /* One committed visual world: the deck wears the app's dark surface, so there is no light variant
+     to design. Every colour is painted explicitly for that reason. */
+  :root{
+    color-scheme: dark;
+    --bg:#0A0C10; --s1:#101319; --s2:#161A22; --s3:#1D222C;
+    --line:rgba(255,255,255,.07); --line2:rgba(255,255,255,.11);
+    --tx:#EAEEF4; --tx2:#9AA4B2; --tx3:#626C7A;
+    --accent:#34E3AC; --accent-soft:rgba(52,227,172,.12); --accent-line:rgba(52,227,172,.30);
+    --warn:#FFC76B; --danger:#FF7A7A;
+    --display:"Space Grotesk",ui-sans-serif,system-ui,sans-serif;
+    --sans:"Hanken Grotesk",ui-sans-serif,system-ui,sans-serif;
+    --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  }
+
+  *,*::before,*::after{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  @media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}*{animation:none!important;transition:none!important}}
+
+  body{
+    background:var(--bg); color:var(--tx);
+    font-family:var(--sans); font-size:16px; line-height:1.6;
+    -webkit-font-smoothing:antialiased;
+    scroll-snap-type:y proximity;
+  }
+
+  /* ── Slide shell ─────────────────────────────────────────────────────── */
+  .slide{
+    min-height:100vh; scroll-snap-align:start;
+    display:flex; align-items:center;
+    padding:clamp(72px,9vh,104px) clamp(20px,5vw,64px) clamp(56px,7vh,80px);
+    border-bottom:1px solid var(--line);
+  }
+  .wrap{width:min(1120px,100%); margin-inline:auto; display:flex; flex-direction:column; gap:clamp(20px,3vh,34px)}
+  /* Laptop-height screens: tighten the rhythm rather than let a slide scroll inside itself. */
+  @media (max-height:800px){
+    .slide{padding-block:66px 46px}
+    .wrap{gap:clamp(13px,2.2vh,22px)}
+    .card{padding:14px 16px}
+  }
+
+  .eyebrow{
+    font-family:var(--mono); font-size:11px; font-weight:600;
+    letter-spacing:.14em; text-transform:uppercase; color:var(--accent);
+    display:flex; align-items:center; gap:10px;
+  }
+  .eyebrow::after{content:"";flex:1;height:1px;background:var(--line);max-width:180px}
+
+  h1{
+    font-family:var(--display); font-weight:600; letter-spacing:-.025em; line-height:1.05;
+    font-size:clamp(38px,6.2vw,68px); text-wrap:balance; margin:0;
+  }
+  h2{
+    font-family:var(--display); font-weight:600; letter-spacing:-.02em; line-height:1.12;
+    font-size:clamp(26px,3.6vw,42px); text-wrap:balance; margin:0;
+  }
+  h3{font-family:var(--display); font-weight:600; font-size:16px; letter-spacing:-.01em; margin:0}
+  p{margin:0; max-width:66ch}
+  .lead{font-size:clamp(16px,1.5vw,19px); color:var(--tx2); line-height:1.65}
+  .small{font-size:13.5px; color:var(--tx2); line-height:1.6}
+  .tiny{font-size:12px; color:var(--tx3); line-height:1.55}
+  strong{color:var(--tx); font-weight:600}
+  .num,code,kbd{font-family:var(--mono); font-variant-numeric:tabular-nums}
+  code{font-size:.92em; color:var(--tx2)}
+
+  /* ── Pieces ──────────────────────────────────────────────────────────── */
+  /* min-width:0 on every grid child: without it a <pre> holding a long install URL refuses to
+     shrink below its content and pushes the whole page sideways on a phone. */
+  .card{background:var(--s1); border:1px solid var(--line); border-radius:14px; padding:18px 20px; display:flex; flex-direction:column; gap:9px; min-width:0}
+  .grid>*{min-width:0}
+  .grid{display:grid; gap:14px}
+  .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  @media (max-width:820px){.g2,.g3,.g4{grid-template-columns:1fr}}
+
+  .pill{
+    display:inline-flex; align-items:center; gap:9px; align-self:flex-start;
+    border:1px solid var(--accent-line); background:var(--accent-soft); color:var(--accent);
+    border-radius:999px; padding:6px 14px;
+    font-family:var(--mono); font-size:11.5px; letter-spacing:.06em;
+  }
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
+
+  ul{margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:9px}
+  li{display:flex; gap:10px; font-size:14px; line-height:1.55; color:var(--tx2)}
+  li::before{content:""; flex:none; width:5px; height:5px; border-radius:50%; background:var(--accent); margin-top:8px}
+  li.no::before{background:var(--tx3)}
+  li.no{color:var(--tx3)}
+
+  /* Metric plate — the app's own stat tile, mono figure over a label. */
+  .stat{background:var(--s2); border:1px solid var(--line); border-radius:12px; padding:14px 16px; display:flex; flex-direction:column; gap:4px}
+  .stat .k{font-size:11px; color:var(--tx3); letter-spacing:.06em; text-transform:uppercase; font-family:var(--mono)}
+  .stat .v{font-family:var(--mono); font-size:clamp(19px,2.2vw,26px); font-weight:600; color:var(--tx); letter-spacing:-.01em}
+  .stat .v.acc{color:var(--accent)}
+
+  /* Images are capped in viewport height, not just width: a slide that scrolls internally stops
+     being a slide. max-* on both axes keeps the border hugging the picture instead of letterboxing. */
+  figure{margin:0; display:flex; flex-direction:column; gap:9px}
+  figure img{
+    display:block; width:auto; height:auto;
+    max-width:100%; max-height:var(--imgmax,46vh);
+    margin-inline:auto;
+    border:1px solid var(--line); border-radius:14px; background:var(--s1);
+  }
+  figcaption{font-size:12px; color:var(--tx3); font-family:var(--mono); letter-spacing:.02em}
+
+  pre{
+    margin:0; background:var(--s2); border:1px solid var(--line); border-radius:12px;
+    padding:14px 16px; overflow-x:auto; max-width:100%;
+    font-family:var(--mono); font-size:12.5px; line-height:1.75; color:var(--tx2);
+  }
+  .err{color:var(--warn)}
+  .ok{color:var(--accent)}
+
+  a{color:var(--accent); text-decoration:none; border-bottom:1px solid var(--accent-line)}
+  a:hover{border-bottom-color:var(--accent)}
+  :focus-visible{outline:2px solid var(--accent); outline-offset:3px; border-radius:4px}
+
+  /* ── Navigation chrome: the position price-range bar, reused as the deck's progress device.
+     Min ── current ── max is how the app already draws "where are we inside the band". ─────── */
+  .rail{
+    position:fixed; inset:0 0 auto 0; z-index:20;
+    display:flex; align-items:center; gap:14px;
+    padding:14px clamp(20px,5vw,64px) 13px;
+    background:linear-gradient(to bottom,var(--bg) 62%,transparent);
+    pointer-events:none;
+  }
+  .brand{font-family:var(--display); font-weight:600; font-size:14px; letter-spacing:-.01em; color:var(--tx); flex:none}
+  .brand span{color:var(--accent)}
+  .track{position:relative; flex:1; height:3px; border-radius:2px; background:var(--s3); overflow:visible}
+  .fill{position:absolute; inset:0 auto 0 0; width:0%; background:var(--accent); border-radius:2px; transition:width .28s ease}
+  .marker{position:absolute; top:-4px; left:0; width:2px; height:11px; background:var(--accent); border-radius:1px; transition:left .28s ease}
+  .count{font-family:var(--mono); font-size:11.5px; color:var(--tx3); flex:none; letter-spacing:.08em}
+  .count b{color:var(--tx2); font-weight:500}
+
+  .hint{
+    position:fixed; right:clamp(20px,5vw,64px); bottom:20px; z-index:20;
+    font-family:var(--mono); font-size:11px; color:var(--tx3); letter-spacing:.06em;
+    pointer-events:none;
+  }
+  kbd{border:1px solid var(--line2); border-radius:4px; padding:1px 5px; color:var(--tx2); font-size:10.5px}
+
+  /* Title slide gets the one ambient flourish in the deck. */
+  .hero{position:relative; overflow:hidden}
+  .hero::before{
+    content:""; position:absolute; top:-30%; left:-10%; width:min(720px,80vw); aspect-ratio:2/1;
+    background:radial-gradient(closest-side,rgba(52,227,172,.16),transparent 72%);
+    filter:blur(6px); pointer-events:none;
+  }
+  .hero .wrap{position:relative}
+
+  @media print{
+    .rail,.hint{display:none}
+    .slide{min-height:auto; break-after:page; border:none; padding:28px 0}
+    body{background:#fff}
+  }
+</style>
+
+<div class="rail">
+  <div class="brand">uni<span>safe</span></div>
+  <div class="track"><div class="fill" id="fill"></div><div class="marker" id="marker"></div></div>
+  <div class="count"><b id="cur">01</b> / {{TOTAL}}</div>
+</div>
+<div class="hint"><kbd>←</kbd> <kbd>→</kbd> to move</div>
+
+<!-- 1 ───────────────────────────────────────────────────────────────────── -->
+<section class="slide hero">
+  <div class="wrap">
+    <div class="pill"><span class="dot"></span> Stable &amp; Volatile · Uniswap v4 · non-custodial</div>
+    <h1>Keep your stablecoins safe<br>and earn on Uniswap v4</h1>
+    <p class="lead">unisafe is an NFT-owned vault for your liquidity. Deposit USDC, USDT or DAI and earn
+      auto-compounding fees in Uniswap v4 stable pools — or run any other v4 pair, ETH/USDC included, on
+      ranges you choose. One transaction to deploy, across Ethereum, Unichain, Arbitrum and Base.
+      Withdraw to any address, anytime.</p>
+    <div class="grid g4" style="margin-top:6px">
+      <div class="stat"><div class="k">Networks</div><div class="v">4</div></div>
+      <div class="stat"><div class="k">Deposit / withdraw fee</div><div class="v">0%</div></div>
+      <div class="stat"><div class="k">Fee on earned fees</div><div class="v acc">10%</div></div>
+      <div class="stat"><div class="k">Custody</div><div class="v">yours</div></div>
+    </div>
+    <p class="tiny">unisafe.envelop.is · powered by Envelop</p>
+  </div>
+</section>
+
+<!-- 2 ───────────────────────────────────────────────────────────────────── -->
+<section class="slide">
+  <div class="wrap">
+    <div class="eyebrow">The problem</div>
+    <h2>Concentrated liquidity pays for attention</h2>
+    <p class="lead">Uniswap v3 introduced concentrated liquidity and v4 kept it: instead of providing
+      liquidity across all prices, you pick a band. Inside the band you earn fees on a much smaller
+      capital base — that is the whole appeal. Outside it you earn nothing at all, and you are holding
+      100% of whichever asset the market was buying from you.</p>
+    <div class="grid g2">
+      <div class="card">
+        <h3>So most people pick one of two losses</h3>
+        <ul>
+          <li>A very wide range — safe, and unremarkable returns.</li>
+          <li>A narrow range, then life happened, and the position sat out of range for a month.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>The maintenance is not the hard part</h3>
+        <p class="small">A position is two integers. “Is it still working?” reduces to a comparison:</p>
+        <pre>tickLower ≤ tick ≤ tickUpper</pre>
+        <p class="small">What is hard is doing it reliably, forever, at 3am — and having something
+          trustworthy act on the answer.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 ───────────────────────────────────────────────────────────────────── -->
+<section class="slide">
+  <div class="wrap">
+    <div class="eyebrow">What unisafe is</div>
+    <h2>A vault you own as an NFT</h2>
+    <p class="lead">Each Manager is your own contract wallet — a singleton ERC-721. Whoever holds that
+      token controls the funds. unisafe never takes custody, and liquidity only ever goes into hookless
+      Uniswap v4 pools: pools with hooks are rejected, on both products.</p>
+    <figure style="--imgmax:30vh">
+      <img src="{{IMG_APP_HEADER}}" alt="Manager header: the NFT card, total value managed, pools, in-range count, average APR and position count." loading="lazy">
+    </figure>
+    <div class="grid g3">
+      <div class="card">
+        <h3>One transaction to deploy</h3>
+        <p class="small">Create the Manager, fund it with tokens you already hold, then open positions
+          across your pools from idle balance.</p>
+      </div>
+      <div class="card">
+        <h3>Withdraw to any address</h3>
+        <p class="small">Exit to the token you choose, sent wherever you choose. Only the NFT holder can
+          move funds out.</p>
+      </div>
+      <div class="card">
+        <h3>The NFT is the account</h3>
+        <p class="small">It renders the live portfolio on-chain, and transferring it hands over the
+          Manager — clearing every operator on the way.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 4 ───────────────────────────────────────────────────────────────────── -->
+<section class="slide">
+  <div class="wrap">
+    <div class="eyebrow">Two managers</div>
+    <h2>One vault, two ways to provide liquidity</h2>
+    <p class="lead">Every Manager is the same NFT-owned contract on the same non-custodial terms. What you
+      choose at creation is how it holds liquidity. The type is fixed for the life of that Manager —
+      running both just means holding two.</p>
+    <div class="grid g2">
+      <div class="card">
+        <h3>Stable — pegged pairs, set once</h3>
+        <p class="tiny">USDC/USDT · USDC/DAI · PYUSD/USDC</p>
+        <ul>
+          <li>One price range per pool, set at creation and frozen after that — nothing to tune later.</li>
+          <li>One position per pool; reinvest puts earned fees straight back in, so it compounds on its own.</li>
+          <li>Lower-touch by design: if price leaves the range, the pool simply waits.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Volatile — any v4 pair, on your ranges</h3>
+        <p class="tiny">ETH/USDC · WBTC/USDC · any hookless v4 pool</p>
+        <ul>
+          <li>Pick the range every time you allocate, and hold several ranges in one pool at once.</li>
+          <li>Recenter rebuilds a position at a new range in one transaction: remove, optional balancing swap, re-add.</li>
+          <li>Volatile pairs move: a position can drift out of range and stop earning until you recenter.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 5 ───────────────────────────────────────────────────────────────────── -->
+<section class="slide">
+  <div class="wrap">
+    <div class="eyebrow">How it works</div>
+    <h2>From idle balance to compounding fees</h2>
+    <figure>
+      <img src="{{IMG_HOW}}" alt="Five steps: tokens in your wallet, create and fund a Manager, deploy to Uniswap pools, earn and compound fees, withdraw anytime." loading="lazy">
+      <figcaption>The 10% protocol fee is taken on every claim, from the fees you earn — never from your principal.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- 6 ───────────────────────────────────────────────────────────────────── -->
+<section class="slide">
+  <div class="wrap">
+    <div class="eyebrow">The app</div>
+    <h2>Every position, with the numbers behind it</h2>
+    <p class="lead">Composition and price range up front; tick range, liquidity, pool share, capital
+      efficiency and impermanent loss against having held, one click further in.</p>
+    <figure style="--imgmax:52vh">
+      <img src="{{IMG_APP_POSITION}}" alt="A WBTC/USDC position card: composition, price range with the current price marked, unclaimed fees, liquidity, tick range and capital efficiency." loading="lazy">
+      <figcaption>Testbed Manager on Arbitrum — a real chain and real money, deliberately small.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- 7 ───────────────────────────────────────────────────────────────────── -->
+<section class="slide">
+  <div class="wrap">
+    <div class="eyebrow">Fees &amp; security</div>
+    <h2>Non-custodial, with fees only on what you earn</h2>
+    <div class="grid g3">
+      <div class="card">
+        <h3>No deposit or withdrawal fee</h3>
+        <p class="small">You keep 100% of your principal. unisafe never charges to move tokens in or out.</p>
+      </div>
+      <div class="card">
+        <h3>10% protocol fee on earned fees</h3>
+        <p class="small">Applies only to the trading fees you earn — the remaining 90% stays in your Manager.</p>
+      </div>
+      <div class="card">
+        <h3>You hold the keys</h3>
+        <p class="small">Only the NFT holder can move funds. Operators can manage positions but never withdraw.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 8 ───────────────────────────────────────────────────────────────────── -->
+<section class="slide">
+  <div class="wrap">
+    <div class="eyebrow">Coverage</div>
+    <h2>Networks, stablecoins and pairs</h2>
+    <div class="grid g4">
+      <div class="stat"><div class="k">Chain</div><div class="v">Ethereum</div></div>
+      <div class="stat"><div class="k">Chain</div><div class="v">Unichain</div></div>
+      <div class="stat"><div class="k">Chain</div><div class="v">Arbitrum</div></div>
+      <div class="stat"><div class="k">Chain</div><div class="v">Base</div></div>
+    </div>
+    <div class="grid g2">
+      <div class="card">
+        <h3>Stable managers</h3>
+        <p class="small">The major USD stablecoins — <span class="num">USDC, USDT, DAI, USDe, PYUSD, FRAX</span>
+          — in stable/stable pools.</p>
+      </div>
+      <div class="card">
+        <h3>Volatile managers</h3>
+        <p class="small">The same networks, any other Uniswap v4 pair — ETH/USDC and WBTC/USDC included.
+          Hookless pools only, on both products.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 9 ───────────────────────────────────────────────────────────────────── -->
+<section class="slide">
+  <div class="wrap">
+    <div class="eyebrow">AI agents</div>
+    <h2>Bounded keys, not a better prompt</h2>
+    <p class="lead">unisafe ships an agent skill and an MCP server. The skill takes no keys and no
+      configuration; add the server when you want the agent to actually place transactions. Authorize its
+      address as an <strong>operator</strong> and that role is the entire surface it has.</p>
+    <figure>
+      <img src="{{IMG_AGENT}}" alt="Trust boundary: you authorize an agent as operator; it may allocate, recenter, claim and reinvest; it can never withdraw, change the price oracle or authorize another operator; one transaction revokes it." loading="lazy">
+    </figure>
+  </div>
+</section>
+
+<!-- 10 ──────────────────────────────────────────────────────────────────── -->
+<section class="slide">
+  <div class="wrap">
+    <div class="eyebrow">Why the boundary holds</div>
+    <h2>The guard is indifferent to who asked</h2>
+    <p class="lead">Adding liquidity in a mediocre range costs some fees. Swapping at a bad price costs
+      principal — and a rebalance almost always needs a swap. So operator swaps do not run on trust.
+      They run behind a price oracle that fails closed.</p>
+    <div class="grid g2">
+      <div class="card">
+        <h3>Fail-closed, in the contract</h3>
+        <pre>no oracle wired        → <span class="err">OperatorSwapGuardRequired</span>
+no fresh feed for pair → <span class="err">OperatorSwapUnverified</span>
+pool off the reference → <span class="err">PriceOutOfBounds</span></pre>
+        <p class="small">The deviation threshold is <span class="num">100 bps</span> today: push the pool
+          more than 1% away from the Chainlink reference and the rebalance does not happen. The agent is
+          told to report and wait, not to retry in a loop.</p>
+      </div>
+      <div class="card">
+        <h3>Propose, simulate, execute</h3>
+        <p class="small"><span class="num ok">propose_*</span> builds calldata locally, simulates it and
+          returns a decoded plan. Nothing is signed. <span class="num ok">execute_*</span> re-simulates
+          that same intent at the <em>current</em> block, re-checks policy, and only then signs.</p>
+        <p class="small">Around it: whitelisted managers per chain, caps on operations per hour, legs per
+          call and per-token amounts, mandatory simulation. The operator key sits in an encrypted keystore
+          on your machine and never leaves the process.</p>
+      </div>
+    </div>
+    <p class="tiny">The manual makes the agent competent. The contract makes it safe — the operator role,
+      the oracle guard and the mandatory simulation hold even if the model ignores every word of it.</p>
+  </div>
+</section>
+
+<!-- 11 ──────────────────────────────────────────────────────────────────── -->
+<section class="slide">
+  <div class="wrap">
+    <div class="eyebrow">Overnight on Arbitrum</div>
+    <h2>The boring result is the one worth reporting</h2>
+    <p class="lead">Three positions, checked every 20 minutes. ETH fell 4.4% across the window, from
+      $1,952 to $1,866. The tightest position — a 0.05% ETH/USDC range 2,000 ticks wide — came within
+      4.3% of its upper boundary in the first hour, then drifted away from it all night.</p>
+    <div class="grid g4">
+      <div class="stat"><div class="k">ETH move</div><div class="v">−4.4%</div></div>
+      <div class="stat"><div class="k">Positions out of range</div><div class="v">0</div></div>
+      <div class="stat"><div class="k">Recenters fired</div><div class="v">0</div></div>
+      <div class="stat"><div class="k">Gas spent</div><div class="v">0</div></div>
+    </div>
+    <p class="small">The failure mode worth worrying about in agentic systems is not inaction — it is an
+      agent that finds something to do because doing something is what it is for. An eager rebalancer pays
+      gas and crosses the spread on every balancing swap until the position is a slow leak.
+      <strong>The threshold is the strategy.</strong></p>
+    <p class="tiny">Roughly sixty consecutive correct decisions to stay put. The positions total about $24 —
+      a testbed, and worth saying plainly rather than implying a fund.</p>
+  </div>
+</section>
+
+<!-- 12 ──────────────────────────────────────────────────────────────────── -->
+<section class="slide">
+  <div class="wrap">
+    <div class="eyebrow">Try it</div>
+    <h2>Open the app, or start from your agent</h2>
+    <div class="grid g2">
+      <div class="card">
+        <h3>Claude Code — skill and server in one step</h3>
+        <pre>/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json
+/plugin install unisafe@envelop</pre>
+        <h3 style="margin-top:8px">Codex, Cursor and other agents — the skill</h3>
+        <pre>npx skills add https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip</pre>
+      </div>
+      <div class="card">
+        <h3>What you supply</h3>
+        <ul>
+          <li>An RPC endpoint.</li>
+          <li>Your manager addresses.</li>
+          <li>An operator keystore — encrypted, on your machine.</li>
+        </ul>
+        <p class="small"><span class="num">@envelop/mcp-lp</span> is MIT licensed, ships as a single
+          self-contained ~2 MB binary with no runtime dependencies, and needs Node 20+.</p>
+        <p class="small"><a href="https://unisafe.envelop.is">unisafe.envelop.is</a> ·
+          <a href="https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp">setup, tools and safety model</a></p>
+      </div>
+    </div>
+    <p class="tiny">Envelop · Uniswap v4 · Ethereum, Unichain, Arbitrum, Base</p>
+  </div>
+</section>
+
+<script>
+  // Slide navigation. The rail doubles as the price-range bar: fill = how far through the deck,
+  // marker = the current slide's own edge, the same way a position card marks the live price.
+  const slides = [...document.querySelectorAll(".slide")];
+  const fill = document.getElementById("fill");
+  const marker = document.getElementById("marker");
+  const cur = document.getElementById("cur");
+  const pad = (n) => String(n).padStart(2, "0");
+
+  let index = 0;
+  function paint(i) {
+    index = i;
+    const p = slides.length > 1 ? (i / (slides.length - 1)) * 100 : 100;
+    fill.style.width = p + "%";
+    marker.style.left = "calc(" + p + "% - 1px)";
+    cur.textContent = pad(i + 1);
+  }
+
+  // Which slide occupies the middle of the viewport wins — proximity snapping can leave two visible.
+  const io = new IntersectionObserver(
+    (entries) => {
+      const best = entries.filter((e) => e.isIntersecting).sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+      if (best) paint(slides.indexOf(best.target));
+    },
+    { threshold: [0.35, 0.6, 0.9] }
+  );
+  slides.forEach((s) => io.observe(s));
+
+  function go(delta) {
+    const next = Math.min(slides.length - 1, Math.max(0, index + delta));
+    slides[next].scrollIntoView({ behavior: "smooth", block: "start" });
+    paint(next);
+  }
+
+  addEventListener("keydown", (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    switch (e.key) {
+      case "ArrowRight": case "ArrowDown": case "PageDown": case " ": e.preventDefault(); go(1); break;
+      case "ArrowLeft": case "ArrowUp": case "PageUp": e.preventDefault(); go(-1); break;
+      case "Home": e.preventDefault(); slides[0].scrollIntoView({ behavior: "smooth" }); paint(0); break;
+      case "End": e.preventDefault(); slides.at(-1).scrollIntoView({ behavior: "smooth" }); paint(slides.length - 1); break;
+    }
+  });
+
+  paint(0);
+</script>

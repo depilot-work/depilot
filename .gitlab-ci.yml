@@ -237,3 +237,41 @@ deploy:
   environment:
     name: unisafe
     url: https://unisafe.envelop.is
+
+# The slide deck (deck/) on GitLab Pages — a separate audience and a separate deployment from the app.
+#
+# `deck/**` is deliberately NOT in `.ci_paths`: a deck-only commit ships no code, so it must not run
+# the test/visual/mcp matrix or redeploy the app, and a code commit must not republish the deck.
+#
+# `pages.publish` points at deck/site rather than the repo's `public/` — that directory is Next's
+# static asset folder, and publishing it would serve the app's assets (skill zip included) from a
+# second origin.
+pages:
+  stage: deploy
+  tags:
+    - envshell-ha
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+      changes:
+        paths:
+          - "deck/**/*"
+  script:
+    # --check, not a rebuild: Pages serves the file that is in git, so the job's only duty is to prove
+    # that file still equals what deck/src/ produces. Rebuilding here would quietly paper over a
+    # template edit that was never rebuilt, and ship a deck nobody reviewed.
+    - >
+      docker run --rm
+      -u "$(id -u):$(id -g)"
+      -e HOME=/tmp
+      -v "$CI_PROJECT_DIR":/app -w /app
+      node:20-alpine
+      node deck/src/build.mjs --check
+  pages:
+    publish: deck/site
+  artifacts:
+    paths:
+      - deck/site
+    expire_in: 1 week
+  environment:
+    name: deck
+    url: $CI_PAGES_URL
