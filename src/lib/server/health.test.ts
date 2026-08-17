@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   aggregate,
+  checkerKeyMatches,
   buildVersion,
   discoveryChainIds,
   healthReport,
@@ -343,5 +344,34 @@ describe("healthReport", () => {
       await healthReport({ fetchImpl: upstream(), env: healthyEnv, log: (l) => quiet.push(l) });
       expect(quiet).toEqual([]);
     });
+  });
+});
+
+// Обход кэша — это ручка, которой можно нагрузить платные апстримы, поэтому её сравнение проверяется
+// не «работает ли», а «не пускает ли лишнего». Ошибка здесь дороже, чем в самих пробах: пробу видно
+// в отчёте, а дырявый секрет — нет.
+describe("checkerKeyMatches", () => {
+  it("пускает по точному совпадению", () => {
+    expect(checkerKeyMatches("s3cret", "s3cret")).toBe(true);
+  });
+
+  it("не пускает по неверному ключу той же длины", () => {
+    expect(checkerKeyMatches("s3creT", "s3cret")).toBe(false);
+  });
+
+  it("не пускает по префиксу и по более длинному ключу", () => {
+    expect(checkerKeyMatches("s3cre", "s3cret")).toBe(false);
+    expect(checkerKeyMatches("s3cret!", "s3cret")).toBe(false);
+  });
+
+  it("не пускает никого, когда секрет не задан — «обхода нет» это не «пускать всех»", () => {
+    expect(checkerKeyMatches("что угодно", undefined)).toBe(false);
+    expect(checkerKeyMatches("что угодно", "")).toBe(false);
+    expect(checkerKeyMatches(null, undefined)).toBe(false);
+  });
+
+  it("не пускает без заголовка, даже когда секрет задан", () => {
+    expect(checkerKeyMatches(null, "s3cret")).toBe(false);
+    expect(checkerKeyMatches("", "s3cret")).toBe(false);
   });
 });
