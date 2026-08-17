@@ -313,3 +313,21 @@ export async function healthReport(opts: ProbeOptions = {}): Promise<HealthRepor
     checks,
   };
 }
+
+/**
+ * Совпадает ли предъявленный ключ с ожидаемым. Вынесено сюда, а не оставлено в роуте, по той же
+ * причине, что и всё остальное в этом файле: гейт покрытия смотрит на `src/lib`, и логика, которую
+ * нельзя доказать тестом, рано или поздно оказывается неверной.
+ *
+ * Пустой ожидаемый ключ означает «обхода не существует» — это не «пускать всех».
+ *
+ * Сравнение за постоянное время избыточно для health-эндпойнта, и всё же сделано так: дешевле, чем
+ * потом объяснять на ревью, почему единственное сравнение секрета в кодовой базе — небрежное.
+ */
+export function checkerKeyMatches(given: string | null, expected: string | undefined): boolean {
+  if (!expected || !given) return false;
+  if (given.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < given.length; i++) diff |= given.charCodeAt(i) ^ expected.charCodeAt(i);
+  return diff === 0;
+}
