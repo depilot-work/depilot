@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { unstable_cache } from "next/cache";
 import { fetchPool, type PoolStats } from "@/lib/data/pools";
 import { fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
-import { resolvePoolApr } from "@/lib/data/poolApr";
+import { loadPoolView } from "@/lib/data/poolView";
 import { parseChainId } from "@/lib/server/chainRoute";
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 
@@ -52,23 +52,25 @@ export async function GET(
   // stale in windows ("bad indexers: … indexing_error" — Unichain was answering exactly that while
   // this was written), and letting it throw here would re-create the very dash task_056 exists to
   // remove, on the one chain that still has a subgraph. discoverPools has degraded this way since
-  // task_029; this route now does too.
-  let pool: WirePool = null;
-  let poolError: string | undefined;
-  try {
-    pool = await unstable_cache(
-      async (): Promise<WirePool> => {
-        const p = await fetchPool(chainId, poolId);
-        return p ? { ...p, liquidity: p.liquidity.toString() } : null;
-      },
-      ["pool", String(chainId), poolId.toLowerCase()],
-      { revalidate, tags: [`pool-${chainId}-${poolId.toLowerCase()}`] },
-    )();
-  } catch (e) {
-    poolError = e instanceof Error ? e.message : "pool fetch failed";
-  }
+  // task_029; this route did too, and since task_066 the degradation itself lives in
+  // `lib/data/poolView.ts`, shared with the page that renders the same pool.
+  //
+  // `loadCandidates` is deliberately not passed: the wire format of this route is fixed and the page
+  // is the only consumer that needs the gateway's metadata, so the API path keeps its single
+  // upstream call.
+  const view = await loadPoolView(chainId, poolId, {
+    loadPool: (c, id) =>
+      unstable_cache(
+        async () => fetchPool(c, id),
+        ["pool", String(c), id.toLowerCase()],
+        { revalidate, tags: [`pool-${c}-${id.toLowerCase()}`] },
+      )(),
+    loadGatewayAprs: cachedGatewayAprs,
+  });
 
-  const apr = await resolvePoolApr(chainId, poolId, pool, cachedGatewayAprs);
+  // `liquidity` is a bigint in PoolStats and not JSON-serialisable, so it crosses as a string.
+  const pool: WirePool = view.pool ? { ...view.pool, liquidity: view.pool.liquidity.toString() } : null;
+  const { apr, poolError } = view;
 
   // Only a total loss is a server error.
   if (poolError !== undefined && apr === undefined) {

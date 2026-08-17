@@ -118,6 +118,13 @@ test:
 # client must match, and a floating tag would silently re-baseline reality out from under the
 # snapshots. Bump both together.
 #
+# `rm -rf .next` первым делом (task_066): раннер шелловый и переиспользует $CI_PROJECT_DIR, а в
+# `.next/cache/fetch-cache` живут записи `unstable_cache`, переживающие пересборку. Когда меняется
+# ФОРМА кэшируемых данных, старые записи продолжают отвечать по-старому — сьют это уже поймал:
+# карточка пула отрисовалась с парой «?/?», потому что кэш отдавал версию записи без символов,
+# которых в ней тогда ещё не было. Прод от этого защищён (`.dockerignore` исключает `.next`), CI —
+# нет.
+#
 # CI=true is passed explicitly: `docker run` inherits nothing, and playwright.config.ts keys
 # `reuseExistingServer` off it. Without it the suite would attach to whatever happens to be on :3210
 # instead of building its own bundle — the exact stale-server trap documented in the audit.
@@ -150,7 +157,7 @@ visual:
       -e ARBITRUM_RPC_URL -e BASE_RPC_URL -e THEGRAPH_API_KEY
       -v "$CI_PROJECT_DIR":/app -w /app
       mcr.microsoft.com/playwright:v1.61.1-noble
-      sh -c "npm ci && npx playwright test"
+      sh -c "rm -rf .next && npm ci && npx playwright test"
   artifacts:
     # `when: always` — the report is worth keeping on success too (it carries the timings that say
     # whether the suite is drifting slower), and on failure it carries the actual/expected/diff PNGs

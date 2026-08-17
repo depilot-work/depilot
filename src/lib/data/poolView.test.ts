@@ -1,0 +1,183 @@
+import { describe, expect, it, vi } from "vitest";
+import { loadPoolView } from "@/lib/data/poolView";
+import type { PoolCandidate, PoolStats } from "@/lib/data/pools";
+
+// Этот файл существует ради одного класса ошибки: «источник не ответил» не должно превращаться в
+// «страница сломалась». Поэтому тесты проверяют не счастливый путь, а ступени вниз — и то, что
+// каждая следующая ступень отдаёт ровно столько правды, сколько есть.
+
+const POOL_ID = "0x77ea9d2be50eb3e82b62db928a1bcc573064dd2a14f5026847e755518c8659c9";
+
+const stats = (over: Partial<PoolStats> = {}): PoolStats =>
+  ({
+    poolId: POOL_ID,
+    currency0: "0x0000000000000000000000000000000000000001",
+    currency1: "0x0000000000000000000000000000000000000002",
+    symbol0: "USDC",
+    symbol1: "USDT",
+    decimals0: 6,
+    decimals1: 6,
+    fee: 100,
+    tickSpacing: 1,
+    hooks: "0x0000000000000000000000000000000000000000",
+    liquidity: 1n,
+    tick: 0,
+    token0Price: 1,
+    token1Price: 1,
+    tvlUsd: 1000,
+    tvlToken0: 500,
+    tvlToken1: 500,
+    volumeUsd: 10,
+    feesUsd: 1,
+    txCount: 5,
+    createdAt: 1_700_000_000,
+    days: [{ date: 1_700_000_000, volumeUsd: 10, feesUsd: 1, tvlUsd: 1000 }],
+    ...over,
+  }) as PoolStats;
+
+const candidate = (over: Partial<PoolCandidate> = {}): PoolCandidate => ({
+  poolId: POOL_ID,
+  currency0: "0x0000000000000000000000000000000000000001",
+  currency1: "0x0000000000000000000000000000000000000002",
+  fee: 100,
+  tickSpacing: 1,
+  hooks: "0x0000000000000000000000000000000000000000",
+  symbol0: "USDC",
+  symbol1: "USDT",
+  tvlUsd: 900,
+  ...over,
+});
+
+const noAprs = async () => ({});
+
+describe("loadPoolView", () => {
+  it("отдаёт запись сабграфа и не ходит в discovery, когда сабграф ответил", async () => {
+    const loadCandidates = vi.fn(async () => [candidate()]);
+    const view = await loadPoolView(130, POOL_ID, {
+      loadPool: async () => stats(),
+      loadGatewayAprs: noAprs,
+      loadCandidates,
+    });
+
+    expect(view.pool?.symbol0).toBe("USDC");
+    expect(view.poolError).toBeUndefined();
+    expect(view.facts).toBeUndefined();
+    // Запись сабграфа полнее по всем полям, так что второй источник не нужен — и не должен стоить
+    // лишнего похода наверх.
+    expect(loadCandidates).not.toHaveBeenCalled();
+  });
+
+  it("на отказе сабграфа сохраняет причину и подбирает кандидата — это и есть та самая деградация", async () => {
+    const view = await loadPoolView(130, POOL_ID, {
+      loadPool: async () => {
+        throw new Error("bad indexers: {0x3b9b…: Unavailable(too far behind)}");
+      },
+      loadGatewayAprs: async () => ({ [POOL_ID.toLowerCase()]: { aprPct: 3.5, tvlUsd: 900 } }),
+      loadCandidates: async () => [candidate()],
+    });
+
+    expect(view.pool).toBeNull();
+    expect(view.poolError).toMatch(/bad indexers/);
+    expect(view.facts?.symbol0).toBe("USDC");
+    expect(view.apr).toMatchObject({ pct: 3.5, windowDays: 1, source: "gateway" });
+  });
+
+  it("работает на сети без сабграфа вовсе: записи нет, ошибки тоже нет", async () => {
+    // Ethereum и Arbitrum: `V4_SUBGRAPH_IDS` для них пуст намеренно. До task_066 страница на этом
+    // основании не показывала карточку НИКОГДА, хотя гейтвей отвечал.
+    const view = await loadPoolView(42161, POOL_ID, {
+      loadPool: async () => null,
+      loadGatewayAprs: async () => ({ [POOL_ID.toLowerCase()]: { aprPct: 1.2 } }),
+      loadCandidates: async () => [candidate({ symbol0: "WETH", symbol1: "USDC" })],
+    });
+
+    expect(view.poolError).toBeUndefined();
+    expect(view.facts?.symbol0).toBe("WETH");
+    expect(view.apr?.source).toBe("gateway");
+  });
+
+  it("ищет кандидата без учёта регистра — poolId приходит из URL как есть", async () => {
+    const view = await loadPoolView(42161, POOL_ID.toUpperCase().replace("0X", "0x"), {
+      loadPool: async () => null,
+      loadGatewayAprs: noAprs,
+      loadCandidates: async () => [candidate()],
+    });
+    expect(view.facts).toBeDefined();
+  });
+
+  it("не выдумывает пул, которого не знает ни один источник", async () => {
+    const view = await loadPoolView(42161, POOL_ID, {
+      loadPool: async () => null,
+      loadGatewayAprs: noAprs,
+      loadCandidates: async () => [candidate({ poolId: "0xdeadbeef" })],
+    });
+    expect(view.facts).toBeUndefined();
+    expect(view.pool).toBeNull();
+  });
+
+  // Ради этого случая второй источник и появился. На Ethereum discovery отдаёт ОДИН пул — топ по
+  // TVL, — а пользователь приходит сюда по ссылке со своей позиции, то есть за другим пулом. До
+  // task_066 он видел «Pool not found», хотя гейтвей знал и пару, и TVL, и APR.
+  it("берёт метаданные из гейтвея, когда пула нет в узком списке discovery", async () => {
+    const view = await loadPoolView(1, POOL_ID, {
+      loadPool: async () => null,
+      loadCandidates: async () => [candidate({ poolId: "0xanother" })],
+      loadGatewayAprs: async () => ({
+        [POOL_ID.toLowerCase()]: {
+          tvlUsd: 8_790_018,
+          aprPct: 2.3,
+          symbol0: "USDC",
+          symbol1: "USDT",
+          currency0: "0x0000000000000000000000000000000000000001",
+          currency1: "0x0000000000000000000000000000000000000002",
+          fee: 100,
+        },
+      }),
+    });
+
+    expect(view.facts).toMatchObject({ symbol0: "USDC", symbol1: "USDT", tvlUsd: 8_790_018 });
+    // tickSpacing гейтвей не отдаёт, а его `fee` — эффективная комиссия, а не fee из PoolKey
+    // (task_021). Ни то, ни другое не выдумывается: карточка покажет «—» и не покажет процент.
+    expect(view.facts?.tickSpacing).toBeUndefined();
+    expect(view.facts?.fee).toBeUndefined();
+    expect(view.apr).toMatchObject({ pct: 2.3, source: "gateway" });
+  });
+
+  it("узкий список выигрывает у широкого: он несёт tickSpacing", async () => {
+    const view = await loadPoolView(42161, POOL_ID, {
+      loadPool: async () => null,
+      loadCandidates: async () => [candidate({ tickSpacing: 60 })],
+      loadGatewayAprs: async () => ({ [POOL_ID.toLowerCase()]: { symbol0: "GW", tvlUsd: 1 } }),
+    });
+    expect(view.facts?.tickSpacing).toBe(60);
+    expect(view.facts?.symbol0).toBe("USDC");
+  });
+
+  it("падение discovery не утаскивает за собой весь запрос", async () => {
+    const view = await loadPoolView(130, POOL_ID, {
+      loadPool: async () => {
+        throw new Error("subgraph error");
+      },
+      loadGatewayAprs: async () => ({ [POOL_ID.toLowerCase()]: { aprPct: 2 } }),
+      loadCandidates: async () => {
+        throw new Error("gateway down");
+      },
+    });
+
+    // Кандидата нет, но APR и причина отказа сабграфа сохранились: вызывающему есть что показать,
+    // и он покажет «Failed to load pool.» только когда не осталось вообще ничего.
+    expect(view.facts).toBeUndefined();
+    expect(view.apr?.pct).toBe(2);
+    expect(view.poolError).toBe("subgraph error");
+  });
+
+  it("без loadCandidates ведёт себя как раньше — это путь API-роута", async () => {
+    const view = await loadPoolView(130, POOL_ID, {
+      loadPool: async () => {
+        throw new Error("subgraph error");
+      },
+      loadGatewayAprs: noAprs,
+    });
+    expect(view).toEqual({ pool: null, facts: undefined, apr: undefined, poolError: "subgraph error" });
+  });
+});

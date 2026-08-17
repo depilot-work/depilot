@@ -3,44 +3,151 @@ import { TokenIcon } from "@/components/TokenIcon";
 import { BackButton } from "@/components/BackButton";
 import { Copyable } from "@/components/CopyButton";
 import { Stat, Field } from "@/components/ui/DataRow";
+import { unstable_cache } from "next/cache";
 import { SUPPORTED_CHAINS } from "@config/chains";
-import { V4_SUBGRAPH_IDS } from "@config/subgraphs";
+import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 import { aprWindowSuffix, fmtDate, fmtUsd, shortAddr } from "@/lib/format";
 import { feeAprPct } from "@/lib/valuation";
 import { fetchPool, type PoolStats } from "@/lib/data/pools";
+import { discoverPools } from "@/lib/data/discover";
+import { fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
+import { loadPoolView, type PoolFacts } from "@/lib/data/poolView";
+import type { PoolApr } from "@/lib/data/poolApr";
 
 // Server-rendered read-only pool card: stats come from the V4 subgraph on the server (the API key
 // stays server-side), so the client ships only the small interactive islands (copy, token icons,
 // back button) instead of the whole react-query fetch. Suspends on loading.tsx while fetching.
+//
+// Degrades in steps rather than to an error page (task_066). Until then this page gated on
+// `V4_SUBGRAPH_IDS[chainId]` and turned any subgraph failure into a red panel — so the card never
+// rendered at all on Ethereum, Arbitrum and Sepolia, which have no subgraph by design, and spent 29
+// hours saying "Failed to load pool." on Unichain while the gateway was answering fine. The API
+// route for the same pool degraded correctly the whole time; the shared logic now lives in
+// `lib/data/poolView.ts` so there is one implementation instead of two.
 export default async function PoolCardPage(props: { params: Promise<{ chainId: string; poolId: string }> }) {
   const params = await props.params;
   const chainId = Number(params.chainId);
   const poolId = params.poolId as Hex;
-  const hasSource = !!V4_SUBGRAPH_IDS[chainId];
 
-  let pool: PoolStats | null = null;
-  let failed = false;
-  if (hasSource) {
-    try {
-      pool = await fetchPool(chainId, poolId);
-    } catch {
-      failed = true;
-    }
-  }
+  const view = await loadPoolView(chainId, poolId, {
+    loadPool: (c, id) =>
+      unstable_cache(async () => fetchPool(c, id), ["page-pool", String(c), id.toLowerCase()], {
+        revalidate: 300,
+        tags: [`pool-${c}-${id.toLowerCase()}`],
+      })(),
+    loadGatewayAprs: (c) =>
+      unstable_cache(() => fetchGatewayPoolAprs(c), ["gateway-aprs", String(c)], {
+        revalidate: POOLS_REVALIDATE_SECONDS,
+        tags: [`gateway-aprs-${c}`],
+      })(),
+    // Тот же кэш и тот же TTL, что у /api/pools/<chain>: две поверхности не должны показывать разные
+    // числа по одному пулу в один момент — ради этого же в роуте выровнен TTL гейтвейного APR.
+    loadCandidates: (c) =>
+      unstable_cache(async () => (await discoverPools(c)).pools, ["discovery", String(c)], {
+        revalidate: POOLS_REVALIDATE_SECONDS,
+        tags: [`discovery-${c}`],
+      })(),
+  });
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <BackButton />
       <h1 className="text-lg font-semibold">Pool</h1>
-      {!hasSource ? (
-        <div className="panel p-6 text-warn">No pool index (subgraph) for this chain.</div>
-      ) : failed ? (
+      {view.pool ? (
+        <PoolCard chainId={chainId} pool={view.pool} />
+      ) : view.facts ? (
+        <PartialPoolCard chainId={chainId} poolId={poolId} facts={view.facts} apr={view.apr} />
+      ) : view.poolError ? (
         <div className="panel p-6 text-danger">Failed to load pool.</div>
-      ) : !pool ? (
-        <div className="panel p-6 text-muted">Pool not found.</div>
       ) : (
-        <PoolCard chainId={chainId} pool={pool} />
+        <div className="panel p-6 text-muted">Pool not found.</div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Карточка по тому, что известно без сабграфа: пара, fee, tickSpacing, TVL и APR с гейтвея.
+ *
+ * Это не «ошибка пожиже», а честный ответ: на трёх сетях из пяти сабграфа нет по устройству
+ * (`config/subgraphs.ts`), и другого источника у них не будет никогда. Раньше здесь показывалась
+ * панель «No pool index (subgraph) for this chain.» — формально правдивая и практически бесполезная,
+ * потому что данные для половины карточки всё это время лежали в гейтвее.
+ */
+function PartialPoolCard({
+  chainId,
+  poolId,
+  facts,
+  apr,
+}: {
+  chainId: number;
+  poolId: Hex;
+  facts: PoolFacts;
+  apr?: PoolApr;
+}) {
+  const explorer = SUPPORTED_CHAINS.find((c) => c.id === chainId)?.blockExplorers?.default?.url;
+  const sym0 = facts.symbol0 ?? (facts.currency0 ? shortAddr(facts.currency0) : "?");
+  const sym1 = facts.symbol1 ?? (facts.currency1 ? shortAddr(facts.currency1) : "?");
+
+  return (
+    <div className="space-y-4">
+      <div className="panel p-4">
+        <div className="flex items-center gap-3">
+          <div className="flex -space-x-2">
+            <TokenIcon address={(facts.currency0 ?? "0x") as `0x${string}`} symbol={sym0} chainId={chainId} size={28} />
+            <TokenIcon address={(facts.currency1 ?? "0x") as `0x${string}`} symbol={sym1} chainId={chainId} size={28} />
+          </div>
+          <div>
+            <div className="text-base font-bold">
+              {sym0}/{sym1}
+              {facts.fee !== undefined && <span className="ml-2 text-sm text-muted">{facts.fee / 10000}%</span>}
+            </div>
+            <div className="num text-xs text-muted">
+              <Copyable value={poolId}>poolId {shortAddr(poolId, 10, 6)}</Copyable>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Stat label="TVL" value={facts.tvlUsd !== undefined ? fmtUsd(facts.tvlUsd) : "—"} />
+        <Stat
+          label="Fee APR"
+          value={apr ? `${apr.pct.toFixed(2)}%${aprWindowSuffix(apr.windowDays)}` : "—"}
+        />
+        <Stat label="Tick spacing" value={facts.tickSpacing !== undefined ? String(facts.tickSpacing) : "—"} />
+        <Stat
+          label="Hooks"
+          value={
+            facts.hooks === undefined
+              ? "—"
+              : facts.hooks === "0x0000000000000000000000000000000000000000"
+                ? "none"
+                : shortAddr(facts.hooks)
+          }
+        />
+      </div>
+
+      {/* Прямо сказать, чего здесь нет и почему. Пустая таблица истории читалась бы как «комиссий не
+          было», а это другое утверждение: гейтвей отдаёт только сегодняшний объём, дневных точек у
+          него нет вовсе. */}
+      <div className="panel p-4 text-sm text-muted">
+        Fee history is unavailable for this chain: it has no V4 analytics index, and the fallback
+        source reports only the last 24 hours. TVL and APR above come from that source.
+      </div>
+
+      <div className="flex flex-wrap gap-3 text-xs">
+        {explorer && facts.currency0 && (
+          <a className="text-accent hover:underline" target="_blank" rel="noopener noreferrer" href={`${explorer}/address/${facts.currency0}`}>
+            {sym0} ↗
+          </a>
+        )}
+        {explorer && facts.currency1 && (
+          <a className="text-accent hover:underline" target="_blank" rel="noopener noreferrer" href={`${explorer}/address/${facts.currency1}`}>
+            {sym1} ↗
+          </a>
+        )}
+      </div>
     </div>
   );
 }
