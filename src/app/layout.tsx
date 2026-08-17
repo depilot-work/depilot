@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Space_Grotesk, Hanken_Grotesk, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { Providers } from "./providers";
 import { Header } from "@/components/Header";
@@ -9,9 +9,35 @@ import { GoogleTagManager } from "@next/third-parties/google";
 import { APP_DESCRIPTION, APP_KEYWORDS, APP_NAME, APP_SUMMARY, APP_TAGLINE, BASE_APP_ID, ENVELOP_URL, GTM_ID, SITE_URL } from "@config/app";
 
 // Redesign typography: Space Grotesk (display), Hanken Grotesk (body), JetBrains Mono (data).
-const display = Space_Grotesk({ subsets: ["latin"], weight: ["500", "600", "700"], variable: "--font-display" });
-const sans = Hanken_Grotesk({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-sans" });
-const mono = JetBrains_Mono({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-mono" });
+//
+// Файлы лежат в репозитории, а не тянутся с fonts.gstatic.com. Причина не эстетическая: с
+// `next/font/google` шрифты скачиваются НА ЭТАПЕ СБОРКИ, и у Turbopack недоставленный .woff2
+// деградирует не в предупреждение, а в `Module not found`. Один 404 у Google 2026-08-11 превратился
+// в 18 ошибок и остановленную сборку — визуальный сьют не собрал приложение и молчал шесть суток,
+// а тот же отказ роняет сборку образа в `deploy`. Успех сборки не должен зависеть от доступности
+// чужого хоста.
+//
+// Все три файла — ВАРИАТИВНЫЕ, латиница: одно семейство = один файл на все веса, поэтому
+// перечислять `weight` больше не нужно, а диапазон объявляется строкой. Взяты из `deck/src/fonts/`,
+// где та же проблема была решена неделей раньше.
+const display = localFont({
+  src: "./fonts/space-grotesk-latin.woff2",
+  weight: "400 700",
+  display: "swap",
+  variable: "--font-display",
+});
+const sans = localFont({
+  src: "./fonts/hanken-grotesk-latin.woff2",
+  weight: "100 900",
+  display: "swap",
+  variable: "--font-sans",
+});
+const mono = localFont({
+  src: "./fonts/jetbrains-mono-latin.woff2",
+  weight: "100 800",
+  display: "swap",
+  variable: "--font-mono",
+});
 
 const TITLE = `${APP_NAME} — ${APP_TAGLINE}`;
 
