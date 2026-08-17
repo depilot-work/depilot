@@ -39,6 +39,11 @@ export default function GlobalError({ error }: { error: Error & { digest?: strin
               so re-rendering it — which is all a soft navigation would do — is the least likely
               thing to work. */}
           <button
+            // Правило @next/next/no-location-assign-relative-destination (новое в next 16.3)
+            // советует здесь router.push или redirect. Это неверный совет именно для этого места:
+            // граница последней надежды сработала на падении корневого layout, а мягкая навигация
+            // перерисует тот самый layout, который только что упал. Нужна полная перезагрузка.
+            // eslint-disable-next-line @next/next/no-location-assign-relative-destination
             onClick={() => window.location.assign("/")}
             style={{
               border: "none",
