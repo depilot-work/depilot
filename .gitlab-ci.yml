@@ -62,6 +62,17 @@ variables:
 # green and failed at deploy. It also covers the `prebuild` generator (skill zip + marketplace copy),
 # which is why the separate gen:agent-dist run it replaced is gone.
 #
+# `scripts/audit-gate.mjs` стоит сразу после установки и до линта, чтобы причина падения была видна
+# первой строкой, а не в конце трёхминутного лога. Он падает только на high/critical в рантайме —
+# dev-зависимости и moderate его не трогают.
+#
+# Не голый `npm audit --audit-level=high`: два high (axios и ws под стеком wagmi 2) остаются
+# принятым риском до миграции на wagmi 3, и голая команда падала бы на них каждый прогон. Всегда
+# красный ворот отключают через неделю, и становится как было — а было плохо: ворота не существовало
+# вовсе, и в прод уехало 8 high, включая адвизори против самого Next про путаницу кэша тел
+# POST-запросов (наши /api/rpc и /api/client-error — ровно такие маршруты). Поэтому принятое
+# перечислено поимённо, с причиной и условием снятия, а всё остальное валит сборку.
+#
 # Only `npm run coverage` runs, not `test:run` before it: `vitest run --coverage` is a strict superset
 # of `vitest run`, so the pair was executing the whole suite twice.
 # Both installs, deliberately: `npm run coverage` runs two vitest projects, and the mcp one resolves
@@ -83,7 +94,7 @@ test:
       -e HOME=/tmp -e npm_config_cache=/tmp/.npm
       -v "$CI_PROJECT_DIR":/app -w /app
       node:20-alpine
-      sh -c "npm ci && (cd mcp && npm ci) && npm run lint && npm run typecheck && npm run coverage && npm run build"
+      sh -c "npm ci && (cd mcp && npm ci) && node scripts/audit-gate.mjs && npm run lint && npm run typecheck && npm run coverage && npm run build"
 
 # Visual regression — 11 routes × 2 modes × 2 devices, diffed against the committed baselines.
 #
