@@ -1,6 +1,7 @@
 import { CHAIN_BY_ID, RPC_ENV_BY_CHAIN_ID } from "@config/chains";
 import { deploymentAddresses } from "@/lib/contracts";
 import { v4SubgraphUrl, V4_SUBGRAPH_IDS } from "@config/subgraphs";
+import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 
 // The probes behind GET /api/health. They answer the question the landing page cannot: not "did
 // something respond" but "are the things this app reads from actually answering". A 200 from `/`
@@ -270,10 +271,39 @@ export async function probeDiscovery(chainId: number, opts: ProbeOptions = {}): 
     });
     if (!res.ok) return { ok: false, detail: `pools HTTP ${res.status}` };
 
-    const body = (await res.json()) as { pools?: unknown[]; source?: string; stale?: boolean };
+    const body = (await res.json()) as {
+      pools?: unknown[];
+      source?: string;
+      stale?: boolean;
+      updatedAt?: number;
+    };
     const count = Array.isArray(body.pools) ? body.pools.length : 0;
     if (count === 0) return { ok: false, detail: `no pools (source ${body.source ?? "?"})` };
-    return { ok: true, detail: `${count} pools via ${body.source ?? "?"}${body.stale ? " (stale)" : ""}` };
+
+    // Возраст снимка, а не его наличие. Пять суток подряд эта проба была зелёной, пока фоновая
+    // ревалидация падала 561 раз в сутки и витрина отдавала запись четырёхчасовой давности при
+    // часовом TTL (task_072). Никакой другой наблюдатель этого тоже не видел: `failed[]` пуст,
+    // синтетика 863/863 OK.
+    //
+    // Заметить это по `body.stale` нельзя: `unstable_cache` отдаёт просроченную запись по УСПЕШНОЙ
+    // ветке, а `stale: true` выставляется только когда исключение доходит до обработчика запроса.
+    // При фоновом обновлении оно туда не доходит. Единственный признак, который переживает это
+    // устройство, — время.
+    const ageMin = typeof body.updatedAt === "number" ? Math.round((now() - body.updatedAt) / 60_000) : null;
+    const age = ageMin === null ? "" : `, snapshot ${ageMin}m old`;
+    const source = `${count} pools via ${body.source ?? "?"}${body.stale ? " (stale)" : ""}`;
+
+    // Порог — два TTL. Одного мало: ленивая ревалидация по устройству догоняет с опозданием, и запись
+    // штатно живёт дольше своего TTL, пока за ней никто не пришёл. Два — первое приближение, уточнять
+    // по факту первых ложных срабатываний, а не заранее.
+    //
+    // `critical` при этом остаётся true (проба про доступность продукта), но устаревший снимок сам по
+    // себе продукт не ломает — пулы отдаются. Поэтому красным он делает пробу, а не весь отчёт: у
+    // `aggregate` одна красная критичная проба из нескольких даёт `degraded`, а не `fail`.
+    if (ageMin !== null && ageMin * 60_000 > 2 * POOLS_REVALIDATE_SECONDS * 1000) {
+      return { ok: false, detail: `${source}${age} — stale beyond 2x TTL` };
+    }
+    return { ok: true, detail: `${source}${age}` };
   });
 }
 
