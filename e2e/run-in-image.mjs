@@ -14,7 +14,14 @@
 // the wrong height" tempts you into blaming the renderer.
 //
 // Note the `.env` in the working copy comes along through the volume mount — that is what makes a
-// local run see live data, and what CI has to be given explicitly.
+// local run see live data, and what CI has to be given explicitly (six `-e` names in the job).
+//
+// WHAT THIS SCRIPT MUST KEEP IN STEP WITH `.gitlab-ci.yml`. The promise above — "reproduce a CI-only
+// failure without pushing" — is only true while the two invocations match. They did not, and it cost
+// six days: task_066 hardened the job with `rm -rf .next` and left this script alone, so a local run
+// could reuse a stale `.next/cache/fetch-cache` and render the PREVIOUS shape of a page. That is
+// exactly what happened to `pool · retail` on desktop — green here, red in CI on the same commit,
+// and `allow_failure: true` kept the red out of sight. Change the job, change this line.
 
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -31,9 +38,11 @@ const gid = process.getgid?.() ?? 0;
 const cwd = process.cwd();
 const passthrough = process.argv.slice(2).join(" ");
 
+// `rm -rf .next` first, for the same reason CI does it: the Data Cache on disk outlives a code
+// change, and `unstable_cache` will happily answer from a record written by the previous revision.
 // `npm ci` inside the container, exactly like the job: the image ships a different Node major than
 // the host, and reusing a host-built node_modules is the second way to make a run non-reproducible.
-const script = `npm ci && npx playwright test ${passthrough}`.trim();
+const script = `rm -rf .next && npm ci && npx playwright test ${passthrough}`.trim();
 
 const args = [
   "run",
