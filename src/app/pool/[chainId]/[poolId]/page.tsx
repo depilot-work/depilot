@@ -8,10 +8,11 @@ import { SUPPORTED_CHAINS } from "@config/chains";
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 import { aprWindowSuffix, fmtDate, fmtUsd, shortAddr } from "@/lib/format";
 import { feeAprPct } from "@/lib/valuation";
-import { fetchPool, type PoolStats } from "@/lib/data/pools";
+import { type PoolStats } from "@/lib/data/pools";
 import { discoverPools } from "@/lib/data/discover";
 import { fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
 import { loadPoolView, type PoolFacts } from "@/lib/data/poolView";
+import { cachedPoolLoader } from "@/lib/data/poolCache";
 import type { PoolApr } from "@/lib/data/poolApr";
 
 // Server-rendered read-only pool card: stats come from the V4 subgraph on the server (the API key
@@ -30,11 +31,10 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
   const poolId = params.poolId as Hex;
 
   const view = await loadPoolView(chainId, poolId, {
-    loadPool: (c, id) =>
-      unstable_cache(async () => fetchPool(c, id), ["page-pool", String(c), id.toLowerCase()], {
-        revalidate: 300,
-        tags: [`pool-${c}-${id.toLowerCase()}`],
-      })(),
+    // Кэш и конвертация `bigint` -> строка живут одной функцией (task_074): `unstable_cache` пишет
+    // запись через `JSON.stringify`, а `PoolStats.liquidity` — `bigint`, на котором тот бросает.
+    // Здесь это уже ломалось — молча, потому что ответ оставался корректным, а не наполнялся кэш.
+    loadPool: cachedPoolLoader(unstable_cache, { keyPrefix: "page-pool", revalidate: 300 }),
     loadGatewayAprs: (c) =>
       unstable_cache(() => fetchGatewayPoolAprs(c), ["gateway-aprs", String(c)], {
         revalidate: POOLS_REVALIDATE_SECONDS,
