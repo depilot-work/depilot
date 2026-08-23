@@ -28,6 +28,56 @@ const check = (over: Partial<HealthCheck> = {}): HealthCheck => ({
 const jsonResponse = (body: unknown, status = 200) =>
   ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
 
+describe("probeDiscovery — возраст снимка", () => {
+  const jsonPools = (over: Record<string, unknown> = {}) =>
+    jsonResponse({ pools: [{ poolId: "0x1" }], source: "gateway", ...over });
+
+  it("краснеет на снимке старше двух TTL, даже когда пулы отдаются", async () => {
+    // Состояние 2026-08-21: витрина отвечала 200 с одним пулом из записи четырёхчасовой давности при
+    // TTL в час, ревалидация падала 561 раз в сутки, а `failed[]` был пуст. ДО task_072 ЭТОТ ТЕСТ
+    // ПАДАЕТ: старая проба смотрела только на длину списка.
+    const now = () => 1_700_000_000_000;
+    const fetchImpl = vi.fn(async () => jsonPools({ updatedAt: now() - 4 * 3600_000 }));
+    const out = await probeDiscovery(1, { fetchImpl: fetchImpl as unknown as typeof fetch, now });
+
+    expect(out.ok).toBe(false);
+    expect(out.detail).toContain("240m old");
+    expect(out.detail).toContain("stale beyond 2x TTL");
+  });
+
+  it("не краснеет на снимке в пределах порога: ленивая ревалидация штатно опаздывает", async () => {
+    const now = () => 1_700_000_000_000;
+    const fetchImpl = vi.fn(async () => jsonPools({ updatedAt: now() - 90 * 60_000 }));
+    const out = await probeDiscovery(1, { fetchImpl: fetchImpl as unknown as typeof fetch, now });
+
+    expect(out.ok).toBe(true);
+    expect(out.detail).toContain("90m old");
+  });
+
+  it("называет возраст и когда всё хорошо — иначе по detail не отличить свежее от последнего уцелевшего", async () => {
+    const now = () => 1_700_000_000_000;
+    const fetchImpl = vi.fn(async () => jsonPools({ updatedAt: now() - 60_000 }));
+    const out = await probeDiscovery(1, { fetchImpl: fetchImpl as unknown as typeof fetch, now });
+
+    expect(out).toMatchObject({ ok: true });
+    expect(out.detail).toBe("1 pools via gateway, snapshot 1m old");
+  });
+
+  it("без updatedAt ведёт себя как раньше: отсутствие поля не повод краснеть", async () => {
+    const fetchImpl = vi.fn(async () => jsonPools());
+    const out = await probeDiscovery(1, { fetchImpl: fetchImpl as unknown as typeof fetch });
+
+    expect(out).toMatchObject({ ok: true, detail: "1 pools via gateway" });
+  });
+
+  it("пустой ответ по-прежнему краснит раньше проверки возраста", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ pools: [], source: "empty", updatedAt: 0 }));
+    const out = await probeDiscovery(1, { fetchImpl: fetchImpl as unknown as typeof fetch });
+
+    expect(out).toMatchObject({ ok: false, detail: "no pools (source empty)" });
+  });
+});
+
 describe("aggregate", () => {
   it("is ok when every critical check passed", () => {
     expect(aggregate([check(), check({ ok: false, critical: false })])).toBe("ok");

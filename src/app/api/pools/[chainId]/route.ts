@@ -3,6 +3,7 @@ import { unstable_cache } from "next/cache";
 import { parseChainId } from "@/lib/server/chainRoute";
 import { discoverPools, type DiscoveryProbe, type DiscoveryResult } from "@/lib/data/discover";
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
+import { logHealthLine } from "@/lib/server/healthLog";
 
 // Hourly-cached, server-side stable/stable V4 pool discovery for the create flow. The browser GETs
 // /api/pools/<chainId>; the result is recomputed at most once per hour (Next Data Cache), so the
@@ -30,11 +31,48 @@ class EmptyDiscovery extends Error {
 }
 
 // Per-chain cached discovery. unstable_cache keys on (chainId, stableOnly); the hour TTL drives refresh.
+//
+// The throw is logged before it leaves, and that is the whole of task_072's second half. When this
+// function runs in the FOREGROUND the caller below catches it and answers from `lastGood` with
+// `stale: true` — visible. When it runs as unstable_cache's BACKGROUND revalidation, the exception
+// never reaches a request handler: Next swallows it, the cache keeps serving the expired entry, and
+// the only trace is a line Next itself prints to a 2 MB ring that dies with the container. That is
+// how 717 failures over 72 hours produced `failed: []`, `health.probe.failed` empty and 863 green
+// synthetic runs.
+//
+// Logging here rather than at the call site is deliberate: this is the one place both paths pass
+// through. The sink is the durable NDJSON of task_063, so the record outlives the deploy that would
+// otherwise erase it.
 function cachedDiscover(chainId: number, stableOnly: boolean) {
   return unstable_cache(
     async () => {
-      const r = await discoverPools(chainId, { stableOnly });
-      if (r.pools.length === 0) throw new EmptyDiscovery(r.tried); // never cache a blank chain
+      const key = `${stableOnly ? "stable-pools" : "all-pools"},${chainId}`;
+      let r;
+      try {
+        r = await discoverPools(chainId, { stableOnly });
+      } catch (e) {
+        logHealthLine(
+          JSON.stringify({
+            evt: "cache.revalidate.failed",
+            key,
+            reason: e instanceof Error ? e.message : "discovery failed",
+            version: process.env.APP_COMMIT || "dev",
+          }),
+        );
+        throw e;
+      }
+      if (r.pools.length === 0) {
+        logHealthLine(
+          JSON.stringify({
+            evt: "cache.revalidate.failed",
+            key,
+            reason: "discovery returned no pools",
+            tried: r.tried,
+            version: process.env.APP_COMMIT || "dev",
+          }),
+        );
+        throw new EmptyDiscovery(r.tried); // never cache a blank chain
+      }
       return { ...r, updatedAt: Date.now() };
     },
     [stableOnly ? "stable-pools" : "all-pools", String(chainId)],
