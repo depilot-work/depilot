@@ -20,14 +20,50 @@
 #   MAINNET_RPC_URL, ARBITRUM_RPC_URL, BASE_RPC_URL,
 #   UNICHAIN_RPC_URL, UNICHAIN_SEPOLIA_RPC_URL   server-side RPC endpoints (runtime)
 
+# Порядок стадий — про то, что блокирует выкатку, а не про то, что важнее.
+#
+# `visual` стоит ПОСЛЕ `deploy` намеренно: у него `allow_failure: true`, то есть гейтом он не является
+# ни в каком виде — но, стоя перед деплоем, задерживал прод примерно на 8 минут (5 минут работы плюс
+# ~3,5 минуты, которые джоба просто ждёт подхвата раннером). Справочная проверка не должна стоять на
+# пути выкатки.
+#
+# ЕСЛИ `allow_failure` СНИМУТ (см. комментарий над самой джобой — это испытательный срок, а не
+# постоянная настройка), порядок надо пересмотреть: блокирующая проверка после деплоя ловит регресс
+# уже в проде. Тогда либо возвращать `visual` перед `deploy`, либо сознательно принять модель
+# «выкатываем и ловим следом».
 stages:
   - test
+  - deploy
   - visual
   - mcp
-  - deploy
 
 variables:
   APP_DIR: /home/devops/unisafe
+
+# Какие пайплайны вообще запускать.
+#
+# Ветка с открытым MR своего пайплайна не получает: его получает сам MR. До этого правила один пуш
+# заводил два пайплайна, они делили единственный раннер (shell, `concurrent = 1`), и master стоял в
+# очереди за ветками — 2026-08-23 джоба `test` для master прождала 764 с при 214 с работы.
+#
+# Второй эффект важнее очереди. Ветка удаляется при мерже, и пайплайн ветки, не успевший стартовать,
+# падает на `fatal: couldn't find remote ref` — красным, хотя код зелёный: за один день так покраснели
+# два пайплайна из шести. Список красного, которое ничего не значит, обходится дорого — настоящий
+# провал `visual` прожил незамеченным шесть дней (task_073, hygiene п.12). Пайплайн MR переживает
+# удаление ветки и остаётся честным сигналом.
+workflow:
+  rules:
+    # MR — основной путь для любой ветки.
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    # master и теги — всегда, независимо от MR.
+    - if: '$CI_COMMIT_BRANCH == "master"'
+    - if: '$CI_COMMIT_TAG'
+    # Ветка, по которой MR уже открыт: дубликат только занял бы раннер.
+    - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS'
+      when: never
+    # Ветка без MR — как раньше.
+    - if: '$CI_COMMIT_BRANCH'
+
 
 # Paths whose changes should run CI. Anything NOT listed here — docs (**/*.md, docs/**), planning
 # notes + design screenshots (tasks/**), and analytics/ tooling (eslint-ignored, not typechecked/
@@ -88,6 +124,12 @@ test:
   tags:
     - envshell-ha
   rules:
+    # Две ветки правила, а не одна: в MR-пайплайне `$CI_COMMIT_BRANCH` ПУСТ, и без первой строки
+    # джоба не запустилась бы вовсе. В MR `changes` считается относительно целевой ветки — это ближе
+    # к вопросу «что привносит этот MR», чем сравнение с предыдущим коммитом.
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths: *ci_paths
     - if: '$CI_COMMIT_BRANCH'
       changes:
         paths: *ci_paths
@@ -95,10 +137,16 @@ test:
     - >
       docker run --rm
       -u "$(id -u):$(id -g)"
-      -e HOME=/tmp -e npm_config_cache=/tmp/.npm
+      -e HOME=/tmp -e npm_config_cache=/npm-cache -v /home/gitlab-runner/.npm-cache:/npm-cache
       -v "$CI_PROJECT_DIR":/app -w /app
       node:20-alpine
-      sh -c "npm ci && (cd mcp && npm ci) && node scripts/audit-gate.mjs && npm run lint && npm run typecheck && npm run coverage && npm run build"
+      sh -c "npm ci --prefer-offline --no-audit --fund=false && (cd mcp && npm ci --prefer-offline --no-audit --fund=false) && node scripts/audit-gate.mjs && npm run lint && npm run typecheck && npm run coverage && npm run build && cd mcp && npm run typecheck && npm run selftest && npm run check:skill && npm run build"
+  artifacts:
+    # Бандл MCP собирается здесь же: сломанный бандл — или секрет, утёкший в него (build.mjs сканирует
+    # ключи провайдеров), — должен падать на ветке, а не в момент публикации по тегу.
+    paths:
+      - mcp/dist/
+    expire_in: 1 week
 
 # Visual regression — 11 routes × 2 modes × 2 devices, diffed against the committed baselines.
 #
@@ -145,6 +193,12 @@ visual:
     - envshell-ha
   allow_failure: true
   rules:
+    # Две ветки правила, а не одна: в MR-пайплайне `$CI_COMMIT_BRANCH` ПУСТ, и без первой строки
+    # джоба не запустилась бы вовсе. В MR `changes` считается относительно целевой ветки — это ближе
+    # к вопросу «что привносит этот MR», чем сравнение с предыдущим коммитом.
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        paths: *ci_paths
     - if: '$CI_COMMIT_BRANCH'
       changes:
         paths: *ci_paths
@@ -152,7 +206,7 @@ visual:
     - >
       docker run --rm
       -u "$(id -u):$(id -g)"
-      -e HOME=/tmp -e npm_config_cache=/tmp/.npm -e CI=true
+      -e HOME=/tmp -e npm_config_cache=/npm-cache -v /home/gitlab-runner/.npm-cache:/npm-cache -e CI=true
       -e MAINNET_RPC_URL -e UNICHAIN_RPC_URL -e UNICHAIN_SEPOLIA_RPC_URL
       -e ARBITRUM_RPC_URL -e BASE_RPC_URL -e THEGRAPH_API_KEY
       -v "$CI_PROJECT_DIR":/app -w /app
@@ -166,35 +220,6 @@ visual:
     paths:
       - playwright-report/
       - test-results/
-    expire_in: 1 week
-
-# Typecheck the standalone MCP operator package (mcp/). It's a separate npm package with its own
-# deps (@modelcontextprotocol/sdk, zod v4) and tsconfig, deliberately EXCLUDED from the root tsconfig
-# so `npm run typecheck` above doesn't try to compile it without its deps. Its files resolve zod v4
-# from mcp/node_modules while the reused ../src/lib/planner resolves viem/zod v3 from the repo root —
-# hence both installs. Own stage (not a second job in `test`) so it never races the `test` job over
-# the shared $CI_PROJECT_DIR node_modules on the shell runner.
-mcp-typecheck:
-  stage: mcp
-  tags:
-    - envshell-ha
-  rules:
-    - if: '$CI_COMMIT_BRANCH'
-      changes:
-        paths: *ci_paths
-  script:
-    # Also builds the npm artifact so a broken bundle (or a secret leaking into it — build.mjs scans
-    # for provider keys and assigned secrets) fails on the branch, not at publish time.
-    - >
-      docker run --rm
-      -u "$(id -u):$(id -g)"
-      -e HOME=/tmp -e npm_config_cache=/tmp/.npm
-      -v "$CI_PROJECT_DIR":/app -w /app
-      node:20-alpine
-      sh -c "npm ci && cd mcp && npm ci && npm run typecheck && npm run selftest && npm run check:skill && npm run build"
-  artifacts:
-    paths:
-      - mcp/dist/
     expire_in: 1 week
 
 # Publish @envelop/mcp-lp to this project's npm Package Registry on a `mcp-v<version>` tag. GitLab only
@@ -211,7 +236,7 @@ mcp-publish:
     - >
       docker run --rm
       -u "$(id -u):$(id -g)"
-      -e HOME=/tmp -e npm_config_cache=/tmp/.npm
+      -e HOME=/tmp -e npm_config_cache=/npm-cache -v /home/gitlab-runner/.npm-cache:/npm-cache
       -e CI_SERVER_HOST="$CI_SERVER_HOST" -e CI_PROJECT_ID="$CI_PROJECT_ID" -e CI_JOB_TOKEN="$CI_JOB_TOKEN"
       -e CI_COMMIT_TAG="$CI_COMMIT_TAG"
       -v "$CI_PROJECT_DIR":/app -w /app
