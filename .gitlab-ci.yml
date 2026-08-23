@@ -39,6 +39,19 @@ stages:
 
 variables:
   APP_DIR: /home/devops/unisafe
+  # Кэш npm живёт на диске бокса и переживает `docker run --rm`. До этого он указывал в `/tmp`
+  # ВНУТРИ контейнера, то есть выбрасывался вместе с ним, и каждый `npm ci` качал 1035 пакетов
+  # заново — около 120 с на пайплайн в трёх джобах.
+  #
+  # Каталог создаётся джобой, а не руками на хосте, и это не мелочь: первая версия этой правки
+  # монтировала несуществующий путь, Docker создал его от root, а контейнер идёт под `--user`
+  # gitlab-runner — `npm error errno EACCES`, пайплайн умер за 5,8 с. `mkdir` в `before_script`
+  # выполняет shell-раннер, то есть тот же пользователь, под которым идёт `docker run`: владелец
+  # всегда правильный, и на новом боксе тоже.
+  #
+  # Бинд-маунт, а не `cache:` GitLab: `node_modules` между alpine (musl) и noble (glibc) непереносим,
+  # а кэш npm хранит тарболы и переносим между ними.
+  NPM_CACHE_DIR: $HOME/.cache/npm-unisafe
 
 # Какие пайплайны вообще запускать.
 #
@@ -133,11 +146,13 @@ test:
     - if: '$CI_COMMIT_BRANCH'
       changes:
         paths: *ci_paths
+  before_script:
+    - mkdir -p "$NPM_CACHE_DIR"
   script:
     - >
       docker run --rm
       -u "$(id -u):$(id -g)"
-      -e HOME=/tmp -e npm_config_cache=/npm-cache -v /home/gitlab-runner/.npm-cache:/npm-cache
+      -e HOME=/tmp -e npm_config_cache=/npm-cache -v "$NPM_CACHE_DIR":/npm-cache
       -v "$CI_PROJECT_DIR":/app -w /app
       node:20-alpine
       sh -c "npm ci --prefer-offline --no-audit --fund=false && (cd mcp && npm ci --prefer-offline --no-audit --fund=false) && node scripts/audit-gate.mjs && npm run lint && npm run typecheck && npm run coverage && npm run build && cd mcp && npm run typecheck && npm run selftest && npm run check:skill && npm run build"
@@ -202,11 +217,13 @@ visual:
     - if: '$CI_COMMIT_BRANCH'
       changes:
         paths: *ci_paths
+  before_script:
+    - mkdir -p "$NPM_CACHE_DIR"
   script:
     - >
       docker run --rm
       -u "$(id -u):$(id -g)"
-      -e HOME=/tmp -e npm_config_cache=/npm-cache -v /home/gitlab-runner/.npm-cache:/npm-cache -e CI=true
+      -e HOME=/tmp -e npm_config_cache=/npm-cache -v "$NPM_CACHE_DIR":/npm-cache -e CI=true
       -e MAINNET_RPC_URL -e UNICHAIN_RPC_URL -e UNICHAIN_SEPOLIA_RPC_URL
       -e ARBITRUM_RPC_URL -e BASE_RPC_URL -e THEGRAPH_API_KEY
       -v "$CI_PROJECT_DIR":/app -w /app
@@ -232,11 +249,13 @@ mcp-publish:
     - envshell-ha
   rules:
     - if: '$CI_COMMIT_TAG =~ /^mcp-v/'
+  before_script:
+    - mkdir -p "$NPM_CACHE_DIR"
   script:
     - >
       docker run --rm
       -u "$(id -u):$(id -g)"
-      -e HOME=/tmp -e npm_config_cache=/npm-cache -v /home/gitlab-runner/.npm-cache:/npm-cache
+      -e HOME=/tmp -e npm_config_cache=/npm-cache -v "$NPM_CACHE_DIR":/npm-cache
       -e CI_SERVER_HOST="$CI_SERVER_HOST" -e CI_PROJECT_ID="$CI_PROJECT_ID" -e CI_JOB_TOKEN="$CI_JOB_TOKEN"
       -e CI_COMMIT_TAG="$CI_COMMIT_TAG"
       -v "$CI_PROJECT_DIR":/app -w /app
