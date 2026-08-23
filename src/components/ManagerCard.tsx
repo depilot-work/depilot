@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { Address } from "viem";
 import { useManagerView } from "@/hooks/useManagerView";
+import { useRealisedYield } from "@/hooks/useRealisedYield";
 import { useManagerNft } from "@/hooks/useManagerNft";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { ChainIcon } from "@/components/ChainIcon";
@@ -28,7 +29,11 @@ function OrbFill({ seed }: { seed: string }) {
 }
 
 export function ManagerCard({ manager, chainId }: { manager: Address; chainId: number; blockNumber?: bigint }) {
-  const { info, tvl, get } = useManagerView(manager, chainId);
+  const { info, tvl, get, positions, priceGet } = useManagerView(manager, chainId);
+  // Плитка «Avg APR» здесь показывала жёсткий прочерк с task_013 и не считала ничего никогда
+  // (audit 2026-08, п.227). Заменена на «заработано» — то же число, что в шапке менеджера, из того
+  // же модуля: список и страница не должны отвечать на один вопрос по-разному.
+  const earned = useRealisedYield(chainId, manager, positions, get, priceGet);
   const nft = useManagerNft(manager, chainId);
 
   const stables = info?.managedStables ?? [];
@@ -86,8 +91,10 @@ export function ManagerCard({ manager, chainId }: { manager: Address; chainId: n
             <div className="num font-display text-[14px] font-semibold">{info?.pools.length ?? 0}</div>
           </div>
           <div className="rounded-[10px] border border-line bg-white/[.025] px-2.5 py-1.5">
-            <div className="text-[10px] text-tx3">Avg APR</div>
-            <div className="num font-display text-[14px] font-semibold text-accent">—</div>
+            <div className="text-[10px] text-tx3">Earned</div>
+            <div className="num font-display text-[14px] font-semibold text-accent">
+              {earned.data ? `${earned.data.lowerBound ? "≥ " : ""}${fmtUsd(earned.data.feesUsd)}` : "—"}
+            </div>
           </div>
         </div>
       </div>

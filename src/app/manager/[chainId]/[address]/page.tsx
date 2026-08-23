@@ -21,9 +21,10 @@ import { AvailablePools } from "@/components/manager/AvailablePools";
 import { CopyButton } from "@/components/CopyButton";
 import { ChainIcon } from "@/components/ChainIcon";
 import { useAvgApr } from "@/hooks/useAvgApr";
+import { useRealisedYield } from "@/hooks/useRealisedYield";
 import { deploymentAddresses } from "@/lib/contracts";
 import { chainShort } from "@config/chainMeta";
-import { fmtUsd, inRange, shortAddr } from "@/lib/format";
+import { fmtDate, fmtUsd, inRange, shortAddr } from "@/lib/format";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { POSITION_HINTS } from "@/components/manager/positionHints";
 import { planReinvestLeg } from "@/lib/planner/allocate";
@@ -49,7 +50,10 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const [claimTarget, setClaimTarget] = useState<PositionView | null>(null);
   const [recenterTarget, setRecenterTarget] = useState<PositionView | null>(null);
   // Position-value-weighted mean fee APR for the hero tile (undefined off Unichain — subgraph-only).
+  // This is the PLAN half of the hero: what the pools pay, not what this manager got.
   const avgApr = useAvgApr(positions, chainId, get, priceGet);
+  // …and the FACT half: fees this manager actually earned, in dollars and in percent a year.
+  const earned = useRealisedYield(chainId, manager, positions, get, priceGet);
 
   // Active liquidity per configured pool, keyed by poolId — it rides along on the same lens read that
   // produced `info.pools`, so a position card can show its share of the pool without another request.
@@ -133,20 +137,48 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
               <div className="num font-display text-[42px] font-semibold tabular-nums leading-none tracking-[-.025em]">{fmtUsd(tvl)}</div>
             </div>
 
-            <div className="grid max-w-[460px] grid-cols-2 gap-2.5 sm:grid-cols-4">
-              <HeroStat label="Pools" value={String(info?.pools.length ?? 0)} />
-              <HeroStat label="In range" value={`${inRangeCount}/${positions?.length ?? 0}`} />
+            {/* Plan and fact, named and adjacent. Three different yield figures used to sit on this
+                product — two pool APRs and the on-chain one drawn inside the NFT — and nothing on
+                screen said which answered which question; the tooltip did, but a tooltip has to be
+                aimed at. Left is what has been earned, right is what the pools pay. */}
+            <div className="grid max-w-[460px] grid-cols-2 gap-2.5">
               <HeroStat
-                label="Avg APR"
+                label="Earned"
+                value={`${earned.data?.lowerBound ? "≥ " : ""}${earned.data ? fmtUsd(earned.data.feesUsd) : "—"}`}
+                sub={
+                  earned.data?.pct !== undefined
+                    ? `${earned.data.pct.toFixed(2)}% a year${earned.data.sinceMs ? ` · since ${fmtDate(earned.data.sinceMs / 1000)}` : ""}`
+                    : earned.data
+                      ? "fees collected and uncollected"
+                      : undefined
+                }
+                accent
+                hint={earned.data?.lowerBound ? POSITION_HINTS.earnedLowerBound : POSITION_HINTS.earned}
+              />
+              <HeroStat
+                label="Pool APR · plan"
                 value={avgApr ? `${avgApr.pct.toFixed(2)}%` : "—"}
-                // Own line, not an inline suffix: this tile is a quarter of a 460px grid, and
+                // Own line, not an inline suffix: this tile is half of a 460px grid, and
                 // "9.25% · 24h" wraps mid-value there — an orphaned "·" under the number. The window
                 // still has to be visible, because on Unichain and Base the same tile means 14 days.
                 sub={avgApr ? `over ${avgApr.windowDays === 1 ? "24h" : `${avgApr.windowDays}d`}` : undefined}
-                accent
                 hint={POSITION_HINTS.avgApr}
               />
-              <HeroStat label="Positions" value={String(positions?.length ?? 0)} />
+            </div>
+
+            <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11.5px] text-tx3">
+              <span>
+                Pools <span className="num text-tx2">{info?.pools.length ?? 0}</span>
+              </span>
+              <span>
+                In range{" "}
+                <span className="num text-tx2">
+                  {inRangeCount}/{positions?.length ?? 0}
+                </span>
+              </span>
+              <span>
+                Positions <span className="num text-tx2">{positions?.length ?? 0}</span>
+              </span>
             </div>
           </div>
         </div>

@@ -17,16 +17,37 @@
 
 export const POSITION_HINTS = {
   // — manager hero —
-  // The one number on this page that was explained nowhere in the product: not in the UI, not in the
-  // FAQ, only inside the agent skill's "three different APRs" note. It is also the one people compare
-  // against the figure drawn in the NFT artwork, which is computed from something else entirely.
+  // These two are a PAIR and must be read as one: plan on the right, fact on the left. Before
+  // task_075 the page showed the plan alone under the name "Avg APR", explained nowhere except a
+  // tooltip and the agent skill, and people compared it against the figure drawn in the NFT artwork —
+  // which is computed from something else entirely. Naming the two halves is the fix; the tooltips
+  // below only elaborate.
+  // The plan half of the hero pair. Kept deliberately: it is the only figure that says what these
+  // pools are paying now, which is what you need before putting more money in. What it never was is
+  // an answer to "how am I doing" — and until task_075 nothing on screen drew that line.
   avgApr:
-    "The fee APR of the pools this Manager is in, averaged and weighted by how much of your money " +
-    "sits in each. A pool's fee APR is its recent trading fees over its total value locked, " +
-    "annualized; the window beside the number — 24h or 14d — is how many days of fees that average " +
-    "covers, and depends on the data source for this network. It describes the pools, not your " +
-    "positions: a position outside its range earns nothing while this stays positive. It is also not " +
-    "the APR drawn inside the Manager NFT, which is computed on-chain from your own uncollected fees.",
+    "The plan: the fee APR of the pools this Manager is in, averaged and weighted by how much of " +
+    "your money sits in each. A pool's fee APR is its recent trading fees over its total value " +
+    "locked, annualized; the window beside the number — 24h or 14d — is how many days of fees that " +
+    "average covers, and depends on the data source for this network. It describes the pools, not " +
+    "your positions: a position outside its range earns nothing while this stays positive. What you " +
+    "have actually earned is the figure beside it.",
+  // The fact half.
+  earned:
+    "The fact: swap fees this Manager has actually earned — the ones already collected plus the " +
+    "ones still sitting in the positions — valued at today's prices. The percentage annualizes that " +
+    "against what you put in, over how long the money has been working, so it is directly " +
+    "comparable to the pool APR beside it. The two are not supposed to match: the pool figure looks " +
+    "forward and describes the pools, this one looks back and describes you. Impermanent loss is " +
+    "not subtracted here — it is charted separately on each position.",
+  earnedLowerBound:
+    "The fact, and it is understated — that is what the ≥ means. Recenter and reinvest have to " +
+    "realise the fees they find before they can move liquidity, but they record only the new range " +
+    "or the liquidity added, never the amount of fees. Those fees are yours and they are in your " +
+    "positions; they are simply missing from this total, and the more often an operator works, the " +
+    "more is missing. The fix is on-chain and affects Managers deployed after it. Everything else " +
+    "here reads exactly as described: collected plus uncollected fees, annualized against what you " +
+    "put in.",
   // — section headings —
   composition:
     "The two token amounts this position holds right now, and what each is worth. A concentrated " +

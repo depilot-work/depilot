@@ -21,6 +21,7 @@ import { poolIdOf } from "@/lib/planner/allocate";
 import { fmtAge, fmtAmount, fmtAprWindow, fmtDateTime, fmtPoolSharePct, fmtUsd, inRange, priceAtTick, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
 import { poolSharePct } from "@/lib/valuation";
 import { valueUsd } from "@/lib/pricing/usd";
+import { realisedYield } from "@/lib/data/realisedYield";
 import { impermanentLossDetail } from "@/lib/data/positionHistory";
 import type { PositionView } from "@/lib/types";
 
@@ -117,20 +118,6 @@ export function PositionCard({
     });
   })();
   const il = ilDetail?.pct;
-  // Everything this position has earned, at today's prices: unclaimed plus already collected. The
-  // diverging chart needs the lifetime figure — comparing only *unclaimed* fees against lifetime
-  // divergence would understate the fee side by however much has already been taken out.
-  const lifetimeFeesUsd =
-    feesUsd +
-    usd(history.data?.lifetimeFees0 ?? 0n, p.key.currency0, t0.decimals) +
-    usd(history.data?.lifetimeFees1 ?? 0n, p.key.currency1, t1.decimals);
-  const glyphs = [
-    { address: p.key.currency0, symbol: t0.symbol },
-    { address: p.key.currency1, symbol: t1.symbol },
-  ];
-  const noFees = p.fees0 === 0n && p.fees1 === 0n;
-  const feesBreakdown = `${fmtAmount(p.fees0, t0.decimals, 4)} ${t0.symbol} + ${fmtAmount(p.fees1, t1.decimals, 4)} ${t1.symbol}`;
-  const openedSec = Number(p.openedAt);
   // `now` is read on the client after mount (keeps render pure + avoids an SSR hydration mismatch); the
   // "open for" label is a snapshot, it needn't tick every second.
   const [nowSec, setNowSec] = useState(0);
@@ -138,6 +125,41 @@ export function PositionCard({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot client clock read on mount
     setNowSec(Math.floor(Date.now() / 1000));
   }, []);
+
+  // Everything this position has earned, at today's prices: unclaimed plus already collected. The
+  // diverging chart needs the lifetime figure — comparing only *unclaimed* fees against lifetime
+  // divergence would understate the fee side by however much has already been taken out.
+  //
+  // Since task_075 the sum lives in `lib/data/realisedYield.ts` rather than here, because the manager
+  // hero needs the same number over every position and two copies of one formula is how this
+  // repository keeps breaking (audit 2026-08, finding 1.2). The module also answers the two things
+  // this card could not: the figure in percent a year, and whether it is a lower bound.
+  const earned = realisedYield(
+    [
+      {
+        currency0: p.key.currency0,
+        currency1: p.key.currency1,
+        decimals0: t0.decimals,
+        decimals1: t1.decimals,
+        fees0: p.fees0,
+        fees1: p.fees1,
+        openedAt: Number(p.openedAt),
+        ...(history.data ? { history: history.data } : {}),
+      },
+    ],
+    (a) => price?.(a),
+    // Before mount the clock reads 0, so the annualised figure is simply absent for one render
+    // rather than computed against 1970 — the dollars are exact either way.
+    nowSec * 1000,
+  );
+  const lifetimeFeesUsd = earned?.feesUsd ?? feesUsd;
+  const glyphs = [
+    { address: p.key.currency0, symbol: t0.symbol },
+    { address: p.key.currency1, symbol: t1.symbol },
+  ];
+  const noFees = p.fees0 === 0n && p.fees1 === 0n;
+  const feesBreakdown = `${fmtAmount(p.fees0, t0.decimals, 4)} ${t0.symbol} + ${fmtAmount(p.fees1, t1.decimals, 4)} ${t1.symbol}`;
+  const openedSec = Number(p.openedAt);
 
   return (
     <div className="card p-4 transition hover:border-accent-line">
@@ -173,12 +195,29 @@ export function PositionCard({
                   : "Fee APR needs pool analytics — no source has data for this pool"
               }
             >
-              {apr ? fmtAprWindow(apr.pct, apr.windowDays) : "APR —"}
+              {apr ? `${fmtAprWindow(apr.pct, apr.windowDays)} · plan` : "APR —"}
             </div>
           </div>
-          <div className="text-right" title={`Unclaimed fees: ${feesBreakdown}`}>
-            <div className="text-[10.5px] text-tx3">Unclaimed fees</div>
-            <div className="num mt-1 text-[13px] font-semibold leading-none text-accent">{fmtUsd(feesUsd)}</div>
+          {/* Plan and fact, side by side and named. The number on the left is what the POOL pays; the
+              one here is what THIS position has actually earned. They are allowed to disagree, and
+              until task_075 nothing on the screen said which was which — the tooltip did, but a
+              tooltip has to be aimed at, while the mismatch is visible at a glance. */}
+          <div
+            className="text-right"
+            title={
+              earned?.lowerBound
+                ? `Earned so far: ${feesBreakdown} unclaimed, plus everything already collected. At least — recenter and reinvest realise fees without recording the amount, so part of what this position earned is missing from the total (task_047).`
+                : `Earned so far: ${feesBreakdown} unclaimed, plus everything already collected.`
+            }
+          >
+            <div className="text-[10.5px] text-tx3">Earned · fact</div>
+            <div className="num mt-1 text-[13px] font-semibold leading-none text-accent">
+              {earned?.lowerBound ? "≥ " : ""}
+              {fmtUsd(lifetimeFeesUsd)}
+            </div>
+            <div className="num mt-0.5 text-[10.5px] leading-none text-tx3">
+              {earned?.pct !== undefined ? `${earned.pct.toFixed(2)}% a year` : `${fmtUsd(feesUsd)} unclaimed`}
+            </div>
           </div>
           <div className="flex items-center gap-2">
             <button className="btn-soft" disabled={busy || noFees} onClick={onCollect}>

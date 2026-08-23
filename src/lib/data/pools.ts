@@ -22,9 +22,14 @@ export type PoolCandidate = {
   // data or TVL is zero. Same methodology as PositionCard: avgDailyFees / TVL * 365 * 100.
   aprPct?: number;
   // How many days of fee data `aprPct` averages over. It is not a constant per source: the subgraph
-  // asks for 7 daily points but a pool younger than that returns fewer, and the gateway has only a
+  // asks for 14 daily points but a pool younger than that returns fewer, and the gateway has only a
   // 1-day volume. Undefined ⇒ no APR at all. Surfaced in the UI because the same "% APR" label means
-  // a 7-day average on one chain and a single noisy day on another.
+  // a 14-day average on one chain and a single noisy day on another.
+  //
+  // The 14 matches `fetchPool` deliberately (task_075). It used to be 7 here, so the SAME pool showed
+  // one percentage in the create wizard and a different one on the position card — the window rode
+  // along with each, honestly, but a user comparing two screens saw two numbers for one pool. That is
+  // exactly the confusion task_031 introduced the window to prevent.
   aprWindowDays?: number;
   // Which discovery source produced this candidate. "gateway" pools have tickSpacing recovered from
   // the poolId (0 if it could not be resolved) and no decimals (resolve on-chain when needed).
@@ -188,7 +193,7 @@ export async function fetchHooklessPools(
       id feeTier tickSpacing hooks totalValueLockedUSD
       token0 { id symbol decimals }
       token1 { id symbol decimals }
-      poolDayData(first: 7, orderBy: date, orderDirection: desc) { feesUSD }
+      poolDayData(first: 14, orderBy: date, orderDirection: desc) { feesUSD }
     }
   }`;
 

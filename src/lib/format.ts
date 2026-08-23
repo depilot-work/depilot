@@ -61,9 +61,9 @@ export function fmtFeePct(feeTier: number): string {
   return `${(feeTier / 10000).toFixed(4)}%`;
 }
 
-// A pool candidate's fee APR with the window it was averaged over, e.g. "1.83% APR · 7d".
+// A pool candidate's fee APR with the window it was averaged over, e.g. "1.83% APR · 14d".
 //
-// The window is not decoration: the same "% APR" is a 7-day average where a V4 subgraph serves the
+// The window is not decoration: the same "% APR" is a 14-day average where a V4 subgraph serves the
 // chain and a single day's volume where discovery falls back to Uniswap's explore gateway (see
 // PoolCandidate.aprWindowDays). Printing one number for both would silently equate them.
 // A one-day window reads "24h" rather than "1d" — that is how the rest of the app spells it.

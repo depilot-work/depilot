@@ -42,7 +42,7 @@ tool here — hand the human the link.
 | **Create** | *browser* — `/app` → **Create**; deep links `/app?create=stable` and `/app?create=volatile` open it on that product | Picks type, name, chain and up to **8 pools**; the factory deploys a clone at a predicted address and mints the NFT to the owner. Cost: gas only | anyone (the NFT goes to the chosen owner) |
 | **Fund** | *browser* — `/manager/<chainId>/<address>/deposit` | A plain ERC-20 `transfer` onto the manager. No approval step; the balance sits **idle** until allocated | anyone can send funds in |
 | **Allocate** | `/manager/<chainId>/<address>/allocate`, or `propose_allocate` here | Turns idle balance into positions — one **leg** per pool, all in a single transaction. A leg may pre-swap one side into the other so a single token can fund both | owner **or operator** |
-| **Monitor** | `/manager/<chainId>/<address>`, or `get_portfolio` / `list_positions` | Total value managed, how many positions are in range, average APR, per-position **uncollected** fees, and on demand the impermanent loss versus having simply held | anyone (it is public chain data) |
+| **Monitor** | `/manager/<chainId>/<address>`, or `get_portfolio` / `list_positions` | Total value managed, how many positions are in range, the pool APR (plan) beside fees actually earned (fact), per-position **uncollected** fees, and on demand the impermanent loss versus having simply held | anyone (it is public chain data) |
 | **Review earnings** | position card → *Load history*, or `get_position_history` here | What a position opened with and what it has earned **since**, plus the timeline of collects/reinvests/recenters. The only source of realised fees — uncollected fees are reset by every collect | anyone (it is public chain data) |
 | **Collect / compound** | position card → Collect fees, or `propose_claim_fees` / `propose_reinvest` | `claimFees` moves earned fees to idle; `reinvest` (Stable) puts ~90% of them straight back into the same position | owner **or operator** |
 | **Recenter** | position card → Recenter, or `propose_recenter` | Volatile only: remove → optional balancing swap → re-add at a new range, in one transaction | owner **or operator** |
@@ -69,20 +69,30 @@ intended for operator use needs the owner to wire an oracle (`setPriceOracle`, o
 and the protocol to have a fresh feed for **both** currencies of the pair. Without that, the operator
 cannot swap at all. Triage for the three refusals is in [errors.md](errors.md).
 
-## Money, and the three different APRs
+## Money, and the plan-versus-fact pair
 
 - No deposit fee, no withdrawal fee. Creating a manager costs gas only.
 - **10%** of *earned trading fees* goes to the protocol treasury at claim or reinvest time; the other 90%
   stays in the manager. The live number is the manager's `protocolFeeBps` — quote that, not this line, if
   they ask about their specific manager.
-- Users routinely conflate three APR numbers that are computed differently and are *supposed* to differ:
-  1. **Pool APR** — the pool's trailing fees over its TVL, annualized. The trailing window depends on the
-     data source and is printed next to the number in the app.
-  2. **Avg APR** on the manager page — the position-value-weighted average of those pool APRs.
-  3. **APR inside the NFT artwork** — computed on-chain from *uncollected* fees, annualized over each
-     position's age and divided by the principal, counting every stablecoin as one dollar. A freshly
-     opened position can read a wild number until it matures.
-  If they ask why two numbers disagree, this is the answer — none of them is broken.
+- The app shows **two** figures per manager, and they answer different questions. Say which one you mean:
+  1. **Pool APR · plan** — the pools' trailing fees over their TVL, annualized, averaged across the
+     manager's pools weighted by the money in each. The trailing window (`· 14d` / `· 24h`) depends on the
+     data source and is printed next to the number. It describes the pools, not the user's positions.
+  2. **Earned · fact** — fees this manager actually made: already collected plus still accruing, in
+     dollars, and the same amount annualized against what was put in. This is the answer to "how am I
+     doing"; the plan is the answer to "what can I expect".
+  A gap between them is information, not a fault: a position out of range earns nothing while the pool
+  APR stays positive, and a position opened yesterday has barely earned.
+- **`Earned` prefixed with `≥` is understated.** `recenter` and `reinvest` realise accrued fees before
+  moving liquidity but emit only the new range or the added liquidity — never the fee amount — so those
+  fees never reach the running total. The money is not lost, the accounting is. Fixed on-chain for
+  managers deployed after the fix; until then say "at least", never quote it as exact.
+- **The `~APR` drawn inside the NFT artwork is a third number and stays as it is.** It is computed
+  on-chain from *uncollected* fees only, annualized over each position's age and divided by principal, so
+  it collapses right after any claim, reinvest or recenter and climbs back afterwards. It values a
+  volatile leg at the live pool price against its stablecoin pair, falling back to one-dollar-per-token
+  only for pairs with no stablecoin leg. Point users at the site figures instead.
 
 ## What a newcomer runs into
 

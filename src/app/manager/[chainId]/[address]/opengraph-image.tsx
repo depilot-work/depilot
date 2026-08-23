@@ -15,11 +15,22 @@ export default async function Image(props: { params: Promise<{ chainId: string; 
   const title = meta.name || "Stablecoin LP Manager";
   const sub = `${meta.chainName ?? `chain ${chainId}`} · ${shortAddr(params.address)}`;
   // Portfolio figures straight from the NFT metadata attributes (null → keep the static tagline).
+  //
+  // "Est. APR" used to be the third tile and was dropped in task_075. It came from the descriptor's
+  // on-chain figure, which annualizes only the fees a position has NOT yet collected — so it falls to
+  // near zero the moment an operator collects, reinvests or recenters, and then climbs back. That is
+  // defensible inside the artwork, where it sits next to "~" and the FAQ explains it; on a social
+  // card, which is the one surface a stranger sees without any context, it is a number that says
+  // "this manager earns nothing" every time the manager does its job.
+  //
+  // The honest replacement — fees actually earned — is not built here on purpose: this route renders
+  // an image and must never be slow or throw, and that figure needs the index, a lens read and
+  // prices. `getManagerMeta` already drops all three tiles on any hiccup, so adding fragile work
+  // would trade a misleading number for a frequently missing one. Two true tiles beat three.
   const stats = meta.stats
     ? [
         { label: "Positions", value: String(meta.stats.positions) },
         { label: "Total value", value: `$${meta.stats.totalUsdLabel}` },
-        { label: "Est. APR", value: `${(meta.stats.aprBps / 100).toFixed(2)}%` },
       ]
     : null;
 
