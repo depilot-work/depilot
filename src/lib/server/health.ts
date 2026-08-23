@@ -193,6 +193,24 @@ function gatewayErrorDetail(errors: { message?: string }[]): string {
  * `ok`; what would be an outage is `discovery:<chain>` below. The earlier probe also only ever asked
  * Unichain, so a broken Base subgraph — the chain that discovery actually reads FROM — was invisible.
  */
+/**
+ * Запрос пробы. Спрашивает то же, чем живёт продукт, а не только метаданные.
+ *
+ * `_meta` — самый дешёвый и самый нерепрезентативный вопрос к сабграфу: он отвечает, пока жив хоть
+ * какой-то индексер и хоть какой-то его снимок, и устроен так, чтобы отвечать даже про отставший
+ * индекс. Запрос сущностей требует аттестации, и `no attestation: indexing_error` означает, что у
+ * индексера сабграф в состоянии сбоя — при том что «докуда доиндексировал» он сообщить может.
+ *
+ * Разошлось это на проде и держалось 13.5 часов (task_070): проба зеленела с растущим номером блока,
+ * а `fetchPool` в ту же секунду получала `bad indexers`. Зелёная проба означала «сабграф отвечает», а
+ * читали её как «сабграфом можно пользоваться» — с task_061 `failed[]` стал единственным внешним
+ * индикатором деградации сабграфа, и на него опираются отчёты контура и правило алертинга.
+ *
+ * `_meta` остаётся в том же запросе ради `detail`: форма «indexed to block N» не меняется, и всё, что
+ * на неё смотрит, продолжает работать.
+ */
+const SUBGRAPH_PROBE_QUERY = "{ _meta { block { number } } pools(first: 1) { id poolDayData(first: 1) { feesUSD } } }";
+
 export async function probeSubgraph(chainId: number, opts: ProbeOptions = {}): Promise<HealthCheck> {
   const { fetchImpl = fetch, env = process.env, timeoutMs = DEFAULT_TIMEOUT_MS, now = Date.now } = opts;
 
@@ -206,19 +224,26 @@ export async function probeSubgraph(chainId: number, opts: ProbeOptions = {}): P
     const res = await fetchImpl(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ query: "{ _meta { block { number } } }" }),
+      body: JSON.stringify({ query: SUBGRAPH_PROBE_QUERY }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return { ok: false, detail: `gateway HTTP ${res.status}` };
 
     const body = (await res.json()) as {
-      data?: { _meta?: { block?: { number?: number } } };
+      data?: { _meta?: { block?: { number?: number } }; pools?: unknown[] };
       errors?: { message?: string }[];
     };
+
+    // `errors` решает первым и решает всегда, даже когда рядом лежит заполненная `data`. Именно этот
+    // случай и держался 13.5 часов: гейтвей отдавал актуальный `_meta.block.number` и одновременно
+    // `no attestation: indexing_error` на запрос сущностей.
+    if (body.errors?.length) return { ok: false, detail: gatewayErrorDetail(body.errors) };
+
     const block = body.data?._meta?.block?.number;
-    if (typeof block !== "number") {
-      return { ok: false, detail: body.errors?.length ? gatewayErrorDetail(body.errors) : "no _meta block" };
-    }
+    if (typeof block !== "number") return { ok: false, detail: "no _meta block" };
+
+    // Пустой массив `pools` пробу НЕ краснит: пустой сабграф — это состояние данных, а не отказ
+    // источника. Красным делает только `errors` выше.
     return { ok: true, detail: `indexed to block ${block}` };
   });
 }

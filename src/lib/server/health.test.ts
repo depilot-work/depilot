@@ -145,6 +145,58 @@ describe("probeSubgraph", () => {
     expect(requested).toContain("deadbeef");
   });
 
+  it("goes red when the gateway answers with a live block AND an indexing error — the 13.5-hour state", async () => {
+    // Verbatim from production, 2026-08-18 18:08 → 2026-08-19: `_meta` answered with a block number
+    // that grew from call to call, and the entity query in the same response carried
+    // `no attestation: indexing_error`. The probe was green the whole time while `fetchPool` failed.
+    // BEFORE task_070 THIS TEST FAILS — the old probe asked only `_meta` and never saw `errors`
+    // when `data` was present.
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        data: { _meta: { block: { number: 56376671 } } },
+        errors: [
+          {
+            message:
+              "bad indexers: {0x3b9ba748691f135b71582dc3292e5e3ed7e13341: Unavailable(too far behind), " +
+              "0xf92f430dd8567b0d466358c79594ab58d919a6d4: BadResponse(no attestation: indexing_error)}",
+          },
+        ],
+      }),
+    );
+    const out = await probeSubgraph(PROBED, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      env: { THEGRAPH_API_KEY: "deadbeef" },
+    });
+    expect(out.ok).toBe(false);
+    expect(out.detail).toContain("bad indexers");
+  });
+
+  it("asks for an entity, not only for metadata", async () => {
+    // The whole point of the task: `_meta` answers while the index is in an error state, so a probe
+    // built on it alone reports "the subgraph responds" and gets read as "the subgraph is usable".
+    let sent = "";
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      sent = String(init?.body ?? "");
+      return jsonResponse({ data: { _meta: { block: { number: 42 } }, pools: [] } });
+    });
+    await probeSubgraph(PROBED, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      env: { THEGRAPH_API_KEY: "deadbeef" },
+    });
+    expect(sent).toContain("pools(first: 1)");
+    expect(sent).toContain("poolDayData");
+    expect(sent).toContain("_meta");
+  });
+
+  it("stays green on an empty subgraph: no pools is a state of the data, not a failure of the source", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ data: { _meta: { block: { number: 7 } }, pools: [] } }));
+    const out = await probeSubgraph(PROBED, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      env: { THEGRAPH_API_KEY: "deadbeef" },
+    });
+    expect(out).toMatchObject({ ok: true, detail: "indexed to block 7" });
+  });
+
   it("carries the gateway's own reason instead of the useless 'no _meta block'", async () => {
     // Verbatim shape of the 2026-08-11 outage: HTTP 200, no data, and the reason only in `errors`.
     const message =
