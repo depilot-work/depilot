@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   looksStable,
@@ -380,5 +382,26 @@ describe("fetchPool", () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     mockFetch({ data: { pool: { id: USDC, token0: {}, token1: {} } } });
     expect(await fetchPool(130, USDC)).toBeNull();
+  });
+});
+
+// Один пул — одно окно, на всех экранах.
+//
+// До task_075 discovery просил `poolDayData(first: 7)`, а `fetchPool` — `first: 14`, поэтому мастер
+// создания и карточка позиции показывали для ОДНОГО пула разные проценты. Окно ехало рядом с каждым
+// числом честно, но пользователь, сравнивающий два экрана, видел два числа про один пул — ровно та
+// путаница, против которой окно и вводили в task_031.
+//
+// Тестов, сравнивающих APR МЕЖДУ поверхностями, в проекте не было ни одного. Этот — первый.
+describe("окно fee-APR одинаково у discovery и у одиночного пула", () => {
+  const windowOf = (src: string): number[] =>
+    [...src.matchAll(/poolDayData\(first:\s*(\d+)/g)].map((m) => Number(m[1]));
+
+  it("оба запроса просят одно и то же число дней", async () => {
+    // Путь от корня проекта, а не от `import.meta.url`: под jsdom он не файловый URL.
+    const src = await readFile(resolve(process.cwd(), "src/lib/data/pools.ts"), "utf8");
+    const windows = windowOf(src);
+    expect(windows.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(windows).size).toBe(1);
   });
 });

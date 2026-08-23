@@ -1,0 +1,237 @@
+import { describe, expect, it } from "vitest";
+import type { Address } from "viem";
+import { realisedYield, type YieldPosition } from "@/lib/data/realisedYield";
+import type { PositionHistory } from "@/lib/data/positionHistory";
+
+// Этот файл про то, чего число НЕ должно делать: выдумывать знаменатель, считать неизвестный токен
+// по доллару, молча прятать недоучёт и делить на ноль. Счастливый путь здесь один, остальное —
+// границы.
+
+const USDC = "0x0000000000000000000000000000000000000001" as Address;
+const WETH = "0x0000000000000000000000000000000000000002" as Address;
+
+const NOW = 1_700_000_000_000; // мс
+const DAY = 24 * 60 * 60;
+
+const prices =
+  (map: Record<string, number>) =>
+  (a: Address): number | undefined =>
+    map[a.toLowerCase()];
+
+const both = prices({ [USDC.toLowerCase()]: 1, [WETH.toLowerCase()]: 2000 });
+
+const history = (over: Partial<PositionHistory> = {}): PositionHistory => ({
+  events: [{ kind: "open" }],
+  lifetimeFees0: 0n,
+  lifetimeFees1: 0n,
+  truncated: false,
+  ...over,
+});
+
+const pos = (over: Partial<YieldPosition> = {}): YieldPosition => ({
+  currency0: USDC,
+  currency1: USDC,
+  decimals0: 6,
+  decimals1: 6,
+  fees0: 0n,
+  fees1: 0n,
+  openedAt: NOW / 1000 - 365 * DAY, // ровно год назад — аннуализация становится тождественной
+  history: history(),
+  ...over,
+});
+
+describe("realisedYield — числитель", () => {
+  it("складывает собранные и ещё не собранные комиссии: и то и другое уже заработано", () => {
+    // 10 USDC собрано + 5 USDC лежит нетронутыми = 15.
+    const out = realisedYield(
+      [pos({ fees0: 5_000_000n, history: history({ lifetimeFees0: 10_000_000n }) })],
+      both,
+      NOW,
+    );
+    expect(out?.feesUsd).toBeCloseTo(15, 6);
+  });
+
+  it("считает вторую ногу по её цене, а не по доллару", () => {
+    // 0.01 WETH при $2000 = $20. Наивная модель дала бы $0.01.
+    const out = realisedYield(
+      [pos({ currency1: WETH, decimals1: 18, fees1: 10_000_000_000_000_000n })],
+      both,
+      NOW,
+    );
+    expect(out?.feesUsd).toBeCloseTo(20, 6);
+  });
+
+  it("неизвестная цена даёт ноль, а не доллар за штуку", () => {
+    // То же правило, что в `amountUsd` (valuation.ts:14): выдуманная цена волатильной ноги — это
+    // вклад, которого нет.
+    const out = realisedYield(
+      [pos({ currency1: WETH, decimals1: 18, fees1: 10_000_000_000_000_000n })],
+      prices({ [USDC.toLowerCase()]: 1 }),
+      NOW,
+    );
+    expect(out?.feesUsd).toBe(0);
+  });
+
+  it("суммирует по всем позициям менеджера", () => {
+    const out = realisedYield(
+      [
+        pos({ history: history({ lifetimeFees0: 3_000_000n }) }),
+        pos({ history: history({ lifetimeFees0: 7_000_000n }) }),
+      ],
+      both,
+      NOW,
+    );
+    expect(out?.feesUsd).toBeCloseTo(10, 6);
+    expect(out?.positions).toBe(2);
+  });
+});
+
+describe("realisedYield — процент годовых", () => {
+  it("за ровно год процент равен доле от вложенного", () => {
+    // $100 внесено, $8 заработано за год ⇒ 8 % годовых.
+    const out = realisedYield(
+      [
+        pos({
+          history: history({ lifetimeFees0: 8_000_000n, entry: { amount0: 100_000_000n, amount1: 0n } }),
+        }),
+      ],
+      both,
+      NOW,
+    );
+    expect(out?.pct).toBeCloseTo(8, 6);
+  });
+
+  it("аннуализирует короткий срок: полгода при тех же деньгах дают вдвое больше годовых", () => {
+    const out = realisedYield(
+      [
+        pos({
+          openedAt: NOW / 1000 - 182.5 * DAY,
+          history: history({ lifetimeFees0: 8_000_000n, entry: { amount0: 100_000_000n, amount1: 0n } }),
+        }),
+      ],
+      both,
+      NOW,
+    );
+    expect(out?.pct).toBeCloseTo(16, 4);
+  });
+
+  it("без `entry` процента нет вовсе — это «не знаем», а не ноль", () => {
+    // `entryAmount` отсутствует, когда цену на блоке открытия взять не удалось; в типе
+    // `OraclePosition` это оговорено дословно. Ноль здесь был бы уверенным враньём.
+    const out = realisedYield([pos({ history: history({ lifetimeFees0: 8_000_000n }) })], both, NOW);
+    expect(out?.feesUsd).toBeCloseTo(8, 6);
+    expect(out?.pct).toBeUndefined();
+  });
+
+  it("позиция без `entry` не портит процент остальных, но её комиссии в долларах остаются", () => {
+    // Иначе процент считался бы от неполного знаменателя и оказался бы завышен.
+    const out = realisedYield(
+      [
+        pos({ history: history({ lifetimeFees0: 8_000_000n, entry: { amount0: 100_000_000n, amount1: 0n } }) }),
+        pos({ history: history({ lifetimeFees0: 5_000_000n }) }),
+      ],
+      both,
+      NOW,
+    );
+    expect(out?.feesUsd).toBeCloseTo(13, 6);
+    expect(out?.pct).toBeCloseTo(8, 6);
+  });
+
+  it("нулевой возраст не даёт деления на ноль", () => {
+    const out = realisedYield(
+      [
+        pos({
+          openedAt: NOW / 1000,
+          history: history({ lifetimeFees0: 1_000_000n, entry: { amount0: 100_000_000n, amount1: 0n } }),
+        }),
+      ],
+      both,
+      NOW,
+    );
+    expect(out?.pct).toBeUndefined();
+    expect(Number.isFinite(out?.feesUsd)).toBe(true);
+  });
+
+  it("нулевой знаменатель тоже: позиция с нулевым вложением в процент не входит", () => {
+    const out = realisedYield(
+      [pos({ history: history({ lifetimeFees0: 1_000_000n, entry: { amount0: 0n, amount1: 0n } }) })],
+      both,
+      NOW,
+    );
+    expect(out?.pct).toBeUndefined();
+  });
+});
+
+describe("realisedYield — нижняя граница", () => {
+  it("`recenter` в истории означает, что часть заработанного в учёт не попала", () => {
+    const out = realisedYield(
+      [pos({ history: history({ events: [{ kind: "open" }, { kind: "recenter" }] }) })],
+      both,
+      NOW,
+    );
+    expect(out?.lowerBound).toBe(true);
+  });
+
+  it("`reinvest` тоже: он реализует комиссии и сообщает только добавленную ликвидность", () => {
+    const out = realisedYield(
+      [pos({ history: history({ events: [{ kind: "open" }, { kind: "reinvest" }] }) })],
+      both,
+      NOW,
+    );
+    expect(out?.lowerBound).toBe(true);
+  });
+
+  it("более поздний честный сбор НЕ снимает пометку: пропавшая сумма пропала навсегда", () => {
+    const out = realisedYield(
+      [
+        pos({
+          history: history({
+            events: [{ kind: "open" }, { kind: "recenter" }, { kind: "fees", fees0: 1n, fees1: 0n }],
+            lifetimeFees0: 1n,
+          }),
+        }),
+      ],
+      both,
+      NOW,
+    );
+    expect(out?.lowerBound).toBe(true);
+  });
+
+  it("без таких событий пометки нет", () => {
+    const out = realisedYield(
+      [pos({ history: history({ events: [{ kind: "open" }, { kind: "fees", fees0: 1n, fees1: 0n }] }) })],
+      both,
+      NOW,
+    );
+    expect(out?.lowerBound).toBe(false);
+  });
+
+  it("одной позиции с рецентром хватает, чтобы пометить весь менеджер", () => {
+    const out = realisedYield(
+      [pos(), pos({ history: history({ events: [{ kind: "open" }, { kind: "recenter" }] }) })],
+      both,
+      NOW,
+    );
+    expect(out?.lowerBound).toBe(true);
+  });
+});
+
+describe("realisedYield — прочее", () => {
+  it("без позиций возвращает undefined, а не нулевой отчёт", () => {
+    expect(realisedYield([], both, NOW)).toBeUndefined();
+    expect(realisedYield(undefined, both, NOW)).toBeUndefined();
+  });
+
+  it("`sinceMs` — самая старая позиция: «заработано» считается с этого дня", () => {
+    const older = NOW / 1000 - 400 * DAY;
+    const out = realisedYield([pos(), pos({ openedAt: older })], both, NOW);
+    expect(out?.sinceMs).toBe(older * 1000);
+  });
+
+  it("позиция без индексированной истории даёт только несобранные комиссии и не роняет расчёт", () => {
+    const out = realisedYield([pos({ history: undefined, fees0: 2_000_000n })], both, NOW);
+    expect(out?.feesUsd).toBeCloseTo(2, 6);
+    expect(out?.pct).toBeUndefined();
+    expect(out?.lowerBound).toBe(false);
+  });
+});

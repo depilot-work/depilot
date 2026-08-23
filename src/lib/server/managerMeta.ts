@@ -10,7 +10,7 @@ import { StableLPManagerAbi } from "@abi/index";
 
 // Portfolio figures lifted straight from the NFT metadata attributes (rendered on-chain by the
 // position descriptor). Null when there's no descriptor / tokenURI reverts / parsing fails.
-export type ManagerStats = { positions: number; totalUsdLabel: string; aprBps: number };
+export type ManagerStats = { positions: number; totalUsdLabel: string };
 export type ManagerMeta = {
   name: string | null;
   address: Address;
@@ -35,9 +35,11 @@ function parseStats(tokenUri: string | undefined): ManagerStats | null {
     const attrs = new Map((meta.attributes ?? []).map((a) => [a.trait_type, a.value]));
     const positions = Number(attrs.get("Open Positions"));
     const totalUsdLabel = attrs.get("Total Value (USD)");
-    const aprBps = Number(attrs.get("Est. APR (bps)"));
-    if (!Number.isFinite(positions) || totalUsdLabel === undefined || !Number.isFinite(aprBps)) return null;
-    return { positions, totalUsdLabel, aprBps };
+    // `Est. APR (bps)` больше не читается (task_075): социальная карточка его не показывает, а
+    // требование к нему в этой строке роняло ВЕСЬ блок статистики, если атрибут отсутствовал или был
+    // нечисловым. Один необязательный атрибут не должен стирать число позиций и стоимость.
+    if (!Number.isFinite(positions) || totalUsdLabel === undefined) return null;
+    return { positions, totalUsdLabel };
   } catch {
     return null;
   }
