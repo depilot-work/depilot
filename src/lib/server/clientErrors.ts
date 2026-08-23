@@ -1,5 +1,5 @@
-import { appendFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { appendRecord } from "./ndjson";
 
 // The sink behind POST /api/client-error. Until task_058 a crash in the browser reached
 // `console.error` and stopped there, so we learned about broken screens from users — on the paths
@@ -206,8 +206,12 @@ export function resetThrottle(): void {
   global.start = 0;
 }
 
-/** Append one record. Fire-and-forget: reporting an error must never cause one. */
+/**
+ * Append one record. Fire-and-forget: reporting an error must never cause one.
+ *
+ * The append itself lives in `ndjson.ts` since task_063, because there are two durable sinks in
+ * `logs/` now and one of them was written by hand into `console.warn` for eleven days.
+ */
 export function recordClientError(record: ClientErrorRecord): void {
-  if (!LOG) return;
-  appendFile(LOG, JSON.stringify(record) + "\n").catch(() => {});
+  appendRecord(LOG, record);
 }

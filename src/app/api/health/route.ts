@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { unstable_cache } from "next/cache";
 import { checkerKeyMatches, healthReport, type HealthReport } from "@/lib/server/health";
+import { healthLogDurable, logHealthLine } from "@/lib/server/healthLog";
 
 // GET /api/health — the one endpoint that distinguishes "the site answered" from "the site works".
 // Consumed by the external synthetic checker (qa-workspace/ops/monitoring/) and by the daily
@@ -28,7 +29,11 @@ const TTL_SECONDS = 30;
 /** Shared secret. Unset ⇒ the bypass does not exist, and everyone gets the cached path. */
 const HEALTH_KEY = process.env.HEALTH_CHECK_KEY;
 
-const cachedReport = unstable_cache(async () => healthReport(), ["api-health"], {
+// `log` инъектируется здесь, а не берётся по умолчанию внутри `healthReport`, потому что `src/lib`
+// не должен знать, куда именно пишет прод (task_063): в тестах сток отсутствует, на стенде — тоже,
+// и это решает вызывающий. Обе ветки — свежая и кэшированная — логируют одинаково: запись о падении
+// пробы не должна зависеть от того, кто первым попросил отчёт.
+const cachedReport = unstable_cache(async () => healthReport({ log: logHealthLine }), ["api-health"], {
   revalidate: TTL_SECONDS,
   tags: ["api-health"],
 });
@@ -42,7 +47,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   let report: HealthReport;
   try {
-    report = fresh ? await healthReport() : await cachedReport();
+    report = fresh ? await healthReport({ log: logHealthLine }) : await cachedReport();
   } catch (e) {
     // The probes swallow their own failures, so reaching here means the reporter itself broke.
     // Answering 503 is the honest response: we cannot vouch for the service.
@@ -72,8 +77,20 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   // `x-health-cache` exists so the checker can prove which path answered it. Without it, "the fix is
   // deployed" and "the fix is working" are indistinguishable from outside — and this endpoint has
   // already been wrong about its own freshness once.
+  // `x-health-sink` отвечает на вопрос, который иначе решается только по SSH: доехала ли до
+  // контейнера переменная `HEALTH_LOG`, то есть переживёт ли запись об упавшей пробе ближайший
+  // деплой (task_063). Заголовок, а не поле тела: форму тела читает внешняя синтетика, и трогать её
+  // ради диагностики конфигурации несоразмерно.
+  //
+  // Проверка нужна потому, что «переменная задана в CI» и «переменная дошла до процесса» в этом
+  // проекте расходились дважды: ключ The Graph месяцами подставлялся под несуществующим именем, а
+  // `--exclude='logs'` в rsync спас не тот канал. Оба раза узнавали об этом сильно позже.
   return NextResponse.json(report, {
     status: report.status === "fail" ? 503 : 200,
-    headers: { "cache-control": "no-store", "x-health-cache": fresh ? "bypass" : "hit" },
+    headers: {
+      "cache-control": "no-store",
+      "x-health-cache": fresh ? "bypass" : "hit",
+      "x-health-sink": healthLogDurable ? "durable" : "stdout",
+    },
   });
 }
