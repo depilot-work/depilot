@@ -185,9 +185,27 @@ export async function fetchGatewayPools(
 ///
 /// Same APR methodology as the discovery path — 1-day volume × the gateway's *reported* (effective)
 /// fee, over TVL — so a pool that appears in both surfaces reads the same number in both.
-export async function fetchGatewayPoolAprs(
-  chainId: number,
-): Promise<Record<string, { tvlUsd?: number; aprPct?: number }>> {
+/**
+ * Что гейтвей знает про один пул. До task_066 отсюда возвращались только два числа, а пара, fee и
+ * хук выбрасывались — при том что приходят они тем же самым запросом. Страница пула на сетях без
+ * сабграфа из-за этого не могла показать вообще ничего, хотя данные лежали в ответе.
+ *
+ * `tickSpacing` тут отсутствует намеренно: гейтвей его не отдаёт, а восстановление из poolId
+ * перебором (`recoverKey` ниже) удаётся не для всех пулов. Лучше не показать поле, чем показать
+ * угаданное.
+ */
+export type GatewayPoolFacts = {
+  tvlUsd?: number;
+  aprPct?: number;
+  currency0?: string;
+  currency1?: string;
+  symbol0?: string;
+  symbol1?: string;
+  fee?: number;
+  hooks?: string;
+};
+
+export async function fetchGatewayPoolAprs(chainId: number): Promise<Record<string, GatewayPoolFacts>> {
   const url = exploreStatsUrl(chainId);
   if (!url) return {};
 
@@ -195,7 +213,7 @@ export async function fetchGatewayPoolAprs(
   if (!res.ok) throw new Error(`explore gateway ${res.status}`);
   const json = (await res.json()) as { stats?: { poolStats?: GwPool[] } };
 
-  const out: Record<string, { tvlUsd?: number; aprPct?: number }> = {};
+  const out: Record<string, GatewayPoolFacts> = {};
   for (const p of json.stats?.poolStats ?? []) {
     if (p.protocolVersion !== "V4") continue;
     if (!isV4PoolId(p.id)) continue; // bytes32 ⇒ V4; a V2/V3 address must never answer for a poolId
@@ -203,6 +221,12 @@ export async function fetchGatewayPoolAprs(
     out[p.id.toLowerCase()] = {
       tvlUsd: tvl,
       aprPct: feeAprPct((p.volume1Day?.value ?? 0) * (Number(p.feeTier ?? 0) / 1e6), tvl),
+      currency0: p.token0?.address,
+      currency1: p.token1?.address,
+      symbol0: p.token0?.symbol,
+      symbol1: p.token1?.symbol,
+      fee: p.feeTier === undefined ? undefined : Number(p.feeTier),
+      hooks: p.hook?.address,
     };
   }
   return out;
