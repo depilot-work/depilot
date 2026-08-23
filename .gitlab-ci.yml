@@ -242,6 +242,7 @@ deploy:
       APP_COMMIT=${CI_COMMIT_SHORT_SHA}
       HEALTH_CHECK_KEY=${HEALTH_CHECK_KEY}
       CLIENT_ERROR_LOG=/app/logs/client-errors.ndjson
+      HEALTH_LOG=/app/logs/health.ndjson
       THEGRAPH_API_KEY=${THEGRAPH_API_KEY}
       NEXT_PUBLIC_DEFAULT_CHAIN_ID=${NEXT_PUBLIC_DEFAULT_CHAIN_ID:-130}
       NEXT_PUBLIC_GTM_ID=${NEXT_PUBLIC_GTM_ID}
@@ -252,11 +253,14 @@ deploy:
       UNICHAIN_SEPOLIA_RPC_URL=${UNICHAIN_SEPOLIA_RPC_URL}
       EOF
     - chmod 600 .env
-    # 2b. Error-report directory for the CLIENT_ERROR_LOG above (task_058). The container runs as the
-    # image's `nextjs` user (uid 1001) while this directory belongs to the host user, and the runner
-    # cannot chown across that boundary — hence the permissive mode on this one directory. The sink
-    # is fire-and-forget, so getting this wrong loses reports silently rather than failing loudly.
-    # Rotation is a host concern: see the logrotate config in qa-workspace/ops/monitoring/.
+    # 2b. Durable log directory for the two sinks above: client error reports (task_058) and failing
+    # health probes (task_063). The container runs as the image's `nextjs` user (uid 1001) while this
+    # directory belongs to the host user, and the runner cannot chown across that boundary — hence
+    # the permissive mode on this one directory. Both sinks are fire-and-forget, so getting this
+    # wrong loses records silently rather than failing loudly.
+    # Rotation is a host concern and covers `logs/*.ndjson` as a glob since task_063 — a new sink
+    # must not be able to grow unrotated just because nobody remembered to name it. See the logrotate
+    # config in qa-workspace/ops/monitoring/.
     - mkdir -p "$APP_DIR/logs" && chmod 0777 "$APP_DIR/logs"
     # 3. Build the image on the host and (re)start the container on the shared Traefik network.
     - docker compose up -d --build
