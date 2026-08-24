@@ -12,6 +12,7 @@ import { POSITION_HINTS } from "@/components/manager/positionHints";
 import { PriceRangeBar } from "@/components/manager/PriceRangeBar";
 import { SplitBar } from "@/components/charts/SplitBar";
 import { DivergingBars } from "@/components/charts/DivergingBars";
+import { EarnedBreakdown } from "@/components/manager/EarnedBreakdown";
 import { CumulativeFeesPanel } from "@/components/manager/CumulativeFeesPanel";
 import { PoolFeesPanel } from "@/components/manager/PoolFeesPanel";
 import { feesPanelState } from "@/lib/charts/poolFees";
@@ -32,6 +33,7 @@ export function PositionCard({
   get,
   price,
   poolLiquidity,
+  protocolFeeBps,
   advanced,
   busy,
   onCollect,
@@ -45,6 +47,8 @@ export function PositionCard({
   // The pool's currently-active liquidity (UniLens.managerConfig → getLiquidity). Undefined ⇒ not read
   // for this chain/pool, which is why "Pool share" shows an em dash rather than 0%.
   poolLiquidity?: bigint;
+  /** Доля протокола от комиссий, из конфига менеджера. «Earned» ниже показано уже за её вычетом. */
+  protocolFeeBps: number;
   advanced: boolean;
   busy: boolean;
   onCollect: () => void;
@@ -126,14 +130,16 @@ export function PositionCard({
     setNowSec(Math.floor(Date.now() / 1000));
   }, []);
 
-  // Everything this position has earned, at today's prices: unclaimed plus already collected. The
-  // diverging chart needs the lifetime figure — comparing only *unclaimed* fees against lifetime
-  // divergence would understate the fee side by however much has already been taken out.
+  // Everything this position has earned, at today's prices, AFTER the protocol fee: unclaimed plus
+  // already collected, less the cut. The diverging chart needs the lifetime figure — comparing only
+  // *unclaimed* fees against lifetime divergence would understate the fee side by however much has
+  // already been taken out.
   //
   // Since task_075 the sum lives in `lib/data/realisedYield.ts` rather than here, because the manager
   // hero needs the same number over every position and two copies of one formula is how this
-  // repository keeps breaking (audit 2026-08, finding 1.2). The module also answers the two things
-  // this card could not: the figure in percent a year, and whether it is a lower bound.
+  // repository keeps breaking (audit 2026-08, finding 1.2). The module also answers the three things
+  // this card could not: the figure in percent a year, what the cut takes, and whether it is a lower
+  // bound.
   const earned = realisedYield(
     [
       {
@@ -151,8 +157,9 @@ export function PositionCard({
     // Before mount the clock reads 0, so the annualised figure is simply absent for one render
     // rather than computed against 1970 — the dollars are exact either way.
     nowSec * 1000,
+    protocolFeeBps,
   );
-  const lifetimeFeesUsd = earned?.feesUsd ?? feesUsd;
+  const earnedUsd = earned?.feesUsd ?? feesUsd;
   const glyphs = [
     { address: p.key.currency0, symbol: t0.symbol },
     { address: p.key.currency1, symbol: t1.symbol },
@@ -206,17 +213,19 @@ export function PositionCard({
             className="text-right"
             title={
               earned?.lowerBound
-                ? `Earned so far: ${feesBreakdown} unclaimed, plus everything already collected. At least — recenter and reinvest realise fees without recording the amount, so part of what this position earned is missing from the total (task_047).`
-                : `Earned so far: ${feesBreakdown} unclaimed, plus everything already collected.`
+                ? `Earned so far, after the ${protocolFeeBps / 100}% protocol fee. Before it: ${feesBreakdown} unclaimed, plus everything already collected. At least — recenter and reinvest realise fees without recording the amount, so part of what this position earned is missing from the total (task_047).`
+                : `Earned so far, after the ${protocolFeeBps / 100}% protocol fee. Before it: ${feesBreakdown} unclaimed, plus everything already collected.`
             }
           >
             <div className="text-[10.5px] text-tx3">Earned · fact</div>
             <div className="num mt-1 text-[13px] font-semibold leading-none text-accent">
               {earned?.lowerBound ? "≥ " : ""}
-              {fmtUsd(lifetimeFeesUsd)}
+              {fmtUsd(earnedUsd)}
             </div>
+            {/* Without an entry deposit there is no percent — and repeating the dollars here, as this
+                line used to, printed the same number twice under itself. */}
             <div className="num mt-0.5 text-[10.5px] leading-none text-tx3">
-              {earned?.pct !== undefined ? `${earned.pct.toFixed(2)}% a year` : `${fmtUsd(feesUsd)} unclaimed`}
+              {earned?.pct !== undefined ? `${earned.pct.toFixed(2)}% a year` : "collected and uncollected"}
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -234,6 +243,23 @@ export function PositionCard({
 
       {!advanced ? null : (
       <>
+      {/* What the figure above is made of. It sits directly under it on purpose: the two halves used
+          to live in separate fields further down, named differently, and nothing said they added up. */}
+      <EarnedBreakdown
+        unclaimedUsd={earned?.unclaimedUsd ?? feesUsd}
+        unclaimedText={feesBreakdown}
+        collectedUsd={earned?.collectedUsd ?? 0}
+        collectedText={
+          history.data
+            ? `${fmtAmount(history.data.lifetimeFees0, t0.decimals, 4)} ${t0.symbol} + ${fmtAmount(history.data.lifetimeFees1, t1.decimals, 4)} ${t1.symbol}`
+            : undefined
+        }
+        collectedKnown={history.data !== undefined}
+        silentOps={earned?.silentOps ?? 0}
+        protocolFeeUsd={earned?.protocolFeeUsd ?? 0}
+        protocolFeeBps={protocolFeeBps}
+      />
+
       {/* body: composition + range */}
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <div className="rounded-[12px] border border-line bg-bg px-4 py-3.5">
@@ -280,7 +306,6 @@ export function PositionCard({
             )
           }
         />
-        <Field label="Unclaimed fees" hint={POSITION_HINTS.unclaimedFees} hintAlign="end-sm-start" value={<span className="num">{feesBreakdown}</span>} />
         <Field
           label="Position salt"
           hint={POSITION_HINTS.positionSalt}
@@ -368,7 +393,7 @@ export function PositionCard({
           <DivergingBars
             title="Fees vs impermanent loss"
             hint={POSITION_HINTS.feesVsIl}
-            feesUsd={lifetimeFeesUsd}
+            feesUsd={earnedUsd}
             ilUsd={ilDetail.deltaUsd}
             // A capped scan means `lifetimeFees` is missing whatever fell outside the window, which
             // understates the fee side and can flip the net to "behind" on a position that is not.
@@ -379,19 +404,17 @@ export function PositionCard({
                 ? "fee side incomplete (scan window capped) · excludes gas · loss side is approximate and excludes fees"
                 : "excludes gas · loss side is approximate and excludes fees"
             }
+            {...(earned?.silentOps
+              ? {
+                  unattributed:
+                    "Sides not comparable: fees this position put back into itself are missing from the fee bar and counted as a gain on the other.",
+                }
+              : {})}
           />
         )}
 
         {history.loaded && history.data && (
           <div className="mt-2.5 space-y-1.5">
-            {(history.data.lifetimeFees0 > 0n || history.data.lifetimeFees1 > 0n) && (
-              <div className="text-[11.5px] text-tx3">
-                Fees collected to date:{" "}
-                <span className="num text-tx2">
-                  {fmtAmount(history.data.lifetimeFees0, t0.decimals, 4)} {t0.symbol} + {fmtAmount(history.data.lifetimeFees1, t1.decimals, 4)} {t1.symbol}
-                </span>
-              </div>
-            )}
             <CumulativeFeesPanel
               events={history.data.events}
               dec0={t0.decimals}

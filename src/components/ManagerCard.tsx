@@ -33,7 +33,7 @@ export function ManagerCard({ manager, chainId }: { manager: Address; chainId: n
   // Плитка «Avg APR» здесь показывала жёсткий прочерк с task_013 и не считала ничего никогда
   // (audit 2026-08, п.227). Заменена на «заработано» — то же число, что в шапке менеджера, из того
   // же модуля: список и страница не должны отвечать на один вопрос по-разному.
-  const earned = useRealisedYield(chainId, manager, positions, get, priceGet);
+  const earned = useRealisedYield(chainId, manager, positions, get, priceGet, info);
   const nft = useManagerNft(manager, chainId);
 
   const stables = info?.managedStables ?? [];

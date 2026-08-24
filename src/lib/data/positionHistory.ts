@@ -53,6 +53,12 @@ export type PositionHistory = {
   lifetimeFees0: bigint;
   lifetimeFees1: bigint;
   truncated: boolean; // some history may be omitted (hit a scan cap)
+  // Carried by the INDEX path only, and only because of one caller: a position the index knows and
+  // the chain no longer does — closed — has no live counterpart to borrow its pool or its age from,
+  // and its lifetime fees are part of what the manager earned. The scan path leaves both undefined:
+  // it is asked about one known salt at a time, so its caller already holds them.
+  poolId?: Hex;
+  openedAt?: number; // unix seconds
 };
 
 type RawLog = { data: Hex; topics: [Hex, ...Hex[]]; blockNumber: bigint; transactionHash: Hex };

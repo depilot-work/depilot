@@ -79,15 +79,21 @@ cannot swap at all. Triage for the three refusals is in [errors.md](errors.md).
   1. **Pool APR · plan** — the pools' trailing fees over their TVL, annualized, averaged across the
      manager's pools weighted by the money in each. The trailing window (`· 14d` / `· 24h`) depends on the
      data source and is printed next to the number. It describes the pools, not the user's positions.
-  2. **Earned · fact** — fees this manager actually made: already collected plus still accruing, in
-     dollars, and the same amount annualized against what was put in. This is the answer to "how am I
-     doing"; the plan is the answer to "what can I expect".
+  2. **Earned · fact** — fees this manager actually made **and kept**: already collected plus still
+     accruing, **less the protocol fee**, in dollars, and the same amount annualized against what was
+     put in. This is the answer to "how am I doing"; the plan is the answer to "what can I expect".
+     The cut is subtracted from the uncollected part too — it is taken the moment anything realises
+     those fees, so counting them whole would make the figure fall every time an operator worked. On a
+     position card in Advanced mode the figure is broken out: unclaimed, collected, and the fee.
   A gap between them is information, not a fault: a position out of range earns nothing while the pool
   APR stays positive, and a position opened yesterday has barely earned.
 - **`Earned` prefixed with `≥` is understated.** `recenter` and `reinvest` realise accrued fees before
   moving liquidity but emit only the new range or the added liquidity — never the fee amount — so those
-  fees never reach the running total. The money is not lost, the accounting is. Fixed on-chain for
-  managers deployed after the fix; until then say "at least", never quote it as exact.
+  fees never reach the running total. The money is not lost, the accounting is. The breakdown shows the
+  gap as a `compounded` line with no amount, and the `fees vs impermanent loss` chart drops its net
+  verdict on such a position: the same missing money is absent from the fee side and counted as a gain
+  on the divergence side, so the two cannot be netted. Fixed on-chain for managers deployed after the
+  fix; until then say "at least", never quote it as exact.
 - **The `~APR` drawn inside the NFT artwork is a third number and stays as it is.** It is computed
   on-chain from *uncollected* fees only, annualized over each position's age and divided by principal, so
   it collapses right after any claim, reinvest or recenter and climbs back afterwards. It values a

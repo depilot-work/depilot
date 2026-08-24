@@ -62,7 +62,12 @@ export function ClaimFeesModal({
 
   const slippageBps = Number.parseInt(slippage, 10);
   const slippageValid = Number.isFinite(slippageBps) && slippageBps >= 0 && slippageBps <= 10_000;
+  // The cut is the same arithmetic the Earned figure on the card uses, and it belongs on screen for
+  // the same reason: telling the reader a gross number and a percentage separately asks them to
+  // multiply two numbers in their head at the moment they are deciding whether to press the button.
   const keepPct = (10_000 - protocolFeeBps) / 100;
+  const protocolFeeUsd = (feesUsd * protocolFeeBps) / 10_000;
+  const netUsd = feesUsd - protocolFeeUsd;
 
   const confirmDisabled = busy || noFees || (mode === "reinvest" && !slippageValid);
 
@@ -83,6 +88,18 @@ export function ClaimFeesModal({
           <div className="num mt-1 text-[12px] text-tx3">
             {fmtAmount(position.fees0, t0.decimals, 4)} {t0.symbol} + {fmtAmount(position.fees1, t1.decimals, 4)} {t1.symbol}
           </div>
+          {protocolFeeBps > 0 && (
+            <div className="mt-3 space-y-1 border-t border-line pt-2.5 text-[11.5px]">
+              <div className="flex items-baseline justify-between text-tx3">
+                <span>Protocol fee ({100 - keepPct}%)</span>
+                <span className="num tabular-nums">−{fmtUsd(protocolFeeUsd)}</span>
+              </div>
+              <div className="flex items-baseline justify-between font-semibold text-tx2">
+                <span>{mode === "collect" ? "You receive" : "Compounded back"}</span>
+                <span className="num tabular-nums">{fmtUsd(netUsd)}</span>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* mode toggle — hidden when the product has no reinvest (Volatile) */}
@@ -103,7 +120,7 @@ export function ClaimFeesModal({
         <p className="text-[12px] text-tx3">
           {mode === "collect"
             ? "Harvest fees to the manager's idle balance."
-            : `Compound ~${keepPct}% of fees (after the protocol cut) back into this position.`}
+            : "Compound the fees back into this position."}
         </p>
 
         {mode === "reinvest" && advanced && (

@@ -27,6 +27,7 @@ export function DivergingBars({
   feesUsd,
   ilUsd,
   note,
+  unattributed,
 }: {
   title: string;
   hint?: string;
@@ -34,13 +35,26 @@ export function DivergingBars({
   /** SIGNED dollars vs holding the entry basket (IlDetail.deltaUsd): negative is a real loss. */
   ilUsd: number;
   note: string;
+  /**
+   * Why the two sides cannot be netted, or absent when they can.
+   *
+   * The chart's whole claim is the "net: ahead by $x" line, and that claim is only true while both
+   * sides are complete. Fees put back into the position by a recenter or a reinvest are recorded
+   * nowhere, so they are missing from the fee bar AND — because the entry basket is frozen at open —
+   * counted as a gain on the divergence bar. The same money, subtracted from one side and added to
+   * the other: the verdict is then wrong by twice it. The bars still show the order of magnitude, so
+   * they stay; the sentence that adds them up goes.
+   */
+  unattributed?: string;
 }) {
   const m = feesVsIl({ feesUsd, ilUsd });
   if (!m) return null;
 
   const gained = m.down.usd >= 0;
   const rows = [
-    { label: "Fees earned", usd: m.up.usd, pct: m.up.pct, color: SERIES.primary, right: true },
+    // Same wording as the figure at the top of the card, because it is the same number. Under two
+    // different names it read as two different measurements.
+    { label: "Earned", usd: m.up.usd, pct: m.up.pct, color: SERIES.primary, right: true },
     {
       label: gained ? "Divergence gain" : "Impermanent loss",
       usd: m.down.usd,
@@ -77,10 +91,14 @@ export function DivergingBars({
         ))}
       </div>
       <div className="mt-2 text-[11.5px]">
-        <span className={m.verdict === "il-ahead" ? "text-danger" : m.verdict === "even" ? "text-tx2" : "text-accent"}>
-          {m.verdict === "even" ? "Net: about even" : `Net: ${m.verdict === "fees-ahead" ? "ahead" : "behind"} by `}
-          {m.verdict !== "even" && <span className="num">{fmtUsd(Math.abs(m.net))}</span>}
-        </span>
+        {unattributed ? (
+          <span className="text-tx3">{unattributed}</span>
+        ) : (
+          <span className={m.verdict === "il-ahead" ? "text-danger" : m.verdict === "even" ? "text-tx2" : "text-accent"}>
+            {m.verdict === "even" ? "Net: about even" : `Net: ${m.verdict === "fees-ahead" ? "ahead" : "behind"} by `}
+            {m.verdict !== "even" && <span className="num">{fmtUsd(Math.abs(m.net))}</span>}
+          </span>
+        )}
         <span className="text-tx3"> · {note}</span>
       </div>
     </div>
