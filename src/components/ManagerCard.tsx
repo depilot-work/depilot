@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { Address } from "viem";
 import { useManagerView } from "@/hooks/useManagerView";
 import { useRealisedYield } from "@/hooks/useRealisedYield";
+import { earnedNetUsd } from "@/lib/data/realisedYield";
 import { useManagerNft } from "@/hooks/useManagerNft";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { ChainIcon } from "@/components/ChainIcon";
@@ -34,6 +35,7 @@ export function ManagerCard({ manager, chainId }: { manager: Address; chainId: n
   // (audit 2026-08, п.227). Заменена на «заработано» — то же число, что в шапке менеджера, из того
   // же модуля: список и страница не должны отвечать на один вопрос по-разному.
   const earned = useRealisedYield(chainId, manager, positions, get, priceGet, info);
+  const earnedNet = earnedNetUsd(earned.data);
   const nft = useManagerNft(manager, chainId);
 
   const stables = info?.managedStables ?? [];
@@ -93,7 +95,7 @@ export function ManagerCard({ manager, chainId }: { manager: Address; chainId: n
           <div className="rounded-[10px] border border-line bg-white/[.025] px-2.5 py-1.5">
             <div className="text-[10px] text-tx3">Earned</div>
             <div className="num font-display text-[14px] font-semibold text-accent">
-              {earned.data ? `${earned.data.lowerBound ? "≥ " : ""}${fmtUsd(earned.data.feesUsd)}` : "—"}
+              {earnedNet !== undefined ? `${earned.data?.lowerBound ? "≥ " : ""}${fmtUsd(earnedNet)}` : "—"}
             </div>
           </div>
         </div>

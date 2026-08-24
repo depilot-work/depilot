@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Address, Hex } from "viem";
-import { realisedYield, yieldPositions, type YieldPosition } from "@/lib/data/realisedYield";
+import { earnedRows, realisedYield, yieldPositions, type YieldPosition } from "@/lib/data/realisedYield";
 import type { PositionHistory } from "@/lib/data/positionHistory";
 import type { PositionView } from "@/lib/types";
 
@@ -424,5 +424,41 @@ describe("yieldPositions — закрытые позиции", () => {
     const items = yieldPositions([], { "0xdead": closed() }, pools, dec);
     expect(items[0].decimals0).toBe(6);
     expect(items[0].decimals1).toBe(18);
+  });
+});
+
+describe("earnedRows — числа на экране обязаны сходиться", () => {
+  const of = (unclaimedUsd: number, collectedUsd: number, bps: number) =>
+    earnedRows({
+      feesUsd: (unclaimedUsd + collectedUsd) * (1 - bps / 10_000),
+      grossUsd: unclaimedUsd + collectedUsd,
+      protocolFeeUsd: (unclaimedUsd + collectedUsd) * (bps / 10_000),
+      unclaimedUsd,
+      collectedUsd,
+      silentOps: 0,
+      lowerBound: false,
+      positions: 1,
+    });
+
+  it("итог равен сумме напечатанных строк, а не отдельно округлённому точному значению", () => {
+    // Боевая позиция `arb-vol` WBTC/USDC: 0.04090 + 0.05393 − 0.00948 = 0.08535. Независимое
+    // округление печатало «$0.04 + $0.05 − $0.01» под заголовком «$0.09».
+    const r = of(0.0409, 0.05393, 1_000)!;
+    expect(r.unclaimed).toBe(0.04);
+    expect(r.collected).toBe(0.05);
+    expect(r.protocolFee).toBe(0.01);
+    expect(r.net).toBe(0.08);
+    expect(r.unclaimed + r.collected - r.protocolFee).toBeCloseTo(r.net, 9);
+  });
+
+  it("правило держится на произвольных суммах", () => {
+    for (const [u, c] of [[0.005, 0.005], [1.234, 5.678], [0.999, 0.001], [12.345, 0.055]]) {
+      const r = of(u, c, 1_000)!;
+      expect(r.unclaimed + r.collected - r.protocolFee).toBeCloseTo(r.net, 9);
+    }
+  });
+
+  it("без расчёта возвращает undefined, а не нулевой разбор", () => {
+    expect(earnedRows(undefined)).toBeUndefined();
   });
 });

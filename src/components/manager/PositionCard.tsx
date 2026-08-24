@@ -22,7 +22,7 @@ import { poolIdOf } from "@/lib/planner/allocate";
 import { fmtAge, fmtAmount, fmtAprWindow, fmtDateTime, fmtPoolSharePct, fmtUsd, inRange, priceAtTick, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
 import { poolSharePct } from "@/lib/valuation";
 import { valueUsd } from "@/lib/pricing/usd";
-import { realisedYield } from "@/lib/data/realisedYield";
+import { earnedRows, realisedYield } from "@/lib/data/realisedYield";
 import { impermanentLossDetail } from "@/lib/data/positionHistory";
 import type { PositionView } from "@/lib/types";
 
@@ -159,7 +159,10 @@ export function PositionCard({
     nowSec * 1000,
     protocolFeeBps,
   );
-  const earnedUsd = earned?.feesUsd ?? feesUsd;
+  // Всё, что показывает деньги на этой карточке, берёт их отсюда — из строк, округлённых так, чтобы
+  // сходиться между собой. Иначе плитка, разбор и столбик чарта печатают три версии одного числа.
+  const rows = earnedRows(earned);
+  const earnedUsd = rows?.net ?? feesUsd;
   const glyphs = [
     { address: p.key.currency0, symbol: t0.symbol },
     { address: p.key.currency1, symbol: t1.symbol },
@@ -246,9 +249,9 @@ export function PositionCard({
       {/* What the figure above is made of. It sits directly under it on purpose: the two halves used
           to live in separate fields further down, named differently, and nothing said they added up. */}
       <EarnedBreakdown
-        unclaimedUsd={earned?.unclaimedUsd ?? feesUsd}
+        unclaimedUsd={rows?.unclaimed ?? feesUsd}
         unclaimedText={feesBreakdown}
-        collectedUsd={earned?.collectedUsd ?? 0}
+        collectedUsd={rows?.collected ?? 0}
         collectedText={
           history.data
             ? `${fmtAmount(history.data.lifetimeFees0, t0.decimals, 4)} ${t0.symbol} + ${fmtAmount(history.data.lifetimeFees1, t1.decimals, 4)} ${t1.symbol}`
@@ -256,7 +259,7 @@ export function PositionCard({
         }
         collectedKnown={history.data !== undefined}
         silentOps={earned?.silentOps ?? 0}
-        protocolFeeUsd={earned?.protocolFeeUsd ?? 0}
+        protocolFeeUsd={rows?.protocolFee ?? 0}
         protocolFeeBps={protocolFeeBps}
       />
 

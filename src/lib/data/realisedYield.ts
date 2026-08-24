@@ -189,6 +189,39 @@ export function realisedYield(
 }
 
 /**
+ * Разбор «заработано», округлённый до центов так, чтобы числа на экране сходились.
+ *
+ * Округлять каждую строку независимо от итога — верный способ напечатать «$0.04 + $0.05 − $0.01» под
+ * заголовком «$0.09» (замерено на боевой позиции: 0.04090 + 0.05393 − 0.00948 = 0.08535). Ни одно из
+ * четырёх чисел при этом не врёт по отдельности, но вместе они врут, а читатель, который проверил
+ * арифметику и нашёл её неверной, дальше не поверит и остальной карточке. То же правило и по той же
+ * причине действует в `charts/diverging.ts`: сначала центы, потом всё, что из них выводится.
+ *
+ * Поэтому итог здесь ВЫВОДИТСЯ ИЗ СТРОК, а не округляется отдельно. Цена — до цента расхождения с
+ * точным значением; она того стоит.
+ */
+export function earnedRows(y: RealisedYield | undefined):
+  | { unclaimed: number; collected: number; protocolFee: number; net: number }
+  | undefined {
+  if (!y) return undefined;
+  const cents = (n: number) => Math.round(n * 100) / 100;
+  const unclaimed = cents(y.unclaimedUsd);
+  const collected = cents(y.collectedUsd);
+  const protocolFee = cents(y.protocolFeeUsd);
+  return { unclaimed, collected, protocolFee, net: cents(unclaimed + collected - protocolFee) };
+}
+
+/**
+ * Только итог из {@link earnedRows}, примитивом.
+ *
+ * Шапка менеджера и карточка в списке разбора не показывают, но обязаны печатать ТО ЖЕ число, что
+ * карточка позиции, — у менеджера с одной позицией они стоят на одном экране, и расхождение в цент
+ * было бы ровно тем, против чего вся эта задача. Примитив, а не объект, намеренно: вызов функции,
+ * возвращающей объект, в теле компонента выбивает его из компиляции React Compiler (task_037).
+ */
+export const earnedNetUsd = (y: RealisedYield | undefined): number | undefined => earnedRows(y)?.net;
+
+/**
  * Позиции менеджера в том виде, в каком их считает {@link realisedYield}: живые из линзы плюс
  * закрытые из индекса.
  *
