@@ -35,11 +35,14 @@ export const POSITION_HINTS = {
   // The fact half.
   earned:
     "The fact: swap fees this Manager has actually earned — the ones already collected plus the " +
-    "ones still sitting in the positions — valued at today's prices. The percentage annualizes that " +
-    "against what you put in, over how long the money has been working, so it is directly " +
-    "comparable to the pool APR beside it. The two are not supposed to match: the pool figure looks " +
-    "forward and describes the pools, this one looks back and describes you. Impermanent loss is " +
-    "not subtracted here — it is charted separately on each position.",
+    "ones still sitting in the positions — valued at today's prices, after the protocol fee. That " +
+    "fee is 10% of earned fees and nothing else; it is taken when fees are realised, so it is " +
+    "subtracted here whether or not they have been collected yet, and what you see is what stays " +
+    "with you. The percentage annualizes that against what you put in, over how long the money has " +
+    "been working, so it is directly comparable to the pool APR beside it. The two are not supposed " +
+    "to match: the pool figure looks forward and describes the pools, this one looks back and " +
+    "describes you. Impermanent loss is not subtracted here — it is charted separately on each " +
+    "position.",
   earnedLowerBound:
     "The fact, and it is understated — that is what the ≥ means. Recenter and reinvest have to " +
     "realise the fees they find before they can move liquidity, but they record only the new range " +
@@ -47,7 +50,7 @@ export const POSITION_HINTS = {
     "positions; they are simply missing from this total, and the more often an operator works, the " +
     "more is missing. The fix is on-chain and affects Managers deployed after it. Everything else " +
     "here reads exactly as described: collected plus uncollected fees, annualized against what you " +
-    "put in.",
+    "put in, after the protocol fee.",
   // — section headings —
   composition:
     "The two token amounts this position holds right now, and what each is worth. A concentrated " +
@@ -68,16 +71,20 @@ export const POSITION_HINTS = {
 
   feesVsIl:
     "The two halves of the same question, on one dollar scale: fees this position has earned " +
-    "(collected plus unclaimed, at today's prices) against how far behind simply holding the " +
-    "deposited tokens it has fallen. Fees are what pays for impermanent loss, so only the net " +
-    "matters. Both figures exclude gas, and the loss side is approximate — it compares the entry " +
-    "basket to now and ignores fees.",
+    "(collected plus unclaimed, after the protocol fee, at today's prices) against how far behind " +
+    "simply holding the deposited tokens it has fallen. Fees are what pays for impermanent loss, so " +
+    "only the net matters. Both figures exclude gas, and the loss side is approximate — it compares " +
+    "the entry basket to now and ignores fees. Where an operator has recentered or reinvested, the " +
+    "net is not shown at all: fees folded back into the position are missing from the fee side and " +
+    "show up as a gain on the other, so any total of the two would be wrong by twice that amount.",
 
   cumulativeFees:
-    "Fees collected to date, stepping up at each collect. Fees accrue continuously but are only " +
-    "*observed* when they are collected, so the flat runs mean 'nothing new was recorded', not " +
-    "'nothing was earned' — that is why the line steps instead of sloping. The dots on the time axis " +
-    "are recenters, where the position's range was moved. The final step is the fees still unclaimed.",
+    "Fees collected to date, stepping up at each collect, before the protocol fee. Fees accrue " +
+    "continuously but are only *observed* when they are collected, so the flat runs mean 'nothing " +
+    "new was recorded', not 'nothing was earned' — that is why the line steps instead of sloping. " +
+    "The dots on the time axis are recenters, where the position's range was moved; a recenter " +
+    "realises fees without recording how much, which is why the line does not step there. The final " +
+    "step is the fees still unclaimed.",
 
   poolFees:
     "Swap fees the whole pool paid out per day over the last two weeks — every liquidity provider's " +
@@ -90,10 +97,15 @@ export const POSITION_HINTS = {
     "How long the position has been open, counted from the block that created it. Both fee income " +
     "and impermanent loss accumulate over this window, so it is the yardstick for judging whether " +
     "the position is earning its keep. Hover the value for the exact opening time.",
-  unclaimedFees:
-    "Swap fees this position has earned but not yet withdrawn, split per token. In v4 accrued fees " +
-    "act like a credit on the position: collecting pays them out, while adding liquidity folds them " +
-    "back in rather than sending them to you.",
+  earnedBreakdown:
+    "The figure at the top of this card, taken apart. Unclaimed are fees earned but not yet " +
+    "withdrawn — in v4 they act like a credit on the position: collecting pays them out, while " +
+    "adding liquidity folds them back in rather than sending them to you. Collected are the ones " +
+    "already realised and recorded. Compounded appears when an operator recentered or reinvested: " +
+    "those moves have to realise the fees they find, but they record only the new range or the " +
+    "liquidity added, never the amount — so that money is yours, is in your position, and cannot be " +
+    "counted here. The protocol fee is 10% of what was earned, already subtracted from the figure " +
+    "above; the remaining 90% stays in your Manager.",
   positionSalt:
     "A 32-byte tag that lets one owner hold several separate positions on the same pool and the same " +
     "tick range. Uniswap v4 keys a position by owner, lower tick, upper tick and salt — without " +

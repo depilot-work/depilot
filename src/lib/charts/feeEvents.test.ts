@@ -75,3 +75,42 @@ describe("feeEventsUsd", () => {
     expect(feeEventsUsd(undefined, prices)).toEqual({ points: [], recenters: [], omitted: 0 });
   });
 });
+
+// Точка на графике требует РАЗМЕРА, поэтому событие отбирается по наличию сумм, а не по виду.
+// Сегодня суммы несёт только `fees`; когда их начнут нести `recenter`/`reinvest` — из контрактов
+// (uniswap-smart-wallet/tasks/task_047) или из индекса, — те же события станут шагами сами, без
+// правки этого модуля. Тесты закрепляют именно правило, а не сегодняшний набор видов.
+describe("feeEventsUsd — что становится шагом", () => {
+  it("recenter без сумм даёт только метку на оси, не шаг", () => {
+    const r = feeEventsUsd([fees(1000, parseUnits("1", 6), 0n), { kind: "recenter", time: 1500 }], prices);
+    expect(r.points).toHaveLength(1);
+    expect(r.recenters).toEqual([1500]);
+    expect(r.omitted).toBe(0);
+  });
+
+  it("recenter С суммами становится шагом и остаётся меткой", () => {
+    const r = feeEventsUsd(
+      [{ kind: "recenter", time: 1500, fees0: parseUnits("4", 6), fees1: 0n }],
+      prices,
+    );
+    expect(r.points).toEqual([{ t: 1500, usd: 4 }]);
+    expect(r.recenters).toEqual([1500]);
+  });
+
+  it("reinvest С суммами тоже становится шагом", () => {
+    const r = feeEventsUsd([{ kind: "reinvest", time: 900, fees0: parseUnits("2", 6), fees1: 0n }], prices);
+    expect(r.points).toEqual([{ t: 900, usd: 2 }]);
+    expect(r.recenters).toEqual([]);
+  });
+
+  it("reinvest без сумм не считается потерянным: терять там нечего", () => {
+    const r = feeEventsUsd([{ kind: "reinvest", time: 900, addedLiquidity: 5n }], prices);
+    expect(r.points).toEqual([]);
+    expect(r.omitted).toBe(0);
+  });
+
+  it("маркер `open` шагом не становится", () => {
+    const r = feeEventsUsd([{ kind: "open", time: 100 }, fees(1000, parseUnits("1", 6), 0n)], prices);
+    expect(r.points).toHaveLength(1);
+  });
+});

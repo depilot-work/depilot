@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { Address } from "viem";
-import { fetchManagerHistoryFromApi, saltKey, type ManagerHistory } from "@/lib/data/positionHistoryApi";
-import { realisedYield, type RealisedYield, type YieldPosition } from "@/lib/data/realisedYield";
+import { fetchManagerHistoryFromApi, type ManagerHistory } from "@/lib/data/positionHistoryApi";
+import { realisedYield, yieldPositions, type RealisedYield } from "@/lib/data/realisedYield";
+import { poolIdOf } from "@/lib/planner/allocate";
 import type { MetaGet, PriceGet } from "@/lib/valuation";
-import type { PositionView } from "@/lib/types";
+import type { ManagerPool, PoolKey, PositionView } from "@/lib/types";
 
 // «Факт» для всего менеджера: сколько он заработал, в долларах и в годовых.
 //
@@ -26,6 +27,7 @@ export function useRealisedYield(
   positions: readonly PositionView[] | undefined,
   get: MetaGet,
   price: PriceGet | undefined,
+  info: { protocolFeeBps: number; pools: readonly ManagerPool[] } | undefined,
 ): { data: RealisedYield | undefined; isPending: boolean } {
   // Часы читаются на клиенте после монтирования: рендер остаётся чистым, гидрация не расходится.
   // Держать их здесь, а не у трёх вызывающих, — иначе одно и то же объяснение пришлось бы повторять
@@ -45,22 +47,12 @@ export function useRealisedYield(
 
   const indexed = history.data?.source === "oracle" ? history.data.positions : undefined;
 
-  const items: YieldPosition[] = (positions ?? []).map((p) => {
-    const h = indexed?.[saltKey(p.salt)];
-    return {
-      currency0: p.key.currency0,
-      currency1: p.key.currency1,
-      decimals0: get(p.key.currency0).decimals,
-      decimals1: get(p.key.currency1).decimals,
-      fees0: p.fees0,
-      fees1: p.fees1,
-      openedAt: Number(p.openedAt),
-      ...(h ? { history: h } : {}),
-    };
-  });
+  const poolByPoolId = new Map<string, PoolKey>();
+  for (const pool of info?.pools ?? []) poolByPoolId.set(poolIdOf(pool.key).toLowerCase(), pool.key);
+  const items = yieldPositions(positions, indexed, poolByPoolId, (a) => get(a).decimals);
 
   return {
-    data: realisedYield(items, (a) => price?.(a), nowMs),
+    data: realisedYield(items, (a) => price?.(a), nowMs, info?.protocolFeeBps ?? 0),
     isPending: history.isPending && history.fetchStatus !== "idle",
   };
 }

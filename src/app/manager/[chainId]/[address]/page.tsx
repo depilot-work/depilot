@@ -22,6 +22,7 @@ import { CopyButton } from "@/components/CopyButton";
 import { ChainIcon } from "@/components/ChainIcon";
 import { useAvgApr } from "@/hooks/useAvgApr";
 import { useRealisedYield } from "@/hooks/useRealisedYield";
+import { earnedNetUsd } from "@/lib/data/realisedYield";
 import { deploymentAddresses } from "@/lib/contracts";
 import { chainShort } from "@config/chainMeta";
 import { fmtDate, fmtUsd, inRange, shortAddr } from "@/lib/format";
@@ -53,7 +54,10 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   // This is the PLAN half of the hero: what the pools pay, not what this manager got.
   const avgApr = useAvgApr(positions, chainId, get, priceGet);
   // …and the FACT half: fees this manager actually earned, in dollars and in percent a year.
-  const earned = useRealisedYield(chainId, manager, positions, get, priceGet);
+  const earned = useRealisedYield(chainId, manager, positions, get, priceGet, info);
+  // Округление то же, что на карточке позиции: у менеджера с одной позицией эти два числа
+  // стоят на одном экране и обязаны совпасть.
+  const earnedNet = earnedNetUsd(earned.data);
 
   // Active liquidity per configured pool, keyed by poolId — it rides along on the same lens read that
   // produced `info.pools`, so a position card can show its share of the pool without another request.
@@ -144,12 +148,12 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
             <div className="grid max-w-[460px] grid-cols-2 gap-2.5">
               <HeroStat
                 label="Earned"
-                value={`${earned.data?.lowerBound ? "≥ " : ""}${earned.data ? fmtUsd(earned.data.feesUsd) : "—"}`}
+                value={`${earned.data?.lowerBound ? "≥ " : ""}${earnedNet !== undefined ? fmtUsd(earnedNet) : "—"}`}
                 sub={
                   earned.data?.pct !== undefined
                     ? `${earned.data.pct.toFixed(2)}% a year${earned.data.sinceMs ? ` · since ${fmtDate(earned.data.sinceMs / 1000)}` : ""}`
                     : earned.data
-                      ? "fees collected and uncollected"
+                      ? "after protocol fee"
                       : undefined
                 }
                 accent
@@ -222,6 +226,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 get={get}
                 price={priceGet}
                 poolLiquidity={poolLiquidity.get(poolIdOf(p.key).toLowerCase())}
+                protocolFeeBps={info?.protocolFeeBps ?? 0}
                 advanced={advanced}
                 busy={busy}
                 onCollect={() => setClaimTarget(p)}

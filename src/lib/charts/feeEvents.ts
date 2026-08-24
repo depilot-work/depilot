@@ -24,6 +24,8 @@ export type FeeEvents = {
   omitted: number;
 };
 
+const carriesAmounts = (e: HistoryEvent): boolean => e.fees0 !== undefined || e.fees1 !== undefined;
+
 /**
  * Fee events converted to dated USD amounts.
  *
@@ -42,7 +44,7 @@ export function feeEventsUsd(
   if (!events?.length) return { points: [], recenters: [], omitted: 0 };
   if (price0 === undefined || price1 === undefined) {
     // Every fee event is unusable, which is what the caller has to be able to say.
-    return { points: [], recenters: [], omitted: events.filter((e) => e.kind === "fees" || e.kind === "reinvest").length };
+    return { points: [], recenters: [], omitted: events.filter(carriesAmounts).length };
   }
 
   const usd = (raw: bigint | undefined, dec: number, px: number) => (raw === undefined ? 0 : Number(formatUnits(raw, dec)) * px);
@@ -52,13 +54,14 @@ export function feeEventsUsd(
   let omitted = 0;
 
   for (const e of events) {
-    if (e.kind === "recenter") {
-      if (e.time) recenters.push(e.time);
-      continue;
-    }
-    // `reinvest` carries no fee amounts (only addedLiquidity), so it cannot contribute a USD step —
-    // it is a recorded observation of fees leaving the unclaimed pot, not of their size.
-    if (e.kind !== "fees") continue;
+    if (e.kind === "recenter" && e.time) recenters.push(e.time);
+    // A step needs a SIZE, so the test is whether the event carries amounts — not what kind it is.
+    // Today only `fees` does: `recenter` records the new range and `reinvest` the liquidity added,
+    // and both realise fees without saying how much (uniswap-smart-wallet/tasks/task_047). They are
+    // recorded observations of fees leaving the unclaimed pot, not of their size, so they draw a tick
+    // mark at most. When the amounts start arriving — from the contracts or from the index — those
+    // same events become steps here with no change to this file.
+    if (!carriesAmounts(e)) continue;
     if (!e.time) {
       omitted++;
       continue;

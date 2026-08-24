@@ -39,7 +39,9 @@ const r = (n: number) => Math.round(n * 100) / 100; // 2dp is well past what a 1
  * - a non-positive total.
  *
  * `unclaimedUsd` extends the series to `now` with one final step, so the endpoint agrees with the
- * "Unclaimed fees" figure in the card header rather than stopping at the last collect.
+ * "Unclaimed" row of the card's Earned breakdown rather than stopping at the last collect. Both are
+ * gross — this chart plots recorded fee events, and those record what the pool paid, before the
+ * protocol fee comes off.
  */
 export function cumulativeFeeSteps(
   points: readonly FeePoint[],

@@ -87,6 +87,8 @@ export function toPositionHistory(p: OraclePosition): PositionHistory {
     lifetimeFees0: BigInt(p.lifetimeFees0),
     lifetimeFees1: BigInt(p.lifetimeFees1),
     truncated: false,
+    ...(p.poolId !== undefined ? { poolId: p.poolId } : {}),
+    ...(p.openedAt !== undefined ? { openedAt: p.openedAt } : {}),
   };
 }
 
