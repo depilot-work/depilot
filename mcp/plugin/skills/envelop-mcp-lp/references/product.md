@@ -76,9 +76,10 @@ cannot swap at all. Triage for the three refusals is in [errors.md](errors.md).
   stays in the manager. The live number is the manager's `protocolFeeBps` — quote that, not this line, if
   they ask about their specific manager.
 - The app shows **two** figures per manager, and they answer different questions. Say which one you mean:
-  1. **Pool APR · plan** — the pools' trailing fees over their TVL, annualized, averaged across the
-     manager's pools weighted by the money in each. The trailing window (`· 14d` / `· 24h`) depends on the
-     data source and is printed next to the number. It describes the pools, not the user's positions.
+  1. **Pool APR · plan** — the pools' fees over the last complete day, over their TVL, annualized,
+     weighted across the manager's pools by the money in each. The window (`· 24h`) is the same on every
+     network, and where the network has daily history a `14d avg` sits beside it — one day is responsive
+     and jumpy, the fortnight says whether it is a trend. It describes the pools, not the user's positions.
   2. **Earned · fact** — fees this manager actually made **and kept**: already collected plus still
      accruing, **less the protocol fee**, in dollars, and the same amount annualized against what was
      put in. This is the answer to "how am I doing"; the plan is the answer to "what can I expect".

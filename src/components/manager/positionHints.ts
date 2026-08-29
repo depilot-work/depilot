@@ -26,12 +26,13 @@ export const POSITION_HINTS = {
   // pools are paying now, which is what you need before putting more money in. What it never was is
   // an answer to "how am I doing" — and until task_075 nothing on screen drew that line.
   avgApr:
-    "The plan: the fee APR of the pools this Manager is in, averaged and weighted by how much of " +
-    "your money sits in each. A pool's fee APR is its recent trading fees over its total value " +
-    "locked, annualized; the window beside the number — 24h or 14d — is how many days of fees that " +
-    "average covers, and depends on the data source for this network. It describes the pools, not " +
-    "your positions: a position outside its range earns nothing while this stays positive. What you " +
-    "have actually earned is the figure beside it.",
+    "The plan: the fee APR of the pools this Manager is in, weighted by how much of your money sits " +
+    "in each. A pool's fee APR is its trading fees over its total value locked, annualized — here " +
+    "over the last complete day, the same window on every network. Where the network has daily " +
+    "history, the smoothed figure beside it averages the whole fortnight: one day moves several-fold " +
+    "on a single large swap, so the two are worth reading together. It describes the pools, not your " +
+    "positions: a position outside its range earns nothing while this stays positive. What you have " +
+    "actually earned is the figure beside it.",
   // The fact half.
   earned:
     "The fact: swap fees this Manager has actually earned — the ones already collected plus the " +
@@ -88,9 +89,10 @@ export const POSITION_HINTS = {
 
   poolFees:
     "Swap fees the whole pool paid out per day over the last two weeks — every liquidity provider's " +
-    "fees, not this position's. It is the same fourteen days the APR above averages, so a chart that " +
-    "slopes down is an APR that is about to. Your own cut is roughly this times the Pool share below. " +
-    "The last column is today and is still filling, so it usually looks short.",
+    "fees, not this position's. The APR above is the second column from the right — the last " +
+    "complete day — annualized, so this chart is the check on it: a fortnight of quiet days behind " +
+    "one tall column means that APR will not hold. Your own cut is roughly this times the Pool share " +
+    "below. The last column is today and is still filling, so it usually looks short.",
 
   // — parameter grid —
   openFor:

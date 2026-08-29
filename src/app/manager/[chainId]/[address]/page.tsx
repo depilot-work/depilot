@@ -165,7 +165,12 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 // Own line, not an inline suffix: this tile is half of a 460px grid, and
                 // "9.25% · 24h" wraps mid-value there — an orphaned "·" under the number. The window
                 // still has to be visible, because on Unichain and Base the same tile means 14 days.
-                sub={avgApr ? `over ${avgApr.windowDays === 1 ? "24h" : `${avgApr.windowDays}d`}` : undefined}
+                sub={
+                  avgApr
+                    ? `over ${avgApr.windowDays === 1 ? "24h" : `${avgApr.windowDays}d`}` +
+                      (avgApr.avgPct !== undefined ? ` · ${avgApr.avgWindowDays}d avg ${avgApr.avgPct.toFixed(2)}%` : "")
+                    : undefined
+                }
                 hint={POSITION_HINTS.avgApr}
               />
             </div>

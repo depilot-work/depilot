@@ -61,11 +61,13 @@ export function fmtFeePct(feeTier: number): string {
   return `${(feeTier / 10000).toFixed(4)}%`;
 }
 
-// A pool candidate's fee APR with the window it was averaged over, e.g. "1.83% APR · 14d".
+// A pool's fee APR with the window it covers, e.g. "4.11% APR · 24h".
 //
-// The window is not decoration: the same "% APR" is a 14-day average where a V4 subgraph serves the
-// chain and a single day's volume where discovery falls back to Uniswap's explore gateway (see
-// PoolCandidate.aprWindowDays). Printing one number for both would silently equate them.
+// Since task_083 every source headlines the same window — the last complete day — so the suffix no
+// longer separates two meanings the way it did when Unichain averaged a fortnight and Arbitrum a
+// day. It stays printed because a figure without its window is unreadable next to the 14d average
+// the manager and pool pages show beside it, and because a source offering only a longer window
+// would have to say so rather than mislabel itself.
 // A one-day window reads "24h" rather than "1d" — that is how the rest of the app spells it.
 export function fmtAprWindow(aprPct?: number, windowDays?: number): string {
   if (aprPct == null) return "— APR";

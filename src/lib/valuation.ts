@@ -68,6 +68,20 @@ export function feeAprPct(days: readonly { feesUsd: number }[] | undefined, tvlU
   return feeAprFromDaily(avgDailyFees(days), tvlUsd);
 }
 
+/**
+ * Annualised fee APR (%) from the last COMPLETE day, which is what the product headlines (task_083).
+ *
+ * `days` arrives newest-first from the subgraph (`orderDirection: desc`, see data/pools.ts), so
+ * `days[0]` is today and is still filling: its fees cover part of a day while TVL covers all of it,
+ * which understates the figure by a shrinking amount as the UTC day goes on — an APR that ramps
+ * every day and resets at midnight. `days[1]` is the last complete day and is unbiased; a pool with
+ * only one data point has nothing else to offer, so it falls back to `days[0]` rather than to "—".
+ */
+export function feeAprLast24h(days: readonly { feesUsd: number }[] | undefined, tvlUsd: number): number | undefined {
+  const day = days?.[1] ?? days?.[0];
+  return day === undefined ? undefined : feeAprFromDaily(day.feesUsd, tvlUsd);
+}
+
 // Scale the numerator before dividing: liquidity routinely exceeds 2^53, so Number(a)/Number(b) would
 // quietly drop bits. 1e9 leaves ~7 significant decimals on a percentage — far past what we render.
 const SHARE_SCALE = 1_000_000_000n;

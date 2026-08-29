@@ -7,7 +7,7 @@ import { unstable_cache } from "next/cache";
 import { SUPPORTED_CHAINS } from "@config/chains";
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 import { aprWindowSuffix, fmtDate, fmtUsd, shortAddr } from "@/lib/format";
-import { feeAprPct } from "@/lib/valuation";
+import { feeAprLast24h, feeAprPct } from "@/lib/valuation";
 import { type PoolStats } from "@/lib/data/pools";
 import { discoverPools } from "@/lib/data/discover";
 import { fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
@@ -155,8 +155,12 @@ function PartialPoolCard({
 function PoolCard({ chainId, pool }: { chainId: number; pool: PoolStats }) {
   const explorer = SUPPORTED_CHAINS.find((c) => c.id === chainId)?.blockExplorers?.default?.url;
 
-  // Fee APR from the average daily fees over the loaded window (today's partial day alone is noisy).
-  const feeApr = feeAprPct(pool.days, pool.tvlUsd);
+  // Headline: the last COMPLETE day, the same figure resolvePoolApr serves the manager screens
+  // (task_083). days[0] is today and still filling, which is why feeAprLast24h reaches past it.
+  const feeApr = feeAprLast24h(pool.days, pool.tvlUsd);
+  // And the fortnight beside it, in the detail grid: one day of fees annualised is a jumpy number,
+  // and the fee-bar chart below is exactly the evidence for how jumpy this pool's is.
+  const feeAprAvg = feeAprPct(pool.days, pool.tvlUsd);
 
   return (
     <div className="space-y-4">
@@ -182,7 +186,7 @@ function PoolCard({ chainId, pool }: { chainId: number; pool: PoolStats }) {
       {/* Key stats */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="TVL" value={fmtUsd(pool.tvlUsd)} />
-        <Stat label="Fee APR" value={feeApr !== undefined ? `${feeApr.toFixed(2)}%${aprWindowSuffix(pool.days.length)}` : "—"} />
+        <Stat label="Fee APR" value={feeApr !== undefined ? `${feeApr.toFixed(2)}%${aprWindowSuffix(1)}` : "—"} />
         <Stat label="Volume (all)" value={fmtUsd(pool.volumeUsd)} />
         <Stat label="Fees (all)" value={fmtUsd(pool.feesUsd)} />
       </div>
@@ -192,6 +196,10 @@ function PoolCard({ chainId, pool }: { chainId: number; pool: PoolStats }) {
         <Field label={`TVL ${pool.symbol0}`} value={`${pool.tvlToken0.toLocaleString(undefined, { maximumFractionDigits: 2 })}`} />
         <Field label={`TVL ${pool.symbol1}`} value={`${pool.tvlToken1.toLocaleString(undefined, { maximumFractionDigits: 2 })}`} />
         <Field label="Price" value={`${pool.token0Price.toFixed(6)} ${pool.symbol1}/${pool.symbol0}`} />
+        <Field
+          label={`Fee APR · ${pool.days.length}d avg`}
+          value={feeAprAvg !== undefined ? `${feeAprAvg.toFixed(2)}%` : "—"}
+        />
         <Field label="Current tick" value={String(pool.tick)} />
         <Field label="Tick spacing" value={String(pool.tickSpacing)} />
         <Field label="Liquidity" value={pool.liquidity.toString()} />

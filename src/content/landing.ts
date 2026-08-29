@@ -42,7 +42,7 @@ export const FAQ_ITEMS: Faq[] = [
   },
   {
     q: "How is the pool APR calculated?",
-    a: "The app takes the pool’s average daily fees in dollars, divides by the pool’s total value locked, and multiplies by 365. Where a window is printed next to the figure — “· 14d” or “· 24h” — that is how many days of fees the average covers: fourteen days on the networks served by a Uniswap v4 analytics subgraph, and a single day where the estimate comes from Uniswap’s explore data instead. The window is printed because the same label means different things on different networks, and a number without it silently equates them. It is an estimate from recent activity, not a promise about the future — a quiet week or a single large swap moves it, and a pool younger than the window averages fewer days than it says.",
+    a: "The app takes the pool’s trading fees over the last complete day, divides by the pool’s total value locked, and multiplies by 365. That is the same window on every network — printed as “· 24h” beside the figure — so two pools are always comparable, which they were not while some networks averaged a fortnight and others a day. Where the network has a Uniswap v4 analytics index, the smoothed figure sits next to it as “14d avg”: the identical calculation over the last two weeks. Read them together. One day is responsive, which is the point of it, and jumpy for the same reason — a single large swap can move it several-fold — while the fortnight is what says whether the headline is a trend or an accident. Neither is a promise about the future, and a pool younger than the window has less behind the number than it says.",
   },
   {
     q: "How much have I actually earned?",

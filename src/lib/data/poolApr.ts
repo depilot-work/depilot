@@ -1,10 +1,26 @@
-import { feeAprPct } from "@/lib/valuation";
+import { feeAprLast24h, feeAprPct } from "@/lib/valuation";
 import { GATEWAY_CHAINS } from "@config/discovery";
 
-// Which source answered, and over how many days. Both travel with the percentage because the same
-// "% APR" label means a 14-day average on a chain with a V4 analytics subgraph and a single day's
-// volume on one served only by Uniswap's explore gateway — see fmtAprWindow in src/lib/format.ts.
-export type PoolApr = { pct: number; windowDays: number; source: "subgraph" | "gateway" };
+// Which source answered, over how long, and — where the source has daily history — the smoothed
+// figure beside it.
+//
+// `pct` is the headline and is always a 24-hour number (task_083): the last complete day where a V4
+// analytics subgraph serves the chain, and the gateway's own rolling 24h volume where it does not.
+// Before that the same "% APR" label meant a 14-day average on Unichain and Base and a single day on
+// Ethereum and Arbitrum, and nothing but a small suffix distinguished them.
+//
+// `avgPct` keeps the 14-day mean rather than discarding it. One day of one pool's fees, annualised,
+// moves several-fold on a single large swap — the responsive number and the stable one answer
+// different questions, and the product shows both instead of picking a side for the reader.
+export type PoolApr = {
+  pct: number;
+  windowDays: number;
+  source: "subgraph" | "gateway";
+  /** Mean over the whole loaded window. Absent on the gateway, which has no per-day history at all. */
+  avgPct?: number;
+  /** How many days `avgPct` covers — the real count, not the 14 we asked for. */
+  avgWindowDays?: number;
+};
 
 /// Fee APR for one pool, subgraph first and the explore gateway second.
 ///
@@ -21,12 +37,19 @@ export async function resolvePoolApr(
   pool: { tvlUsd: number; days: readonly { feesUsd: number }[] } | null | undefined,
   loadGatewayAprs: (chainId: number) => Promise<Record<string, { aprPct?: number }>>,
 ): Promise<PoolApr | undefined> {
-  // Subgraph first where it answered: up to 14 days averaged, so a less jumpy number than one day of
-  // volume. This is the expression the position card used to evaluate inline; it moved here so the
-  // day count travels with the percentage instead of being re-derived by every caller.
+  // Subgraph first where it answered. The headline is one day so that every chain states the same
+  // window; the fortnight travels alongside it as `avgPct` for the surfaces that have room for it.
   if (pool?.days.length) {
-    const pct = feeAprPct(pool.days, pool.tvlUsd);
-    if (pct !== undefined) return { pct, windowDays: pool.days.length, source: "subgraph" };
+    const pct = feeAprLast24h(pool.days, pool.tvlUsd);
+    if (pct !== undefined) {
+      return {
+        pct,
+        windowDays: 1,
+        source: "subgraph",
+        avgPct: feeAprPct(pool.days, pool.tvlUsd),
+        avgWindowDays: pool.days.length,
+      };
+    }
   }
 
   if (!GATEWAY_CHAINS.has(chainId)) return undefined;

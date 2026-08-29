@@ -242,7 +242,7 @@ describe("fetchHooklessPools", () => {
     expect(out[0].aprWindowDays).toBe(1);
   });
 
-  it("reports the APR window as the number of daily points actually returned", async () => {
+  it("headlines the last complete day and keeps the fortnight beside it", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     mockFetch({
       data: {
@@ -261,8 +261,13 @@ describe("fetchHooklessPools", () => {
       },
     });
     const out = await fetchHooklessPools(130, { stableOnly: true });
-    expect(out[0].aprWindowDays).toBe(7);
+    // The headline is one day on every source since task_083 — the wizard and the position card
+    // cannot show one pool as "14d" on one screen and "24h" on another.
+    expect(out[0].aprWindowDays).toBe(1);
     expect(out[0].aprPct).toBeCloseTo(3.65, 6); // 100/1e6 * 365 * 100
+    // The smoothed figure survives with the real day count behind it — 7 returned, not the 14 asked.
+    expect(out[0].aprAvgWindowDays).toBe(7);
+    expect(out[0].aprAvgPct).toBeCloseTo(3.65, 6);
   });
 
   it("leaves both the APR and its window undefined when the pool has no daily data", async () => {
