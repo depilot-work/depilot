@@ -23,6 +23,8 @@ export type AnalyticsEvents = {
   deposit: { chain_id: number; token?: string; usd_total?: number };
   allocate: { chain_id: number; positions: number; usd_total: number; mode: string };
   withdraw: { chain_id: number; kind: "idle" | "positions" | "all"; usd_total?: number };
+  // Idle converted inside the manager (withdrawTo with no pulls) — never leaves, so not a withdraw.
+  swap_idle: { chain_id: number; fee_bps: number };
 };
 
 export type AnalyticsEvent = keyof AnalyticsEvents;

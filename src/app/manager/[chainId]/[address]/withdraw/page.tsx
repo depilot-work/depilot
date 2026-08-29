@@ -17,6 +17,7 @@ import { OptimizeChip } from "@/components/ai/OptimizeChip";
 import { Notice } from "@/components/ui/Notice";
 import { PreviewRow } from "@/components/ui/DataRow";
 import { WithdrawResult } from "@/components/manager/WithdrawResult";
+import { SwapIdleCard } from "@/components/manager/SwapIdleCard";
 import { SourceRow, DestCard } from "@/components/manager/WithdrawControls";
 import { planWithdrawPositions, planCloseAll, valueInRequested, WITHDRAW_HAIRCUT_BPS, WITHDRAW_DRIFT_BPS } from "@/lib/planner/withdraw";
 import { fmtAmount, shortAddr } from "@/lib/format";
@@ -440,10 +441,6 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
                 >
                   Withdraw all to {destLabel}
                 </button>
-                <label className="flex items-center gap-2 text-[12px] text-tx3" title="Needs a swap router / contract support — coming soon">
-                  <input type="checkbox" disabled className="accent-accent" />
-                  Swap all to native (coming soon)
-                </label>
                 <p className="text-[11px] text-tx3">
                   {allPositions.length === 0
                     ? sameAsManager
@@ -457,6 +454,20 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
             )}
           </div>
         )}
+
+        {/* Converting idle is not a withdrawal — the money stays on the manager — but this is the
+            screen where idle is looked at, and it retires the disabled "swap to native" checkbox that
+            used to sit above claiming the contract could not do this. */}
+        <SwapIdleCard
+          manager={manager}
+          chainId={chainId}
+          info={info}
+          meta={meta}
+          onDone={() => {
+            refetchInfo();
+            refetchPositions();
+          }}
+        />
       </div>
     </div>
   );
