@@ -5,7 +5,7 @@ import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { MAX_POOLS } from "@/lib/data/pools";
 import { poolIssue, selectionKey, type SelectedPool } from "@/lib/create/selection";
 import type { Product } from "@/lib/product";
-import { fmtFeePct, shortAddr } from "@/lib/format";
+import { fmtAprWindow, fmtFeePct, shortAddr } from "@/lib/format";
 
 // The wizard's one selected-pools list, shared by every Pools tab. It replaces two separate lists —
 // the discovery Set and the manual array — which the modal read one at a time, so switching tabs
@@ -68,6 +68,12 @@ export function SelectedPools({
                 {p.symbol0 ?? shortAddr(p.currency0)}/{p.symbol1 ?? shortAddr(p.currency1)}
               </span>
               <span className="num text-[11px] text-tx3">{fmtFeePct(p.fee)}</span>
+              {/* The figure the row above was chosen on, carried over from discovery — the pool set is
+                  frozen at initialize, so this is the last screen where it can still inform the choice.
+                  Costs nothing: SelectedPool extends PoolCandidate, which already holds both fields. */}
+              {p.aprPct !== undefined && (
+                <span className="num text-[11px] text-tx3">{fmtAprWindow(p.aprPct, p.aprWindowDays)}</span>
+              )}
               {showRange &&
                 (editable ? (
                   <span className="flex items-center gap-1.5">

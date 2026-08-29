@@ -5,14 +5,16 @@ import { useFillFlash } from "@/hooks/useFillFlash";
 import { parseUnits, type Address, type Hex } from "viem";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { buildAllocLeg, type AllocSwapOverride } from "@/lib/planner/allocateRow";
-import { fmtAmount, fmtUsd, shortAddr, stableToUsd } from "@/lib/format";
+import { fmtAmount, fmtAprWindow, fmtUsd, shortAddr, stableToUsd } from "@/lib/format";
 import type { RowState } from "@/lib/planner/allocatePlan";
+import type { PoolApr } from "@/lib/data/poolApr";
 import type { ManagerPool } from "@/lib/types";
 
 export function AllocRow({
   pc,
   poolId,
   chainId,
+  apr,
   idle0,
   idle1,
   topup,
@@ -29,6 +31,8 @@ export function AllocRow({
   pc: ManagerPool;
   poolId: Hex;
   chainId: number;
+  /** Pool fee APR + its window, fetched once for every row by the page (usePoolAprs). */
+  apr?: PoolApr;
   idle0: bigint;
   idle1: bigint;
   topup: boolean;
@@ -127,8 +131,13 @@ export function AllocRow({
           <div className="font-display text-[14.5px] font-semibold">
             {t0.symbol}/{t1.symbol} <span className="num text-[11px] text-tx3">{pc.key.fee / 10000}%</span>
           </div>
-          <div className={`mt-0.5 text-[11.5px] font-semibold ${topup ? "text-accent" : "text-tx3"}`}>
-            {topup ? `Top up · #${shortAddr(poolId, 5, 4)}` : "Open new position"}
+          <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2 text-[11.5px]">
+            <span className={`font-semibold ${topup ? "text-accent" : "text-tx3"}`}>
+              {topup ? `Top up · #${shortAddr(poolId, 5, 4)}` : "Open new position"}
+            </span>
+            {/* This row is where the money is sized, and until now it said nothing about yield. The
+                figure describes the POOL, not the position that will be opened in it. */}
+            {apr && <span className="num text-tx3">{fmtAprWindow(apr.pct, apr.windowDays)}</span>}
           </div>
         </div>
         <div className="flex items-center gap-2">

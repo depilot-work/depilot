@@ -9,6 +9,7 @@ import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
+import { usePoolAprs } from "@/hooks/usePoolAprs";
 import { useAllocateFlow } from "@/hooks/useAllocateFlow";
 import { useProduct } from "@/hooks/useProduct";
 import { useToast } from "@/components/ui/Toast";
@@ -73,6 +74,11 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
   // On-chain pool depth + current tick for the Optimize weighting / range guard (batched multicall).
   const poolIds = useMemo(() => pools.map((pc) => poolIdOf(pc.key)), [pools]);
   const { liquidity, ticks, sqrtPrices, hasSource: hasStateView } = usePoolsLiquidity(poolIds, chainId);
+
+  // Fee APR per configured pool, one fetch per pool through the same cache entry the manager page and
+  // the position cards use. Deciding how much money goes into which pool is the one screen that had
+  // no yield figure on it at all.
+  const aprs = usePoolAprs(chainId, poolIds);
 
   // StateView is the live source, but it is not deployed on every chain and individual calls can
   // revert. The lens already returned a price and depth per pool in the same read that produced
@@ -233,6 +239,7 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
                 pc={pc}
                 poolId={id}
                 chainId={chainId}
+                apr={aprs.get(id)}
                 statePrice={sqrtPrices[id.toLowerCase()]}
                 idle0={idle[pc.key.currency0.toLowerCase()] ?? 0n}
                 idle1={idle[pc.key.currency1.toLowerCase()] ?? 0n}
