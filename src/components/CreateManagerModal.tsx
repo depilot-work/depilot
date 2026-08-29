@@ -358,7 +358,7 @@ export function CreateManagerModal({
                   <span>Fee · APR · TVL</span>
                   <InfoHint
                     label="APR"
-                    text="APR is an estimate, not a promise: trailing fees divided by pool TVL, annualized. The window after each figure is how many days of fees it averages — it depends on the data source for the network, and a pool younger than the window averages fewer days. On networks served by Uniswap's explore gateway the estimate uses the fee actually charged rather than the pool's static tier, and only the last 24h is available."
+                    text="APR is an estimate, not a promise: trailing fees divided by pool TVL, annualized over the last 24 hours — the same window on every network, so two pools here are always comparable. A single day is responsive but jumpy: one large swap can move it several-fold, and a pool younger than a day has nothing behind the figure at all. On networks served by Uniswap's explore gateway the estimate uses the fee actually charged rather than the pool's static tier."
                   />
                 </div>
                 <div className="max-h-[260px] space-y-1.5 overflow-y-auto">

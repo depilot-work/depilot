@@ -193,15 +193,15 @@ export function PositionCard({
         <div className="ml-auto flex flex-wrap items-center gap-x-5 gap-y-2.5">
           <div className="text-right">
             <div className="num font-display text-[18px] font-semibold leading-none">{fmtUsd(totalUsd)}</div>
-            {/* The window rides along with the figure (fmtAprWindow → "4.11% APR · 24h"): the same
-                label is a 14-day average where a subgraph serves the chain and a single day of volume
-                where it comes from the explore gateway, and printing one number for both silently
-                equates them. */}
+            {/* The window rides along with the figure (fmtAprWindow → "4.11% APR · 24h"). Since
+                task_083 the headline is one day on every source, so the suffix no longer separates
+                two meanings — it states the one they now share, and the fortnight (where the source
+                has one) sits in the tooltip rather than competing for this line. */}
             <div
               className={`num mt-1 cursor-help text-[12px] leading-none ${apr ? "text-accent" : "text-tx3"}`}
               title={
                 apr
-                  ? `Fee APR of the pool: its fees over the last ${apr.windowDays === 1 ? "24 hours" : `${apr.windowDays} days`}, over its total value locked, annualized. It describes the pool, not this position — a position outside its range earns nothing while this number stays positive.`
+                  ? `Fee APR of the pool: its fees over the last ${apr.windowDays === 1 ? "24 hours" : `${apr.windowDays} days`}, over its total value locked, annualized.${apr.avgPct !== undefined ? ` Averaged over ${apr.avgWindowDays} days it is ${apr.avgPct.toFixed(2)}% — one day moves several-fold on a single large swap, so read them together.` : ""} It describes the pool, not this position — a position outside its range earns nothing while this number stays positive.`
                   : "Fee APR needs pool analytics — no source has data for this pool"
               }
             >

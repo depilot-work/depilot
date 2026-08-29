@@ -3,7 +3,10 @@ import { v4SubgraphUrl } from "@config/subgraphs";
 import { stablecoinsFor } from "@config/stablecoins";
 import { NATIVE_ADDRESS } from "@/lib/types";
 import { poolIdOf } from "@/lib/planner/allocate";
-import { feeAprFromDaily } from "@/lib/valuation";
+// feeAprPct is re-exported below with the SCALAR signature (feeAprFromDaily) for the discovery
+// modules, so the array form must arrive under a different local name — the audit (2026-08, 1.2)
+// found two copies of this formula precisely because the same name meant two things.
+import { feeAprFromDaily, feeAprLast24h, feeAprPct as feeAprOverDays } from "@/lib/valuation";
 
 // A hookless pool candidate the create-flow can turn into a PoolConfig.
 export type PoolCandidate = {
@@ -18,19 +21,19 @@ export type PoolCandidate = {
   decimals0?: number;
   decimals1?: number;
   tvlUsd?: number;
-  // Annualized fee APR (%), from trailing fees / TVL. Undefined when the source has no fee/volume
-  // data or TVL is zero. Same methodology as PositionCard: avgDailyFees / TVL * 365 * 100.
+  // Annualized fee APR (%) over the last 24 hours, from fees / TVL. Undefined when the source has no
+  // fee/volume data or TVL is zero. Same methodology, and the same single day, as resolvePoolApr —
+  // the wizard and the position card must not answer differently about one pool (task_083).
   aprPct?: number;
-  // How many days of fee data `aprPct` averages over. It is not a constant per source: the subgraph
-  // asks for 14 daily points but a pool younger than that returns fewer, and the gateway has only a
-  // 1-day volume. Undefined ⇒ no APR at all. Surfaced in the UI because the same "% APR" label means
-  // a 14-day average on one chain and a single noisy day on another.
-  //
-  // The 14 matches `fetchPool` deliberately (task_075). It used to be 7 here, so the SAME pool showed
-  // one percentage in the create wizard and a different one on the position card — the window rode
-  // along with each, honestly, but a user comparing two screens saw two numbers for one pool. That is
-  // exactly the confusion task_031 introduced the window to prevent.
+  // How many days `aprPct` covers. Since task_083 this is 1 on every source — kept as a field, not
+  // collapsed to a constant, because it is what fmtAprWindow prints and because a source that can
+  // only offer a longer window would have to say so rather than mislabel itself.
   aprWindowDays?: number;
+  // The smoothed figure beside the headline: mean daily fees over the whole loaded window (up to 14
+  // days), and the real number of days behind it. Undefined on the gateway, which has no per-day
+  // history. A 24h APR moves several-fold on one large swap; this is the number that does not.
+  aprAvgPct?: number;
+  aprAvgWindowDays?: number;
   // Which discovery source produced this candidate. "gateway" pools have tickSpacing recovered from
   // the poolId (0 if it could not be resolved) and no decimals (resolve on-chain when needed).
   source?: "subgraph" | "gateway";
@@ -211,8 +214,8 @@ export async function fetchHooklessPools(
   const pools: SubgraphPool[] = (json.data?.pools ?? []).filter((p: SubgraphPool) => isV4PoolId(p.id));
   const mapped = pools.map((p): PoolCandidate => {
     const tvlUsd = Number(p.totalValueLockedUSD);
-    const days = p.poolDayData ?? [];
-    const avgDailyFees = days.length ? days.reduce((s, d) => s + Number(d.feesUSD), 0) / days.length : 0;
+    // Newest first (`orderDirection: desc`), so days[0] is today and still filling — see feeAprLast24h.
+    const days = (p.poolDayData ?? []).map((d) => ({ feesUsd: Number(d.feesUSD) }));
     return {
       poolId: p.id as Hex,
       currency0: normalizeCurrency(p.token0.id),
@@ -225,10 +228,12 @@ export async function fetchHooklessPools(
       decimals0: Number(p.token0.decimals),
       decimals1: Number(p.token1.decimals),
       tvlUsd,
-      aprPct: days.length ? feeAprPct(avgDailyFees, tvlUsd) : undefined,
-      // The real window, not the 7 we asked for: a pool that has existed for three days returns
+      aprPct: feeAprLast24h(days, tvlUsd),
+      aprWindowDays: days.length ? 1 : undefined,
+      // The real window, not the 14 we asked for: a pool that has existed for three days returns
       // three points, and that is exactly when the caller most needs to know the figure is thin.
-      aprWindowDays: days.length || undefined,
+      aprAvgPct: days.length ? feeAprOverDays(days, tvlUsd) : undefined,
+      aprAvgWindowDays: days.length || undefined,
       source: "subgraph",
     };
   });

@@ -18,7 +18,7 @@ unisafe lets you deposit tokens, deploy them to hookless Uniswap v4 pools in a s
 - Pools: hookless Uniswap v4 pools only, on both products — pools with hooks are rejected.
 - Delegation: the owner can authorize operators to allocate/recenter/reinvest/claim, but operators cannot withdraw, change the price oracle or add another operator.
 - Chains: Ethereum, Unichain, Arbitrum, Base. Stablecoins: USDC, USDT, DAI and other majors. Volatile pairs: ETH/USDC, WBTC/USDC and any other hookless v4 pool.
-- A Manager shows a plan (pool APR — an estimate from recent pool activity, describing the pool rather than your position) next to a fact ("Earned" — fees actually earned, collected plus uncollected, after the 10% protocol fee). They are not expected to match.
+- A Manager shows a plan (pool APR — the pool's fees over the last complete day, annualized, describing the pool rather than your position; a 14d average sits beside it where the network has daily history) next to a fact ("Earned" — fees actually earned, collected plus uncollected, after the 10% protocol fee). They are not expected to match.
 
 ## AI agents
 unisafe ships an agent skill (`envelop-mcp-lp`) and a local stdio MCP server, so an agent can both explain the product and — once the owner authorizes its address as an operator — allocate, recenter, claim and reinvest. An operator can never withdraw funds, change the price oracle or add another operator. In Claude Code both arrive as one plugin; other agents install just the skill; on claude.ai the skill folder is uploaded as a zip.

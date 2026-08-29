@@ -12,14 +12,36 @@ const days = (n: number, feesUsd = 100) => Array.from({ length: n }, () => ({ fe
 const gateway = (pct?: number) => async () => ({ [POOL_ID.toLowerCase()]: { aprPct: pct } });
 
 describe("resolvePoolApr", () => {
-  it("prefers the subgraph and reports how many days it actually averaged", async () => {
+  it("prefers the subgraph, headlines one day and carries the fortnight beside it", async () => {
     const apr = await resolvePoolApr(ARBITRUM, POOL_ID, { tvlUsd: 365_000, days: days(14) }, gateway(99));
-    expect(apr).toEqual({ pct: 10, windowDays: 14, source: "subgraph" });
+    expect(apr).toEqual({ pct: 10, windowDays: 1, source: "subgraph", avgPct: 10, avgWindowDays: 14 });
   });
 
-  it("reports the real day count for a pool younger than the requested window", async () => {
+  it("headlines the last COMPLETE day, not today's partial one", async () => {
+    // Newest first: days[0] is today and still filling, so a headline built on it would ramp through
+    // the day and reset at midnight. days[1] is the day that is actually over.
+    const series = [{ feesUsd: 10 }, { feesUsd: 100 }, { feesUsd: 100 }];
+    const apr = await resolvePoolApr(ARBITRUM, POOL_ID, { tvlUsd: 365_000, days: series }, gateway(99));
+    expect(apr?.pct).toBeCloseTo(10, 6); // 100/365k * 365 * 100 — the complete day
+    expect(apr?.avgPct).toBeCloseTo(7, 6); // (10+100+100)/3 averaged, which today's day does drag down
+  });
+
+  it("uses today when it is the only day there is", async () => {
+    const apr = await resolvePoolApr(ARBITRUM, POOL_ID, { tvlUsd: 365_000, days: days(1) }, gateway(99));
+    expect(apr?.pct).toBeCloseTo(10, 6);
+    expect(apr?.avgWindowDays).toBe(1);
+  });
+
+  it("reports the real day count of the smoothed figure for a young pool", async () => {
     const apr = await resolvePoolApr(ARBITRUM, POOL_ID, { tvlUsd: 365_000, days: days(3) }, gateway(99));
-    expect(apr?.windowDays).toBe(3);
+    expect(apr?.windowDays).toBe(1);
+    expect(apr?.avgWindowDays).toBe(3);
+  });
+
+  it("has no smoothed figure on the gateway, which has no per-day history at all", async () => {
+    const apr = await resolvePoolApr(ARBITRUM, POOL_ID, null, gateway(4.11));
+    expect(apr?.avgPct).toBeUndefined();
+    expect(apr?.avgWindowDays).toBeUndefined();
   });
 
   it("falls back to the gateway with a 24h window when there is no subgraph record", async () => {
