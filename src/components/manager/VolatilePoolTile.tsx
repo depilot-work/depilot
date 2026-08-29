@@ -7,8 +7,9 @@ import { RangeSlider } from "@/components/manager/RangeSlider";
 import { VolatileAllocRow } from "@/components/manager/VolatileAllocRow";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { rangeAroundTick } from "@/lib/data/pools";
-import { fmtPrice, priceAtTick, shortAddr } from "@/lib/format";
+import { fmtAprWindow, fmtPrice, priceAtTick, shortAddr } from "@/lib/format";
 import { freeSaltForRange, positionOnRange } from "@/lib/planner/volatileAllocate";
+import type { PoolApr } from "@/lib/data/poolApr";
 import type { RowIdleBudget } from "@/lib/planner/idleBudget";
 import type { VolatileRowState } from "@/lib/planner/volatileAllocPlan";
 import type { ManagerPool, PositionView } from "@/lib/types";
@@ -20,6 +21,7 @@ export function VolatilePoolTile({
   pc,
   poolId,
   chainId,
+  apr,
   positions,
   budgets,
   get,
@@ -37,6 +39,8 @@ export function VolatilePoolTile({
   pc: ManagerPool;
   poolId: Hex;
   chainId: number;
+  /** Pool fee APR + window, fetched once for every tile by VolatileAllocate (usePoolAprs). */
+  apr?: PoolApr;
   positions: readonly PositionView[]; // already filtered to this pool, liquidity > 0
   // Per-row slice of idle for the WHOLE batch, keyed by rowId (see lib/planner/idleBudget.ts). Rows
   // in one pool share token buckets with rows in every other pool, so the split cannot be made here.
@@ -173,6 +177,9 @@ export function VolatilePoolTile({
         />
         <div className="font-display text-[14.5px] font-semibold">
           {t0.symbol}/{t1.symbol} <span className="num text-[11px] text-tx3">{pc.key.fee / 10000}%</span>
+          {/* Describes the pool, not the ranges chosen below it: a tight range earns a multiple of
+              this figure while it is in range, and nothing at all once it is not. */}
+          {apr && <span className="num ml-1.5 text-[11px] font-normal text-tx3">{fmtAprWindow(apr.pct, apr.windowDays)}</span>}
         </div>
         {positions.length > 0 && (
           <span className="num ml-auto text-[11px] text-tx3">

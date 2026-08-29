@@ -15,6 +15,7 @@ import { useVolatileAllocate } from "@/hooks/useVolatileAllocate";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useToast } from "@/components/ui/Toast";
 import { poolIdOf } from "@/lib/planner/allocate";
+import { usePoolAprs } from "@/hooks/usePoolAprs";
 import { deriveVolatileAllocationPlan, type VolatileRowState } from "@/lib/planner/volatileAllocPlan";
 import { optimizeVolatileAllocate } from "@/lib/planner/optimizeVolatileAllocate";
 import { splitIdleAcrossRows, type BudgetRow, type BudgetToken } from "@/lib/planner/idleBudget";
@@ -51,6 +52,8 @@ export function VolatileAllocate({
 
   const poolIds = useMemo(() => pools.map((pc) => poolIdOf(pc.key)), [pools]);
   const { liquidity, hasSource: hasLiquidity } = usePoolsLiquidity(poolIds, chainId);
+  // Same cache entries the manager page and the position cards read — see hooks/usePoolAprs.ts.
+  const aprs = usePoolAprs(chainId, poolIds);
 
   // Lifted state (keyed by rowId: pos.salt for top-ups, `${poolId}:new` for open-new rows).
   const [amounts, setAmounts] = useState<Record<string, string>>({});
@@ -232,6 +235,7 @@ export function VolatileAllocate({
           const id = poolIdOf(pc.key) as Hex;
           return (
             <VolatilePoolTile
+              apr={aprs.get(id)}
               key={id}
               pc={pc}
               poolId={id}
