@@ -1,0 +1,50 @@
+# syntax=docker/dockerfile:1
+# lp-insight — read/strategy service. Build context is the REPOSITORY ROOT, because this package
+# compiles in modules from src/lib, config/ and abi/ that it shares with the app:
+#
+#   docker build -f insight/Dockerfile -t lp-insight .
+
+FROM node:20-alpine AS builder
+WORKDIR /repo
+
+# Root install first: viem lives here (insight/.npmrc keeps it out of the package's own node_modules,
+# so there is exactly one copy and one identity of its types).
+COPY package.json package-lock.json* ./
+RUN npm ci --ignore-scripts
+
+COPY insight/package.json insight/package-lock.json* insight/.npmrc ./insight/
+RUN cd insight && npm ci --ignore-scripts
+
+COPY tsconfig.json ./
+COPY src ./src
+COPY config ./config
+COPY abi ./abi
+COPY insight ./insight
+
+RUN cd insight && node build.mjs
+
+# ---- runner: Node, one bundle, and pg ----
+FROM node:20-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=8787
+
+# `pg` is external to the bundle on purpose — it resolves its own backend by require at run time, and
+# inlining that is how a bundled Postgres client fails at connect rather than at build.
+COPY insight/package.json ./package.json
+RUN npm install --omit=dev --no-audit --no-fund pg@8.13.1 && npm cache clean --force
+
+COPY --from=builder /repo/insight/dist/server.mjs ./server.mjs
+
+RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 insight
+USER insight
+EXPOSE 8787
+
+# Liveness only, and deliberately not a database probe: this service is built to answer from the
+# Envelop oracle when the index is unreachable, so "the database is down" is a degraded answer rather
+# than a dead process. A probe that restarted the container for it would turn a designed fallback into
+# an outage.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+CMD ["node", "server.mjs"]

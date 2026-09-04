@@ -75,3 +75,6 @@ scratch-*.py
 # Error-report sink (task_058). Written by the container through a bind mount in production, and by
 # a local `CLIENT_ERROR_LOG=...` run during development. Never committed.
 /logs/
+
+# Built bundle for the insight service image.
+insight/dist/
