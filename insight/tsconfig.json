@@ -1,0 +1,18 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "types": ["node"],
+    "paths": {
+      "@/*": ["../src/*"],
+      "@abi/*": ["../abi/*"],
+      "@config/*": ["../config/*"]
+    }
+  },
+  // The root config excludes "insight" so the app build does not pull this package in; that
+  // exclusion is inherited here and would leave this project with no inputs at all.
+  "exclude": [],
+  "include": ["*.ts", "sources/*.ts", "service/*.ts"]
+}

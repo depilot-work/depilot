@@ -32,6 +32,17 @@ export default defineConfig({
       {
         resolve: { alias },
         test: {
+          name: "insight",
+          environment: "node",
+          globals: true,
+          setupFiles: [resolve(__dirname, "vitest.setup.ts")],
+          include: ["insight/**/*.test.ts"],
+          exclude: ["**/node_modules/**", "insight/dist/**"],
+        },
+      },
+      {
+        resolve: { alias },
+        test: {
           name: "mcp",
           environment: "node",
           globals: true,
