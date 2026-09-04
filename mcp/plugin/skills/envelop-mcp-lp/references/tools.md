@@ -23,59 +23,57 @@ bare array of chain-id numbers, so don't index into it blindly.
 
 | Tool | Params | Returns |
 |---|---|---|
-| `get_portfolio` | `chainId`, `manager` | Every open position with amounts, **uncollected** fees, ticks, `sqrtPriceX96` |
-| `get_manager_config` | `chainId`, `manager` | `owner`, `protocolFeeBps`, `treasury`, `oracleType` (3000 = Stable, 3001 = Volatile), `priceOracle`, `name`, `managed: [{ currency, decimals, symbol, idle }]`, `pools` |
-| `list_positions` | `chainId`, `manager` | Compact salt-keyed list — the salts are the inputs to recenter / claim / reinvest |
-| `get_position_history` | `chainId`, `manager`, `salt?` | `{ source, positions: [{ salt, poolId, openedAt, entryAmount0/1, lifetimeFees0/1, events }] }` — the opening basket, fees **earned to date**, and a timeline of `open` / `fees` / `reinvest` / `recenter` |
+| `get_manager_config` | `chainId`, `manager` | `owner`, `protocolFeeBps`, `treasury`, `oracleType` (3000 = Stable, 3001 = Volatile, 3002 = Open Volatile), `priceOracle`, `name`, `managed: [{ currency, decimals, symbol, idle }]`, `pools` |
+| `list_positions` | `chainId`, `manager` | Compact salt-keyed list with amounts, **uncollected** fees, ticks and `sqrtPriceX96` — the salts are the inputs to recenter / move / claim / reinvest |
 | `get_pool_price` | `chainId`, `currency0`, `currency1`, `fee`, `tickSpacing`, `hooks?` | `{ poolId, hasSource, sqrtPriceX96, tick, lpFee }`. `hasSource: false` means the chain has no `StateView` — allocate cannot size `minLiquidity` there |
 | `oracle_status` | `chainId`, `manager` | `{ oracle, wired, maxDeviationBps }` — call this **before** any pre-swap |
-| `list_operators` | `chainId`, `manager` | The manager's operator set, plus `operator` = this server's own address, and `truncated` + `warning` when the scan was incomplete. **The one expensive read** — see Cost below |
 
-### `list_operators` can be wrong in one direction — check `truncated`
+### What is deliberately NOT here any more
 
-The set is folded from `OperatorSet` logs, last write wins, and the scanner skips a span it cannot read
-rather than failing outright. A skipped span that held `OperatorSet(op, false)` leaves the earlier
-`true` as the last word, so a **revoked operator is listed as active**. That happens exactly when a
-provider is rate-limiting the scan — which, for this call, is common.
+History, realised yield, operator lists and pool analytics live in the hosted service at
+**`https://mcp.unisafe.envelop.is/mcp`**, which is a second MCP server you can connect alongside this
+one. It holds no key and cannot sign, so it can be shared, cached and scaled; this server holds the key
+and does nothing else.
 
-When `truncated: true` comes back: say so, do not act on the list, and retry later or with a lower
-`RPC_BUDGET_RPS`. Never report "X is an operator" from a truncated read.
+That split is the point rather than tidiness. After it, this process makes **no outbound HTTP call
+except RPC** — so "a remote service cannot hand you calldata to sign" stopped being a promise in the
+documentation and became a property of the architecture. The remote service can suggest; every number
+it suggests is re-derived here against chain state, put through the policy, simulated, and only then
+signed.
+
+Tools on that server are written below with an `insight/` prefix, to keep them apart from the ones this
+server registers — the prefix is not part of their name.
+
+| Question | What answers it now |
+|---|---|
+| What has this position earned since it opened? | `insight/get_position_history` — index first, then the Envelop oracle, then a log scan, with the source and the block it is current as of on every answer |
+| Who are this manager's operators? | `insight/list_operators` — an ordered fold in the index instead of a log scan that can silently miss a revocation |
+| What is the portfolio worth? | `list_positions` here for what a transaction is built from; valuation and realised yield on the hosted service |
+| Which of this manager's pools pays best, and should I move? | `insight/rank_pools` and `insight/suggest_move` — new, and the reason the split was worth doing |
+
+`insight/suggest_move` returns **numbers, never calldata**. Feed them to `propose_move` below, which
+re-derives every one of them against chain state and puts them through the policy and the oracle guard.
 
 ### Two fee numbers, and the one people actually ask about
 
-`fees0`/`fees1` from `get_portfolio` and `list_positions` are **uncollected** fees: what the position
-holds right now, claimable. Every `claim_fees`, `reinvest` and `recenter` resets them to zero.
+`fees0`/`fees1` from `list_positions` are **uncollected** fees: what the position holds right now,
+claimable. Every `claim_fees`, `reinvest`, `recenter` and `move` resets them to zero.
 
-`lifetimeFees0`/`lifetimeFees1` from `get_position_history` are what the position has **earned since it
-opened**, across every collection.
+`lifetimeFees0`/`lifetimeFees1` from `insight/get_position_history` are what the position has **earned
+since it opened**, across every collection.
 
-So "how much has this position made?" is `get_position_history`, always. Answering from `fees0` is wrong
-by everything ever collected — on a manager that compounds weekly that is almost the entire number. The
-same applies to any APR: `openedAt` plus `lifetimeFees*` is the honest input.
-
-`get_position_history` also gives what the position was opened with (`entryAmount0/1`), which nothing
-on-chain exposes either. **Absent `entryAmount0/1` means unknown, not zero** — do not compute a return
-against a missing basket.
-
-Read `source` in the reply. `"oracle"` is the index, and one request covers the whole manager. `"chain"`
-means the index could not answer and the server fell back to a log scan: that path needs a `salt`,
-carries `fallbackReason`, and may set `truncated: true` — which means history is missing and the numbers
-are floors, not totals.
+So "how much has this position made?" is `insight/get_position_history`, always. Answering from
+`fees0` is wrong by everything ever collected — on a manager that compounds weekly that is almost the
+entire number.
 
 ### Cost
 
-Every read above is one or two contract calls, with two exceptions:
-
-* `list_operators` walks `OperatorSet` logs from the factory's deployment block — measured at **102
-  requests, 35 of them answered HTTP 429**. For "is my wallet authorized", use `get_status`, which
-  reports `authorized` per manager from a single call. Reach for `list_operators` only when the human
-  asks who the operators are.
-* `get_position_history` on the `"chain"` fallback is the same kind of scan. On the `"oracle"` path it
-  is a single HTTP request.
+Every read here is one or two contract calls. The expensive ones — log scans over a manager's whole
+history — are exactly the ones that moved to the hosted service, where an index answers them instead.
 
 ## Propose (build + simulate, never broadcasts)
 
-All four return: `intentId`, `op`, `manager`, `managerType`, `functionName`, `estimatedGas`,
+All five return: `intentId`, `op`, `manager`, `managerType`, `functionName`, `estimatedGas`,
 `createdBlock`, `ttlBlocks`, `executeEnabled`, a decoded `plan`, `spendByToken`, and a `next` line.
 Show the human the `plan` before executing.
 
@@ -99,16 +97,43 @@ Each leg:
 `slippageBps?`, `autoBalance?`, `preSwap?`. Pass **both** ticks or neither: supplying just one silently
 falls back to auto-centering on the live price at the current width.
 
+**`propose_move`** (Volatile only) — `chainId`, `manager`, `salt`, `toPoolId`, `tickLower?`,
+`tickUpper?`, `liquidity?`, `toSalt?`, `slippageBps?`, `autoBalance?`, `preSwap?`.
+
+Frees the position and re-deploys it in **another of the manager's pools**, in one transaction. Use it
+instead of `withdrawTo` + `allocate`: that pair costs two transactions, two settlement passes and two
+oracle checks at two different prices, and leaves the capital deployed nowhere in between.
+
+`toPoolId` must be one of the manager's configured pools. That set is fixed when the manager is created
+and cannot be added to — the contract reverts `UnknownPool` for anything else, so a "better pool" found
+elsewhere on the chain is not a destination this operation can reach. Refused with `pool_not_configured`.
+
+Omit the ticks and the position keeps its current **width**, re-centred on the destination pool's price.
+`autoBalance` computes the pre-swap the destination range needs; it executes **in the destination pool**
+and goes through the oracle guard like any other operator swap. Omit `liquidity` to move the whole
+position. Moving into the pool the position is already in is refused with `move_same_pool` — that is
+what `recenter` is for.
+
 **`propose_claim_fees`** — `chainId`, `manager`, `salt`. No swap, no oracle needed.
 
 **`propose_reinvest`** (Stable only) — `chainId`, `manager`, `salt`, `slippageBps?`.
 
-`spendByToken` and therefore `policy.maxAmountPerTx` only ever populate for **allocate** (LP deposit plus
-any pre-swap input). Recenter, claim and reinvest report an empty map — the cap cannot bite there.
+`spendByToken` populates for **every** operation, and `policy.maxAmountPerTx` therefore bites on all of
+them. What it measures is **how much moves in one transaction**, not how much leaves the manager — an
+operator has no path outward at all, so a cap on outflow would bound a number that is always zero. What
+is worth bounding is exposure: how much of the owner's capital one operator call picks up and puts down
+somewhere else.
+
+| Operation | What is counted |
+|---|---|
+| `allocate` | the deposit per side, plus any pre-swap input |
+| `recenter` | the position's whole principal, plus any rebalancing swap |
+| `move` | what is declared into the destination, plus any pre-swap |
+| `claim_fees`, `reinvest` | the accrued fees being collected or compounded |
 
 ## Execute
 
-`execute_allocate` / `execute_recenter` / `execute_claim_fees` / `execute_reinvest` — a single param,
+`execute_allocate` / `execute_recenter` / `execute_move` / `execute_claim_fees` / `execute_reinvest` — a single param,
 `intentId`. Re-simulates at the current block, re-checks the manager whitelist, chain, amount caps and
 rate limit, then broadcasts.
 

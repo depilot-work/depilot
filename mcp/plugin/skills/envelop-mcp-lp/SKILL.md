@@ -2,7 +2,7 @@
 name: envelop-mcp-lp
 description: Use for Envelop unisafe (unisafe.envelop.is) Uniswap v4 LP managers — both explaining the product to someone meeting it for the first time (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through the envelop-mcp-lp MCP server (StableLPManager / VolatileLPManager) — reading a portfolio, allocating idle balance, recentering a drifted position, claiming or reinvesting fees, diagnosing a failed operator swap, installing/connecting the server, or managing its operator wallet. Trigger on "unisafe", "manager NFT", "what is a manager", "recenter", "allocate", "claim fees", "reinvest", "LP position", or any envelop-mcp-lp tool call.
 metadata:
-  version: 3.4.3
+  version: 4.0.0
   audience: agents operating live on-chain LP positions
   server: envelop-mcp-lp (@envelop/mcp-lp)
   package: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
@@ -56,10 +56,15 @@ matches what you are about to do, don't guess from memory:
 ## What you can and cannot do
 
 The manager contract — not this server — is the trust boundary. As operator you may only
-`allocate` / `allocateFrom` / `recenter` / `claimFees` / `reinvest`. You **cannot** withdraw funds, change
-the price oracle, or add operators, and the owner can revoke you with a single `setOperator(addr,false)`.
-So the worst case of a mistake is bad positioning and wasted gas — never a drain. Act carefully, but
-don't treat a read as dangerous.
+`allocate` / `allocateFrom` / `recenter` / `moveLiquidity` / `claimFees` / `reinvest`. You **cannot**
+withdraw funds, change the price oracle, or add operators, and the owner can revoke you with a single
+`setOperator(addr,false)`. So the worst case of a mistake is bad positioning and wasted gas — never a
+drain. Act carefully, but don't treat a read as dangerous.
+
+This server holds the key and does nothing else: it builds calldata, checks it against the policy,
+simulates it and signs. History, realised yield, operator lists and pool analytics live on a separate
+**hosted** MCP server, `https://mcp.unisafe.envelop.is/mcp`, which holds no key and cannot sign. Connect
+both. If only this one is available, say what you cannot answer rather than reconstructing it from logs.
 
 ## Always start here
 
@@ -70,7 +75,7 @@ don't treat a read as dangerous.
 2. `get_manager_config` — **read `decimals` from here**. All amounts in every tool are **raw base units
    as strings** (`"1000000"` = 1 USDC, not 1e18). Getting this wrong is the single most common way to size
    a position 10^12 off.
-3. `get_portfolio` / `list_positions` — `list_positions` is salt-keyed and its salts are the inputs to
+3. `list_positions` — salt-keyed, and its salts are the inputs to
    `propose_recenter` / `propose_claim_fees` / `propose_reinvest`.
 
 If `authorized: false` for the manager you're asked about: stop and tell the human to run
@@ -108,22 +113,31 @@ propose_<op>(chainId, …)  →  show the human the decoded plan  →  execute_<
   ticks to auto-center on the live price keeping the current width; `autoBalance: true` computes the
   balancing pre-swap. Recenter when the price has left the position's range — compare `list_positions`
   ticks against `get_pool_price`.
+- **move** (volatile only) — one tx: free a position and re-deploy it in **another of the manager's
+  pools**. Use it instead of withdraw-then-allocate, which costs two transactions, two settlement passes
+  and two oracle checks, and leaves the capital deployed nowhere in between. The destination must be one
+  of the manager's configured pools; that set is fixed at creation, so a better pool found elsewhere on
+  the chain is not reachable and saying so is the honest answer. Omit ticks to keep the current width
+  re-centred on the destination price.
 - **claim_fees** — harvest accrued fees to idle. Cheap, no swap, no oracle needed.
 - **reinvest** (stable only) — compound accrued fees back into the same pool.
 
-Anything with a pre-swap (in `allocate` or `recenter`) passes the manager's oracle guard. Call
+Anything with a pre-swap (in `allocate`, `recenter` or `move`) passes the manager's oracle guard. Call
 `oracle_status` **before** proposing one; when it still fails, triage with
 [references/errors.md](references/errors.md) — never in a retry loop.
 
 ## Answering "how much has this earned?"
 
-Use `get_position_history` — it is the only tool that knows. The `fees0`/`fees1` in `get_portfolio` and
-`list_positions` are **uncollected** fees, and every claim, reinvest and recenter resets them to zero;
-reporting them as earnings understates by everything ever collected. `get_position_history` returns
-`lifetimeFees0/1` (earned since opening), `entryAmount0/1` (what it was opened with — absent means
-unknown, never zero) and a timeline. It also carries `source`: `"chain"` means the index could not
-answer and a log scan was used, which may set `truncated: true` — then the numbers are floors. Details
-in [references/tools.md](references/tools.md).
+Use `insight/get_position_history` on the hosted server — it is the only tool that knows, and it is
+deliberately not on this one. The `fees0`/`fees1` in `list_positions` are **uncollected** fees, and every
+claim, reinvest, recenter and move resets them to zero; reporting them as earnings understates by
+everything ever collected.
+
+It returns `lifetimeFees0/1` (earned since opening), `entryAmount0/1` (what it was opened with — absent
+means unknown, never zero) and a timeline. It also carries `source` and `indexed_to_block`: which of the
+index, the Envelop oracle or a log scan answered, and how current that source is. An answer from an index
+that has not reached the block you care about is not an answer about that block. Details in
+[references/tools.md](references/tools.md).
 
 ## Hard rules
 

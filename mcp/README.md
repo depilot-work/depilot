@@ -228,16 +228,13 @@ to stderr (stdout is the protocol channel): chains, operator address, key source
 | `<CHAIN>_RPC_URL` | — | Per-chain endpoint when the config has no `rpcUrl`; the names are listed in `.env.example` |
 | `OPERATOR_KEYSTORE_PASSWORD` | — | Keystore passphrase; highest precedence — see the wallet section |
 | `OPERATOR_PRIVATE_KEY` | — | Fallback raw key. Prefer a keystore |
-| `ENVELOP_API_URL` | `https://api.envelop.is` | Envelop oracle base URL, used by `get_position_history` |
-| `RPC_BUDGET_RPS` | `20` | Requests-per-second budget for the log scans (`list_operators`, and the on-chain fallback of `get_position_history`). `0` disables pacing |
+| `RPC_BUDGET_RPS` | `20` | Requests-per-second budget for RPC reads. `0` disables pacing |
 | `RPC_METRICS_LOG` | — | Append one JSONL record per RPC request, for measuring traffic |
 
-`RPC_BUDGET_RPS` exists because an unpaced log scan is the heaviest thing this server does: one
-`list_operators` was measured at **102 requests, 19 of them inside a single second, and 35 answered
-HTTP 429** by the provider. That matters beyond politeness — a scan that absorbs a 429 drops a span, and
-a dropped `OperatorSet(op, false)` reports a *revoked* operator as still active. The budget is a token
-bucket plus an in-flight cap, shared by every scan in the process. Set `0` only against a local node or
-an unmetered endpoint; lower it if your provider still pushes back.
+The expensive reads — log scans over a manager's whole history — are no longer here. History, realised
+yield, operator lists and pool analytics moved to the hosted service at `https://mcp.unisafe.envelop.is/mcp`,
+where an index answers them instead of a scan. What is left in this server is the state a transaction is
+built from, read straight from the chain, one or two calls each.
 
 ### 6. Install the agent skill
 
@@ -343,17 +340,16 @@ Every chain-specific tool takes `chainId` (see `list_chains`).
 |---|---|---|
 | `get_status` | read | Config path, operator + key source, and per-chain state: name, execute flag, gas balance, authorization |
 | `list_chains` | read | Configured chains, whether their RPC resolves (host only — never the key), whitelisted managers |
-| `get_portfolio` | read | All open positions (UniLens.positions) |
 | `get_manager_config` | read | Owner/fee/treasury, managed stables (decimals+idle), pools+prices |
-| `list_positions` | read | Compact salt-keyed list (inputs for recenter/claim/reinvest) |
+| `list_positions` | read | Compact salt-keyed list (inputs for recenter/move/claim/reinvest) |
 | `get_pool_price` | read | Live sqrtPriceX96 + tick (StateView.getSlot0) |
 | `oracle_status` | read | Wired oracle + maxDeviationBps (pre-swap pre-check) |
-| `list_operators` | read | Current operator set |
 | `get_wallet` / `list_wallets` | read | Active wallet + balances per chain; keystores on disk |
 | `generate_wallet` / `import_wallet` | wallet | New or adopted keystore; returns the **address only** |
 | `use_wallet` | wallet | Hot-swap the signer on every chain |
 | `propose_allocate` | build+sim | Size legs, simulate `allocate`/`allocateFrom`, return plan + intentId |
-| `propose_recenter` | build+sim | Volatile-only; simulate `recenter` |
+| `propose_recenter` | build+sim | Volatile-only; simulate `recenter` (new range, same pool) |
+| `propose_move` | build+sim | Volatile-only; simulate `moveLiquidity` — free a position and re-deploy it in another of the manager's pools, in one transaction |
 | `propose_claim_fees` | build+sim | Simulate `claimFees(salt)` |
 | `propose_reinvest` | build+sim | Stable-only; simulate `reinvest(leg)` |
 | `execute_<op>(intentId)` | policy+resim | Re-simulate at the current block, enforce limits, broadcast on the intent's own chain |

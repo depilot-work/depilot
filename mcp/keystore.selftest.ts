@@ -21,7 +21,6 @@ const cfgFor = (dir: string, n: number): McpConfig =>
       requireSimulate: true,
     },
     intentTtlBlocks: 200,
-    oracle: { baseUrl: "https://api.envelop.is", enabled: true },
     chains: {},
   }) satisfies McpConfig;
 

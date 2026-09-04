@@ -511,6 +511,103 @@ export const UniLensAbi = [
   },
   {
     "type": "function",
+    "name": "operators",
+    "inputs": [
+      {
+        "name": "manager",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "ops",
+        "type": "address[]",
+        "internalType": "address[]"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "oracleStatus",
+    "inputs": [
+      {
+        "name": "manager",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "st",
+        "type": "tuple",
+        "internalType": "struct UniLens.OracleStatus",
+        "components": [
+          {
+            "name": "oracle",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "isChainlinkLike",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "maxDeviationBps",
+            "type": "uint16",
+            "internalType": "uint16"
+          },
+          {
+            "name": "sequencerUptimeFeed",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "sequencerGracePeriod",
+            "type": "uint32",
+            "internalType": "uint32"
+          },
+          {
+            "name": "feeds",
+            "type": "tuple[]",
+            "internalType": "struct UniLens.OracleFeedInfo[]",
+            "components": [
+              {
+                "name": "currency",
+                "type": "address",
+                "internalType": "Currency"
+              },
+              {
+                "name": "aggregator",
+                "type": "address",
+                "internalType": "address"
+              },
+              {
+                "name": "heartbeat",
+                "type": "uint32",
+                "internalType": "uint32"
+              },
+              {
+                "name": "feedDecimals",
+                "type": "uint8",
+                "internalType": "uint8"
+              },
+              {
+                "name": "tokenDecimals",
+                "type": "uint8",
+                "internalType": "uint8"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "position",
     "inputs": [
       {
@@ -714,6 +811,42 @@ export const UniLensAbi = [
             "name": "fees1",
             "type": "uint256",
             "internalType": "uint256"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "stableRanges",
+    "inputs": [
+      {
+        "name": "manager",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "ranges",
+        "type": "tuple[]",
+        "internalType": "struct UniLens.StableRange[]",
+        "components": [
+          {
+            "name": "poolId",
+            "type": "bytes32",
+            "internalType": "PoolId"
+          },
+          {
+            "name": "tickLower",
+            "type": "int24",
+            "internalType": "int24"
+          },
+          {
+            "name": "tickUpper",
+            "type": "int24",
+            "internalType": "int24"
           }
         ]
       }

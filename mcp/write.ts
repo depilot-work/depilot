@@ -11,10 +11,12 @@ import { friendlyError } from "@/lib/errors";
 import {
   planAllocLeg,
   planReinvestLeg,
+  poolIdOf,
   swapPriceLimit,
   type AllocLeg,
 } from "@/lib/planner/allocate";
 import { freeSaltForRange, planVolatileAllocLeg, positionOnRange, type VolatileAllocLeg } from "@/lib/planner/volatileAllocate";
+import { planMove } from "@/lib/planner/move";
 import {
   defaultRecenterRange,
   planRecenter,
@@ -173,8 +175,8 @@ export class Writer {
       built.map((b) => ({
         currency0: b.currency0,
         currency1: b.currency1,
-        amount0Desired: b.leg.amount0Desired,
-        amount1Desired: b.leg.amount1Desired,
+        amount0: b.leg.amount0Desired,
+        amount1: b.leg.amount1Desired,
         zeroForOne: b.leg.zeroForOne,
         swapAmountIn: b.leg.swapAmountIn,
       })),
@@ -242,10 +244,114 @@ export class Writer {
       preSwap,
     });
 
-    return this.finalize(entry, "recenter", "recenter", [params], new Map(), {
+    // The whole principal of the position changes range, and any pre-swap sells part of one side. That
+    // is what the per-transaction cap should be measuring — see sumSpendByToken.
+    const spend = sumSpendByToken([
+      {
+        currency0: pos.key.currency0,
+        currency1: pos.key.currency1,
+        amount0: pos.amount0,
+        amount1: pos.amount1,
+        zeroForOne: params.zeroForOne,
+        swapAmountIn: params.swapAmountIn,
+      },
+    ]);
+
+    return this.finalize(entry, "recenter", "recenter", [params], spend, {
       salt: pos.salt,
       oldRange: { tickLower: pos.tickLower, tickUpper: pos.tickUpper },
       newRange: { tickLower: params.newTickLower, tickUpper: params.newTickUpper },
+      params,
+    });
+  }
+
+  // ---- propose_move (volatile only) ----
+  //
+  // Free a position in one pool and re-deploy it in another, in one transaction. `recenter` already
+  // does free → swap → re-add atomically but only inside one pool; this is the same shape across two.
+  //
+  // The destination has to be a pool the manager was configured with. That is not a courtesy check:
+  // the contract only knows the pools fixed at init and reverts `UnknownPool` for anything else, so
+  // naming a better pool elsewhere on the chain would produce a proposal that cannot be executed.
+  async proposeMove(input: {
+    manager: Address;
+    salt: Hex;
+    toPoolId: Hex;
+    tickLower?: number;
+    tickUpper?: number;
+    liquidity?: bigint;
+    toSalt?: Hex;
+    slippageBps?: number;
+    autoBalance?: boolean;
+    preSwap?: { zeroForOne: boolean; swapAmountIn: bigint };
+  }) {
+    const entry = this.policy.requireManager(input.manager);
+    if (entry.type !== "volatile") {
+      throw new PolicyError("move_volatile_only", "moveLiquidity is only available on Volatile managers.");
+    }
+
+    const pos = await this.reader.findPosition(input.manager, input.salt);
+    if (!pos) throw new PolicyError("position_not_found", `No open position with salt ${input.salt}.`);
+
+    const cfg = await this.reader.managerConfig(input.manager);
+    const target = cfg.pools.find((p) => poolIdOf(p.key).toLowerCase() === input.toPoolId.toLowerCase());
+    if (!target) {
+      throw new PolicyError(
+        "pool_not_configured",
+        `Pool ${input.toPoolId} is not one of this manager's pools. The set is fixed when the manager is created and cannot be added to.`,
+      );
+    }
+    if (poolIdOf(target.key).toLowerCase() === poolIdOf(pos.key).toLowerCase()) {
+      throw new PolicyError(
+        "move_same_pool",
+        "The destination is the pool the position is already in. To change its range in place, use recenter.",
+      );
+    }
+
+    // Priced against the DESTINATION pool: the pre-swap runs there, and its range is what the balance
+    // has to suit.
+    const price = await this.reader.poolPrice(target.key);
+    const spacing = target.key.tickSpacing;
+    const destTick = price.hasSource ? price.tick : Math.round((pos.tickLower + pos.tickUpper) / 2);
+    const range =
+      input.tickLower !== undefined && input.tickUpper !== undefined
+        ? { lower: input.tickLower, upper: input.tickUpper }
+        : // Same width, re-centred on the destination price — the closest analogue to what recenter
+          // does, and it keeps a deliberate choice of width across the move.
+          defaultRecenterRange(destTick, pos.tickLower, pos.tickUpper, spacing);
+
+    const params = planMove(
+      pos,
+      {
+        key: target.key,
+        tickLower: range.lower,
+        tickUpper: range.upper,
+        sqrtPriceX96: price.hasSource ? price.sqrtPriceX96 : pos.sqrtPriceX96,
+        salt: input.toSalt,
+      },
+      {
+        liquidity: input.liquidity,
+        slippageBps: input.slippageBps ?? this.cfg.policy.defaultSlippageBps,
+        autoBalance: input.autoBalance,
+        preSwap: input.preSwap,
+      },
+    );
+
+    const spend = sumSpendByToken([
+      {
+        currency0: target.key.currency0,
+        currency1: target.key.currency1,
+        amount0: params.add.amount0Desired,
+        amount1: params.add.amount1Desired,
+        zeroForOne: params.add.zeroForOne,
+        swapAmountIn: params.add.swapAmountIn,
+      },
+    ]);
+
+    return this.finalize(entry, "move", "moveLiquidity", [params.fromSalt, params.liquidity, params.add], spend, {
+      from: { salt: pos.salt, poolId: poolIdOf(pos.key), tickLower: pos.tickLower, tickUpper: pos.tickUpper },
+      to: { poolId: input.toPoolId, salt: params.add.salt, tickLower: range.lower, tickUpper: range.upper },
+      liquidity: params.liquidity,
       params,
     });
   }
@@ -255,7 +361,19 @@ export class Writer {
     const entry = this.policy.requireManager(input.manager);
     const pos = await this.reader.findPosition(input.manager, input.salt);
     if (!pos) throw new PolicyError("position_not_found", `No open position with salt ${input.salt}.`);
-    return this.finalize(entry, "claim_fees", "claimFees", [input.salt], new Map(), {
+    // Only the accrued fees move; the principal is untouched. Small, but reporting it keeps the cap
+    // meaningful across every operation rather than on allocate alone.
+    const spend = sumSpendByToken([
+      {
+        currency0: pos.key.currency0,
+        currency1: pos.key.currency1,
+        amount0: pos.fees0,
+        amount1: pos.fees1,
+        zeroForOne: false,
+        swapAmountIn: 0n,
+      },
+    ]);
+    return this.finalize(entry, "claim_fees", "claimFees", [input.salt], spend, {
       salt: input.salt,
       fees0: pos.fees0,
       fees1: pos.fees1,
@@ -272,7 +390,17 @@ export class Writer {
     if (!pos) throw new PolicyError("position_not_found", `No open position with salt ${input.salt}.`);
     const cfg = await this.reader.managerConfig(input.manager);
     const leg = planReinvestLeg(pos, cfg.protocolFeeBps, input.slippageBps ?? this.cfg.policy.defaultSlippageBps);
-    return this.finalize(entry, "reinvest", "reinvest", [leg], new Map(), { salt: pos.salt, protocolFeeBps: cfg.protocolFeeBps, leg });
+    const spend = sumSpendByToken([
+      {
+        currency0: pos.key.currency0,
+        currency1: pos.key.currency1,
+        amount0: pos.fees0,
+        amount1: pos.fees1,
+        zeroForOne: false,
+        swapAmountIn: 0n,
+      },
+    ]);
+    return this.finalize(entry, "reinvest", "reinvest", [leg], spend, { salt: pos.salt, protocolFeeBps: cfg.protocolFeeBps, leg });
   }
 
   // ---- execute_<op>(intentId) ----

@@ -29,7 +29,6 @@ import {
   type ConfigDraft,
 } from "./setup.js";
 import { ok, fail, redactUrls } from "./json.js";
-import { positionHistory } from "./history.js";
 import { instructions, readSkillFile, SCHEME, SKILL_FILES, SKILL_TITLES, skillDir } from "./skillres.js";
 import pkg from "./package.json";
 
@@ -390,21 +389,12 @@ async function main() {
   );
 
   // ---------------- READ TOOLS (safe, no guard) ----------------
-  server.registerTool(
-    "get_portfolio",
-    {
-      title: "Read the portfolio",
-      description: "All open LP positions for a managed manager (UniLens.positions): principal, accrued fees, tick range, live price. `manager` must be whitelisted for that chain in the config.",
-      inputSchema: { chainId: zChainId, manager: zAddress },
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    },
-    handle(async ({ chainId, manager }) => {
-      const rt = await chainOf(chainId);
-      rt.policy.requireManager(manager);
-      return { chainId, manager, positions: await rt.reader.portfolio(manager) };
-    }),
-  );
-
+  //
+  // Only what is needed to BUILD and CHECK a transaction. History, realised yield, operator lists and
+  // pool analytics moved to the hosted service (`mcp.unisafe.envelop.is`), which holds no key and can
+  // therefore be shared, cached and scaled. What is left here is the state a proposal is derived from,
+  // read straight from the chain — because a stale answer to "where is this position now" would be
+  // built into a signed transaction.
   server.registerTool(
     "get_manager_config",
     {
@@ -477,67 +467,6 @@ async function main() {
     }),
   );
 
-  server.registerTool(
-    "get_position_history",
-    {
-      title: "Read a position's realised history",
-      description:
-        "What a position opened with, what it has ACTUALLY EARNED since, and the timeline of collects/reinvests/recenters. This is the only tool that answers 'how much has this made' — the fees0/fees1 in get_portfolio are UNCOLLECTED fees, reset to zero by every claim/reinvest/recenter. Served from the Envelop oracle's index (one request per manager); falls back to an on-chain log scan, which needs a salt and is expensive. Amounts are base-unit decimal strings; an absent entry amount means unknown, not zero.",
-      inputSchema: {
-        chainId: zChainId,
-        manager: zAddress,
-        salt: z
-          .string()
-          .regex(/^0x[0-9a-fA-F]{64}$/)
-          .optional()
-          .describe("One position; omit for every position of the manager (index path only)"),
-      },
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    },
-    handle(async ({ chainId, manager, salt }) => {
-      const rt = await chainOf(chainId);
-      rt.policy.requireManager(manager);
-      const result = await positionHistory(rt.clients.publicClient, chainId, manager, salt as Hex | undefined, {
-        oracle: (cfg ?? requireRuntime().cfg).oracle,
-        fromBlock: rt.addrs.fromBlock,
-      });
-      return { chainId, manager, ...result };
-    }),
-  );
-
-  server.registerTool(
-    "list_operators",
-    {
-      title: "List operators",
-      description: "Current operator set for a manager (folded from OperatorSet logs). Confirms whether this server's wallet is authorized. EXPENSIVE: this is a full log scan from the factory's deployment block, not a single call — use get_status for a cheap per-manager authorization check.",
-      inputSchema: { chainId: zChainId, manager: zAddress },
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-    },
-    handle(async ({ chainId, manager }) => {
-      const rt = await chainOf(chainId);
-      rt.policy.requireManager(manager);
-      const { operators, truncated } = await rt.reader.operators(manager);
-      return {
-        chainId,
-        manager,
-        operator: requireRuntime().account.address,
-        operators,
-        // Surfaced, never swallowed. The fold is last-write-wins, so a span dropped under throttling
-        // that held `OperatorSet(op, false)` leaves a REVOKED operator looking active — and this list
-        // is what a setOperator decision is made against.
-        ...(truncated
-          ? {
-              truncated: true,
-              warning:
-                "The log scan was incomplete (a provider likely rate-limited it), so this list may be " +
-                "missing revocations and can show an operator that is no longer authorized. Do not act " +
-                "on it — say so, and retry later or lower RPC_BUDGET_RPS.",
-            }
-          : {}),
-      };
-    }),
-  );
-
   // ---------------- PROPOSE TOOLS (build + simulate, no broadcast) ----------------
   server.registerTool(
     "propose_allocate",
@@ -578,6 +507,33 @@ async function main() {
     handle(async ({ chainId, ...a }) => {
       const rt = await chainOf(chainId);
       return { chainId, ...(await rt.writer.proposeRecenter(a)) };
+    }),
+  );
+
+  server.registerTool(
+    "propose_move",
+    {
+      title: "Propose a cross-pool move",
+      description:
+        "Build + simulate a moveLiquidity (Volatile only): free a position and re-deploy it in ANOTHER of the manager's pools, in one transaction. Use this instead of withdrawTo + allocate — that pair costs two transactions, two settlement passes, two oracle checks at two prices, and leaves the capital idle in between. `toPoolId` must be one of the manager's configured pools; the set is fixed when the manager is created and cannot be added to. Omit the ticks to keep the position's current width, re-centred on the destination price. `autoBalance` computes the pre-swap the destination range needs. Returns plan + intentId; call execute_move.",
+      inputSchema: {
+        chainId: zChainId,
+        manager: zAddress,
+        salt: zHex32.describe("The open position to move"),
+        toPoolId: zHex32.describe("Destination pool — must be one of this manager's configured pools"),
+        tickLower: z.number().int().optional(),
+        tickUpper: z.number().int().optional(),
+        liquidity: zBig.optional().describe("Partial move; omit to move the whole position"),
+        toSalt: zHex32.optional().describe("Open a distinct position at the destination range instead of topping up"),
+        slippageBps: z.number().int().min(1).max(5000).optional(),
+        autoBalance: z.boolean().optional(),
+        preSwap: zPreSwap,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    handle(async ({ chainId, ...a }) => {
+      const rt = await chainOf(chainId);
+      return { chainId, ...(await rt.writer.proposeMove(a)) };
     }),
   );
 
@@ -633,6 +589,7 @@ async function main() {
   execTool("recenter", "recenter");
   execTool("claim_fees", "claimFees");
   execTool("reinvest", "reinvest");
+  execTool("move", "move");
 
   // ---------------- WALLET TOOLS (manage the operator key itself) ----------------
   server.registerTool(

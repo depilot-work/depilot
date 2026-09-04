@@ -90,3 +90,11 @@ The message is specific; read it rather than retrying. The common ones:
 Say which chain and manager, what was refused, and the one action that unblocks it — naming who must take
 it (you, the human, or the manager's owner). A `reason` or `errorName` quoted verbatim is worth more to
 them than a paraphrase.
+
+## Cross-pool move (`propose_move`)
+
+| `reason` | What happened | What to do |
+|---|---|---|
+| `move_volatile_only` | `moveLiquidity` was proposed on a Stable manager. Stable holds each position between bounds fixed at init and has no cross-pool operation. | Say so. There is no equivalent on Stable. |
+| `pool_not_configured` | The destination is not one of this manager's pools. The set is fixed when the manager is created and cannot be added to — the contract reverts `UnknownPool` for anything else. | Read `get_manager_config` and pick from `pools`. A better pool found elsewhere on the chain is not reachable, and saying so is the honest answer. |
+| `move_same_pool` | The destination is the pool the position is already in. | Use `propose_recenter` — changing a position's range inside its pool is what that is for. |

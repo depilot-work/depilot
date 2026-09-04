@@ -87,23 +87,6 @@ const ConfigSchema = z.object({
   frontend: z
     .object({ origin: z.url(), enabled: z.boolean().default(false) })
     .optional(),
-  // The Envelop oracle — the indexer behind api.envelop.is. Read-only, public, no key, and the ONLY
-  // source of a position's realised history (what it opened with, what it has actually earned): none
-  // of that is readable from contract state, and reconstructing it from logs costs hundreds of
-  // requests, which is the problem this replaces.
-  //
-  // Deliberately NOT folded into `frontend`. That block is advisory data from a web deployment and is
-  // off by default; this is primary indexed chain data from the project's own indexer, and turning it
-  // off by default would ship the feature disabled. What both share is the guarantee that matters:
-  // neither can supply calldata. Transactions are still built and simulated locally from RPC, so the
-  // worst a wrong answer here can do is mislead the agent about past earnings — never about what gets
-  // signed. Disable it and get_position_history falls back to the on-chain log scan.
-  oracle: z
-    .object({
-      baseUrl: z.url().default("https://api.envelop.is"),
-      enabled: z.boolean().default(true),
-    })
-    .prefault({}),
   chains: z.record(z.string(), ChainSchema).default({}),
 });
 
@@ -136,7 +119,6 @@ export type McpConfig = {
   policy: PolicyConfig;
   intentTtlBlocks: number;
   frontend?: { origin: string; enabled: boolean };
-  oracle: { baseUrl: string; enabled: boolean };
   chains: Record<number, ChainConfig>;
 };
 
@@ -237,7 +219,6 @@ export function loadConfig(argv?: readonly string[]): McpConfig | null {
     policy: data.policy,
     intentTtlBlocks: data.intentTtlBlocks,
     frontend: data.frontend,
-    oracle: data.oracle,
     chains,
   };
 }
