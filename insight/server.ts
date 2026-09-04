@@ -1,0 +1,159 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import pg from "pg";
+import { z } from "zod";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import type { Address, Hex } from "viem";
+import { isAddress, loadConfig, makeClients } from "./config.js";
+import { makeReads, historyToJson, operatorsToJson } from "./service/reads.js";
+import { NoSourceAnswered } from "./sources/types.js";
+
+/**
+ * One process, two surfaces over the same reads: MCP over HTTP for an agent, plain REST for the
+ * frontend. They are the same functions — a difference between what an agent can ask and what the app
+ * can ask would be a bug waiting to be found by whichever one is used less.
+ *
+ * There is no signer here and no key. The service answers questions and, later, makes suggestions; a
+ * suggestion is numbers, and turning numbers into a transaction happens in the local MCP server, which
+ * re-derives every parameter and checks it against chain state before anything is signed. That boundary
+ * is the point of splitting the two, so it is worth being blunt: nothing in this process can spend
+ * anything, however wrong it gets.
+ */
+
+const config = loadConfig();
+const pool = config.dsn ? new pg.Pool({ connectionString: config.dsn, max: 4 }) : undefined;
+const clients = makeClients();
+const reads = makeReads({ config, db: pool, clients });
+
+// ─────────────────────────── MCP ───────────────────────────
+
+const zChainId = z.number().int().positive().describe("EVM chain id, e.g. 42161 for Arbitrum One");
+const zManager = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Manager NFT contract address");
+const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
+
+function buildMcpServer() {
+  const server = new McpServer(
+    { name: "envelop-lp-insight", version: "0.1.0" },
+    {
+      instructions:
+        "Read-only history and analytics for Envelop unisafe Uniswap v4 LP managers. Holds no keys and " +
+        "cannot sign: to act on what you read here, pass the numbers to the local envelop-mcp-lp server, " +
+        "which re-derives and re-checks them before building a transaction. Every answer carries `source` " +
+        "and `indexed_to_block` — an answer from the index that is behind the block you care about is not " +
+        "an answer about that block.",
+    },
+  );
+
+  server.registerTool(
+    "get_position_history",
+    {
+      title: "Position history",
+      description:
+        "Every position of a manager, or one position by salt: when it opened, its pool, its lifetime " +
+        "fees and its events. Answered from the index, falling back to the Envelop history API and then " +
+        "to a log scan; the answer says which one served it and how current that source is.",
+      inputSchema: { chainId: zChainId, manager: zManager, salt: zSalt.optional() },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    async ({ chainId, manager, salt }) => {
+      const a = await reads.positionHistory({ chainId, manager: manager as Address, salt: salt as Hex | undefined });
+      return json(historyToJson(a));
+    },
+  );
+
+  server.registerTool(
+    "list_operators",
+    {
+      title: "Operators of a manager",
+      description:
+        "Addresses currently authorised to rebalance a manager's positions. They can never withdraw — " +
+        "that is enforced by the contract. On the scan path the answer may be `partial`, which means a " +
+        "revoked operator could still be listed; from the index it never is.",
+      inputSchema: { chainId: zChainId, manager: zManager },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    async ({ chainId, manager }) => {
+      const a = await reads.operators({ chainId, manager: manager as Address });
+      return json(operatorsToJson(a));
+    },
+  );
+
+  return server;
+}
+
+function json(value: unknown) {
+  return { content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] };
+}
+
+// ─────────────────────────── HTTP ───────────────────────────
+
+async function handleMcp(req: IncomingMessage, res: ServerResponse) {
+  // Stateless: a fresh server and transport per request, no session id. Several replicas behind one
+  // name is then just load balancing rather than a sticky-session problem, and this service has no
+  // per-client state worth keeping anyway — every read is a pure function of its arguments.
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+  res.on("close", () => void transport.close());
+  const server = buildMcpServer();
+  await server.connect(transport);
+  await transport.handleRequest(req, res);
+}
+
+async function handleRest(url: URL, res: ServerResponse) {
+  const history = url.pathname.match(/^\/v2\/managers\/(\d+)\/(0x[0-9a-fA-F]{40})\/history$/);
+  if (history) {
+    const [, chainId, manager] = history;
+    const salt = url.searchParams.get("salt") ?? undefined;
+    const a = await reads.positionHistory({
+      chainId: Number(chainId),
+      manager: manager as Address,
+      salt: salt as Hex | undefined,
+    });
+    return send(res, 200, historyToJson(a));
+  }
+
+  const operators = url.pathname.match(/^\/v2\/managers\/(\d+)\/(0x[0-9a-fA-F]{40})\/operators$/);
+  if (operators) {
+    const [, chainId, manager] = operators;
+    const a = await reads.operators({ chainId: Number(chainId), manager: manager as Address });
+    return send(res, 200, operatorsToJson(a));
+  }
+
+  return send(res, 404, { error: "not found" });
+}
+
+function send(res: ServerResponse, status: number, body: unknown) {
+  const text = JSON.stringify(body, null, 2);
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
+  res.end(text);
+}
+
+const server = createServer((req, res) => {
+  const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+
+  // Liveness only. Deliberately not a readiness probe over the database: the service is designed to
+  // answer from the oracle when the index is gone, so "the database is down" is a degraded answer, not
+  // a dead process, and a probe that restarted the container for it would turn a fallback into an
+  // outage.
+  if (url.pathname === "/healthz") return send(res, 200, { ok: true, index: Boolean(pool) });
+
+  const handler = url.pathname === "/mcp" ? handleMcp(req, res) : handleRest(url, res);
+  handler.catch((err: unknown) => {
+    if (res.headersSent) return;
+    if (err instanceof NoSourceAnswered) {
+      // 503, not 500: nothing is broken here — every source declined, and the trail says which and why.
+      return send(res, 503, { error: "no source could answer", degraded: err.degraded });
+    }
+    send(res, 500, { error: err instanceof Error ? err.message : String(err) });
+  });
+});
+
+server.listen(config.port, () => {
+  // Never log the DSN, only whether there is one.
+  console.log(
+    `lp-insight listening on :${config.port} — index ${pool ? "configured" : "absent"}, ` +
+      `oracle ${config.oracle.enabled ? config.oracle.baseUrl : "disabled"}, ` +
+      `chain scan ${config.chainScan ? "enabled" : "disabled"}`,
+  );
+});
+
+export { isAddress };

@@ -1,0 +1,79 @@
+import type { Address, Hex } from "viem";
+import type { OraclePosition } from "@/lib/data/positionHistoryOracle";
+import type { HistoryClient } from "@/lib/data/positionHistory";
+import type { LogClient } from "@/lib/data/logScan";
+import { resolve } from "../sources/cascade.js";
+import { graphHistorySource, type HistoryQuery, type Queryer } from "../sources/graphHistory.js";
+import { oracleHistorySource } from "../sources/oracleHistory.js";
+import { chainHistorySource } from "../sources/chainHistory.js";
+import { chainOperatorsSource, graphOperatorsSource, type OperatorList, type OperatorQuery } from "../sources/operators.js";
+import type { Answer } from "../sources/types.js";
+import { fromBlockFor, type Config } from "../config.js";
+
+/**
+ * The reads this service offers, each assembled from its own cascade.
+ *
+ * Assembling per read rather than once globally is deliberate: the sources available for "who are the
+ * operators" are not the sources available for "what happened to this position", and pretending they
+ * are is how a source ends up being asked a question it cannot answer and reported as broken for it.
+ */
+export type Reads = {
+  positionHistory(q: HistoryQuery): Promise<Answer<OraclePosition[]>>;
+  operators(q: OperatorQuery): Promise<Answer<OperatorList>>;
+};
+
+export function makeReads(opts: {
+  config: Config;
+  /** Absent when no database is configured — then the index is simply not in the cascade. */
+  db?: Queryer;
+  clients: Map<number, HistoryClient & LogClient>;
+}): Reads {
+  const { config, db, clients } = opts;
+  const schemaFor = (chainId: number) => (db ? config.schemas[chainId] : undefined);
+  const clientFor = (chainId: number) => clients.get(chainId);
+
+  // A `db` that is absent leaves the graph source out entirely rather than present-and-failing: a
+  // deployment without a database is a deployment that reads from the oracle, not a degraded one, and
+  // the degradation trail should not fill up with the same expected miss on every single request.
+  const historySources = [
+    ...(db ? [graphHistorySource({ enabled: true, schemaFor, db })] : []),
+    oracleHistorySource({ enabled: config.oracle.enabled, baseUrl: config.oracle.baseUrl }),
+    chainHistorySource({ enabled: config.chainScan, clientFor, fromBlockFor }),
+  ];
+
+  const operatorSources = [
+    ...(db ? [graphOperatorsSource({ enabled: true, schemaFor, db })] : []),
+    // No oracle step: the Envelop history API deliberately exposes only position-scoped kinds
+    // (fees, reinvest, recenter). Operators are a manager-wide fact and it has no route for them yet,
+    // so there is nothing between the index and a log scan.
+    chainOperatorsSource({ enabled: config.chainScan, clientFor, fromBlockFor }),
+  ];
+
+  return {
+    positionHistory: (q) => resolve(historySources, q),
+    operators: (q) => resolve(operatorSources, q),
+  };
+}
+
+/** Base units stay strings all the way out; JSON.parse would round them above 2^53. */
+export function historyToJson(a: Answer<OraclePosition[]>) {
+  return {
+    source: a.source,
+    indexed_to_block: a.indexedToBlock ?? null,
+    degraded: a.degraded,
+    positions: a.data,
+  };
+}
+
+export function operatorsToJson(a: Answer<OperatorList>) {
+  return {
+    source: a.source,
+    indexed_to_block: a.indexedToBlock ?? null,
+    degraded: a.degraded,
+    operators: a.data.operators,
+    /** True only on the scan path, and it means the list may still contain a revoked operator. */
+    partial: a.data.partial,
+  };
+}
+
+export type { HistoryQuery, OperatorQuery, Hex, Address };
