@@ -6,6 +6,8 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import type { Address, Hex } from "viem";
 import { isAddress, loadConfig, makeClients } from "./config.js";
 import { makeReads, historyToJson, operatorsToJson } from "./service/reads.js";
+import { makeLens } from "./service/lens.js";
+import { rankPools, suggestMove, type ContractClient } from "./service/strategy.js";
 import { NoSourceAnswered } from "./sources/types.js";
 
 /**
@@ -24,6 +26,7 @@ const config = loadConfig();
 const pool = config.dsn ? new pg.Pool({ connectionString: config.dsn, max: 4 }) : undefined;
 const clients = makeClients();
 const reads = makeReads({ config, db: pool, clients });
+const lens = makeLens(clients as unknown as Map<number, ContractClient>);
 
 // ─────────────────────────── MCP ───────────────────────────
 
@@ -78,6 +81,48 @@ function buildMcpServer() {
     },
   );
 
+  server.registerTool(
+    "rank_pools",
+    {
+      title: "Rank a manager's pools by what they are paying",
+      description:
+        "Fee APR over the last complete day for each pool this manager is configured with, best first. " +
+        "Only the manager's own pools are candidates: a move can target a pool only if the owner fixed " +
+        "it into the set when the manager was created. Pools that could not be scored are listed " +
+        "separately with the reason — a pool missing from the ranking is not a bad pool.",
+      inputSchema: { chainId: zChainId, manager: zManager },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    async ({ chainId, manager }) => json(await rankPools(chainId, manager as Address, { lens })),
+  );
+
+  server.registerTool(
+    "suggest_move",
+    {
+      title: "Suggest moving a position to a better-paying pool",
+      description:
+        "Compares the position's current pool against the rest of the manager's set and, when the gap " +
+        "is worth it, returns the numbers for a move: destination pool, ticks, and how much liquidity. " +
+        "It returns NUMBERS, never calldata — pass them to the local envelop-mcp-lp server's " +
+        "propose_move, which re-derives each one against chain state and puts it through the policy and " +
+        "the price-oracle guard before anything is signed. The full ranking and the caveats come back " +
+        "with every answer so the suggestion can be disagreed with.",
+      inputSchema: {
+        chainId: zChainId,
+        manager: zManager,
+        salt: zSalt,
+        minGainPct: z
+          .number()
+          .min(0)
+          .optional()
+          .describe("Minimum APR advantage, in percentage points, before moving is suggested. Default 1."),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    async ({ chainId, manager, salt, minGainPct }) =>
+      json(await suggestMove(chainId, manager as Address, salt as Hex, { lens, minGainPct })),
+  );
+
   return server;
 }
 
@@ -109,6 +154,12 @@ async function handleRest(url: URL, res: ServerResponse) {
       salt: salt as Hex | undefined,
     });
     return send(res, 200, historyToJson(a));
+  }
+
+  const pools = url.pathname.match(/^\/v2\/managers\/(\d+)\/(0x[0-9a-fA-F]{40})\/pools$/);
+  if (pools) {
+    const [, chainId, manager] = pools;
+    return send(res, 200, await rankPools(Number(chainId), manager as Address, { lens }));
   }
 
   const operators = url.pathname.match(/^\/v2\/managers\/(\d+)\/(0x[0-9a-fA-F]{40})\/operators$/);

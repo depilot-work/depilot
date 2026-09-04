@@ -1,0 +1,171 @@
+import { describe, expect, it } from "vitest";
+import type { Address, Hex } from "viem";
+import type { PoolStats } from "@/lib/data/pools";
+import type { ManagerConfig, PositionView } from "@/lib/types";
+import { poolIdOf } from "@/lib/planner/allocate";
+import { rankPools, suggestMove, type LensReader } from "./strategy.js";
+
+const MANAGER = "0x60723973abf3bbc2ce7eb4400b728390d55e264b" as Address;
+const SALT = "0x8cd1b9d44aab4ea964a3b0510b67bbdb61db84c3e733feb8ff6b7275c0a1559f" as Hex;
+const C0 = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address; // USDC
+const C1 = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address; // USDT
+
+const key = (fee: number) => ({
+  currency0: C0,
+  currency1: C1,
+  fee,
+  tickSpacing: 60,
+  hooks: "0x0000000000000000000000000000000000000000" as Address,
+});
+
+const POOL_LOW = poolIdOf(key(500));
+const POOL_HIGH = poolIdOf(key(3000));
+
+function stats(over: Partial<PoolStats> & { fee: number; tvlUsd: number; days: { feesUsd: number }[] }): PoolStats {
+  return {
+    poolId: "0x" as Hex,
+    currency0: C0,
+    currency1: C1,
+    symbol0: "USDC",
+    symbol1: "USDT",
+    decimals0: 6,
+    decimals1: 6,
+    tickSpacing: 60,
+    hooks: "0x0000000000000000000000000000000000000000" as Address,
+    liquidity: 0n,
+    tick: 120,
+    token0Price: 1,
+    token1Price: 1,
+    tvlToken0: 0,
+    tvlToken1: 0,
+    volumeUsd: 0,
+    feesUsd: 0,
+    txCount: 0,
+    createdAt: 0,
+    ...over,
+  } as PoolStats;
+}
+
+function lensWith(pools: number[], positionFee = 500): LensReader {
+  return {
+    async managerConfig() {
+      return {
+        pools: pools.map((fee) => ({ key: key(fee), sqrtPriceX96: 0n, liquidity: 0n })),
+      } as unknown as ManagerConfig;
+    },
+    async positions() {
+      return [
+        { salt: SALT, key: key(positionFee), tickLower: -60, tickUpper: 60, liquidity: 717932n },
+      ] as unknown as readonly PositionView[];
+    },
+  };
+}
+
+describe("rankPools", () => {
+  it("ranks by fee APR over the last complete day, best first", async () => {
+    const r = await rankPools(42161, MANAGER, {
+      lens: lensWith([500, 3000]),
+      // days[0] is today and still filling; days[1] is the complete one the product headlines. The
+      // 500-fee pool looks better on the partial day and worse on the complete one — if the ranking
+      // used days[0] this test would invert.
+      async stats(_chainId, poolId) {
+        if (poolId === POOL_LOW) return stats({ fee: 500, tvlUsd: 1_000_000, days: [{ feesUsd: 900 }, { feesUsd: 100 }] });
+        return stats({ fee: 3000, tvlUsd: 1_000_000, days: [{ feesUsd: 10 }, { feesUsd: 500 }] });
+      },
+    });
+    expect(r.ranked.map((p) => p.fee)).toEqual([3000, 500]);
+    expect(r.ranked[0].feeAprPct).toBeCloseTo((500 / 1_000_000) * 365 * 100);
+    expect(r.unranked).toEqual([]);
+  });
+
+  it("separates pools it could not score, with a reason, instead of dropping or zeroing them", async () => {
+    const r = await rankPools(42161, MANAGER, {
+      lens: lensWith([500, 3000]),
+      async stats(_chainId, poolId) {
+        if (poolId === POOL_LOW) return stats({ fee: 500, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 100 }] });
+        return null; // no analytics source for this chain
+      },
+    });
+    expect(r.ranked).toHaveLength(1);
+    expect(r.unranked).toEqual([{ poolId: POOL_HIGH, reason: "no pool statistics source for this chain" }]);
+  });
+
+  it("does not let one pool's failure lose the rest of the ranking", async () => {
+    const r = await rankPools(42161, MANAGER, {
+      lens: lensWith([500, 3000]),
+      async stats(_chainId, poolId) {
+        if (poolId === POOL_LOW) throw new Error("subgraph 502");
+        return stats({ fee: 3000, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 500 }] });
+      },
+    });
+    expect(r.ranked.map((p) => p.fee)).toEqual([3000]);
+    expect(r.unranked[0].reason).toMatch(/subgraph 502/);
+  });
+});
+
+describe("suggestMove", () => {
+  const goodAndBad = async (_chainId: number, poolId: string) =>
+    poolId === POOL_LOW
+      ? stats({ fee: 500, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 10 }] }) // ~0.365%
+      : stats({ fee: 3000, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 500 }] }); // ~18.25%
+
+  it("suggests the better pool, in numbers, with the whole position", async () => {
+    const s = await suggestMove(42161, MANAGER, SALT, { lens: lensWith([500, 3000], 500), stats: goodAndBad });
+    expect(s.move?.toPoolId).toBe(POOL_HIGH);
+    expect(s.move?.liquidityToPull).toBe("717932");
+    expect(s.move?.gainPct).toBeGreaterThan(17);
+    // Aligned to the destination's spacing and centred on its live tick — the same helper the UI uses,
+    // so a suggestion and a hand-picked default cannot disagree about what "default" means.
+    // Math.abs because a negative multiple of the spacing gives -0, which Object.is separates from 0.
+    expect(Math.abs(s.move!.tickLower % 60)).toBe(0);
+    expect(Math.abs(s.move!.tickUpper % 60)).toBe(0);
+    expect(s.move!.tickLower).toBeLessThan(120);
+    expect(s.move!.tickUpper).toBeGreaterThan(120);
+  });
+
+  // The output is advice, not a transaction. Nothing in it may be directly signable.
+  it("never returns anything that resembles calldata", async () => {
+    const s = await suggestMove(42161, MANAGER, SALT, { lens: lensWith([500, 3000], 500), stats: goodAndBad });
+    const text = JSON.stringify(s);
+    expect(text).not.toMatch(/"(data|calldata|to|value|abi|functionName)"\s*:/);
+    expect(s.caveats.length).toBeGreaterThan(0);
+  });
+
+  it("holds when the position is already in the best pool", async () => {
+    const s = await suggestMove(42161, MANAGER, SALT, { lens: lensWith([500, 3000], 3000), stats: goodAndBad });
+    expect(s.move).toBeUndefined();
+    expect(s.holdReason).toMatch(/already in the best/);
+  });
+
+  it("holds when the advantage is under the threshold", async () => {
+    const s = await suggestMove(42161, MANAGER, SALT, {
+      lens: lensWith([500, 3000], 500),
+      async stats(_c, poolId) {
+        return poolId === POOL_LOW
+          ? stats({ fee: 500, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 100 }] })
+          : stats({ fee: 3000, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 101 }] });
+      },
+    });
+    expect(s.move).toBeUndefined();
+    expect(s.holdReason).toMatch(/threshold/);
+  });
+
+  // Comparing against an assumed zero would make every unmeasurable pool look worth leaving — which is
+  // exactly backwards, since not knowing what you have is a reason to stay put.
+  it("holds when the current pool cannot be scored, rather than assuming it earns nothing", async () => {
+    const s = await suggestMove(42161, MANAGER, SALT, {
+      lens: lensWith([500, 3000], 500),
+      async stats(_c, poolId) {
+        return poolId === POOL_LOW ? null : stats({ fee: 3000, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 500 }] });
+      },
+    });
+    expect(s.move).toBeUndefined();
+    expect(s.holdReason).toMatch(/could not be scored/);
+  });
+
+  it("refuses a salt the manager does not have open", async () => {
+    await expect(
+      suggestMove(42161, MANAGER, "0x" + "11".repeat(32) as Hex, { lens: lensWith([500, 3000]), stats: goodAndBad }),
+    ).rejects.toThrow(/No open position/);
+  });
+});
