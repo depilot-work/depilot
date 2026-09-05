@@ -3,7 +3,7 @@
 ## 1.0.0 — the read side moved out
 
 **Breaking.** Three tools are gone from this server. They did not disappear: they moved to a hosted MCP
-server at `https://mcp.unisafe.envelop.is/mcp`, which holds no key and cannot sign, so it can be shared
+server at `https://unisafe.envelop.is/mcp`, which holds no key and cannot sign, so it can be shared
 and cached. Connect both — the plugin now declares both.
 
 | Removed here | Ask instead |

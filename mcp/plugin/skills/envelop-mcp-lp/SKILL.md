@@ -1,6 +1,6 @@
 ---
 name: envelop-mcp-lp
-description: Use for Envelop unisafe (unisafe.envelop.is) Uniswap v4 LP managers — both explaining the product to someone meeting it for the first time (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through the envelop-mcp-lp MCP server (StableLPManager / VolatileLPManager) — reading a portfolio, allocating idle balance, recentering a drifted position, claiming or reinvesting fees, diagnosing a failed operator swap, installing/connecting the server, or managing its operator wallet. Trigger on "unisafe", "manager NFT", "what is a manager", "recenter", "allocate", "claim fees", "reinvest", "LP position", or any envelop-mcp-lp tool call.
+description: Use for Envelop unisafe (unisafe.envelop.is) Uniswap v4 LP managers — both explaining the product to someone meeting it for the first time (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through the two MCP servers — envelop-mcp-lp (local, holds the operator key: allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and envelop-lp-insight (hosted, no key: position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it) — or installing and connecting either. Trigger on "unisafe", "manager NFT", "what is a manager", "recenter", "allocate", "move liquidity", "claim fees", "reinvest", "LP position", "position history", "which pool pays best", or any envelop-mcp-lp / envelop-lp-insight tool call.
 metadata:
   version: 4.0.0
   audience: agents operating live on-chain LP positions
@@ -35,10 +35,12 @@ what it is, or because they have a manager and no idea what an operator is. Read
   wiring the oracle are the owner's own actions **in the browser**. Say which of you does the next step
   and hand over the link.
 
-**No envelop-mcp-lp tools in this session?** That's not a dead end. It usually means the server isn't
-connected (or can't run at all — some clients cannot launch a local process; see
-[references/setup.md](references/setup.md)). You can still explain the product, read the app with the
-human, and walk them through the browser. Never offer to make up for it by asking for a private key.
+**No envelop-mcp-lp tools in this session?** That's not a dead end. It usually means the local server
+isn't connected (or can't run at all — some clients cannot launch a local process; see
+[references/setup.md](references/setup.md)). The **hosted** server (`envelop-lp-insight`, plain HTTP, no
+key) may still be there, and it works from any client, a phone included: history, realised fees,
+operators, pool ranking. Without either you can still explain the product, read the app with the human,
+and walk them through the browser. Never offer to make up for it by asking for a private key.
 
 ## Read before you act
 
@@ -61,10 +63,14 @@ withdraw funds, change the price oracle, or add operators, and the owner can rev
 `setOperator(addr,false)`. So the worst case of a mistake is bad positioning and wasted gas — never a
 drain. Act carefully, but don't treat a read as dangerous.
 
-This server holds the key and does nothing else: it builds calldata, checks it against the policy,
-simulates it and signs. History, realised yield, operator lists and pool analytics live on a separate
-**hosted** MCP server, `https://mcp.unisafe.envelop.is/mcp`, which holds no key and cannot sign. Connect
-both. If only this one is available, say what you cannot answer rather than reconstructing it from logs.
+There are **two servers**, and they split along the key. This one (`envelop-mcp-lp`, local) holds the
+key and does nothing else: it builds calldata, checks it against the policy, simulates it and signs.
+History, realised fees, operator lists and pool ranking live on the **hosted** server
+(`envelop-lp-insight`, `https://unisafe.envelop.is/mcp`), which holds no key and cannot sign. Its tools
+are written `insight/<name>` in this skill to keep them apart; the prefix is not part of the name.
+Connect both — the plugin does. If only one is available, say what you cannot answer with it rather
+than reconstructing it: no log scans in place of `insight/get_position_history`, and no signing on the
+hosted side, ever.
 
 ## Always start here
 
@@ -118,7 +124,9 @@ propose_<op>(chainId, …)  →  show the human the decoded plan  →  execute_<
   and two oracle checks, and leaves the capital deployed nowhere in between. The destination must be one
   of the manager's configured pools; that set is fixed at creation, so a better pool found elsewhere on
   the chain is not reachable and saying so is the honest answer. Omit ticks to keep the current width
-  re-centred on the destination price.
+  re-centred on the destination price. To decide *whether* to move, ask the hosted server first:
+  `insight/rank_pools` scores the manager's pools, `insight/suggest_move` says if the gap is worth it and
+  returns the numbers — never calldata — that go into `propose_move`, which re-derives every one of them.
 - **claim_fees** — harvest accrued fees to idle. Cheap, no swap, no oracle needed.
 - **reinvest** (stable only) — compound accrued fees back into the same pool.
 
@@ -151,10 +159,11 @@ that has not reached the block you care about is not an answer about that block.
   guessing an address.
 - Policy limits (`maxOpsPerHour` per chain, `maxLegsPerCall`, per-token `maxAmountPerTx`) are absolute
   **where they are set**. When one bites, report it — **don't** split a call into pieces to slip under
-  a rate limit. Note that `maxAmountPerTx` is opt-in and empty by default, and it only ever applies to
-  `allocate` legs (see [references/tools.md](references/tools.md)); an empty map means the manager
-  whitelist and the ops/hour limit are the only limits in force. `get_status` shows the live values —
-  read them rather than assuming a cap exists.
+  a rate limit. Note that `maxAmountPerTx` is opt-in and empty by default; an empty map means the
+  manager whitelist and the ops/hour limit are the only limits in force. Where it is set it applies to
+  **every** operation — what one transaction picks up and puts down, per token (see
+  [references/tools.md](references/tools.md)). `get_status` shows the live values — read them rather
+  than assuming a cap exists.
 - The optional `frontend` data source (pool discovery, USD prices) is **advisory only** and off by
   default. Calldata is always built locally; never treat a price from it as a reason to skip
   `oracle_status` or a simulation.

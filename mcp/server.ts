@@ -391,7 +391,7 @@ async function main() {
   // ---------------- READ TOOLS (safe, no guard) ----------------
   //
   // Only what is needed to BUILD and CHECK a transaction. History, realised yield, operator lists and
-  // pool analytics moved to the hosted service (`mcp.unisafe.envelop.is`), which holds no key and can
+  // pool analytics moved to the hosted service (`unisafe.envelop.is/mcp`), which holds no key and can
   // therefore be shared, cached and scaled. What is left here is the state a proposal is derived from,
   // read straight from the chain — because a stale answer to "where is this position now" would be
   // built into a signed transaction.

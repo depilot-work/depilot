@@ -30,10 +30,10 @@ bare array of chain-id numbers, so don't index into it blindly.
 
 ### What is deliberately NOT here any more
 
-History, realised yield, operator lists and pool analytics live in the hosted service at
-**`https://mcp.unisafe.envelop.is/mcp`**, which is a second MCP server you can connect alongside this
-one. It holds no key and cannot sign, so it can be shared, cached and scaled; this server holds the key
-and does nothing else.
+History, realised fees, operator lists and pool ranking live on the hosted server
+**`envelop-lp-insight`** at **`https://unisafe.envelop.is/mcp`** (Streamable HTTP, no auth, no key),
+which you connect alongside this one — see [setup.md](setup.md). It holds no key and cannot sign, so it
+can be shared, cached and scaled; this server holds the key and does nothing else.
 
 That split is the point rather than tidiness. After it, this process makes **no outbound HTTP call
 except RPC** — so "a remote service cannot hand you calldata to sign" stopped being a promise in the
@@ -48,8 +48,21 @@ server registers — the prefix is not part of their name.
 |---|---|
 | What has this position earned since it opened? | `insight/get_position_history` — index first, then the Envelop oracle, then a log scan, with the source and the block it is current as of on every answer |
 | Who are this manager's operators? | `insight/list_operators` — an ordered fold in the index instead of a log scan that can silently miss a revocation |
-| What is the portfolio worth? | `list_positions` here for what a transaction is built from; valuation and realised yield on the hosted service |
+| What is the portfolio worth? | `list_positions` here for what a transaction is built from; the dollar figures live on the manager page in the app (see [product.md](product.md)) — neither server prices a portfolio |
 | Which of this manager's pools pays best, and should I move? | `insight/rank_pools` and `insight/suggest_move` — new, and the reason the split was worth doing |
+
+The hosted tools and their parameters:
+
+| Hosted tool | Params | Returns |
+|---|---|---|
+| `insight/get_position_history` | `chainId`, `manager`, `salt?` | `{ source, indexed_to_block, degraded, positions[] }` — every position of the manager, or one by salt: `openedAt`, `poolId`, `lifetimeFees0/1`, `entryAmount0/1` (absent = unknown, never zero), `events[]` |
+| `insight/list_operators` | `chainId`, `manager` | `{ source, indexed_to_block, degraded, operators[], partial }` — `partial: true` only on the scan path, and it means a revoked operator may still be listed |
+| `insight/rank_pools` | `chainId`, `manager` | The manager's own pools by fee APR over the last complete day, best first, plus the ones that could not be scored and why |
+| `insight/suggest_move` | `chainId`, `manager`, `salt`, `minGainPct?` (default 1) | The full ranking, a `hold` verdict with its reason, or the numbers for a move: destination pool, ticks, liquidity |
+
+Every hosted answer carries `source` (`graph` = the index, `oracle` = the Envelop history API, `chain` =
+a log scan) and `indexed_to_block`. An index that has not reached the block you care about has not
+answered about that block; `degraded` lists the sources ahead of the answering one and why each declined.
 
 `insight/suggest_move` returns **numbers, never calldata**. Feed them to `propose_move` below, which
 re-derives every one of them against chain state and puts them through the policy and the oracle guard.

@@ -10,7 +10,7 @@
     },
     "envelop-lp-insight": {
       "type": "http",
-      "url": "https://mcp.unisafe.envelop.is/mcp"
+      "url": "https://unisafe.envelop.is/mcp"
     }
   }
 }

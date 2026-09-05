@@ -2,8 +2,10 @@
 
 An **MCP (Model Context Protocol) server** that lets an LLM agent (Claude Code, Codex, or any MCP client)
 act as the **operator** of your Envelop Uniswap v4 LP managers (`StableLPManager` / `VolatileLPManager`).
-The agent reads your portfolio and proposes/executes `allocate` · `recenter` · `claimFees` · `reinvest`
-through named tools — it never sees your private key.
+The agent proposes/executes `allocate` · `recenter` · `moveLiquidity` · `claimFees` · `reinvest` through
+named tools — it never sees your private key. Reading — history, realised fees, operators, which pool pays
+best — is a second, **hosted** MCP server (`envelop-lp-insight`, `https://unisafe.envelop.is/mcp`) that
+holds no key; the plugin below connects both.
 
 One process serves **every chain** you configure. Install it from the package registry; nothing is cloned
 or compiled.
@@ -79,8 +81,10 @@ Transactions are built and simulated **locally** — no remote service decides w
 
 ```
 LLM agent ──stdio(MCP)──► envelop-mcp-lp ──viem──► your RPC ──► StableLPManager / VolatileLPManager
-  (chat)                  (operator key stays
-                           in this process)
+  (chat)   │              (operator key stays
+           │               in this process; no outbound HTTP except RPC)
+           └──HTTP(MCP)──► envelop-lp-insight ──► index / Envelop API / log scan
+                          (hosted, unisafe.envelop.is/mcp; no key, cannot sign)
 ```
 
 The published binary is a single self-contained file (`dist/server.mjs`, ~2 MB, no `dependencies` of its
@@ -186,8 +190,9 @@ file → `wallet.active` → the only managed keystore → `OPERATOR_PRIVATE_KEY
 This is a **local stdio server**, so the client has to be able to launch a process on the machine where
 your keystore and RPC endpoint live: Linux, macOS or Windows with Node ≥ 20.9. Clients that can only
 reach remote (HTTP) MCP servers — phone apps, and cloud sandboxes that run somewhere other than your
-machine — cannot run it at all. On Windows note that file modes are not enforced, so the empty-keystore-
-password option protects nothing there: give the keystore a real password.
+machine — cannot run it at all; they can still connect the hosted read server (below). On Windows note
+that file modes are not enforced, so the empty-keystore-password option protects nothing there: give
+the keystore a real password.
 
 Every command below resolves `@envelop/mcp-lp` through npm, so the `@envelop:registry` line from the top
 of this README must already be in place — otherwise the client starts the server, `npx` 404s, and the
@@ -220,6 +225,21 @@ In-session, `/mcp` reconnects the server after a config edit — no client resta
 to stderr (stdout is the protocol channel): chains, operator address, key source, per-manager
 `authorized=true|false`.
 
+**The hosted read server** — `envelop-lp-insight`, Streamable HTTP, no auth, nothing to install. The
+plugin registers it already; by hand:
+
+```bash
+claude mcp add --transport http envelop-lp-insight https://unisafe.envelop.is/mcp
+```
+
+```toml
+[mcp_servers.envelop-lp-insight]
+url = "https://unisafe.envelop.is/mcp"
+```
+
+Its source is `insight/` in this repository; the same reads are served as REST under
+`https://unisafe.envelop.is/v2/…` for the app.
+
 #### Environment variables
 
 | Variable | Default | What it does |
@@ -228,13 +248,12 @@ to stderr (stdout is the protocol channel): chains, operator address, key source
 | `<CHAIN>_RPC_URL` | — | Per-chain endpoint when the config has no `rpcUrl`; the names are listed in `.env.example` |
 | `OPERATOR_KEYSTORE_PASSWORD` | — | Keystore passphrase; highest precedence — see the wallet section |
 | `OPERATOR_PRIVATE_KEY` | — | Fallback raw key. Prefer a keystore |
-| `RPC_BUDGET_RPS` | `20` | Requests-per-second budget for RPC reads. `0` disables pacing |
 | `RPC_METRICS_LOG` | — | Append one JSONL record per RPC request, for measuring traffic |
 
-The expensive reads — log scans over a manager's whole history — are no longer here. History, realised
-yield, operator lists and pool analytics moved to the hosted service at `https://mcp.unisafe.envelop.is/mcp`,
-where an index answers them instead of a scan. What is left in this server is the state a transaction is
-built from, read straight from the chain, one or two calls each.
+The expensive reads — log scans over a manager's whole history — are no longer here, and `RPC_BUDGET_RPS`
+went with them. History, realised fees, operator lists and pool ranking moved to the hosted server at
+`https://unisafe.envelop.is/mcp`, where an index answers them instead of a scan. What is left in this
+server is the state a transaction is built from, read straight from the chain, one or two calls each.
 
 ### 6. Install the agent skill
 
@@ -290,9 +309,9 @@ Two of them are deliberately pinned together; the other two float.
 
 | Number | Lives in | Versions | Released by | Currently |
 |---|---|---|---|---|
-| **package** | `mcp/package.json` | the server binary (`dist/server.mjs`) | git tag `mcp-v<version>` → CI publishes to the GitLab registry | `0.5.0` |
-| **plugin** | `mcp/plugin/.claude-plugin/plugin.json` + the entry in `/.claude-plugin/marketplace.json` | the Claude Code plugin as a unit (skill + server command) | a commit to `master` that changes the number in the catalog | `0.5.0` |
-| **skill** | `metadata.version` in `SKILL.md` | the manual itself | a deploy of the site (it names the hosted zip) | `3.2.1` |
+| **package** | `mcp/package.json` | the server binary (`dist/server.mjs`) | git tag `mcp-v<version>` → CI publishes to the GitLab registry | `1.0.0` |
+| **plugin** | `mcp/plugin/.claude-plugin/plugin.json` + the entry in `/.claude-plugin/marketplace.json` | the Claude Code plugin as a unit (skill + both server registrations) | a commit to `master` that changes the number in the catalog | `1.0.0` |
+| **skill** | `metadata.version` in `SKILL.md` | the manual itself | a deploy of the site (it names the hosted zip) | `4.0.0` |
 | **site** | root `package.json` + `APP_VERSION` in `config/app.ts` | the web app | a deploy of the site | `0.3.0` |
 
 **package == plugin, always.** `npm run check:skill` fails if they differ, and it also fails if the
@@ -362,7 +381,7 @@ every pending one.
 
 Before the server has a config, only `setup_from_manager_url`, `setup_write_config` and a reduced
 `get_status` are registered — the rest of the table appears after the first `setup_write_config` and a
-reconnect. Failures come back as JSON with a machine `reason` (16 policy reasons, or
+reconnect. Failures come back as JSON with a machine `reason` (a policy reason, or
 `simulation_reverted` with the decoded `errorName`, or `internal_error`) — `plugin/skills/envelop-mcp-lp/references/errors.md`
 lists them all with the fix for each.
 

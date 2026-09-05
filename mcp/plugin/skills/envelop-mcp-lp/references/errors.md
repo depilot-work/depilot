@@ -3,7 +3,7 @@
 Every tool failure comes back as `isError` with a JSON body in one of three shapes:
 
 ```jsonc
-{ "error": "<message>", "reason": "<one of the 16 policy reasons>" }          // refused before any RPC
+{ "error": "<message>", "reason": "<one of the policy reasons below>" }       // refused before any RPC
 { "error": "<human copy>", "reason": "simulation_reverted", "errorName": "…" } // the chain refused it
 { "error": "<message>", "reason": "internal_error" }                          // config / RPC / keystore
 ```
@@ -40,7 +40,7 @@ invariants nobody can act on. Quote `errorName` to the human, then act on the ta
 
 ## Simulation reverts — read `errorName`
 
-### The operator-swap guard (any pre-swap, in `allocate` or `recenter`)
+### The operator-swap guard (any pre-swap, in `allocate`, `recenter` or `move`)
 
 | errorName | Meaning | Who unblocks it |
 |---|---|---|
@@ -91,7 +91,7 @@ Say which chain and manager, what was refused, and the one action that unblocks 
 it (you, the human, or the manager's owner). A `reason` or `errorName` quoted verbatim is worth more to
 them than a paraphrase.
 
-## Cross-pool move (`propose_move`)
+## Cross-pool move (`propose_move`) — three more policy reasons
 
 | `reason` | What happened | What to do |
 |---|---|---|
