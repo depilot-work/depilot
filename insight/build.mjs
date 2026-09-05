@@ -8,7 +8,8 @@ import { build } from "esbuild";
 //
 // `pg` is kept EXTERNAL. It loads its own optional native/pure-JS backends by require at runtime, and
 // inlining that resolution is how a bundled Postgres client fails at connect time rather than at build
-// time. It is the one dependency in the image.
+// time. `pg-connection-string` stays out with it: it is pg's own dependency, and one copy interpreting
+// the DSN for both is one fewer way for the two to disagree. Those are the dependencies in the image.
 //
 // Not minified, same reasoning as the MCP bundle: the size difference is irrelevant for a service, and
 // a minified stack trace from something answering questions about money is actively unhelpful.
@@ -29,7 +30,7 @@ await build({
   sourcemap: true,
   minify: false,
   legalComments: "external",
-  external: ["pg", "pg-native"],
+  external: ["pg", "pg-connection-string", "pg-native"],
   tsconfig: join(here, "tsconfig.json"),
   logLevel: "info",
 });

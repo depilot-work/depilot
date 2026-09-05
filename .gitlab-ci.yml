@@ -104,6 +104,7 @@ workflow:
   - "public/**/*"        # served static assets (chains svg, envelop.svg, llms*.txt)
   - "scripts/**/*"       # *.mjs is linted by `eslint .`
   - "mcp/**/*"           # standalone MCP operator package — typechecked by the mcp-typecheck job
+  - "insight/**/*"       # lp-insight read service — its vitest project runs under `npm run coverage`
   - ".claude-plugin/**"  # plugin marketplace catalog — copied into public/ by the prebuild generator
   - "e2e/**/*.ts"        # visual.spec.ts is typechecked
   - "e2e/visual.spec.ts-snapshots/**"  # the visual job's baselines — a re-baseline must run it
@@ -139,10 +140,12 @@ workflow:
 #
 # Only `npm run coverage` runs, not `test:run` before it: `vitest run --coverage` is a strict superset
 # of `vitest run`, so the pair was executing the whole suite twice.
-# Both installs, deliberately: `npm run coverage` runs two vitest projects, and the mcp one resolves
+# All three installs, deliberately: `npm run coverage` runs three vitest projects, and the mcp one resolves
 # zod v4 from mcp/node_modules while the app resolves zod v3 from the root (see the mcp-typecheck note
 # below). Without the second install the mcp suite loads the root's zod and dies on `.prefault is not a
-# function` — a v4-only API — which reads like a code bug and is not one.
+# function` — a v4-only API — which reads like a code bug and is not one. The insight suite (task_089)
+# imports `pg` from insight/node_modules for the same reason; its typecheck and bundle build (with the
+# secret scan) run at the end, after mcp's.
 test:
   stage: test
   tags:
@@ -169,7 +172,7 @@ test:
       -e HOME=/tmp -e npm_config_cache=/npm-cache -v "$HOME/.cache/npm-unisafe":/npm-cache
       -v "$CI_PROJECT_DIR":/app -w /app
       node:20-alpine
-      sh -c "npm ci --prefer-offline --no-audit --fund=false && (cd mcp && npm ci --prefer-offline --no-audit --fund=false) && node scripts/audit-gate.mjs && npm run lint && npm run typecheck && npm run coverage && npm run build && cd mcp && npm run typecheck && npm run selftest && npm run check:skill && npm run build"
+      sh -c "npm ci --prefer-offline --no-audit --fund=false && (cd mcp && npm ci --prefer-offline --no-audit --fund=false) && (cd insight && npm ci --prefer-offline --no-audit --fund=false) && node scripts/audit-gate.mjs && npm run lint && npm run typecheck && npm run coverage && npm run build && (cd mcp && npm run typecheck && npm run selftest && npm run check:skill && npm run build) && (cd insight && npm run typecheck && npm run build)"
   artifacts:
     # Бандл MCP собирается здесь же: сломанный бандл — или секрет, утёкший в него (build.mjs сканирует
     # ключи провайдеров), — должен падать на ветке, а не в момент публикации по тегу.
@@ -332,6 +335,14 @@ deploy:
     - mkdir -p "$APP_DIR/logs" && chmod 0777 "$APP_DIR/logs"
     # 3. Build the image on the host and (re)start the container on the shared Traefik network.
     - docker compose up -d --build
+    # 4. lp-insight, the read/strategy service (insight/), from the same synced tree. Until task_089 it
+    # was deployed by hand from an rsync copy in /home/devops/lp-insight; the compose project is named
+    # after the compose file's directory — `insight` in both places — so this run adopts the existing
+    # container rather than starting a second stack. Its two env files stay on the host, outside the
+    # repository and CI variables: `docker compose` reads `env_file` client-side, as the runner user, so
+    # they must be group-readable by it (0640, group devops — gitlab-runner is in that group). Last, so a
+    # broken insight build fails the job only after the app itself is already updated.
+    - docker compose -f insight/docker-compose.yaml up -d --build
     - docker image prune -f
   environment:
     name: unisafe

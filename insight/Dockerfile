@@ -30,9 +30,11 @@ ENV NODE_ENV=production
 ENV PORT=8787
 
 # `pg` is external to the bundle on purpose — it resolves its own backend by require at run time, and
-# inlining that is how a bundled Postgres client fails at connect rather than at build.
+# inlining that is how a bundled Postgres client fails at connect rather than at build. Its own
+# `pg-connection-string` is installed alongside, pinned to the same version pg depends on, because the
+# service imports it directly to read the DSN with libpq's meaning (indexDb.ts).
 COPY insight/package.json ./package.json
-RUN npm install --omit=dev --no-audit --no-fund pg@8.13.1 && npm cache clean --force
+RUN npm install --omit=dev --no-audit --no-fund pg@8.13.1 pg-connection-string@2.14.0 && npm cache clean --force
 
 COPY --from=builder /repo/insight/dist/server.mjs ./server.mjs
 

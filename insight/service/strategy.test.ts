@@ -21,7 +21,9 @@ const key = (fee: number) => ({
 const POOL_LOW = poolIdOf(key(500));
 const POOL_HIGH = poolIdOf(key(3000));
 
-function stats(over: Partial<PoolStats> & { fee: number; tvlUsd: number; days: { feesUsd: number }[] }): PoolStats {
+// `Omit` before `Partial`: intersecting `Partial<PoolStats>` with a narrower `days` element type gives
+// every fixture day the full `PoolDay` shape, and the file stops typechecking.
+function stats(over: Omit<Partial<PoolStats>, "days"> & { fee: number; tvlUsd: number; days: { feesUsd: number }[] }): PoolStats {
   return {
     poolId: "0x" as Hex,
     currency0: C0,

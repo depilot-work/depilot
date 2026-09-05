@@ -1,10 +1,10 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import pg from "pg";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Address, Hex } from "viem";
 import { isAddress, loadConfig, makeClients } from "./config.js";
+import { openIndexDb } from "./indexDb.js";
 import { makeReads, historyToJson, operatorsToJson } from "./service/reads.js";
 import { makeLens } from "./service/lens.js";
 import { rankPools, suggestMove, type ContractClient } from "./service/strategy.js";
@@ -23,9 +23,9 @@ import { NoSourceAnswered } from "./sources/types.js";
  */
 
 const config = loadConfig();
-const pool = config.dsn ? new pg.Pool({ connectionString: config.dsn, max: 4 }) : undefined;
+const index = config.index ? openIndexDb(config.index.dsn, { caFile: config.index.caFile }) : undefined;
 const clients = makeClients();
-const reads = makeReads({ config, db: pool, clients });
+const reads = makeReads({ config, db: index, clients });
 const lens = makeLens(clients as unknown as Map<number, ContractClient>);
 
 // ─────────────────────────── MCP ───────────────────────────
@@ -172,6 +172,29 @@ async function handleRest(url: URL, res: ServerResponse) {
   return send(res, 404, { error: "not found" });
 }
 
+/**
+ * Liveness, plus whether the index can be reached — as two separate facts.
+ *
+ * `ok` is the only thing the container probe reads, and it is always true while the process answers:
+ * the service is designed to serve from the oracle when the index is gone, so an unreachable database
+ * is a degraded answer, not a dead process, and a probe that restarted the container for it would turn
+ * a fallback into an outage.
+ *
+ * `index_reachable` is there because until task_089 this route said `index: true` whenever a DSN was
+ * configured, and a database that refused every single connection for a day was visible nowhere: health
+ * green, answers correct, and the only trace a `degraded` field inside the payload that nothing watched.
+ * One bounded round trip per call is what it costs to make that failure visible from outside.
+ */
+async function handleHealth(res: ServerResponse) {
+  const probe = index ? await index.reachable() : undefined;
+  return send(res, 200, {
+    ok: true,
+    index_configured: Boolean(index),
+    index_reachable: probe ? probe.ok : null,
+    ...(probe && !probe.ok ? { index_error: probe.error } : {}),
+  });
+}
+
 function send(res: ServerResponse, status: number, body: unknown) {
   const text = JSON.stringify(body, null, 2);
   res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
@@ -181,13 +204,8 @@ function send(res: ServerResponse, status: number, body: unknown) {
 const server = createServer((req, res) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
 
-  // Liveness only. Deliberately not a readiness probe over the database: the service is designed to
-  // answer from the oracle when the index is gone, so "the database is down" is a degraded answer, not
-  // a dead process, and a probe that restarted the container for it would turn a fallback into an
-  // outage.
-  if (url.pathname === "/healthz") return send(res, 200, { ok: true, index: Boolean(pool) });
-
-  const handler = url.pathname === "/mcp" ? handleMcp(req, res) : handleRest(url, res);
+  const handler =
+    url.pathname === "/healthz" ? handleHealth(res) : url.pathname === "/mcp" ? handleMcp(req, res) : handleRest(url, res);
   handler.catch((err: unknown) => {
     if (res.headersSent) return;
     if (err instanceof NoSourceAnswered) {
@@ -201,10 +219,15 @@ const server = createServer((req, res) => {
 server.listen(config.port, () => {
   // Never log the DSN, only whether there is one.
   console.log(
-    `lp-insight listening on :${config.port} — index ${pool ? "configured" : "absent"}, ` +
+    `lp-insight listening on :${config.port} — index ${index ? "configured" : "absent"}, ` +
       `oracle ${config.oracle.enabled ? config.oracle.baseUrl : "disabled"}, ` +
       `chain scan ${config.chainScan ? "enabled" : "disabled"}`,
   );
+  // Say at start-up whether the index actually answers, so a database that refuses every connection is
+  // the first line of the container log rather than a field inside every response.
+  void index?.reachable(5_000).then((r) => {
+    console.log(r.ok ? "index reachable" : `index configured but unreachable: ${r.error}`);
+  });
 });
 
 export { isAddress };
