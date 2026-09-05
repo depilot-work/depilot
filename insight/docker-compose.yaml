@@ -31,8 +31,13 @@ services:
     container_name: lp_insight_prod
     restart: always
     # Two files, both 0600 on the host and neither in the image:
-    #   substreams-sink.env  SINK_DSN — the only credential this service holds
-    #   insight.env          RPC URLs, THEGRAPH_API_KEY, ENVELOP_API_URL, INSIGHT_SCHEMAS
+    #   substreams-sink.env  SINK_DSN — the only credential this service holds. Shared with the sink
+    #                        and NOT to be edited for this service: its `sslmode=require` is read here
+    #                        the way the sink's libpq-style client reads it (indexDb.ts), so one string
+    #                        means one thing to both. To verify the server's self-signed certificate
+    #                        for real, mount its PEM and point INSIGHT_PG_CA_FILE at it instead.
+    #   insight.env          RPC URLs, THEGRAPH_API_KEY, ENVELOP_API_URL, INSIGHT_SCHEMAS,
+    #                        optionally INSIGHT_PG_CA_FILE
     env_file:
       - /home/devops/hostenv/substreams-sink.env
       - /home/devops/hostenv/insight.env

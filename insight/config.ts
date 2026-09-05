@@ -24,7 +24,12 @@ const DEFAULT_SCHEMAS: Record<number, string> = {
 export type Config = {
   port: number;
   /** Absent means the index is simply not available and every read starts at the oracle. */
-  dsn?: string;
+  index?: {
+    /** Shared with the sink and read with libpq's meaning — see indexDb.ts for why that is not a detail. */
+    dsn: string;
+    /** A PEM file to verify the server's certificate against, when it signs its own. */
+    caFile?: string;
+  };
   schemas: Record<number, string>;
   oracle: { enabled: boolean; baseUrl: string };
   /** Falling back to a log scan is expensive; it is on by default but can be turned off outright. */
@@ -42,9 +47,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     if (id && name) schemas[Number(id)] = name.trim();
   }
 
+  const dsn = env.SINK_DSN?.trim();
+  const caFile = env.INSIGHT_PG_CA_FILE?.trim();
+
   return {
     port: Number(env.PORT ?? 8787),
-    dsn: env.SINK_DSN?.trim() || undefined,
+    index: dsn ? { dsn, caFile: caFile || undefined } : undefined,
     schemas,
     oracle: {
       enabled: env.INSIGHT_ORACLE_ENABLED !== "false",
