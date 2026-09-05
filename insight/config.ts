@@ -1,0 +1,94 @@
+import { createPublicClient, http, type Address } from "viem";
+import { CHAIN_BY_ID, RPC_ENV_BY_CHAIN_ID } from "@config/chains";
+import { factoryFromBlock } from "@/lib/contracts";
+import type { HistoryClient } from "@/lib/data/positionHistory";
+import type { LogClient } from "@/lib/data/logScan";
+
+/**
+ * Everything this service needs, entirely from the environment.
+ *
+ * Nothing here is a secret except the database URL, and that one is read from the environment rather
+ * than a config file on purpose: it is the only credential in the process, and the process has no other
+ * reason to touch the filesystem. There is no keystore, no signer, no private key — by construction,
+ * not by omission. This service can be wrong; it cannot spend anything.
+ */
+
+/** chainId → Postgres schema. One schema per network, because the sink runs one process per network. */
+const DEFAULT_SCHEMAS: Record<number, string> = {
+  1: "eth",
+  130: "uni",
+  8453: "base",
+  42161: "arb",
+};
+
+export type Config = {
+  port: number;
+  /** Absent means the index is simply not available and every read starts at the oracle. */
+  dsn?: string;
+  schemas: Record<number, string>;
+  oracle: { enabled: boolean; baseUrl: string };
+  /** Falling back to a log scan is expensive; it is on by default but can be turned off outright. */
+  chainScan: boolean;
+  chains: number[];
+};
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const schemas = { ...DEFAULT_SCHEMAS };
+  // INSIGHT_SCHEMAS=42161:arb,8453:base overrides the defaults, for a deployment that indexes a
+  // different subset than this file assumes — which is the normal case while the block quota decides
+  // what is affordable to index.
+  for (const pair of (env.INSIGHT_SCHEMAS ?? "").split(",").filter(Boolean)) {
+    const [id, name] = pair.split(":");
+    if (id && name) schemas[Number(id)] = name.trim();
+  }
+
+  return {
+    port: Number(env.PORT ?? 8787),
+    dsn: env.SINK_DSN?.trim() || undefined,
+    schemas,
+    oracle: {
+      enabled: env.INSIGHT_ORACLE_ENABLED !== "false",
+      baseUrl: env.ENVELOP_API_URL?.trim() || "https://api.envelop.is",
+    },
+    chainScan: env.INSIGHT_CHAIN_SCAN !== "false",
+    chains: Object.keys(CHAIN_BY_ID).map(Number),
+  };
+}
+
+/**
+ * A viem client per chain, or nothing when that chain has no RPC configured.
+ *
+ * The chain objects from the frontend point their default transport at `/api/rpc/<id>`, a browser-only
+ * proxy route that does not exist in a headless process — so the URL is always overridden here. The same
+ * trap the MCP server hit.
+ *
+ * Typed as the two structural interfaces the readers actually use, not as viem's client. Building
+ * clients from a heterogeneous record of chains gives each one a different instantiation of viem's
+ * generics, and a `Map` of them does not typecheck — the union of block types alone runs to pages of
+ * diagnostics. The narrow shape is also the honest one: nothing here needs a client, it needs
+ * `getLogs` and three friends.
+ */
+export type ReadClient = HistoryClient & LogClient;
+
+export function makeClients(env: NodeJS.ProcessEnv = process.env): Map<number, ReadClient> {
+  const clients = new Map<number, ReadClient>();
+  for (const [id, chain] of Object.entries(CHAIN_BY_ID)) {
+    const url = env[RPC_ENV_BY_CHAIN_ID[Number(id)] ?? ""];
+    if (!url) continue;
+    clients.set(Number(id), createPublicClient({ chain, transport: http(url) }) as unknown as ReadClient);
+  }
+  return clients;
+}
+
+/** No position can predate the factory, so a scan can start there instead of at genesis. */
+export function fromBlockFor(chainId: number): bigint {
+  try {
+    return BigInt(factoryFromBlock(chainId) ?? 0);
+  } catch {
+    return 0n;
+  }
+}
+
+export function isAddress(v: string): v is Address {
+  return /^0x[0-9a-fA-F]{40}$/.test(v);
+}

@@ -75,3 +75,11 @@ scratch-*.py
 # Error-report sink (task_058). Written by the container through a bind mount in production, and by
 # a local `CLIENT_ERROR_LOG=...` run during development. Never committed.
 /logs/
+
+# Built bundle for the insight service image.
+insight/dist/
+# ...and its dependency tree. `/node_modules` at the top of this file carries a LEADING SLASH, so
+# it only ever matched the root — every package with a tree of its own needs its own line, which is
+# why `mcp/node_modules/` has one. Without it 3917 files, including two 11 MB linux-x64 esbuild
+# binaries, were tracked into the repository.
+insight/node_modules/

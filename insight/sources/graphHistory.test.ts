@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest";
+import { graphHistorySource, type Queryer } from "./graphHistory.js";
+import { graphOperatorsSource } from "./operators.js";
+import { SourceUnavailable } from "./types.js";
+
+const MANAGER = "0x60723973abf3bbc2ce7eb4400b728390d55e264b" as const;
+const SALT = "0x8cd1b9d44aab4ea964a3b0510b67bbdb61db84c3e733feb8ff6b7275c0a1559f" as const;
+const POOL = "0x70bf44c3a9b6b047bf60e5a05968225dbf3d6a5b9e8a95a73727e48921e889c1" as const;
+
+/** Answers by matching the shape of the query rather than by executing SQL — the assembly above it is
+ *  what these tests are about, and a real database would only make them slower and flakier. */
+function fakeDb(tables: {
+  cursor?: number | null;
+  managerRows?: number;
+  deltas?: object[];
+  events?: object[];
+}): Queryer {
+  return {
+    async query<R extends object>(text: string): Promise<{ rows: R[] }> {
+      if (text.includes("cursors")) {
+        return { rows: [{ block_num: tables.cursor ?? null }] as unknown as R[] };
+      }
+      if (text.includes("manager_deployed")) {
+        return { rows: [{ n: String(tables.managerRows ?? 1) }] as unknown as R[] };
+      }
+      if (text.includes("position_delta")) return { rows: (tables.deltas ?? []) as R[] };
+      return { rows: (tables.events ?? []) as R[] };
+    },
+  };
+}
+
+const schemaFor = (chainId: number) => (chainId === 42161 ? "arb" : undefined);
+
+describe("graph history source", () => {
+  it("declines a chain it does not cover, and says so deterministically", async () => {
+    const s = graphHistorySource({ enabled: true, schemaFor, db: fakeDb({}) });
+    await expect(s.fetch({ chainId: 999, manager: MANAGER })).rejects.toMatchObject({
+      name: "SourceUnavailable",
+      deterministic: true,
+    });
+  });
+
+  it("declines while it has no cursor at all, and calls that transient", async () => {
+    const s = graphHistorySource({ enabled: true, schemaFor, db: fakeDb({ cursor: null }) });
+    await expect(s.fetch({ chainId: 42161, manager: MANAGER })).rejects.toMatchObject({
+      name: "SourceUnavailable",
+      deterministic: false,
+    });
+  });
+
+  // The subtle one. For a manager the index has never seen, an empty history is far more likely to mean
+  // "ingestion has not reached its deployment" than "this manager has done nothing ever". Answering
+  // "no history" there would be a confident lie, so the source declines and the proven service answers.
+  it("declines for a manager it has never seen rather than inventing an empty history", async () => {
+    const s = graphHistorySource({ enabled: true, schemaFor, db: fakeDb({ cursor: 487_600_000, managerRows: 0 }) });
+    await expect(s.fetch({ chainId: 42161, manager: MANAGER })).rejects.toBeInstanceOf(SourceUnavailable);
+  });
+
+  // ...but for a manager it does know, no rows is a real answer and must not fall through.
+  it("answers with an empty list for a known manager that has no positions", async () => {
+    const s = graphHistorySource({ enabled: true, schemaFor, db: fakeDb({ cursor: 487_600_000, managerRows: 1 }) });
+    const res = await s.fetch({ chainId: 42161, manager: MANAGER });
+    expect(res.data).toEqual([]);
+    expect(res.indexedToBlock).toBe(487_600_000);
+  });
+
+  it("assembles a position, sums its fees and orders its events", async () => {
+    const s = graphHistorySource({
+      enabled: true,
+      schemaFor,
+      db: fakeDb({
+        cursor: 487_600_000,
+        deltas: [
+          {
+            salt: SALT,
+            pool_id: POOL,
+            block_number: "486482005",
+            block_timestamp: "1784711609",
+            log_index: 11,
+            liquidity_delta: "717932",
+          },
+        ],
+        // Deliberately out of order, and with the recenter sharing a block AND a timestamp with the
+        // fees it realised — the case that has no answer if events are ordered by time.
+        events: [
+          { salt: SALT, kind: "recenter", block_number: "486600000", log_index: 5, block_timestamp: "1784806472", fees0: null, fees1: null, tick_lower: 58800, tick_upper: 70800 },
+          { salt: SALT, kind: "fees", block_number: "486520000", log_index: 3, block_timestamp: "1784726900", fees0: "1000", fees1: "2000", tick_lower: null, tick_upper: null },
+          { salt: SALT, kind: "fees", block_number: "486600000", log_index: 4, block_timestamp: "1784806472", fees0: "500", fees1: "7", tick_lower: null, tick_upper: null },
+        ],
+      }),
+    });
+
+    const { data, indexedToBlock } = await s.fetch({ chainId: 42161, manager: MANAGER });
+    expect(indexedToBlock).toBe(487_600_000);
+    expect(data).toHaveLength(1);
+
+    const p = data[0];
+    expect(p.poolId).toBe(POOL);
+    expect(p.openedAt).toBe(1784711609);
+    // Summed as decimal strings: going through Number would round above 2^53, and these are base units.
+    expect(p.lifetimeFees0).toBe("1500");
+    expect(p.lifetimeFees1).toBe("2007");
+    // A recenter realises the fees it then reports, so within one block the fees log comes first. Only
+    // (block_number, log_index) can say that; the timestamps are identical.
+    expect(p.events.map((e) => e.kind)).toEqual(["open", "fees", "fees", "recenter"]);
+    // Absent, not zero: v4's ModifyLiquidity carries a liquidity delta, not token amounts, and this
+    // index does not read the pool price needed to split it.
+    expect(p.entryAmount0).toBeUndefined();
+    expect(p.entryAmount1).toBeUndefined();
+  });
+});
+
+describe("graph operators source", () => {
+  it("returns only operators whose last word was allowed, and never reports itself partial", async () => {
+    const s = graphOperatorsSource({
+      enabled: true,
+      schemaFor,
+      db: fakeDb({
+        cursor: 487_600_000,
+        events: [
+          { operator: "0xd5228c948036ebe777b95f0124548882cbef05d2", allowed: true },
+          { operator: "0x000000000000000000000000000000000000dead", allowed: false },
+        ],
+      }),
+    });
+    const { data, indexedToBlock } = await s.fetch({ chainId: 42161, manager: MANAGER });
+    expect(data.operators).toEqual(["0xd5228c948036ebe777b95f0124548882cbef05d2"]);
+    // The log scan has to admit it may have missed a revocation. An ordered fold in SQL does not.
+    expect(data.partial).toBe(false);
+    expect(indexedToBlock).toBe(487_600_000);
+  });
+});
