@@ -1,6 +1,7 @@
 # task_089 — insight никогда не читает индекс: TLS к Postgres
 
-**Статус:** открыт. Найдено при выкладке сервиса на прод 2026-09-05 (task_087).
+**Статус:** решено в коде 2026-09-05, ветка `task/089-insight-index-tls`; ждёт выкладки на прод (деплой ручной).
+Найдено при выкладке сервиса на прод 2026-09-05 (task_087).
 **Владелец кода:** `insight/`. **Инфраструктура в порядке**, чинить в приложении.
 
 ## Симптом
@@ -91,3 +92,88 @@ curl -s "https://unisafe.envelop.is/v2/managers/42161/0x60723973abf3bbc2ce7eb440
 (роутер `priority=100`), каталог на прод-боксе `/home/devops/lp-insight`, свой env —
 `/home/devops/hostenv/insight.env` (0600, `devops`), DSN приходит вторым `env_file`.
 CI этот сервис **не выкладывает** — деплой ручной.
+
+## Решение
+
+### Причина подтверждена локально
+
+Поднят Postgres 16 с самоподписанным сертификатом, DSN `…?sslmode=require`, тот же `pg@8.13.1`:
+
+| Клиент / конфиг | Результат |
+|---|---|
+| `psql` (libpq — аналог Go-синка) | подключается, `pg_stat_ssl.ssl = t` |
+| `pg.Pool({ connectionString })` — как в `server.ts` | `DEPTH_ZERO_SELF_SIGNED_CERT self-signed certificate` |
+| `pg.Pool({ connectionString, ssl: { rejectUnauthorized: false } })` — вариант 1 из задачи | **та же ошибка** |
+| `pg.Pool(toClientConfig(parse(dsn, { useLibpqCompat: true })))` | подключается, TLS |
+
+В `pg-connection-string@2.14.0` (зависимость `pg` 8.13) любой `sslmode` даёт `ssl = {}` — проверку
+цепочки; libpq-семантика есть, но за флагом `useLibpqCompat` (в `pg` 9 станет умолчанием).
+
+**Вариант 1 из задачи в лоб не работает**, и это не опечатка: `pg` мержит разобранный DSN *поверх*
+явного конфига (`Object.assign({}, config, parse(connectionString))`), так что `ssl` рядом со строкой
+молча перекрывается `sslmode` из самой строки. На это есть тест, чтобы никто не «упростил» обратно.
+
+### Что сделано
+
+* **`insight/indexDb.ts`** — единственное место, где DSN интерпретируется. Строка разбирается с
+  libpq-семантикой (`parse(dsn, { useLibpqCompat: true })`) и пул строится из *результата*, не из
+  строки. Смысл: **одна строка — одно значение для обоих клиентов**. Это не «выключить проверку»:
+  `sslmode=verify-full` в DSN по-прежнему проверяет, `require` значит ровно то, что он значит синку.
+  `SINK_DSN` не тронут.
+* **Настоящая проверка — опционально:** `INSIGHT_PG_CA_FILE=<pem>` включает `verify-ca` (цепочка
+  проверяется по этому файлу и только по нему, имя — нет: хост адресуется по IP, самоподписанный
+  сертификат Postgres ничего не именует). Проверено против настоящего сертификата (проходит) и
+  против чужого (падает с `self-signed certificate`). Выбор «завести CA на хосте» тем самым не
+  требует правок кода — только файл и переменную.
+* **Ошибки соединения стали `SourceUnavailable(transient)`**, а не `unexpected Error`: отказ TLS,
+  `ECONNREFUSED`, таймаут, SQLSTATE классов 08/28/3D/57 — «не смог спросить». Настоящие SQL-ошибки
+  (нет таблицы, синтаксис) остаются громкими, как и задумано в каскаде.
+* **`connectionTimeoutMillis: 5000`** — база, принявшая TCP и замолчавшая, не держит запрос вечно.
+* **`/healthz` разводит «сконфигурирован» и «отвечает»:**
+  `{ ok, index_configured, index_reachable, index_error? }`. `ok` по-прежнему всегда `true` при живом
+  процессе — контейнерная проба читает только его, рестарта за базу нет. `index_reachable` — один
+  `SELECT 1` с таймаутом 2 с. Плюс при старте в лог пишется `index reachable` или
+  `index configured but unreachable: <причина>` — отказ виден первой строкой лога контейнера.
+* `pg-connection-string` объявлен явной зависимостью (2.14.0 — та же, что у `pg`), внешний для бандла,
+  ставится в runner-слой образа рядом с `pg`.
+* **CI:** `insight/**` добавлен в `.ci_paths`, в джобе `test` — `npm ci` в `insight/`, затем
+  `typecheck` и `build` (с секрет-сканом). До этого тесты insight гонялись через `npm run coverage`,
+  но без своего `node_modules` — новый тест с импортом `pg` иначе уронил бы master. Попутно починен
+  тип фикстуры в `strategy.test.ts` (18 ошибок typecheck, `Omit` перед `Partial`), иначе typecheck в
+  CI нельзя было включить.
+
+### Проверка на собранном бандле (локальный TLS-Postgres, минимальная схема `arb`)
+
+| Конфиг | лог старта | `/healthz` | `/history` |
+|---|---|---|---|
+| `sslmode=require`, без CA (прод) | `index reachable` | `index_reachable: true` | `source: graph`, `indexed_to_block: 487600000`, `degraded: []` |
+| + `INSIGHT_PG_CA_FILE` = серт сервера | `index reachable` | `true` | `source: graph` |
+| + `INSIGHT_PG_CA_FILE` = чужой серт | `index configured but unreachable: self-signed certificate` | `false`, `index_error` | `degraded: [graph: index unreachable: self-signed certificate (transient)]` |
+| `sslmode=verify-full`, без CA | unreachable | `false` | то же |
+| без `SINK_DSN` | `index absent` | `index_configured: false, index_reachable: null` | graph не в каскаде |
+
+Тесты: `insight/indexDb.test.ts` — 7 (семантика DSN, CA, ловушка с `connectionString`, перевод
+ошибок, настоящий пул в закрытый порт). Всего insight: 29 зелёных, typecheck 0, eslint чист, образ
+собирается.
+
+### Выкладка и проверка на проде
+
+Деплой ручной (CI этот сервис не выкладывает), из корня репозитория на прод-боксе:
+
+```
+docker compose -f insight/docker-compose.yaml up -d --build
+docker logs lp_insight_prod 2>&1 | grep index          # ожидаем: index reachable
+curl -s https://unisafe.envelop.is/healthz               # ожидаем: index_reachable: true
+curl -s "https://unisafe.envelop.is/v2/managers/42161/0x60723973abf3bbc2ce7eb4400b728390d55e264b/history?salt=0x8cd1…559f"
+```
+
+Ожидаем `"source": "graph"`, непустой `"indexed_to_block"`, пустой `"degraded"`. Если вместо этого
+`indexed_to_block` есть, но `degraded` содержит `manager … is not in the index` — это уже не TLS, а
+синк ещё не дошёл до деплоя менеджера; каскад честно уйдёт в оракул.
+
+### Чего задача НЕ делает
+
+* Не меняет `SINK_DSN` и не заводит его копию.
+* Не кладёт CA в образ: путь есть (`INSIGHT_PG_CA_FILE`), решение «управлять файлом на хосте» —
+  за владельцем инфраструктуры.
+* Не делает `/healthz` пробой готовности: `ok` не зависит от базы.
