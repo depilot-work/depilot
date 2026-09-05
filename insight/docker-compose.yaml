@@ -1,5 +1,14 @@
-# lp-insight behind the host Traefik, on the same shared network as unisafe. TLS comes from Traefik's
-# ACME DNS-01 (Cloudflare), so it works with the Cloudflare proxy in front.
+# lp-insight behind the host Traefik, on the same shared network as unisafe.
+#
+# It is mounted on the EXISTING host unisafe.envelop.is under its own paths, not on a subdomain of
+# its own. Reason: Cloudflare's Universal SSL covers the apex and one level of subdomain only, so a
+# third-level name like mcp.unisafe.envelop.is gets no edge certificate and fails the TLS handshake
+# at Cloudflare unless the zone buys Advanced Certificate Manager. unisafe.envelop.is is already
+# covered, already proxied, and the parked rate-limit rule is already written for that host.
+#
+# The three paths below are the ones this service actually serves, and none of them exist in the
+# Next app on the same host, so there is no prefix stripping and no collision. Keep it that way: if
+# the app ever adds /mcp, /v2 or /healthz, this router shadows it (priority 100).
 #
 # Run from the REPOSITORY ROOT: docker compose -f insight/docker-compose.yaml up -d --build
 
@@ -33,7 +42,8 @@ services:
     labels:
       - traefik.enable=true
       - traefik.docker.network=hostenv_oracle
-      - traefik.http.routers.lp-insight.rule=Host(`mcp.unisafe.envelop.is`)
+      - traefik.http.routers.lp-insight.rule=Host(`unisafe.envelop.is`) && (PathPrefix(`/mcp`) || PathPrefix(`/v2`) || Path(`/healthz`))
+      - traefik.http.routers.lp-insight.priority=100
       - traefik.http.routers.lp-insight.entrypoints=websecure
       - traefik.http.routers.lp-insight.tls=true
       - traefik.http.routers.lp-insight.tls.certresolver=leresolver

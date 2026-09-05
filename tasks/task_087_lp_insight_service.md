@@ -51,7 +51,11 @@
 2. `server.ts` — один процесс, две поверхности: MCP по streamable HTTP на `/mcp` и REST на `/v2/...`
    для фронта. Ключей нет, всё read-only.
 3. Стратегия: `rank_pools` (доходность пулов v4) и `suggest_move` — возвращает **числа, не calldata**.
-4. Деплой: Hetzner prod + Cloudflare, поддомен `mcp.unisafe.envelop.is`, задача девопсу.
+4. Деплой: Hetzner prod + Cloudflare, на существующем хосте `unisafe.envelop.is` под своими путями
+   (`/mcp`, `/v2/*`, `/healthz`), задача девопсу. Изначально планировался поддомен
+   `mcp.unisafe.envelop.is`, но Universal SSL у Cloudflare покрывает только апекс и первый
+   уровень: на третьем уровне edge рвёт рукопожатие, пока зона не купит Advanced Certificate
+   Manager. Заодно запаркованное правило rate-limit уже написано под `unisafe.envelop.is`.
 
 ## Правило доверия
 
