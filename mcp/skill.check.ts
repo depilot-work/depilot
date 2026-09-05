@@ -283,6 +283,28 @@ check(
   "skillres.ts `instructions` must name the SKILL.md entry point and how to resolve references/ paths",
 );
 
+// 8b. The hosted server serves the same skill ---------------------------------------------------
+// insight/ registers the same files under its own scheme. It must import the list from skillres.ts (so
+// the two servers cannot disagree about what the skill consists of), pass an `instructions` string that
+// names the entry point and the reference path, and actually register the resources.
+const insightSkill = read("../insight/skill.ts");
+const insightServer = read("../insight/server.ts");
+check(
+  /from "\.\.\/mcp\/skillres\.js"/.test(insightSkill) && /\bSKILL_FILES\b/.test(insightSkill),
+  "insight/skill.ts must import SKILL_FILES from mcp/skillres.ts rather than keep its own list",
+);
+check(/instructions:\s*instructions\(/.test(insightServer), "insight/server.ts no longer passes `instructions` to McpServer");
+check(/registerResource\(/.test(insightServer), "insight/server.ts no longer registers the skill resources");
+const insightInstructions = /export function instructions\([\s\S]*?\n\}/.exec(insightSkill)?.[0] ?? "";
+check(
+  insightInstructions.includes("SKILL.md") && insightInstructions.includes("references/"),
+  "insight/skill.ts `instructions` must name the SKILL.md entry point and how to resolve references/ paths",
+);
+check(
+  /envelop-mcp-lp/.test(insightInstructions) && /cannot sign/i.test(insightInstructions),
+  "insight/skill.ts `instructions` must say this server cannot sign and name the local server that can",
+);
+
 // 9. The site artifacts ------------------------------------------------------------------------
 // Run the real generator into a temp dir: the claim "the file the site serves cannot drift from the repo
 // one" is only worth making if something checks it, and the same run proves the zip is still named after

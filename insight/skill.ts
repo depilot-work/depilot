@@ -1,0 +1,67 @@
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  SKILL_FILES,
+  SKILL_NAME,
+  SKILL_TITLES,
+  findSkillDir,
+  readSkillFileFrom,
+  skillVersionOf,
+} from "../mcp/skillres.js";
+
+/**
+ * The agent skill, served by THIS server too — under its own scheme, from the same files.
+ *
+ * The local server already serves the skill as MCP resources, so a client that has only the tools is
+ * still told the rules. Until this file the hosted server did not, and the client it exists for — a
+ * phone, claude.ai, anything that cannot launch a process — is exactly the client that has nothing else:
+ * no plugin, no installed skill, no local server to fetch it from. It saw one `instructions` line and
+ * four tool descriptions, and could answer "what has this position earned" without being able to say
+ * what a manager is, which fee number people actually ask about, or which steps only the owner can take
+ * in the browser.
+ *
+ * One skill, two servers. The files are `mcp/plugin/skills/envelop-mcp-lp/` and nothing here is a copy:
+ * the image carries that directory next to the bundle, a source checkout reaches it through the
+ * repository, and `check:skill` fails if this server's wiring drifts from the local one's.
+ */
+
+export { SKILL_FILES, SKILL_NAME, SKILL_TITLES };
+export const SCHEME = "envelop-lp-insight://skill/";
+
+const here = dirname(fileURLToPath(import.meta.url));
+export const skillDir: string | null = findSkillDir([
+  join(here, "skill"), // the image: Dockerfile copies the skill directory next to server.mjs
+  join(here, "..", "mcp", "plugin", "skills", SKILL_NAME), // source: insight/server.ts under tsx
+  join(here, "..", "..", "mcp", "plugin", "skills", SKILL_NAME), // source bundle: insight/dist/server.mjs
+]);
+
+export function readSkillFile(rel: string): string {
+  if (!skillDir) throw new Error(`skill files not found next to ${here}`);
+  return readSkillFileFrom(skillDir, rel);
+}
+
+/**
+ * What an agent is told at connect time. It is the only pointer to the resources above, and for a client
+ * with nothing else it is also the only place that says what this server is NOT: the boundary matters
+ * more here than on the local server, because an agent that meets only this one has no other way to
+ * learn that signing exists, or where.
+ */
+export function instructions(serverVersion: string): string {
+  const v = skillVersionOf(skillDir);
+  return (
+    `envelop-lp-insight ${serverVersion} — read-only history and analytics for Envelop unisafe Uniswap v4 ` +
+    `LP managers: what a position has earned since it opened, who a manager's operators are, which of its ` +
+    `pools pays best and whether moving is worth it. Holds no keys and cannot sign.\n\n` +
+    `Not here: allocate, recenter, move, claim, reinvest — anything that becomes a transaction. Those are ` +
+    `the local \`envelop-mcp-lp\` server's (it holds the operator key and re-derives every number you pass ` +
+    `it before signing) or the owner's own, in the app at https://unisafe.envelop.is. A suggestion from ` +
+    `here is numbers, never calldata.\n\n` +
+    `Every answer carries \`source\` and \`indexed_to_block\` — an answer from the index that is behind the ` +
+    `block you care about is not an answer about that block.\n\n` +
+    `The product explanation, the two fee numbers, the roles and the deep links live in the ` +
+    `\`${SKILL_NAME}\` skill${v ? ` (version ${v})` : ""}. If a copy is already loaded in your context, use ` +
+    `that copy. If not, fetch the entry point from \`${SCHEME}SKILL.md\` over MCP resources before ` +
+    `answering about the product. When SKILL.md mentions a reference path such as \`references/product.md\`, ` +
+    `resolve it as \`${SCHEME}\` plus that path over MCP resources.`
+  );
+}

@@ -35,16 +35,25 @@ export const SKILL_TITLES: Record<string, string> = {
   "references/wallet.md": "Operator keystores: create, adopt, hot-swap, rotate",
 };
 
+/** The first candidate directory that actually holds a SKILL.md, or null. */
+export function findSkillDir(candidates: readonly string[]): string | null {
+  return candidates.find((dir) => existsSync(join(dir, "SKILL.md"))) ?? null;
+}
+
 // Two candidates because the file lands in two different places and neither is negotiable:
 //   published  <pkg>/dist/server.mjs   → skill at <pkg>/plugin/skills/<name>/  (files: ["dist/","plugin/"])
 //   from source mcp/server.ts (tsx)    → skill at mcp/plugin/skills/<name>/
 // Inlining the markdown into the esbuild bundle would be tidier for the first case and break the second
 // (tsx cannot import .md at all), splitting dev and prod in exactly the code that serves documentation.
+//
+// The hosted read server (insight/) serves the SAME files under its own scheme — one skill, two
+// servers, so an agent that has only the hosted one is not left with tools and no rules. It has its own
+// candidates (insight/skill.ts) and imports the readers below rather than copying them.
 const here = dirname(fileURLToPath(import.meta.url));
-export const skillDir: string | null =
-  [join(here, "plugin", "skills", SKILL_NAME), join(here, "..", "plugin", "skills", SKILL_NAME)].find((dir) =>
-    existsSync(join(dir, "SKILL.md")),
-  ) ?? null;
+export const skillDir: string | null = findSkillDir([
+  join(here, "plugin", "skills", SKILL_NAME),
+  join(here, "..", "plugin", "skills", SKILL_NAME),
+]);
 
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/;
 
@@ -53,21 +62,29 @@ const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/;
  * loader (name, description, version), noise to an agent that is reading the file as a document.
  * Every other file is served byte-for-byte.
  */
-export function readSkillFile(rel: string): string {
-  if (!skillDir) throw new Error(`skill files not found next to ${here}`);
-  const text = readFileSync(join(skillDir, rel), "utf8");
+export function readSkillFileFrom(dir: string, rel: string): string {
+  const text = readFileSync(join(dir, rel), "utf8");
   return rel === "SKILL.md" ? text.replace(FRONTMATTER, "").trimStart() : text;
 }
 
-/** `metadata.version` out of the frontmatter, for the `instructions` string. Never throws. */
-export function skillVersion(): string | null {
-  if (!skillDir) return null;
+export function readSkillFile(rel: string): string {
+  if (!skillDir) throw new Error(`skill files not found next to ${here}`);
+  return readSkillFileFrom(skillDir, rel);
+}
+
+/** `metadata.version` out of the frontmatter, for an `instructions` string. Never throws. */
+export function skillVersionOf(dir: string | null): string | null {
+  if (!dir) return null;
   try {
-    const fm = FRONTMATTER.exec(readFileSync(join(skillDir, "SKILL.md"), "utf8"))?.[1] ?? "";
+    const fm = FRONTMATTER.exec(readFileSync(join(dir, "SKILL.md"), "utf8"))?.[1] ?? "";
     return /^\s+version:\s*"?(\d+\.\d+\.\d+)"?/m.exec(fm)?.[1] ?? null;
   } catch {
     return null;
   }
+}
+
+export function skillVersion(): string | null {
+  return skillVersionOf(skillDir);
 }
 
 /**

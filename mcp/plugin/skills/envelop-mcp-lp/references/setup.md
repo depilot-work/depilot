@@ -113,9 +113,17 @@ folder inside is named `envelop-mcp-lp` because the uploader requires the direct
 suggest renaming it. Only the current version is hosted; the archive is the `mcp-v*` git tag and the npm
 tarball. Claude Code users should take the plugin instead (above) — it is the only route that updates itself.
 
-If you have the server but no installed copy of this skill, it is also served **as MCP resources** by the
-server itself: read `envelop-mcp-lp://skill/SKILL.md`, and resolve any `references/<file>.md` mentioned
-there as `envelop-mcp-lp://skill/references/<file>.md`. Those always match the running server's version.
+If you have a server but no installed copy of this skill, it is also served **as MCP resources** by both
+servers — the same files under two schemes:
+
+| Connected to | Entry point | A reference such as `references/product.md` |
+|---|---|---|
+| `envelop-mcp-lp` (local) | `envelop-mcp-lp://skill/SKILL.md` | `envelop-mcp-lp://skill/references/product.md` |
+| `envelop-lp-insight` (hosted) | `envelop-lp-insight://skill/SKILL.md` | `envelop-lp-insight://skill/references/product.md` |
+
+Each server's `instructions` string points at its own copy. The hosted one matters most: a phone or a
+claude.ai session has no plugin, no zip and no local process, so those resources are the only manual it
+can reach. Whichever you read, it matches the version that server is running.
 
 ## Unconfigured mode: three tools, and that's the whole surface
 

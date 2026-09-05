@@ -238,7 +238,9 @@ url = "https://unisafe.envelop.is/mcp"
 ```
 
 Its source is `insight/` in this repository; the same reads are served as REST under
-`https://unisafe.envelop.is/v2/…` for the app.
+`https://unisafe.envelop.is/v2/…` for the app. It also serves this skill as MCP resources under
+`envelop-lp-insight://skill/…`, exactly as the local server does under `envelop-mcp-lp://skill/…` — so a
+client that can reach only the hosted server still gets the manual, not just four tool descriptions.
 
 #### Environment variables
 
