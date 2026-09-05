@@ -335,6 +335,14 @@ deploy:
     - mkdir -p "$APP_DIR/logs" && chmod 0777 "$APP_DIR/logs"
     # 3. Build the image on the host and (re)start the container on the shared Traefik network.
     - docker compose up -d --build
+    # 4. lp-insight, the read/strategy service (insight/), from the same synced tree. Until task_089 it
+    # was deployed by hand from an rsync copy in /home/devops/lp-insight; the compose project is named
+    # after the compose file's directory — `insight` in both places — so this run adopts the existing
+    # container rather than starting a second stack. Its two env files stay on the host, outside the
+    # repository and CI variables: `docker compose` reads `env_file` client-side, as the runner user, so
+    # they must be group-readable by it (0640, group devops — gitlab-runner is in that group). Last, so a
+    # broken insight build fails the job only after the app itself is already updated.
+    - docker compose -f insight/docker-compose.yaml up -d --build
     - docker image prune -f
   environment:
     name: unisafe

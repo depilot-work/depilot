@@ -10,7 +10,9 @@
 # Next app on the same host, so there is no prefix stripping and no collision. Keep it that way: if
 # the app ever adds /mcp, /v2 or /healthz, this router shadows it (priority 100).
 #
-# Run from the REPOSITORY ROOT: docker compose -f insight/docker-compose.yaml up -d --build
+# Deployed by the `deploy` job in .gitlab-ci.yml, from the repository root of the synced tree:
+#   docker compose -f insight/docker-compose.yaml up -d --build
+# The same command works by hand from a checkout root; the build context is `..` for a reason (Dockerfile).
 
 networks:
   hostenv_oracle:

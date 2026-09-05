@@ -1,6 +1,6 @@
 # task_089 — insight никогда не читает индекс: TLS к Postgres
 
-**Статус:** решено в коде 2026-09-05, ветка `task/089-insight-index-tls`; ждёт выкладки на прод (деплой ручной).
+**Статус:** решено 2026-09-05, ветка `task/089-insight-index-tls`, MR !98; выкладка — джобой `deploy` при мерже.
 Найдено при выкладке сервиса на прод 2026-09-05 (task_087).
 **Владелец кода:** `insight/`. **Инфраструктура в порядке**, чинить в приложении.
 
@@ -158,10 +158,21 @@ CI этот сервис **не выкладывает** — деплой руч
 
 ### Выкладка и проверка на проде
 
-Деплой ручной (CI этот сервис не выкладывает), из корня репозитория на прод-боксе:
+До этой задачи сервис выкладывался руками из rsync-копии `/home/devops/lp-insight` (провенанс в
+`DEPLOYED-FROM.txt` там же). Проверка на боксе показала, что для CI уже всё было на месте: джоба
+`deploy` и так синхронизирует `insight/` в `/home/devops/unisafe`, раннер в группах `docker` и
+`devops`, имя compose-проекта (`insight`, по каталогу compose-файла) совпадает — CI **перехватывает**
+существующий контейнер, а не поднимает второй стек. Мешало одно: оба env-файла в
+`/home/devops/hostenv/` были 0600 `devops`, а `docker compose` читает `env_file` на стороне клиента,
+под `gitlab-runner`. Снято правами 0640 (группа `devops`). Цена: DSN читаем любой джобой этого
+shell-раннера, не только `deploy`; альтернативы (masked CI-переменные с дублем DSN, systemd
+path-юнит) отвергнуты как более тяжёлые. Теперь `deploy` заканчивается строкой
+`docker compose -f insight/docker-compose.yaml up -d --build`; `/home/devops/lp-insight` выведен из
+обращения, иначе два каталога с одним именем проекта перетягивали бы контейнер друг у друга.
+
+Проверка после деплоя:
 
 ```
-docker compose -f insight/docker-compose.yaml up -d --build
 docker logs lp_insight_prod 2>&1 | grep index          # ожидаем: index reachable
 curl -s https://unisafe.envelop.is/healthz               # ожидаем: index_reachable: true
 curl -s "https://unisafe.envelop.is/v2/managers/42161/0x60723973abf3bbc2ce7eb4400b728390d55e264b/history?salt=0x8cd1…559f"
