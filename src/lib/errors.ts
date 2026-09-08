@@ -6,8 +6,17 @@ const FRIENDLY: { test: RegExp; msg: string }[] = [
   { test: /user rejected|user denied|rejected the request/i, msg: "You rejected the request in your wallet." },
   // Operator-swap guard (BaseLPManager) and the oracle's own bounds check (ChainlinkPriceOracle).
   // Fail-closed by design: say who can unblock it, and never invite a retry loop on the last one.
-  { test: /OperatorSwapGuardRequired/i, msg: "Operator swaps are off until a price oracle is connected to this manager. The owner can set one under Oracle." },
+  // Since the 2026-09-04 audit the guard covers operator *adds* too, not only swaps — with no oracle an
+  // operator can do nothing at all, so the copy has to name the tab where the owner fixes it. That card
+  // is now rendered for both products, which is what makes this instruction true for Stable as well.
+  { test: /OperatorSwapGuardRequired/i, msg: "This manager has no price oracle, so an operator can't act at all — swaps and liquidity adds are both blocked. The owner connects one under Operators → Price oracle." },
   { test: /OperatorSwapUnverified/i, msg: "The oracle has no fresh price for this pair, so the swap can't be verified. The owner needs to add a feed for both tokens." },
+  // Order: the spot bound and the position bound both end in a phrase the generic PriceOutOfBounds
+  // matcher would swallow, so they sit above it.
+  { test: /SpotPriceOutOfBounds/i, msg: "The pool price has drifted too far from the oracle reference to add liquidity right now. Wait for them to converge, or ask the owner to act (the owner isn't gated)." },
+  { test: /PositionOffReference/i, msg: "An operator's range has to be centred on the oracle reference. This one's midpoint is too far from it — recentre on the fair price, or pre-swap first and then add a centred range." },
+  { test: /OperatorOpsPerTx/i, msg: "One operator action per transaction. Send this one on its own, then the next." },
+  { test: /OwedExceedsDesired/i, msg: "The pool's hook charged more than the amount you approved for this position. Nothing was added. This is only possible on an open (hooked) manager." },
   { test: /PriceOutOfBounds/i, msg: "The pool price is too far from the oracle price right now. Wait for it to come back in range, or ask the owner to review the deviation limit." },
   { test: /UnmanagedStable/i, msg: "This manager doesn't hold that token. Pick one of its managed stablecoins." },
   { test: /UnknownPool/i, msg: "That pool isn't configured on this manager. Reload and pick one of its pools." },
