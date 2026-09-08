@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
-import { assembleManagerView, idleOf, idleView, viewFromConfig } from "./managerView";
+import { assembleManagerView, idleOf, idleView, poolLiquidityFor, viewFromConfig } from "./managerView";
 import type { PoolKey } from "./types";
 
 const OWNER = "0xB72993EbB94dc20E4140AFc99A4BC5E42D3d93B2" as Address;
@@ -118,5 +118,41 @@ describe("viewFromConfig / idleOf", () => {
     expect(idleOf(v, USDT)).toBe(3n); // unmanaged half
     expect(idleOf(v, WBTC)).toBe(0n);
     expect(idleOf(undefined, USDC)).toBe(0n);
+  });
+});
+
+describe("poolLiquidityFor", () => {
+  const key = (fee: number, tickSpacing = 60): PoolKey => ({
+    currency0: "0x1111111111111111111111111111111111111111",
+    currency1: "0x2222222222222222222222222222222222222222",
+    fee,
+    tickSpacing,
+    hooks: "0x0000000000000000000000000000000000000000",
+  });
+  const pools = [
+    { key: key(500), liquidity: 111n },
+    { key: key(3000), liquidity: 222n },
+  ];
+
+  it("matches the whole key, not just the pair — the same pair exists at several fee tiers", () => {
+    expect(poolLiquidityFor(pools, key(3000))).toBe(222n);
+    expect(poolLiquidityFor(pools, key(500))).toBe(111n);
+  });
+
+  it("is case-insensitive about addresses", () => {
+    const upper = { ...key(500), currency0: key(500).currency0.toUpperCase() as `0x${string}` };
+    expect(poolLiquidityFor(pools, upper)).toBe(111n);
+  });
+
+  // Undefined means "no bound", which is a different instruction to a caller than a zero would be.
+  it.each([
+    ["a pool that is not configured", key(10_000)],
+    ["a different tick spacing", key(500, 10)],
+  ])("returns undefined for %s", (_name, k) => {
+    expect(poolLiquidityFor(pools, k)).toBeUndefined();
+  });
+
+  it("returns undefined when the read produced no liquidity", () => {
+    expect(poolLiquidityFor([{ key: key(500) }], key(500))).toBeUndefined();
   });
 });

@@ -532,6 +532,15 @@ export function CreateManagerModal({
                 View transaction
               </a>
             )}
+            {/* A fresh manager has no price oracle: the factory does not set one, and since the
+                2026-09-04 audit that means an operator cannot act at all — not swap, not add. Nothing
+                else in the flow says so, so the owner would appoint a bot and watch every call revert. */}
+            <div className="w-full rounded-[11px] border border-line bg-bg p-3 text-left text-[12.5px] text-tx2">
+              <strong className="text-tx">Before you appoint an operator:</strong> connect a price oracle
+              under <span className="text-tx">Operators → Price oracle</span>. Until then an operator can
+              do nothing — every allocate, recenter and move fails closed. Your own actions as owner are
+              unaffected.
+            </div>
             <button
               className="btn-accent mt-1"
               onClick={() => { onClose(); router.push(`/manager/${chainId}/${createdAddress}`); }}

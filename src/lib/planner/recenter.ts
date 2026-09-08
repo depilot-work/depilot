@@ -1,6 +1,7 @@
 import type { Hex } from "viem";
 import type { PositionView } from "@/lib/types";
 import { getSqrtRatioAtTick, getLiquidityForAmounts, swapPriceLimit } from "./allocate";
+import { clampPreSwap, maxPreSwapIn } from "./spotGuard";
 import { estimateSwapOut } from "./volatileAllocate";
 
 // VolatileLPManager.recenter param builder: move an open position to a new range (remove → optional
@@ -23,17 +24,24 @@ export type RecenterInput = Pick<PositionView, "salt" | "key" | "amount0" | "amo
 // Snap a tick to the pool's spacing.
 const snap = (tick: number, spacing: number) => Math.round(tick / spacing) * spacing;
 
-// Default new range for a recenter: symmetric around the CURRENT price, keeping the position's current
-// width (snapped to spacing). This re-centers a drifted position without changing how wide it is.
+// Default new range for a recenter: symmetric around the price, keeping the position's current width
+// (snapped to spacing). This re-centers a drifted position without changing how wide it is.
+//
+// `referenceTick` is what an OPERATOR must centre on. Since task_054 the manager compares the midpoint
+// of an operator's range against the oracle reference and rejects anything further than
+// `maxMidOffsetBps` — so centring on the current pool tick produces a range the contract refuses exactly
+// when the pool has drifted from the feeds, which is the moment a recenter is wanted. An owner is not
+// gated and keeps the pool tick, which is the price they will actually trade at.
 export function defaultRecenterRange(
   curTick: number,
   tickLower: number,
   tickUpper: number,
   tickSpacing: number,
+  referenceTick?: number,
 ): { lower: number; upper: number } {
   const width = Math.max(tickSpacing, tickUpper - tickLower);
   const half = Math.max(tickSpacing, snap(width / 2, tickSpacing));
-  const center = snap(curTick, tickSpacing);
+  const center = snap(referenceTick ?? curTick, tickSpacing);
   return { lower: center - half, upper: center + half };
 }
 
@@ -47,7 +55,11 @@ export function recenterPreSwap(
   freed: { amount0: bigint; amount1: bigint; sqrtPriceX96: bigint },
   newLower: number,
   newUpper: number,
-): { zeroForOne: boolean; swapAmountIn: bigint } | undefined {
+  // The spot guard runs on the price this very swap produces, and its tolerance is tighter than the
+  // swap's own. Given the pool's active liquidity and that tolerance, the swap is capped so the
+  // operation cannot reject its own add — the audit's R-7. Absent either number, nothing is capped.
+  guard?: { poolLiquidity?: bigint; spotToleranceBps?: number },
+): { zeroForOne: boolean; swapAmountIn: bigint; clamped: boolean } | undefined {
   const sp = Number(freed.sqrtPriceX96) / 2 ** 96; // sqrt(price)
   if (!(sp > 0)) return undefined;
   const price = sp * sp; // token1 per token0 (raw)
@@ -68,13 +80,19 @@ export function recenterPreSwap(
   const need0 = (value * r0) / price; // token0 raw the new range wants
   const need1 = value * (1 - r0);
 
+  const capped = (zeroForOne: boolean, amount: number) => {
+    const limit = maxPreSwapIn({
+      liquidity: guard?.poolLiquidity,
+      sqrtPriceX96: freed.sqrtPriceX96,
+      zeroForOne,
+      toleranceBps: guard?.spotToleranceBps ?? 0,
+    });
+    return { zeroForOne, ...clampPreSwap(BigInt(Math.floor(amount)), limit) };
+  };
+
   // Swap the surplus side; ignore sub-0.5% dust (avoids a pointless micro-swap + its fee).
-  if (a0 - need0 > 0 && a0 - need0 > a0 * 0.005) {
-    return { zeroForOne: true, swapAmountIn: BigInt(Math.floor(a0 - need0)) };
-  }
-  if (a1 - need1 > 0 && a1 - need1 > a1 * 0.005) {
-    return { zeroForOne: false, swapAmountIn: BigInt(Math.floor(a1 - need1)) };
-  }
+  if (a0 - need0 > 0 && a0 - need0 > a0 * 0.005) return capped(true, a0 - need0);
+  if (a1 - need1 > 0 && a1 - need1 > a1 * 0.005) return capped(false, a1 - need1);
   return undefined;
 }
 

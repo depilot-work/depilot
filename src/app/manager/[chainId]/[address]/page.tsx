@@ -32,6 +32,7 @@ import { planReinvestLeg } from "@/lib/planner/allocate";
 import { friendlyError } from "@/lib/errors";
 import { Notice } from "@/components/ui/Notice";
 import type { PositionView } from "@/lib/types";
+import { poolLiquidityFor } from "@/lib/managerView";
 
 export default function ManagerPage(props: { params: Promise<{ chainId: string; address: string }> }) {
   const params = use(props.params);
@@ -266,6 +267,8 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
         chainId={chainId}
         get={get}
         price={priceGet}
+        poolLiquidity={recenterTarget ? poolLiquidityFor(info?.pools, recenterTarget.key) : undefined}
+        isOwner={isOwner}
         onRecentered={refetch}
       />
     </div>

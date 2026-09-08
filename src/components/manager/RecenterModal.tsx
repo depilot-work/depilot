@@ -8,6 +8,8 @@ import { RangeSlider } from "@/components/manager/RangeSlider";
 import { useRecenter } from "@/hooks/useRecenter";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { defaultRecenterRange, planRecenter, recenterPreSwap } from "@/lib/planner/recenter";
+import { useOracleReference } from "@/hooks/useOracleReference";
+import { midOffsetBps } from "@/lib/oracleReference";
 import { fmtAmount, fmtPrice, fmtUsd, priceAtTick, tickFromSqrtPriceX96 } from "@/lib/format";
 import { valueUsd } from "@/lib/pricing/usd";
 import { friendlyError } from "@/lib/errors";
@@ -25,6 +27,8 @@ export function RecenterModal({
   chainId,
   get,
   price,
+  poolLiquidity,
+  isOwner,
   onRecentered,
 }: {
   open: boolean;
@@ -34,6 +38,9 @@ export function RecenterModal({
   chainId: number;
   get: (a: Address) => { symbol: string; decimals: number };
   price?: (a: Address) => number | undefined;
+  /** The pool's active liquidity, when the manager read produced it — bounds the balancing swap. */
+  poolLiquidity?: bigint;
+  isOwner: boolean;
   onRecentered: () => void;
 }) {
   const { recenter, isPending, isConfirming, isConfirmed, error, reset } = useRecenter(manager, chainId);
@@ -44,16 +51,21 @@ export function RecenterModal({
   const spacing = position?.key.tickSpacing ?? 60;
   const curTick = position ? tickFromSqrtPriceX96(position.sqrtPriceX96) : 0;
 
+  // An operator's range must be centred on the oracle reference, not on the pool (task_054). The owner
+  // is not gated and keeps the pool price, which is what they will actually trade at.
+  const ref = useOracleReference(manager, chainId, position?.key.currency0, position?.key.currency1);
+  const centreOn = !isOwner ? ref.tick : undefined;
+
   // Seed the default (symmetric, same-width) range whenever the modal opens on a position.
   useEffect(() => {
     if (!open || !position) return;
-    const d = defaultRecenterRange(curTick, position.tickLower, position.tickUpper, spacing);
+    const d = defaultRecenterRange(curTick, position.tickLower, position.tickUpper, spacing, centreOn);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot seed of the range on open
     setLower(d.lower);
     setUpper(d.upper);
     setSlippage("50");
     reset();
-  }, [open, position?.salt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, position?.salt, centreOn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useOnConfirmed(isConfirmed, () => {
     onRecentered();
@@ -62,10 +74,15 @@ export function RecenterModal({
 
   const preview = useMemo(() => {
     if (!position || lower >= upper) return undefined;
-    const preSwap = recenterPreSwap(position, lower, upper);
+    const preSwap = recenterPreSwap(position, lower, upper, {
+      poolLiquidity,
+      // Only an operator is measured against the spot bound; the owner's own swap is not gated, so
+      // capping theirs would just leave their position unbalanced for no reason.
+      spotToleranceBps: isOwner ? undefined : ref.maxSpotDeviationBps,
+    });
     const params = planRecenter(position, lower, upper, { slippageBps: Number(slippage) || 50, preSwap });
     return { params, preSwap };
-  }, [position, lower, upper, slippage]);
+  }, [position, lower, upper, slippage, poolLiquidity, isOwner, ref.maxSpotDeviationBps]);
 
   if (!position) return null;
 
@@ -83,6 +100,12 @@ export function RecenterModal({
 
   const busy = isPending || isConfirming;
   const rangeValid = lower < upper;
+
+  // What the guard will say, computed the way the contract computes it. Only shown to an operator: the
+  // owner passes regardless, and a warning they cannot act on is noise.
+  const offsetBps = !isOwner && ref.tick !== undefined && rangeValid ? midOffsetBps(lower, upper, ref.tick) : undefined;
+  const offsetTooFar = offsetBps !== undefined && ref.maxMidOffsetBps !== undefined && offsetBps > ref.maxMidOffsetBps;
+  const noOracle = !isOwner && !ref.isLoading && !ref.oracle;
   const swap = preview?.preSwap;
   const fromT = swap ? (swap.zeroForOne ? t0 : t1) : undefined;
   const toT = swap ? (swap.zeroForOne ? t1 : t0) : undefined;
@@ -149,11 +172,41 @@ export function RecenterModal({
             ) : (
               <Row k="Balancing swap" v="none (already balanced)" />
             )}
+            {swap?.clamped && (
+              <p className="pt-1 text-[11.5px] text-tx3">
+                Capped: a larger swap would move the pool past the price the oracle accepts for the add
+                that follows it, and the whole operation would revert. This one rebalances part of the
+                way — run it again to go further.
+              </p>
+            )}
             <Row k="Min liquidity re-added" v={<span className="num">{preview.params.minLiquidity.toString()}</span>} />
           </div>
         )}
 
         {!rangeValid && <Notice tone="danger">Lower tick must be below upper.</Notice>}
+
+        {/* Operator-only guards, stated before the wallet opens rather than after the revert. */}
+        {noOracle && (
+          <Notice tone="warn">
+            This manager has no price oracle, so an operator can&apos;t recenter at all — the call fails
+            closed. The owner connects one under Operators → Price oracle.
+          </Notice>
+        )}
+        {offsetTooFar && (
+          <Notice tone="warn">
+            This range sits {offsetBps!.toFixed(0)} bps from the oracle reference, and an operator&apos;s
+            range may sit at most {ref.maxMidOffsetBps} bps from it — the manager will reject it. Centre
+            the range on the fair price (the default when this modal opens does exactly that), or
+            pre-swap first and re-add centred.
+          </Notice>
+        )}
+        {!isOwner && ref.tick !== undefined && !offsetTooFar && (
+          <p className="text-[12px] text-tx3">
+            Centred on the oracle reference (<span className="num">{fmtPrice(priceAt(ref.tick))}</span>),
+            which is what an operator&apos;s range is measured against — not on the live pool price.
+          </p>
+        )}
+
         {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
 
         <button

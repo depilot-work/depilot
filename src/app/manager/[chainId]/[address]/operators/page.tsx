@@ -29,8 +29,7 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
   const advanced = mode === "advanced";
   const toast = useToast();
 
-  const { info, positions, isOwner, product } = useManagerView(manager, chainId);
-  const isVol = product === "volatile";
+  const { info, positions, isOwner } = useManagerView(manager, chainId);
   const { operators, truncated, isLoading, setOperator, isPending, isConfirming, error, reverted } = useOperators(manager, chainId);
   const burn = useNftTransfer(manager, chainId);
   const xfer = useNftTransfer(manager, chainId);
@@ -127,6 +126,14 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
 
       <div className="card space-y-2.5 p-4">
         <label className="text-[12.5px] font-semibold text-tx2">Add operator</label>
+        {/* R-14 from the 2026-09-04 audit: the two ways to "give someone access" are not comparable.
+            setOperator is bounded by the contract; an NFT approval is not, and reads as harmless. */}
+        <p className="text-[12.5px] text-tx2">
+          An operator can rebalance this manager and can never withdraw from it — the contract enforces
+          that. An <strong>NFT approval</strong> is a different thing entirely: approving this manager&apos;s
+          token (<span className="num">setApprovalForAll</span> on the collection) lets that address take
+          the NFT, and with it the funds. Grant operators here; never approve the token to a bot.
+        </p>
         <div className="flex gap-2">
           <input
             className="num flex-1 rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[13px] outline-none placeholder:text-tx3"
@@ -152,7 +159,10 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
       {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
       {reverted && !error && <RevertNotice what="the operator change" />}
 
-      {isVol && <OracleSection manager={manager} chainId={chainId} isOwner={isOwner} />}
+      {/* Both products, not only Volatile. Since task_053 the oracle gates operator *adds* as well as
+          swaps, so a Stable manager without one has a dead operator too — and this card was the only
+          place to set it, which left a Stable owner with no way at all. */}
+      <OracleSection manager={manager} chainId={chainId} isOwner={isOwner} />
 
       {advanced && (
         <div className="card space-y-4 border border-danger p-4">

@@ -68,9 +68,15 @@ describe("friendlyError — maps raw reverts to calm copy", () => {
 
 describe("friendlyError — operator-swap guard and manager reverts (task_032)", () => {
   it.each([
-    ["OperatorSwapGuardRequired", /price oracle is connected/i],
+    ["OperatorSwapGuardRequired", /no price oracle.*operator can't act at all/i],
     ["OperatorSwapUnverified", /no fresh price for this pair/i],
     ["PriceOutOfBounds", /too far from the oracle price/i],
+    // The 2026-09-04 audit's guards (task_053 / task_054). SpotPriceOutOfBounds must not fall into the
+    // PriceOutOfBounds bucket: it is about adding liquidity, not about a swap's execution price.
+    ["SpotPriceOutOfBounds", /drifted too far from the oracle reference to add liquidity/i],
+    ["PositionOffReference", /centred on the oracle reference/i],
+    ["OperatorOpsPerTx", /one operator action per transaction/i],
+    ["OwedExceedsDesired", /hook charged more than the amount you approved/i],
     ["UnmanagedStable", /doesn't hold that token/i],
     ["UnknownPool", /isn't configured on this manager/i],
     ["UnknownPosition", /no longer open/i],
