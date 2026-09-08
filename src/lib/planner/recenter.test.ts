@@ -73,3 +73,19 @@ describe("planRecenter", () => {
     expect(p.minAmountOut).toBeLessThanOrEqual(estimateSwapOut(Q96, true, 1_000_000n, 3000));
   });
 });
+
+describe("defaultRecenterRange — centred on the reference for an operator", () => {
+  // A pool that has drifted from the feeds is the case that matters: centring on its tick is what
+  // produces a midpoint the manager rejects, and it is also exactly when someone wants to recenter.
+  it("centres on the reference tick when one is given, keeping the width", () => {
+    const onPool = defaultRecenterRange(1000, 900, 1100, 60);
+    const onRef = defaultRecenterRange(1000, 900, 1100, 60, 400);
+    expect(onRef.upper - onRef.lower).toBe(onPool.upper - onPool.lower);
+    expect((onRef.lower + onRef.upper) / 2).toBe(420); // 400 snapped to spacing 60
+    expect((onPool.lower + onPool.upper) / 2).toBe(1020);
+  });
+
+  it("falls back to the pool tick when there is no reference — the owner's case", () => {
+    expect(defaultRecenterRange(1000, 900, 1100, 60, undefined)).toEqual(defaultRecenterRange(1000, 900, 1100, 60));
+  });
+});

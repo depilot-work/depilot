@@ -75,3 +75,22 @@ export function idleView(v?: ManagerView): { tokens: Address[]; balances: bigint
   const balances = [...(v?.idleBalances ?? []), ...(v?.idleExtra ?? []).map((e) => e.balance)];
   return { tokens, balances };
 }
+
+/**
+ * Active liquidity of the pool a position sits in, as the manager read reported it.
+ *
+ * Matched on the whole PoolKey rather than on the currency pair: the same pair exists at several fee
+ * tiers, and picking the wrong one would bound a swap by a stranger's depth. Undefined when the pool is
+ * not in the list or the read did not produce liquidity — callers treat that as "no bound", never zero.
+ */
+export function poolLiquidityFor(pools: readonly ManagerPool[] | undefined, key: PoolKey): bigint | undefined {
+  const same = (a: Address, b: Address) => a.toLowerCase() === b.toLowerCase();
+  return pools?.find(
+    (p) =>
+      same(p.key.currency0, key.currency0) &&
+      same(p.key.currency1, key.currency1) &&
+      p.key.fee === key.fee &&
+      p.key.tickSpacing === key.tickSpacing &&
+      same(p.key.hooks, key.hooks),
+  )?.liquidity;
+}

@@ -1,5 +1,7 @@
 import type { Address, Hex, PublicClient } from "viem";
 import { UniLensAbi, StableLPManagerAbi, ChainlinkPriceOracleAbi } from "@abi/index";
+
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 import { StateViewAbi } from "@/lib/abi/stateView";
 import type { ChainAddresses } from "./addresses.js";
 import { poolIdOf } from "@/lib/planner/allocate";
@@ -82,16 +84,65 @@ export class Reader {
     return { poolId, hasSource: true as const, sqrtPriceX96, tick, lpFee };
   }
 
-  // Operator-swap guard status: the manager's wired oracle + its max deviation. Operator swaps
-  // fail-closed unless an oracle is set (OperatorSwapGuardRequired) and stay within maxDeviationBps
-  // (PriceOutOfBounds). A pre-check so allocate/recenter with a pre-swap don't burn gas to revert.
+  // Operator-guard status. Since the 2026-09-04 audit this is not only about swaps: an operator's
+  // liquidity *add* is checked against the oracle too, so an unwired manager means an operator can do
+  // nothing at all, and the two add-side tolerances decide whether a planned range and a planned
+  // pre-swap will be accepted. A pre-check, so a proposal does not burn gas to revert.
+  //
+  // Read through the lens, which answers all of it in one call for the oracle this manager is actually
+  // wired to. It can fail — an older lens has no such call, and an oracle deployed before the new bounds
+  // reverts inside it — so the previous two direct reads remain the fallback rather than being deleted.
   async oracleStatus(manager: Address) {
+    const lens = this.addrs.lens;
+    if (lens) {
+      try {
+        const st = (await this.client.readContract({
+          address: lens,
+          abi: UniLensAbi,
+          functionName: "oracleStatus",
+          args: [manager],
+        })) as {
+          oracle: Address;
+          isChainlinkLike: boolean;
+          maxDeviationBps: number;
+          maxSpotDeviationBps: number;
+          maxMidOffsetBps: number;
+          sequencerUptimeFeed: Address;
+          sequencerGracePeriod: number;
+          feeds: readonly { currency: Address; aggregator: Address; heartbeat: number; feedDecimals: number; tokenDecimals: number }[];
+        };
+        return {
+          manager,
+          oracle: st.oracle,
+          wired: st.oracle !== ZERO_ADDRESS,
+          maxDeviationBps: Number(st.maxDeviationBps),
+          // The price a swap executes at is one bound; where the pool sits when liquidity is added is a
+          // second; how far the range's midpoint sits from the reference is a third, and that one is a
+          // cost the operation accepts rather than a condition on the pool.
+          maxSpotDeviationBps: Number(st.maxSpotDeviationBps),
+          maxMidOffsetBps: Number(st.maxMidOffsetBps),
+          sequencerUptimeFeed: st.sequencerUptimeFeed,
+          sequencerGracePeriod: Number(st.sequencerGracePeriod),
+          feeds: st.feeds.map((f) => ({
+            currency: f.currency,
+            aggregator: f.aggregator,
+            heartbeat: Number(f.heartbeat),
+            feedDecimals: Number(f.feedDecimals),
+            tokenDecimals: Number(f.tokenDecimals),
+          })),
+          source: "lens" as const,
+        };
+      } catch {
+        // fall through to the direct reads
+      }
+    }
+
     const oracle = (await this.client.readContract({
       address: manager,
       abi: StableLPManagerAbi,
       functionName: "priceOracle",
     })) as Address;
-    const wired = oracle && oracle !== "0x0000000000000000000000000000000000000000";
+    const wired = oracle && oracle !== ZERO_ADDRESS;
     let maxDeviationBps: number | null = null;
     if (wired) {
       try {
@@ -106,7 +157,9 @@ export class Reader {
         maxDeviationBps = null;
       }
     }
-    return { manager, oracle, wired, maxDeviationBps };
+    // The add-side bounds are absent, not zero: this path runs against contracts that predate them, and
+    // a zero would read as "no tolerance at all".
+    return { manager, oracle, wired, maxDeviationBps, source: "direct" as const };
   }
 
 }
