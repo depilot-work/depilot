@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { decodeFunctionData, type Address } from "viem";
 import { StableLPManagerAbi, VolatileLPManagerAbi } from "@abi/index";
 import { buildInitData, parseCreateProduct, poolsEncodable } from "@/lib/create/initData";
+import { MAX_POOLS } from "@/lib/data/pools";
 import type { PoolConfig } from "@/lib/types";
 
 // The create flow had no tests at all while its calldata was built in three places. These assert on
@@ -89,11 +90,13 @@ describe("buildInitData", () => {
     expect(buildInitData({ ...base, product: "stable", pools: [] })).toBeUndefined();
   });
 
-  // The hard floor under the UI cap: nine pools revert on-chain, so they must never be encodable.
-  it("caps at eight pools", () => {
-    const eight = Array.from({ length: 8 }, (_, i) => pool(`0xbbbb00000000000000000000000000000000000${i}` as Address));
-    expect(buildInitData({ ...base, product: "stable", pools: eight })).toBeDefined();
-    expect(buildInitData({ ...base, product: "stable", pools: [...eight, pool(WETH)] })).toBeUndefined();
+  // The hard floor under the UI cap: one pool past it reverts on-chain (TooManyPools), so it must never
+  // be encodable. Written against MAX_POOLS, not a literal — the contract's cap went from 8 to 32 on
+  // 2026-09-08, and a test pinned to the old number is what kept the UI refusing a ninth pool.
+  it("caps at the contract's MAX_POOLS", () => {
+    const full = Array.from({ length: MAX_POOLS }, (_, i) => pool(`0xbbbb${String(i).padStart(36, "0")}` as Address));
+    expect(buildInitData({ ...base, product: "stable", pools: full })).toBeDefined();
+    expect(buildInitData({ ...base, product: "stable", pools: [...full, pool(WETH)] })).toBeUndefined();
   });
 
   it("maps a blank name to bytes32(0) — the contract's default name", () => {

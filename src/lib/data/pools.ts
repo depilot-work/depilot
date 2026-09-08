@@ -50,8 +50,15 @@ export function isV4PoolId(id: string | undefined | null): boolean {
   return typeof id === "string" && /^0x[0-9a-fA-F]{64}$/.test(id);
 }
 
-// StableLPManager caps a manager at 8 pools.
-export const MAX_POOLS = 8;
+// `BaseLPManager.MAX_POOLS` — the cap the contract enforces on `initialize`, raised from 8 to 32 in
+// task_052 and deployed 2026-09-08. Both products share it: it lives on the base, and `initialize`
+// reverts `TooManyPools(n)` past it.
+//
+// Managers created before that release are still capped at 8 by their own bytecode — clones keep the
+// implementation they were made from. That does not matter here: this constant bounds the *creation*
+// form, which always deploys from the current implementation. Nothing in the app adds pools to an
+// existing manager, because the set is fixed at initialize.
+export const MAX_POOLS = 32;
 // Stable identity for a candidate (dedupe / selection key): the sorted-agnostic tokens + fee.
 // Lowercased on purpose: discovery hands back lowercase subgraph ids while the token list behind
 // manual entry hands back checksummed ones, so a case-sensitive key would let the same pool be added
