@@ -38,6 +38,7 @@ export function PositionCard({
   busy,
   onCollect,
   onRecenter,
+  onMove,
 }: {
   p: PositionView;
   chainId: number;
@@ -53,6 +54,9 @@ export function PositionCard({
   busy: boolean;
   onCollect: () => void;
   onRecenter?: () => void; // volatile only — opens the Recenter modal (undefined ⇒ button hidden)
+  // Volatile managers created from the 2026-09-08 release onward. Older clones have no moveLiquidity
+  // at all, so the button is absent rather than present and reverting.
+  onMove?: () => void;
 }) {
   const t0 = get(p.key.currency0);
   const t1 = get(p.key.currency1);
@@ -235,6 +239,11 @@ export function PositionCard({
             <button className="btn-soft" disabled={busy || noFees} onClick={onCollect}>
               Collect fees
             </button>
+            {onMove && (
+              <button className="btn-soft" disabled={busy} onClick={onMove} title="Move this position into another of the manager's pools, in one transaction">
+                Move
+              </button>
+            )}
             {onRecenter && (
               <button className="btn" disabled={busy} onClick={onRecenter}>
                 Recenter
