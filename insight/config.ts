@@ -38,13 +38,17 @@ export type Config = {
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const schemas = { ...DEFAULT_SCHEMAS };
-  // INSIGHT_SCHEMAS=42161:arb,8453:base overrides the defaults, for a deployment that indexes a
-  // different subset than this file assumes — which is the normal case while the block quota decides
-  // what is affordable to index.
-  for (const pair of (env.INSIGHT_SCHEMAS ?? "").split(",").filter(Boolean)) {
+  // INSIGHT_SCHEMAS=42161:arb,8453:base is the whole list, not an overlay on the defaults above. It
+  // has to replace them: the block quota decides what is affordable to index, so a deployment needs to
+  // say "these chains and no others" — and merging could only ever add a chain or rename its schema,
+  // never drop one. That is not a nuance. A chain left in the map points at a schema that still holds
+  // rows from an earlier backfill, the index answers from them, and the cascade stops there instead of
+  // reaching the source that is actually current.
+  const declared = (env.INSIGHT_SCHEMAS ?? "").trim();
+  const schemas: Record<number, string> = declared ? {} : { ...DEFAULT_SCHEMAS };
+  for (const pair of declared.split(",").filter(Boolean)) {
     const [id, name] = pair.split(":");
-    if (id && name) schemas[Number(id)] = name.trim();
+    if (id && name && Number.isFinite(Number(id))) schemas[Number(id)] = name.trim();
   }
 
   const dsn = env.SINK_DSN?.trim();

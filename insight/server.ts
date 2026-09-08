@@ -216,10 +216,18 @@ const server = createServer((req, res) => {
   });
 });
 
+const indexedChains = Object.entries(config.schemas)
+  .map(([id, schema]) => `${id}:${schema}`)
+  .join(",");
+
 server.listen(config.port, () => {
   // Never log the DSN, only whether there is one.
   console.log(
     `lp-insight listening on :${config.port} — index ${index ? "configured" : "absent"}, ` +
+      // Which chains the index is asked for, by name. Without this line the only way to tell a
+      // deployment that reads one schema from one that reads four is to query it and infer from the
+      // answer — and a wrong map is exactly the failure that looks like a healthy service.
+      `chains ${indexedChains || "none"}, ` +
       `oracle ${config.oracle.enabled ? config.oracle.baseUrl : "disabled"}, ` +
       `chain scan ${config.chainScan ? "enabled" : "disabled"}`,
   );
