@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { createPublicClient, getAddress, http, type Address, type PublicClient } from "viem";
 import { UniLensAbi } from "@abi/index";
 import type { ManagerConfig } from "@/lib/types";
-import { deploymentAddresses, isChainDeployed } from "@/lib/contracts";
+import { deploymentAddresses, isChainDeployed, knownImpls } from "@/lib/contracts";
 import type { ManagerType } from "./config.js";
 
 // First-run helpers. A published package knows nothing user-specific: not the RPC endpoint, not which
@@ -118,10 +118,13 @@ export async function probeManager(client: PublicClient, chainId: number, manage
   }
 
   const impl = implFromProxyCode(code);
-  const known = isChainDeployed(chainId) ? deploymentAddresses(chainId) : undefined;
-  if (impl && known) {
-    const type: ManagerType | undefined =
-      impl === known.volatileImpl ? "volatile" : impl === known.impl ? "stable" : undefined;
+  if (impl) {
+    // Both the current implementations and the ones earlier deploys retired: a manager keeps the
+    // implementation it was cloned from forever, so recognising only the newest pair would leave every
+    // manager created before the last deploy unidentified on this path.
+    const { stable, volatile } = knownImpls(chainId);
+    const has = (list: readonly string[]) => list.some((a) => a.toLowerCase() === impl.toLowerCase());
+    const type: ManagerType | undefined = has(volatile) ? "volatile" : has(stable) ? "stable" : undefined;
     if (type) {
       return {
         chainId,
