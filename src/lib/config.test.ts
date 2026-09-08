@@ -3,7 +3,7 @@ import { getAddress, isAddress } from "viem";
 import { chainShort, chainLogo, chainColor } from "@config/chainMeta";
 import { STABLECOINS, stablecoinsFor } from "@config/stablecoins";
 import deployments from "@config/deployments.json";
-import { deploymentAddresses, isChainDeployed } from "@/lib/contracts";
+import { deploymentAddresses, isChainDeployed, knownImpls } from "@/lib/contracts";
 
 describe("chainMeta", () => {
   it("known chains", () => {
@@ -60,9 +60,43 @@ describe("contracts deployment config", () => {
     for (const [chainId, entry] of Object.entries(deployments)) {
       if (typeof entry !== "object" || entry === null) continue; // top-level "_comment"
       for (const [name, value] of Object.entries(entry)) {
-        if (typeof value !== "string" || !value.startsWith("0x")) continue;
-        expect(isAddress(value, { strict: true }), `chain ${chainId} ${name}: ${value}`).toBe(true);
+        // Retired implementations live in arrays; they are addresses like any other and are read on
+        // the discovery path, so they get the same check rather than being skipped as "not a string".
+        for (const one of Array.isArray(value) ? value : [value]) {
+          if (typeof one !== "string" || !one.startsWith("0x")) continue;
+          expect(isAddress(one, { strict: true }), `chain ${chainId} ${name}: ${one}`).toBe(true);
+        }
       }
     }
+  });
+
+  // A manager is an EIP-1167 clone and is never migrated, so the 2026-09-08 redeploy left every
+  // existing manager pointing at the implementation it was created from. Discovery filters by
+  // implementation; if the retired ones were dropped, every manager on every chain would vanish from
+  // the log-scan fallback.
+  it("keeps the retired implementations of the chains that have redeployed", () => {
+    const { stable, volatile } = knownImpls(42161);
+    expect(stable[0]).toBe(deploymentAddresses(42161).impl);
+    expect(volatile[0]).toBe(deploymentAddresses(42161).volatileImpl);
+    expect(stable.length).toBeGreaterThan(1);
+    expect(volatile.length).toBeGreaterThan(1);
+  });
+
+  it("never lists a current implementation as retired, and never repeats one", () => {
+    for (const chainId of [1, 130, 1301, 8453, 42161]) {
+      const a = deploymentAddresses(chainId);
+      for (const [role, list, current] of [
+        ["stable", knownImpls(chainId).stable, a.impl],
+        ["volatile", knownImpls(chainId).volatile, a.volatileImpl],
+      ] as const) {
+        const lower = list.map((x) => x.toLowerCase());
+        expect(new Set(lower).size, `chain ${chainId} ${role} repeats an implementation`).toBe(lower.length);
+        expect(lower.indexOf(current!.toLowerCase()), `chain ${chainId} ${role} current not first`).toBe(0);
+      }
+    }
+  });
+
+  it("an unknown chain has no implementations rather than undefined entries", () => {
+    expect(knownImpls(999)).toEqual({ stable: [], volatile: [] });
   });
 });

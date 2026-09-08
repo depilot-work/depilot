@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { usePublicClient, useAccount, useChainId } from "wagmi";
 import type { Address } from "viem";
-import { deploymentAddresses, factoryFromBlock } from "@/lib/contracts";
+import { deploymentAddresses, factoryFromBlock, knownImpls } from "@/lib/contracts";
 import { fetchManagers, filterByCurrentOwner } from "@/lib/data/managers";
 import type { Product } from "@/lib/product";
 
@@ -46,7 +46,7 @@ export function useManagers() {
   const { address } = useAccount();
   const chainId = useChainId();
   const client = usePublicClient();
-  const { factory, impl, volatileImpl } = deploymentAddresses(chainId);
+  const { factory } = deploymentAddresses(chainId);
 
   return useQuery<ManagersResult>({
     // The oracle answer is chain-independent, but the fallback is not, so the chain stays in the key.
@@ -57,7 +57,11 @@ export function useManagers() {
       if (viaOracle) return { managers: viaOracle, source: "oracle" };
 
       if (!factory) return { managers: [], source: "logs" };
-      const implFilter = [impl, volatileImpl].filter((a): a is NonNullable<typeof a> => !!a);
+      // Every implementation the factory has ever deployed on this chain, not only the current pair:
+      // a redeploy leaves existing managers on the implementation they were cloned from, and filtering
+      // by the newest pair alone would empty this list for everyone who already owns a manager.
+      const { stable, volatile } = knownImpls(chainId);
+      const implFilter = [...stable, ...volatile];
       const found = await fetchManagers(client!, factory, {
         fromBlock: factoryFromBlock(chainId),
         implFilter: implFilter.length ? implFilter : undefined,

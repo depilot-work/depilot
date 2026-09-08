@@ -23,6 +23,8 @@ type DeploymentEntry = {
   factory?: string; // universal LPManagerFactory
   impl?: string; // StableLPManager implementation
   volatileImpl?: string; // VolatileLPManager implementation
+  pastImpls?: string[]; // StableLPManager implementations retired by later deploys, newest first
+  pastVolatileImpls?: string[]; // same, for VolatileLPManager
   oracle?: string; // ChainlinkPriceOracle (operator-swap guard)
   lens?: string;
   feeRedeemer?: string;
@@ -72,6 +74,17 @@ export function isVolatileCapable(chainId: number): boolean {
 // A chain has a deployed operator-swap price oracle to wire into managers.
 export function isOracleConfigured(chainId: number): boolean {
   return !!deploymentAddresses(chainId).oracle;
+}
+
+// Every implementation a manager on this chain may point at: the current one first, then the ones
+// earlier deploys retired. Managers are EIP-1167 clones and are never migrated, so a manager created
+// before the latest deploy still points at the implementation it was born with — anything that
+// recognises a manager by its implementation has to accept the whole list, not just the newest entry.
+export function knownImpls(chainId: number): { stable: Address[]; volatile: Address[] } {
+  const e = entry(chainId);
+  const list = (current: string | undefined, past: string[] | undefined) =>
+    [current, ...(past ?? [])].map(addr).filter((a): a is Address => !!a);
+  return { stable: list(e?.impl, e?.pastImpls), volatile: list(e?.volatileImpl, e?.pastVolatileImpls) };
 }
 
 export function factoryFromBlock(chainId: number): bigint | undefined {
