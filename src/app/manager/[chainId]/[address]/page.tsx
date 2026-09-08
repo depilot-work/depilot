@@ -33,6 +33,8 @@ import { friendlyError } from "@/lib/errors";
 import { Notice } from "@/components/ui/Notice";
 import type { PositionView } from "@/lib/types";
 import { poolLiquidityFor } from "@/lib/managerView";
+import { MoveModal } from "@/components/manager/MoveModal";
+import { useSupportsMove } from "@/hooks/useMove";
 
 export default function ManagerPage(props: { params: Promise<{ chainId: string; address: string }> }) {
   const params = use(props.params);
@@ -51,6 +53,10 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const fees = isVol ? volFees : stableFees; // shared surface: isPending/isConfirming/isConfirmed/error
   const [claimTarget, setClaimTarget] = useState<PositionView | null>(null);
   const [recenterTarget, setRecenterTarget] = useState<PositionView | null>(null);
+  const [moveTarget, setMoveTarget] = useState<PositionView | null>(null);
+  // Whether this manager's own code carries moveLiquidity. Probed, not inferred from the deployment
+  // list: clones keep the implementation they were made from, and that list moves on every release.
+  const supportsMove = useSupportsMove(manager, chainId, isVol);
   // Position-value-weighted mean fee APR for the hero tile (undefined off Unichain — subgraph-only).
   // This is the PLAN half of the hero: what the pools pay, not what this manager got.
   const avgApr = useAvgApr(positions, chainId, get, priceGet);
@@ -237,6 +243,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 busy={busy}
                 onCollect={() => setClaimTarget(p)}
                 onRecenter={isVol ? () => setRecenterTarget(p) : undefined}
+                onMove={isVol && supportsMove ? () => setMoveTarget(p) : undefined}
               />
             ))}
           </div>
@@ -257,6 +264,18 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
         busy={busy}
         onConfirm={confirmClaim}
         canReinvest={!isVol}
+      />
+
+      <MoveModal
+        open={!!moveTarget}
+        onClose={() => setMoveTarget(null)}
+        position={moveTarget}
+        manager={manager}
+        chainId={chainId}
+        pools={info?.pools}
+        get={get}
+        isOwner={isOwner}
+        onMoved={refetch}
       />
 
       <RecenterModal

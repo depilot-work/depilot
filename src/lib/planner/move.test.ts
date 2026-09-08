@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Address, Hex } from "viem";
 import type { PoolKey } from "@/lib/types";
-import { planMove, type MoveSource } from "./move";
+import { moveDestinations, planMove, type MoveSource } from "./move";
 import { getSqrtRatioAtTick } from "./allocate";
 import { estimateSwapOut } from "./volatileAllocate";
 
@@ -101,5 +101,46 @@ describe("planMove", () => {
     );
     expect(p.add.swapAmountIn).toBeGreaterThan(0n);
     expect(p.add.zeroForOne).toBe(true);
+  });
+});
+
+describe("moveDestinations", () => {
+  const key = (fee: number): PoolKey => ({
+    currency0: "0x1111111111111111111111111111111111111111",
+    currency1: "0x2222222222222222222222222222222222222222",
+    fee,
+    tickSpacing: 60,
+    hooks: "0x0000000000000000000000000000000000000000",
+  });
+  // Stand-in for poolIdOf: the identity that matters here is "same key, same id".
+  const id = (k: PoolKey) => `${k.currency0}-${k.currency1}-${k.fee}`.toUpperCase();
+
+  const pools = [
+    { key: key(500), sqrtPriceX96: 1n },
+    { key: key(3000), sqrtPriceX96: 2n },
+    { key: key(10_000) }, // configured, but its price was never read
+  ];
+
+  it("excludes the pool the position is already in", () => {
+    expect(moveDestinations(pools, key(500), id).map((p) => p.key.fee)).toEqual([3000]);
+  });
+
+  // A destination with no live price cannot be sized against — the planner has nothing to compute the
+  // add from — so it is left out rather than offered and rejected on submit.
+  it("excludes a pool whose price could not be read", () => {
+    expect(moveDestinations(pools, key(500), id).some((p) => p.key.fee === 10_000)).toBe(false);
+  });
+
+  it("matches ids case-insensitively, so a checksummed key is still the same pool", () => {
+    const upper = { ...key(500), currency0: key(500).currency0.toUpperCase() as `0x${string}` };
+    expect(moveDestinations(pools, upper, (k) => id(k).toLowerCase()).map((p) => p.key.fee)).toEqual([3000]);
+  });
+
+  it("is empty when the manager has only the pool the position sits in", () => {
+    expect(moveDestinations([pools[0]], key(500), id)).toEqual([]);
+  });
+
+  it("treats an absent pool list as no destinations rather than throwing", () => {
+    expect(moveDestinations(undefined, key(500), id)).toEqual([]);
   });
 });

@@ -1,5 +1,5 @@
 import type { Hex } from "viem";
-import type { PoolKey, PositionView } from "@/lib/types";
+import type { ManagerPool, PoolKey, PositionView } from "@/lib/types";
 import { estimateSwapOut, planVolatileAllocLeg, type VolatileAllocLeg } from "./volatileAllocate";
 import { recenterPreSwap } from "./recenter";
 
@@ -123,4 +123,22 @@ export function planMove(
   });
 
   return { fromSalt: position.salt, liquidity, add };
+}
+
+/**
+ * The pools a position may be moved into: the manager's own, minus the one it is already in, minus any
+ * whose price could not be read.
+ *
+ * Both exclusions are the difference between an option and a revert. `moveLiquidity` can only name a
+ * pool fixed into the manager at creation — the contract answers `UnknownPool` otherwise — and a
+ * destination with no live price cannot be sized against, so the planner could not produce an add for
+ * it. Offering either would be offering a failure.
+ */
+export function moveDestinations(
+  pools: readonly ManagerPool[] | undefined,
+  source: PoolKey,
+  poolId: (k: PoolKey) => string,
+): ManagerPool[] {
+  const from = poolId(source).toLowerCase();
+  return (pools ?? []).filter((p) => poolId(p.key).toLowerCase() !== from && !!p.sqrtPriceX96);
 }

@@ -1,0 +1,278 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import type { Address } from "viem";
+import { Modal } from "@/components/ui/Modal";
+import { Notice } from "@/components/ui/Notice";
+import { RangeSlider } from "@/components/manager/RangeSlider";
+import { useMove } from "@/hooks/useMove";
+import { useOnConfirmed } from "@/hooks/useOnConfirmed";
+import { useOracleReference } from "@/hooks/useOracleReference";
+import { midOffsetBps } from "@/lib/oracleReference";
+import { moveDestinations, planMove } from "@/lib/planner/move";
+import { defaultRecenterRange } from "@/lib/planner/recenter";
+import { fmtAmount, fmtPrice, priceAtTick, tickFromSqrtPriceX96 } from "@/lib/format";
+import { friendlyError } from "@/lib/errors";
+import { poolIdOf } from "@/lib/planner/allocate";
+import type { ManagerPool, PositionView } from "@/lib/types";
+
+// Move a position into ANOTHER of the manager's pools, in one transaction: free it here, swap what
+// the destination range needs, add it there — all inside one Uniswap v4 unlock.
+//
+// The alternative available until now was withdraw-then-allocate: two transactions, two oracle checks
+// at two different prices, and a window in between where the capital earned nothing.
+//
+// Destinations are the manager's OWN pools and nothing else. The set is fixed when the manager is
+// created and the contract reverts `UnknownPool` for anything outside it, so a picker offering more
+// would be offering reverts.
+export function MoveModal({
+  open,
+  onClose,
+  position,
+  manager,
+  chainId,
+  pools,
+  get,
+  isOwner,
+  onMoved,
+}: {
+  open: boolean;
+  onClose: () => void;
+  position: PositionView | null;
+  manager: Address;
+  chainId: number;
+  /** Every pool this manager was configured with, as the lens reported them. */
+  pools: readonly ManagerPool[] | undefined;
+  get: (a: Address) => { symbol: string; decimals: number };
+  isOwner: boolean;
+  onMoved: () => void;
+}) {
+  const { move, isPending, isConfirming, isConfirmed, error, reset } = useMove(manager, chainId);
+  const [toPoolId, setToPoolId] = useState<string>("");
+  const [lower, setLower] = useState(0);
+  const [upper, setUpper] = useState(0);
+  const [slippage, setSlippage] = useState("50");
+
+  const destinations = useMemo(
+    () => (position ? moveDestinations(pools, position.key, poolIdOf) : []),
+    [pools, position],
+  );
+  const destination = destinations.find((p) => poolIdOf(p.key).toLowerCase() === toPoolId);
+
+  const destSpacing = destination?.key.tickSpacing ?? 60;
+  const destTick = destination?.sqrtPriceX96 ? tickFromSqrtPriceX96(destination.sqrtPriceX96) : 0;
+
+  // An operator's range is measured against the oracle reference, not against the pool (task_054).
+  const ref = useOracleReference(manager, chainId, destination?.key.currency0, destination?.key.currency1);
+  const centreOn = !isOwner ? ref.tick : undefined;
+
+  useEffect(() => {
+    if (!open) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot seed when the modal opens
+    setToPoolId(destinations[0] ? poolIdOf(destinations[0].key).toLowerCase() : "");
+    setSlippage("50");
+    reset();
+  }, [open, position?.salt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Seeding the range waits for the destination, and re-seeds when it changes: a range from the pool
+  // being left behind means nothing in the pool being entered.
+  useEffect(() => {
+    if (!open || !destination) return;
+    const width = position ? position.tickUpper - position.tickLower : destSpacing * 20;
+    const d = defaultRecenterRange(destTick, 0, width, destSpacing, centreOn);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- seeded from the chosen destination
+    setLower(d.lower);
+    setUpper(d.upper);
+  }, [open, toPoolId, destTick, centreOn]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useOnConfirmed(isConfirmed, () => {
+    onMoved();
+    onClose();
+  });
+
+  const plan = useMemo(() => {
+    if (!position || !destination?.sqrtPriceX96 || lower >= upper) return undefined;
+    try {
+      return planMove(
+        position,
+        {
+          key: destination.key,
+          tickLower: lower,
+          tickUpper: upper,
+          sqrtPriceX96: destination.sqrtPriceX96,
+        },
+        { slippageBps: Number(slippage) || 50, autoBalance: true },
+      );
+    } catch {
+      // The planner refuses impossible moves (nothing to move, a balancing swap larger than the
+      // position frees). That is a disabled button with the reason below, not a thrown render.
+      return undefined;
+    }
+  }, [position, destination, lower, upper, slippage]);
+
+  if (!position) return null;
+
+  const from0 = get(position.key.currency0);
+  const from1 = get(position.key.currency1);
+  const to0 = destination ? get(destination.key.currency0) : undefined;
+  const to1 = destination ? get(destination.key.currency1) : undefined;
+  const destDec0 = to0?.decimals ?? 18;
+  const destDec1 = to1?.decimals ?? 18;
+  const priceAt = (tick: number) => priceAtTick(tick, destDec0, destDec1);
+
+  const busy = isPending || isConfirming;
+  const rangeValid = lower < upper;
+  const offsetBps = !isOwner && ref.tick !== undefined && rangeValid ? midOffsetBps(lower, upper, ref.tick) : undefined;
+  const offsetTooFar = offsetBps !== undefined && ref.maxMidOffsetBps !== undefined && offsetBps > ref.maxMidOffsetBps;
+  const noOracle = !isOwner && !ref.isLoading && !ref.oracle;
+  const swap = plan?.add.swapAmountIn && plan.add.swapAmountIn > 0n ? plan.add : undefined;
+  const swapFrom = swap ? (swap.zeroForOne ? to0 : to1) : undefined;
+  const swapTo = swap ? (swap.zeroForOne ? to1 : to0) : undefined;
+
+  return (
+    <Modal open={open} onClose={onClose}>
+      <div className="flex items-center justify-between border-b border-line px-6 py-4">
+        <div>
+          <h2 className="font-display text-[17px] font-semibold">Move to another pool</h2>
+          <div className="mt-0.5 text-[12px] text-tx3">
+            From {from0.symbol}/{from1.symbol} · {position.key.fee / 10000}% — one transaction: out, swap, in
+          </div>
+        </div>
+        <button onClick={onClose} className="text-[20px] text-tx3 hover:text-tx" aria-label="Close">
+          ×
+        </button>
+      </div>
+
+      <div className="space-y-5 p-6">
+        {destinations.length === 0 ? (
+          <Notice>
+            This manager has no other pool with a readable price to move into. Pools are fixed when a
+            manager is created.
+          </Notice>
+        ) : (
+          <>
+            <div className="space-y-2">
+              <label className="text-[12.5px] font-semibold text-tx2">Destination pool</label>
+              <select
+                className="w-full rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[13px] outline-none"
+                value={toPoolId}
+                onChange={(e) => setToPoolId(e.target.value)}
+              >
+                {destinations.map((p) => {
+                  const id = poolIdOf(p.key).toLowerCase();
+                  return (
+                    <option key={id} value={id}>
+                      {get(p.key.currency0).symbol}/{get(p.key.currency1).symbol} · {p.key.fee / 10000}%
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            {destination && (
+              <div className="rounded-[12px] border border-line2 bg-bg px-4 py-4">
+                <RangeSlider
+                  curTick={destTick}
+                  tickSpacing={destSpacing}
+                  lower={lower}
+                  upper={upper}
+                  onLower={setLower}
+                  onUpper={setUpper}
+                  priceAt={priceAt}
+                  domainHalf={Math.max((upper - lower) * 2, destSpacing * 50)}
+                />
+              </div>
+            )}
+
+            <details className="rounded-[11px] border border-line2 bg-bg px-3.5 py-2.5">
+              <summary className="cursor-pointer text-[12.5px] text-tx2">Advanced — swap slippage</summary>
+              <label className="mt-3 flex items-center gap-2 text-[11.5px] text-tx3">
+                slippage (bps)
+                <input
+                  inputMode="numeric"
+                  className="num w-24 rounded-[9px] border border-line2 bg-bg p-1.5"
+                  value={slippage}
+                  placeholder="50"
+                  onChange={(e) => setSlippage(e.target.value)}
+                />
+              </label>
+            </details>
+
+            {plan && destination && (
+              <div className="space-y-1 rounded-[11px] border border-line bg-s1 px-3.5 py-3 text-[12px] text-tx2">
+                <div className="text-[11px] uppercase tracking-[.06em] text-tx3">Preview</div>
+                <Row
+                  k="Moving"
+                  v={<span className="num">{plan.liquidity.toString()} liquidity</span>}
+                />
+                <Row
+                  k="Into"
+                  v={
+                    <span>
+                      {to0?.symbol}/{to1?.symbol} · {destination.key.fee / 10000}% at{" "}
+                      <span className="num">{fmtPrice(priceAt(destTick))}</span>
+                    </span>
+                  }
+                />
+                <Row k="New range (ticks)" v={<span className="num">{lower} … {upper}</span>} />
+                {swap && swapFrom && swapTo ? (
+                  <Row
+                    k="Balancing swap"
+                    v={
+                      <span className="text-accent">
+                        ⇄ {fmtAmount(swap.swapAmountIn, swapFrom.decimals, 6)} {swapFrom.symbol} → {swapTo.symbol}
+                      </span>
+                    }
+                  />
+                ) : (
+                  <Row k="Balancing swap" v="none (already balanced)" />
+                )}
+                <p className="pt-1 text-[11.5px] text-tx3">
+                  The position is closed and re-opened inside one transaction, so nothing sits idle in
+                  between. Fees it has earned are realised on the way out and stay on the manager.
+                </p>
+              </div>
+            )}
+          </>
+        )}
+
+        {!rangeValid && destinations.length > 0 && <Notice tone="danger">Lower tick must be below upper.</Notice>}
+
+        {noOracle && (
+          <Notice tone="warn">
+            This manager has no price oracle, so an operator can&apos;t move liquidity — the call fails
+            closed. The owner connects one under Operators → Price oracle.
+          </Notice>
+        )}
+        {offsetTooFar && (
+          <Notice tone="warn">
+            This range sits {offsetBps!.toFixed(0)} bps from the oracle reference, and an operator&apos;s
+            range may sit at most {ref.maxMidOffsetBps} bps from it — the manager will reject it. Centre
+            the range on the fair price, which is where it opens by default.
+          </Notice>
+        )}
+        {!isOwner && ref.tick !== undefined && !offsetTooFar && (
+          <p className="text-[12px] text-tx3">
+            Centred on the oracle reference (<span className="num">{fmtPrice(priceAt(ref.tick))}</span>),
+            which is what an operator&apos;s range is measured against.
+          </p>
+        )}
+
+        {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+
+        <button className="btn-accent w-full" disabled={!plan || busy} onClick={() => plan && move(plan)}>
+          {isPending ? "Confirm in wallet…" : isConfirming ? "Moving…" : "Move liquidity"}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function Row({ k, v }: { k: string; v: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-tx3">{k}</span>
+      <span className="text-tx1">{v}</span>
+    </div>
+  );
+}
