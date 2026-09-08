@@ -7,9 +7,11 @@ import {
   OracleHistoryUnavailable,
   type OraclePosition,
 } from "@/lib/data/positionHistoryOracle";
+import { fetchInsightHistory, InsightUnavailable } from "@/lib/data/positionHistoryInsight";
 import { HISTORY_REVALIDATE_SECONDS } from "@config/discovery";
 
-// Position history through the Envelop oracle. The browser GETs
+// Position history, asked of the sources in order: the Substreams index through lp-insight, then the
+// Envelop oracle, then — in the browser, not here — an on-chain scan. The browser GETs
 // /api/managers/<chainId>/<manager>/history[?salt=…]; one request replaces the 183-call log scan the
 // card runs today (tasks/task_047_log_scan_burst.md).
 //
@@ -40,14 +42,45 @@ import { HISTORY_REVALIDATE_SECONDS } from "@config/discovery";
 // deterministic 400/404 does not reach it: "not indexed" and "unknown manager" are answers, not
 // outages, and answering them from a stale snapshot would resurrect a manager the index has since
 // been told nothing about.
-const lastGood = new Map<string, { positions: OraclePosition[]; updatedAt: number }>();
+type Answer = {
+  positions: OraclePosition[];
+  source: "graph" | "oracle" | "scan";
+  indexedToBlock?: number;
+  degraded: { source: string; reason: string }[];
+  updatedAt: number;
+};
+
+const lastGood = new Map<string, Answer>();
+
+// The cascade itself. lp-insight already prefers the index and falls back to the oracle internally,
+// so the only thing left here is what to do when the SERVICE is unreachable: ask the oracle directly,
+// exactly as this route did before the service existed. An outage of the service therefore costs
+// provenance — the answer no longer says which source served it — and not history.
+async function historyFromSources(chainId: number, manager: Address, salt?: Hex) {
+  try {
+    const a = await fetchInsightHistory(chainId, manager, salt);
+    return {
+      positions: a.positions,
+      source: a.source,
+      indexedToBlock: a.indexedToBlock,
+      degraded: a.degraded,
+      updatedAt: Date.now(),
+    };
+  } catch (e) {
+    if (!(e instanceof InsightUnavailable)) throw e;
+    return {
+      positions: await fetchManagerHistory(chainId, manager, salt),
+      source: "oracle" as const,
+      indexedToBlock: undefined,
+      degraded: [{ source: "insight", reason: e.message }],
+      updatedAt: Date.now(),
+    };
+  }
+}
 
 function cachedHistory(chainId: number, manager: Address, salt?: Hex) {
   return unstable_cache(
-    async () => ({
-      positions: await fetchManagerHistory(chainId, manager, salt),
-      updatedAt: Date.now(),
-    }),
+    async () => historyFromSources(chainId, manager, salt),
     ["manager-history", String(chainId), manager, salt ?? "all"],
     { revalidate: HISTORY_REVALIDATE_SECONDS, tags: [`history-${chainId}-${manager}`] },
   )();
@@ -81,7 +114,7 @@ export async function GET(
     const data = await cachedHistory(chainId, manager, salt);
     lastGood.set(key, data);
     return NextResponse.json(
-      { source: "oracle" as const, chainId, manager, ...data },
+      { chainId, manager, ...data },
       // Position history is per-position, not per-wallet, so unlike /api/managers it is safe in a
       // shared/CDN cache.
       { headers: { "cache-control": "public, max-age=30, stale-while-revalidate=300" } },
@@ -91,7 +124,7 @@ export async function GET(
     const fallback = deterministic ? undefined : lastGood.get(key);
     if (fallback) {
       return NextResponse.json(
-        { source: "oracle" as const, chainId, manager, ...fallback, stale: true },
+        { chainId, manager, ...fallback, stale: true },
         // Short window: the next request should try the upstream again soon.
         { headers: { "cache-control": "public, max-age=30" } },
       );

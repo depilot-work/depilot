@@ -392,6 +392,14 @@ export function PositionCard({
 
         {history.error && <div className="mt-2 text-[11px] text-danger">Couldn&apos;t load history — {history.error.message}</div>}
 
+        {/* Where the numbers came from. The three paths do not promise the same thing: the index has the
+            whole history, the oracle's own indexer has what it recorded, and a browser scan has what it
+            could reach before the RPC cut it off. Saying which one answered is the difference between a
+            figure and a figure you can weigh. */}
+        {history.loaded && history.data && history.source && (
+          <div className="mt-2 text-[11px] text-tx3">{sourceLabel(history.source, history.indexedToBlock)}</div>
+        )}
+
         {history.loaded && history.data && ilDetail && (
           <DivergingBars
             title="Fees vs impermanent loss"
@@ -496,4 +504,17 @@ function Field({
       <div className="mt-0.5 text-tx">{value}</div>
     </div>
   );
+}
+
+// Wording, not jargon: a user reading a position's fees should not have to know what a Substreams
+// index is to know how much to trust the number.
+function sourceLabel(source: "graph" | "oracle" | "scan" | "chain", indexedToBlock?: number): string {
+  if (source === "graph") {
+    return indexedToBlock !== undefined
+      ? `From our index, current to block ${indexedToBlock.toLocaleString("en-US")}`
+      : "From our index";
+  }
+  if (source === "oracle") return "From the Envelop history service";
+  if (source === "scan") return "Read from chain logs by the history service";
+  return "Read from chain logs in your browser — earlier history may be missing";
 }

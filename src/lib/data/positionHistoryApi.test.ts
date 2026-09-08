@@ -124,3 +124,49 @@ describe("fetchManagerHistoryFromApi", () => {
     expect((await fetchManagerHistoryFromApi(42161, MANAGER)).positions).toEqual({});
   });
 });
+
+describe("fetchManagerHistoryFromApi — provenance", () => {
+  // Before the cascade the client accepted `source: "oracle"` and nothing else, so an answer served
+  // from the Substreams index would have been discarded as "cannot answer" and every card on screen
+  // would have fallen back to a 183-call browser scan.
+  it("accepts an answer from the index and carries how current it is", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        source: "graph",
+        indexedToBlock: 58127233,
+        degraded: [],
+        positions: [{ chainId: 130, manager: MANAGER, salt: SALT, lifetimeFees0: "0", lifetimeFees1: "0", events: [] }],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const h = await fetchManagerHistoryFromApi(130, MANAGER);
+    expect(h.source).toBe("graph");
+    expect(h.indexedToBlock).toBe(58127233);
+    expect(Object.keys(h.positions)).toHaveLength(1);
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the degradation trail so the app can say why the index did not answer", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        source: "oracle",
+        degraded: [{ source: "graph", reason: "chain 42161 is not covered by the index" }],
+        positions: [],
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const h = await fetchManagerHistoryFromApi(42161, MANAGER);
+    expect(h.source).toBe("oracle");
+    expect(h.degraded?.[0].reason).toContain("not covered");
+    vi.unstubAllGlobals();
+  });
+
+  it("still treats an unknown source as unsupported, so the caller scans", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ source: "vibes", positions: [] }) });
+    vi.stubGlobal("fetch", fetchMock);
+    expect((await fetchManagerHistoryFromApi(1, MANAGER)).source).toBe("unsupported");
+    vi.unstubAllGlobals();
+  });
+});
