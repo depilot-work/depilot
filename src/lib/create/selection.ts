@@ -46,7 +46,7 @@ export function toPoolConfig(p: SelectedPool): PoolConfig {
 
 /**
  * Add unless it is already there or the manager is full. Rejections return the SAME array reference,
- * so a click on a ninth pool re-renders nothing.
+ * so a click past the cap re-renders nothing.
  */
 export function addSelected(list: SelectedPool[], p: PoolCandidate): SelectedPool[] {
   if (list.length >= MAX_POOLS) return list;

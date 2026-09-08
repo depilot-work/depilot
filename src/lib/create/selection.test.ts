@@ -9,7 +9,7 @@ import {
   toSelected,
   toggleSelected,
 } from "@/lib/create/selection";
-import { recenterAutoRanges, type PoolCandidate } from "@/lib/data/pools";
+import { MAX_POOLS, recenterAutoRanges, type PoolCandidate } from "@/lib/data/pools";
 import { poolIdOf } from "@/lib/planner/allocate";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
@@ -25,12 +25,15 @@ const cand = (currency1: Address, over: Partial<PoolCandidate> = {}): PoolCandid
   ...over,
 });
 
-const other = (i: number) => cand(`0xbbbb00000000000000000000000000000000000${i}` as Address);
+const other = (i: number) => cand(`0xbbbb${String(i).padStart(36, "0")}` as Address);
 
 describe("addSelected", () => {
-  it("rejects the ninth pool and the same reference back, so the click re-renders nothing", () => {
-    const full = Array.from({ length: 8 }, (_, i) => other(i)).reduce(addSelected, []);
-    expect(full).toHaveLength(8);
+  // Written against MAX_POOLS rather than a literal: the cap is the contract's (BaseLPManager.MAX_POOLS,
+  // 8 before the 2026-09-08 release, 32 after), and a test that hardcodes the old number is how the UI
+  // kept refusing a ninth pool for a contract that accepts thirty-two.
+  it("rejects the pool past the cap and hands the same reference back, so the click re-renders nothing", () => {
+    const full = Array.from({ length: MAX_POOLS }, (_, i) => other(i)).reduce(addSelected, []);
+    expect(full).toHaveLength(MAX_POOLS);
     expect(addSelected(full, cand(USDT))).toBe(full);
   });
 

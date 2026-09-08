@@ -98,7 +98,7 @@ export function CreateManagerModal({
   // ONE selection, shared by every tab. It used to be a Set of discovery keys plus a separate array of
   // manual pools, and `selected` read only the one belonging to the open tab — so picking three pools
   // and then adding a fourth by hand deployed a one-pool manager. Every mutation goes through the pure
-  // helpers in lib/create/selection, which hold the dedupe and the 8-pool cap.
+  // helpers in lib/create/selection, which hold the dedupe and the MAX_POOLS cap.
   const [selected, setSelected] = useState<SelectedPool[]>([]);
 
   // The wallet can switch chains with the wizard open, and a pool selection is chain-scoped: those
@@ -379,7 +379,7 @@ export function CreateManagerModal({
                     const k = selectionKey(c);
                     const on = selectedKeys.has(k);
                     // At the cap, only the already-selected rows stay live — so a full manager can
-                    // still be rearranged, but a ninth pool cannot be picked (the contract takes 8).
+                    // still be rearranged, but nothing past MAX_POOLS can be picked (the contract reverts).
                     const blocked = atCap && !on;
                     return (
                       <button
