@@ -19,6 +19,10 @@ COPY tsconfig.json ./
 COPY src ./src
 COPY config ./config
 COPY abi ./abi
+# The skill reader and the skill itself: the bundle imports the reader, the build refuses to ship
+# without the files, and the runner stage takes them from here so both stages see the same tree.
+COPY mcp/skillres.ts ./mcp/skillres.ts
+COPY mcp/plugin/skills/envelop-mcp-lp ./mcp/plugin/skills/envelop-mcp-lp
 COPY insight ./insight
 
 RUN cd insight && node build.mjs
@@ -37,6 +41,9 @@ COPY insight/package.json ./package.json
 RUN npm install --omit=dev --no-audit --no-fund pg@8.13.1 pg-connection-string@2.14.0 && npm cache clean --force
 
 COPY --from=builder /repo/insight/dist/server.mjs ./server.mjs
+# The agent skill, served as MCP resources (insight/skill.ts looks for ./skill first). Same files the
+# local server ships; not a copy in the repository, only in the image.
+COPY --from=builder /repo/mcp/plugin/skills/envelop-mcp-lp ./skill
 
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 insight
 USER insight

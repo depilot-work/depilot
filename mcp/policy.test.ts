@@ -140,8 +140,8 @@ describe("sumSpendByToken", () => {
   const leg = (over: Partial<Parameters<typeof sumSpendByToken>[0][number]> = {}) => ({
     currency0: USDC,
     currency1: WETH,
-    amount0Desired: 100n,
-    amount1Desired: 200n,
+    amount0: 100n,
+    amount1: 200n,
     zeroForOne: true,
     swapAmountIn: 0n,
     ...over,

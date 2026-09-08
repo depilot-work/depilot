@@ -42,10 +42,11 @@ tool here — hand the human the link.
 | **Create** | *browser* — `/app` → **Create**; deep links `/app?create=stable` and `/app?create=volatile` open it on that product | Picks type, name, chain and up to **8 pools**; the factory deploys a clone at a predicted address and mints the NFT to the owner. Cost: gas only | anyone (the NFT goes to the chosen owner) |
 | **Fund** | *browser* — `/manager/<chainId>/<address>/deposit` | A plain ERC-20 `transfer` onto the manager. No approval step; the balance sits **idle** until allocated | anyone can send funds in |
 | **Allocate** | `/manager/<chainId>/<address>/allocate`, or `propose_allocate` here | Turns idle balance into positions — one **leg** per pool, all in a single transaction. A leg may pre-swap one side into the other so a single token can fund both | owner **or operator** |
-| **Monitor** | `/manager/<chainId>/<address>`, or `get_portfolio` / `list_positions` | Total value managed, how many positions are in range, the pool APR (plan) beside fees actually earned (fact), per-position **uncollected** fees, and on demand the impermanent loss versus having simply held | anyone (it is public chain data) |
-| **Review earnings** | position card → *Load history*, or `get_position_history` here | What a position opened with and what it has earned **since**, plus the timeline of collects/reinvests/recenters. The only source of realised fees — uncollected fees are reset by every collect | anyone (it is public chain data) |
+| **Monitor** | `/manager/<chainId>/<address>`, or `list_positions` | Total value managed, how many positions are in range, the pool APR (plan) beside fees actually earned (fact), per-position **uncollected** fees, and on demand the impermanent loss versus having simply held | anyone (it is public chain data) |
+| **Review earnings** | position card → *Load history*, or `insight/get_position_history` on the hosted server | What a position opened with and what it has earned **since**, plus the timeline of collects/reinvests/recenters. The only source of realised fees — uncollected fees are reset by every collect | anyone (it is public chain data) |
 | **Collect / compound** | position card → Collect fees, or `propose_claim_fees` / `propose_reinvest` | `claimFees` moves earned fees to idle; `reinvest` (Stable) puts ~90% of them straight back into the same position | owner **or operator** |
 | **Recenter** | position card → Recenter, or `propose_recenter` | Volatile only: remove → optional balancing swap → re-add at a new range, in one transaction | owner **or operator** |
+| **Move** | `propose_move` (and `insight/rank_pools` / `insight/suggest_move` on the hosted server to decide) | Volatile only: free a position and re-deploy it in **another of the manager's pools**, in one transaction — instead of withdraw-then-allocate. Only into a pool the manager was created with | owner **or operator** |
 | **Withdraw** | *browser* — `/manager/<chainId>/<address>/withdraw` | Idle goes out directly; positions are unwound and the other side swapped into the token they choose. To any address | **owner only** |
 | **Hand over / retire** | *browser* — `/manager/<chainId>/<address>/operators`, Advanced mode, Danger zone | Transferring the NFT transfers the funds and the positions with it, and clears the operators. "Burn" is a transfer to the dead address and is only allowed once the manager is completely empty | **owner only** |
 
@@ -55,7 +56,7 @@ tool here — hand the human the link.
   descriptor, transfers or retires the manager. Everything an operator can do, they can do too.
 - **Operator** — addresses the owner authorizes with `setOperator(addr, true)` from
   `/manager/<chainId>/<address>/operators`. May `allocate` / `allocateFrom` / `reinvest` / `claimFees` /
-  `recenter`. May **not** withdraw funds, add operators, change the oracle, or move the NFT. One owner
+  `recenter` / `moveLiquidity`. May **not** withdraw funds, add operators, change the oracle, or move the NFT. One owner
   transaction revokes them. **This server is an operator** — that is the whole trust model, and it is
   why letting an agent drive is a bounded risk rather than an act of faith.
 - **Treasury** — the protocol address that receives the 10% cut of earned fees. Fixed in the
@@ -63,7 +64,7 @@ tool here — hand the human the link.
 
 ## The price oracle (why an operator's swap can be refused)
 
-Operator swaps are fail-closed. An operator's swap inside `allocate` or `recenter` is rejected unless the
+Operator swaps are fail-closed. An operator's swap inside `allocate`, `recenter` or `moveLiquidity` is rejected unless the
 manager's oracle vouches for the price; the **owner's** own swaps bypass it. So a Volatile manager
 intended for operator use needs the owner to wire an oracle (`setPriceOracle`, on the Operators page)
 and the protocol to have a fresh feed for **both** currencies of the pair. Without that, the operator

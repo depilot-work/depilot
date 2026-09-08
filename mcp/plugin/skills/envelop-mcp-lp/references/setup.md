@@ -1,9 +1,21 @@
-# Installing, connecting and configuring the server
+# Installing, connecting and configuring the servers
 
-## Where this can run at all
+There are two, and they are connected differently:
 
-The server is a **local process speaking stdio** — not a hosted service. Three things have to be true on
-the machine the human is talking to you from:
+| | `envelop-mcp-lp` | `envelop-lp-insight` |
+|---|---|---|
+| What | The operator: builds, checks, simulates and **signs** | Reads only: history, realised fees, operators, pool ranking |
+| Holds | The operator key and your RPC URL | Nothing of yours |
+| Runs | **Locally**, as a stdio process on the human's machine | **Hosted**, `https://unisafe.envelop.is/mcp`, Streamable HTTP, no auth |
+| Works from | Desktop and CLI clients that can launch a process | Any MCP client, phones and claude.ai included |
+
+The plugin (below) registers both. Everything else in this file is about the local one unless it says
+otherwise, because the hosted one has no config: connect it and it works.
+
+## Where the local server can run at all
+
+The local server is a **process speaking stdio**. Three things have to be true on the machine the human
+is talking to you from:
 
 1. the client can start a local process for an MCP server (not only reach remote HTTP ones);
 2. Node ≥ 20.9 is installed;
@@ -15,10 +27,11 @@ the machine the human is talking to you from:
   — and **file modes do not apply on Windows**. The server writes keystores and configs `0600`, but NTFS
   ignores that, so the "an empty keystore password is fine, the file permissions protect it" reasoning
   is **false there**: on Windows, give the keystore a real password.
-- **Phones and tablets, or any client that can only connect to remote MCP servers** — this server cannot
-  run there, so its tools will simply not exist. That is a property of the client, not a fault to debug.
-  Fall back to guiding the human through the app (see [product.md](product.md)); never suggest working
-  around it by sending you a private key.
+- **Phones and tablets, or any client that can only connect to remote MCP servers** — the local server
+  cannot run there, so its tools will simply not exist. That is a property of the client, not a fault to
+  debug. The **hosted** server does work there, so history, earnings, operators and pool ranking are
+  still answerable; for anything that signs, guide the human through the app (see
+  [product.md](product.md)) — never suggest working around it by sending you a private key.
 - **Cloud IDEs and sandboxes** — the process would start *inside the sandbox*, where the human's config,
   keystore and RPC env do not exist, so it boots unconfigured. Don't upload an operator key into a
   sandbox to make it work; run the server where the key already lives.
@@ -30,7 +43,7 @@ a tool call. Hand them the shortest route for their client, and stay useful mean
 [product.md](product.md) works with no tools at all, and on claude.ai or a phone the server *cannot* be
 installed, so the product half is the whole job (see the constraints above).
 
-**Claude Code — one plugin, skill and server together, and it updates itself:**
+**Claude Code — one plugin, skill and both servers together, and it updates itself:**
 
 ```
 /plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json
@@ -38,10 +51,25 @@ installed, so the product half is the whole job (see the constraints above).
 ```
 
 (`https://gitlab.com/envelop/protocol-v2/stablelp-ui.git` works as the marketplace too — same catalog, same
-plugin.) It carries the server command, so nothing else is needed; if they had already added the server by
-hand, one of the two registrations should go or every tool appears twice.
+plugin.) It carries the local server's command and the hosted server's URL, so nothing else is needed; if
+they had already added a server by hand, one of the two registrations should go or every tool appears
+twice.
 
-**Registering the server by hand** — still supported, and the only route on clients with no plugin system.
+**The hosted server by hand** — on any client that speaks Streamable HTTP, no registry and no install:
+
+```bash
+claude mcp add --transport http envelop-lp-insight https://unisafe.envelop.is/mcp
+```
+
+```toml
+[mcp_servers.envelop-lp-insight]          # Codex, ~/.codex/config.toml
+url = "https://unisafe.envelop.is/mcp"
+```
+
+Clients with a "remote MCP server" or "custom connector" field (claude.ai, Claude Desktop, phone apps)
+take that URL directly; there is nothing to authenticate.
+
+**Registering the local server by hand** — still supported, and the only route on clients with no plugin system.
 It ships as **`@envelop/mcp-lp`** in the stablelp-ui project's **GitLab npm Package Registry** — it is
 **not** on npmjs.org, so a bare `npx -y @envelop/mcp-lp` 404s. The `@envelop` scope has to be pointed at
 that registry once. The project is public: no token, no `npm login`.
@@ -85,9 +113,17 @@ folder inside is named `envelop-mcp-lp` because the uploader requires the direct
 suggest renaming it. Only the current version is hosted; the archive is the `mcp-v*` git tag and the npm
 tarball. Claude Code users should take the plugin instead (above) — it is the only route that updates itself.
 
-If you have the server but no installed copy of this skill, it is also served **as MCP resources** by the
-server itself: read `envelop-mcp-lp://skill/SKILL.md`, and resolve any `references/<file>.md` mentioned
-there as `envelop-mcp-lp://skill/references/<file>.md`. Those always match the running server's version.
+If you have a server but no installed copy of this skill, it is also served **as MCP resources** by both
+servers — the same files under two schemes:
+
+| Connected to | Entry point | A reference such as `references/product.md` |
+|---|---|---|
+| `envelop-mcp-lp` (local) | `envelop-mcp-lp://skill/SKILL.md` | `envelop-mcp-lp://skill/references/product.md` |
+| `envelop-lp-insight` (hosted) | `envelop-lp-insight://skill/SKILL.md` | `envelop-lp-insight://skill/references/product.md` |
+
+Each server's `instructions` string points at its own copy. The hosted one matters most: a phone or a
+claude.ai session has no plugin, no zip and no local process, so those resources are the only manual it
+can reach. Whichever you read, it matches the version that server is running.
 
 ## Unconfigured mode: three tools, and that's the whole surface
 
@@ -160,9 +196,10 @@ Found in this order: `$MCP_CONFIG` → `--config <path>` → `./envelop-mcp-lp.j
 the server reads it at boot.
 
 **`maxAmountPerTx` is empty by default, and empty means no amount cap** — only the manager whitelist and
-`maxOpsPerHour` are in force. It also only ever applies to `allocate` legs. `setup_from_manager_url`
-returns `uncappedTokens`, the manager's managed tokens with their decimals, so the choice can be put in
-front of the human before `execute` is turned on.
+`maxOpsPerHour` are in force. Where it is set it bounds **every** operation: what one transaction picks
+up and puts down, per token (the table in [tools.md](tools.md) says what is counted for each).
+`setup_from_manager_url` returns `uncappedTokens`, the manager's managed tokens with their decimals, so
+the choice can be put in front of the human before `execute` is turned on.
 
 ### Environment variables worth knowing
 
@@ -170,12 +207,10 @@ front of the human before `execute` is turned on.
 |---|---|---|
 | `MCP_CONFIG` | search order above | Explicit config path |
 | `OPERATOR_KEYSTORE_PASSWORD` | — | Keystore passphrase; highest precedence |
-| `ENVELOP_API_URL` | `https://api.envelop.is` | Envelop oracle base URL, used by `get_position_history` |
-| `RPC_BUDGET_RPS` | `20` | Requests-per-second budget for log scans. `0` disables pacing |
 
-`RPC_BUDGET_RPS` is the one to reach for when a provider starts answering 429. `list_operators` and the
-on-chain fallback of `get_position_history` are log scans, and an unpaced scan was measured at 102
-requests with 35 rejections. Only set `0` against a local or unmetered node.
+`ENVELOP_API_URL` and `RPC_BUDGET_RPS` are gone with the reads they served: this server no longer scans
+logs or calls the Envelop API, so there is nothing to pace and nothing to point elsewhere. If a provider
+answers 429 now, it is the RPC URL itself that needs changing.
 
 ## On-chain prerequisites the human must do themselves
 

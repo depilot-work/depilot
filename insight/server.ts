@@ -9,6 +9,7 @@ import { makeReads, historyToJson, operatorsToJson } from "./service/reads.js";
 import { makeLens } from "./service/lens.js";
 import { rankPools, suggestMove, type ContractClient } from "./service/strategy.js";
 import { NoSourceAnswered } from "./sources/types.js";
+import { SCHEME, SKILL_FILES, SKILL_TITLES, instructions, readSkillFile, skillDir } from "./skill.js";
 
 /**
  * One process, two surfaces over the same reads: MCP over HTTP for an agent, plain REST for the
@@ -34,18 +35,25 @@ const zChainId = z.number().int().positive().describe("EVM chain id, e.g. 42161 
 const zManager = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Manager NFT contract address");
 const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
 
+const VERSION = "0.2.0";
+
 function buildMcpServer() {
-  const server = new McpServer(
-    { name: "envelop-lp-insight", version: "0.1.0" },
-    {
-      instructions:
-        "Read-only history and analytics for Envelop unisafe Uniswap v4 LP managers. Holds no keys and " +
-        "cannot sign: to act on what you read here, pass the numbers to the local envelop-mcp-lp server, " +
-        "which re-derives and re-checks them before building a transaction. Every answer carries `source` " +
-        "and `indexed_to_block` — an answer from the index that is behind the block you care about is not " +
-        "an answer about that block.",
-    },
-  );
+  const server = new McpServer({ name: "envelop-lp-insight", version: VERSION }, { instructions: instructions(VERSION) });
+
+  // The skill, as resources — the same files the local server serves, under this server's scheme. For a
+  // client that can only reach remote servers this is the only copy of the manual there is. See skill.ts.
+  if (skillDir) {
+    for (const rel of SKILL_FILES) {
+      server.registerResource(
+        rel === "SKILL.md" ? "skill" : rel.replace(/^references\//, "").replace(/\.md$/, ""),
+        `${SCHEME}${rel}`,
+        { title: SKILL_TITLES[rel], description: SKILL_TITLES[rel], mimeType: "text/markdown" },
+        async (uri) => ({
+          contents: [{ uri: uri.href, mimeType: "text/markdown", text: readSkillFile(rel) }],
+        }),
+      );
+    }
+  }
 
   server.registerTool(
     "get_position_history",
@@ -223,13 +231,14 @@ const indexedChains = Object.entries(config.schemas)
 server.listen(config.port, () => {
   // Never log the DSN, only whether there is one.
   console.log(
-    `lp-insight listening on :${config.port} — index ${index ? "configured" : "absent"}, ` +
+    `lp-insight ${VERSION} listening on :${config.port} — index ${index ? "configured" : "absent"}, ` +
       // Which chains the index is asked for, by name. Without this line the only way to tell a
       // deployment that reads one schema from one that reads four is to query it and infer from the
       // answer — and a wrong map is exactly the failure that looks like a healthy service.
       `chains ${indexedChains || "none"}, ` +
       `oracle ${config.oracle.enabled ? config.oracle.baseUrl : "disabled"}, ` +
-      `chain scan ${config.chainScan ? "enabled" : "disabled"}`,
+      `chain scan ${config.chainScan ? "enabled" : "disabled"}, ` +
+      `skill resources ${skillDir ? "served" : "UNAVAILABLE — skill directory not found"}`,
   );
   // Say at start-up whether the index actually answers, so a database that refuses every connection is
   // the first line of the container log rather than a field inside every response.

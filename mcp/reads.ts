@@ -2,7 +2,6 @@ import type { Address, Hex, PublicClient } from "viem";
 import { UniLensAbi, StableLPManagerAbi, ChainlinkPriceOracleAbi } from "@abi/index";
 import { StateViewAbi } from "@/lib/abi/stateView";
 import type { ChainAddresses } from "./addresses.js";
-import { fetchOperators, type OperatorSetResult } from "@/lib/data/operators";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { stablecoinsFor } from "@config/stablecoins";
 import type { ManagerConfig, PoolKey, PositionView } from "@/lib/types";
@@ -110,12 +109,4 @@ export class Reader {
     return { manager, oracle, wired, maxDeviationBps };
   }
 
-  // Current operator set (folded from OperatorSet logs), reusing the frontend's fetchOperators.
-  //
-  // `truncated` comes back with it and must not be dropped: this is a log scan, a throttled provider
-  // makes it skip spans, and a skipped `OperatorSet(op, false)` reports a revoked operator as active.
-  // The agent acts on this answer — it is the input to a setOperator decision.
-  async operators(manager: Address): Promise<OperatorSetResult> {
-    return fetchOperators(this.client, manager, { fromBlock: this.addrs.fromBlock });
-  }
 }

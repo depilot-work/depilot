@@ -80,16 +80,33 @@ export class PolicyGuard {
   }
 }
 
-// Sum an allocate leg-set's total spend per token (currency0/1 desired + pre-swap input on the sold
-// side) so the amount cap sees the real outflow. `legs` carry the pool key + raw desired amounts.
+/**
+ * Per-token total that one transaction puts in motion: the amounts committed to positions plus the
+ * pre-swap input on the side being sold.
+ *
+ * What `maxAmountPerTx` bounds is **how much moves in one transaction**, not how much leaves the
+ * manager — an operator has no path outward at all, so a cap on outflow would bound a number that is
+ * always zero. What is worth bounding is exposure: how much of the owner's capital a single operator
+ * call can pick up and put down somewhere else.
+ *
+ * Until this took a general shape, only allocate reported a spend, so the cap did not bite on any
+ * other operation — including recenter, which moves the entire principal of a position.
+ */
 export function sumSpendByToken(
-  legs: { currency0: Address; currency1: Address; amount0Desired: bigint; amount1Desired: bigint; zeroForOne: boolean; swapAmountIn: bigint }[],
+  legs: {
+    currency0: Address;
+    currency1: Address;
+    amount0: bigint;
+    amount1: bigint;
+    zeroForOne: boolean;
+    swapAmountIn: bigint;
+  }[],
 ): Map<string, bigint> {
   const spend = new Map<string, bigint>();
   const add = (t: Address, v: bigint) => spend.set(t.toLowerCase(), (spend.get(t.toLowerCase()) ?? 0n) + v);
   for (const l of legs) {
-    add(l.currency0, l.amount0Desired + (l.zeroForOne ? l.swapAmountIn : 0n));
-    add(l.currency1, l.amount1Desired + (!l.zeroForOne ? l.swapAmountIn : 0n));
+    add(l.currency0, l.amount0 + (l.zeroForOne ? l.swapAmountIn : 0n));
+    add(l.currency1, l.amount1 + (!l.zeroForOne ? l.swapAmountIn : 0n));
   }
   return spend;
 }

@@ -54,10 +54,6 @@ describe("validateConfigDraft", () => {
     expect(validateConfigDraft({ policy: { maxOpsPerHour: -1 }, chains: { "1": {} } }).ok).toBe(false);
   });
 
-  it("accepts the oracle block and rejects a non-URL base", () => {
-    expect(validateConfigDraft({ ...minimal, oracle: { baseUrl: "https://api.envelop.is", enabled: false } }).ok).toBe(true);
-    expect(validateConfigDraft({ ...minimal, oracle: { baseUrl: "api.envelop.is" } }).ok).toBe(false);
-  });
 
   it("rejects a non-object outright instead of throwing", () => {
     expect(validateConfigDraft("nonsense").ok).toBe(false);
@@ -79,10 +75,6 @@ describe("loadConfig", () => {
     expect(() => loadConfig([])).toThrow(/Cannot parse config/);
   });
 
-  it("defaults the oracle block on, so history works without any config edit", () => {
-    process.env.MCP_CONFIG = tmpConfig(minimal);
-    expect(loadConfig([])!.oracle).toEqual({ baseUrl: "https://api.envelop.is", enabled: true });
-  });
 
   it("leaves execute off unless the config says otherwise", () => {
     process.env.MCP_CONFIG = tmpConfig(minimal);

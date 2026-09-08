@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -34,6 +34,23 @@ await build({
   tsconfig: join(here, "tsconfig.json"),
   logLevel: "info",
 });
+
+// The image serves the skill as MCP resources from a directory copied next to the bundle. A file missing
+// here would still build and still start, and only answer "resource not found" to the one client that
+// has nowhere else to read the manual from.
+const skillRoot = join(here, "..", "mcp", "plugin", "skills", "envelop-mcp-lp");
+const missingSkillFiles = [
+  "SKILL.md",
+  "references/product.md",
+  "references/setup.md",
+  "references/tools.md",
+  "references/errors.md",
+  "references/wallet.md",
+].filter((rel) => !existsSync(join(skillRoot, rel)));
+if (missingSkillFiles.length) {
+  console.error(`\nRefusing to ship — mcp/plugin/skills/envelop-mcp-lp is incomplete:\n  ${missingSkillFiles.join("\n  ")}`);
+  process.exit(1);
+}
 
 const { size } = statSync(outfile);
 const pkg = JSON.parse(readFileSync(join(here, "package.json"), "utf8"));
