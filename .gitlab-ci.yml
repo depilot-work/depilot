@@ -269,6 +269,11 @@ visual:
 # accepts publishes through the PROJECT-level endpoint, and the scope must be the root namespace
 # (@envelop) for consumers to install without overriding their default registry. CI_JOB_TOKEN is enough —
 # no extra secret. The project is public, so `npm i @envelop/mcp-lp` needs no token on the consumer side.
+#
+# insight/ is installed here as well, even though this package does not use it: ci-publish.sh runs the
+# ROOT test suite as its gate, and that suite includes the insight vitest project, whose tests import
+# `pg` from insight/node_modules. Without this the gate fails on a missing package rather than on
+# anything about the release — which is exactly how mcp-v1.0.0 failed the first time.
 mcp-publish:
   stage: mcp
   tags:
@@ -286,7 +291,7 @@ mcp-publish:
       -e CI_COMMIT_TAG="$CI_COMMIT_TAG"
       -v "$CI_PROJECT_DIR":/app -w /app
       node:20-alpine
-      sh -c "npm ci && cd mcp && npm ci && sh ./ci-publish.sh"
+      sh -c "npm ci && (cd insight && npm ci --prefer-offline --no-audit --fund=false) && cd mcp && npm ci && sh ./ci-publish.sh"
 
 deploy:
   stage: deploy
