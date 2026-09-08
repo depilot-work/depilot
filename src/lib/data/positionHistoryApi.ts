@@ -2,19 +2,31 @@ import type { Address, Hex } from "viem";
 import type { HistoryEvent, PositionHistory } from "@/lib/data/positionHistory";
 import type { OracleHistoryEvent, OraclePosition } from "@/lib/data/positionHistoryOracle";
 
-// Browser side of the oracle history path: calls OUR proxy (/api/managers/[chainId]/[manager]/
-// history), never api.envelop.is directly, and turns its decimal strings back into the bigints the
-// rest of the app works in.
+// Browser side of the indexed history path: calls OUR proxy (/api/managers/[chainId]/[manager]/
+// history), never an upstream directly, and turns its decimal strings back into the bigints the rest
+// of the app works in. The proxy asks lp-insight first (Substreams index, then the Envelop oracle,
+// then its own scan) and falls back to the oracle when the service itself is unreachable.
 //
 // One request per MANAGER rather than per position. The oracle is keyed that way on purpose — a
 // manager card renders several positions at once, and per position would be N requests per screen.
 //
-// The three-valued contract survives the trip: `source: "oracle"` with an empty `positions` is a real
-// answer ("the index knows this manager and has nothing"), while `source: "unsupported"` means the
-// index could not answer and the caller should run the on-chain scan.
+// The three-valued contract survives the trip: an answering source with an empty `positions` is a real
+// answer ("the index knows this manager and has nothing"), while `source: "unsupported"` means no
+// source could answer and the caller should run the on-chain scan.
+//
+// Which source answered is carried through rather than flattened, because the app shows it: "from the
+// index, current to block N" and "from the oracle" are different promises to a person reading a
+// position's history, and until now the app made the stronger one silently.
+
+/** `graph` = the Substreams index, `oracle` = the Envelop history API, `scan` = lp-insight's own log scan. */
+export type HistorySource = "graph" | "oracle" | "scan";
 
 export type ManagerHistory = {
-  source: "oracle" | "unsupported";
+  source: HistorySource | "unsupported";
+  /** Head of the index that answered. Only present with `graph`. */
+  indexedToBlock?: number;
+  /** Sources ahead of the answering one, and why each declined. Empty when the first choice answered. */
+  degraded?: { source: string; reason: string }[];
   /** Keyed by LOWERCASED salt. A salt absent from here is one the index cannot answer for. */
   positions: Record<string, PositionHistory>;
   /** The oracle answered from a snapshot kept while its upstream was failing. Real, possibly stale. */
@@ -47,8 +59,16 @@ export async function fetchManagerHistoryFromApi(
   }
 
   if (!json || typeof json !== "object") return UNSUPPORTED("malformed history response");
-  const body = json as { source?: unknown; positions?: unknown; stale?: unknown; reason?: unknown };
-  if (body.source !== "oracle") {
+  const body = json as {
+    source?: unknown;
+    positions?: unknown;
+    stale?: unknown;
+    reason?: unknown;
+    indexedToBlock?: unknown;
+    degraded?: unknown;
+  };
+  const answered = ["graph", "oracle", "scan"].includes(body.source as string);
+  if (!answered) {
     return UNSUPPORTED(typeof body.reason === "string" ? body.reason : "index cannot answer");
   }
 
@@ -59,7 +79,13 @@ export async function fetchManagerHistoryFromApi(
       positions[raw.salt.toLowerCase()] = toPositionHistory(raw);
     }
   }
-  return { source: "oracle", positions, stale: body.stale === true };
+  return {
+    source: body.source as HistorySource,
+    indexedToBlock: typeof body.indexedToBlock === "number" ? body.indexedToBlock : undefined,
+    degraded: Array.isArray(body.degraded) ? (body.degraded as { source: string; reason: string }[]) : undefined,
+    positions,
+    stale: body.stale === true,
+  };
 }
 
 /**

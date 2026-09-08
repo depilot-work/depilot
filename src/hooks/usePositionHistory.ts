@@ -62,8 +62,14 @@ export function usePositionHistory(manager: Address | undefined, chainId: number
 
   return {
     data: indexed ?? scan.data,
-    /** Which path answered — `undefined` until one has. */
-    source: indexed ? ("oracle" as const) : scan.data ? ("chain" as const) : undefined,
+    /**
+     * Which path answered — `undefined` until one has. `graph` is the Substreams index, `oracle` the
+     * Envelop history API, `scan` lp-insight's own log scan, `chain` this browser's scan. They are not
+     * interchangeable: the first knows the whole history, the last knows what it could reach.
+     */
+    source: indexed ? (indexedSource(oracle.data) ?? ("oracle" as const)) : scan.data ? ("chain" as const) : undefined,
+    /** Head of the index that answered, when one did. */
+    indexedToBlock: indexed ? oracle.data?.indexedToBlock : undefined,
     /** True while the oracle answered from a snapshot taken during an upstream outage. */
     stale: indexed !== undefined && oracle.data?.stale === true,
     loading: oracle.isFetching || scan.isFetching,
@@ -83,6 +89,10 @@ export function usePositionHistory(manager: Address | undefined, chainId: number
 }
 
 function indexedFor(history: ManagerHistory | undefined, salt: Hex): PositionHistory | undefined {
-  if (history?.source !== "oracle") return undefined;
+  if (!history || history.source === "unsupported") return undefined;
   return history.positions[saltKey(salt)];
+}
+
+function indexedSource(history: ManagerHistory | undefined) {
+  return history && history.source !== "unsupported" ? history.source : undefined;
 }
