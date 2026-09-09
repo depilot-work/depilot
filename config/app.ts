@@ -28,6 +28,12 @@ export const BASE_APP_ID = "6a7acf6d547e633806294085";
 export const PLUGIN_MARKETPLACE_URL = `${SITE_URL}/.claude-plugin/marketplace.json`;
 export const SKILL_ZIP_URL = `${SITE_URL}/skills/envelop-mcp-lp-latest.zip`;
 
+// The hosted read/strategy MCP server. Deliberately NOT rendered as a link anywhere: it speaks
+// JSON-RPC over POST and answers a browser GET with 406, so a click would show a person an error.
+// It goes on the page as copyable text, which is also the form an agent quotes back.
+export const MCP_HTTP_URL = `${SITE_URL}/mcp`;
+export const AGENTS_URL = `${SITE_URL}/agents`;
+
 // One-paragraph product description (≤ ~160 chars sweet spot) — used for <meta description>, OG, JSON-LD.
 export const APP_DESCRIPTION =
   "unisafe is an NFT-owned vault that keeps your stablecoins safe and earns auto-compounding fees on " +

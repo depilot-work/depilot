@@ -1,4 +1,14 @@
-import { APP_DESCRIPTION, APP_NAME, ENVELOP_URL, SITE_URL } from "@config/app";
+import {
+  AGENTS_URL,
+  APP_DESCRIPTION,
+  APP_NAME,
+  ENVELOP_URL,
+  MCP_DOCS_URL,
+  MCP_HTTP_URL,
+  PLUGIN_MARKETPLACE_URL,
+  SITE_URL,
+  SKILL_ZIP_URL,
+} from "@config/app";
 import { FAQ_ITEMS, type Faq } from "@/content/landing";
 
 // Server-only structured-data helpers. Renders a JSON-LD <script>; builders produce schema.org
@@ -18,6 +28,8 @@ export function organizationSchema() {
   return {
     "@context": "https://schema.org",
     "@type": "Organization",
+    // Stable @ids so other graphs can point at these entities instead of describing them again.
+    "@id": `${SITE_URL}#organization`,
     name: APP_NAME,
     url: SITE_URL,
     description: APP_DESCRIPTION,
@@ -30,6 +42,7 @@ export function websiteSchema() {
   return {
     "@context": "https://schema.org",
     "@type": "WebSite",
+    "@id": `${SITE_URL}#website`,
     name: APP_NAME,
     url: SITE_URL,
     description: APP_DESCRIPTION,
@@ -40,11 +53,13 @@ export function softwareAppSchema() {
   return {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
+    "@id": `${SITE_URL}#app`,
     name: APP_NAME,
     applicationCategory: "FinanceApplication",
     operatingSystem: "Web",
     url: SITE_URL,
     description: APP_DESCRIPTION,
+    softwareHelp: { "@type": "CreativeWork", url: AGENTS_URL },
     offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
   };
 }
@@ -58,5 +73,76 @@ export function faqSchema(items: Faq[] = FAQ_ITEMS) {
       name: f.q,
       acceptedAnswer: { "@type": "Answer", text: f.a },
     })),
+  };
+}
+
+/**
+ * The agent page's graph: the hosted server, the local one and the skill, as three distinct things.
+ *
+ * `WebAPI` is a pending schema.org term — valid and validator-clean, but Google builds no rich result
+ * from it. It is here for the parsers that do read JSON-LD looking for machine entry points, which is
+ * the audience this page is written for in the first place. The `potentialAction` lives on the API,
+ * not on the WebSite: only SearchAction is widely consumed there, and this site has no search.
+ */
+export function agentsGraphSchema() {
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebPage",
+        "@id": `${AGENTS_URL}#page`,
+        url: AGENTS_URL,
+        name: "unisafe for AI agents",
+        isPartOf: { "@id": `${SITE_URL}#website` },
+        about: { "@id": `${SITE_URL}#app` },
+        mainEntity: { "@id": `${AGENTS_URL}#mcp-http` },
+      },
+      {
+        "@type": "WebAPI",
+        "@id": `${AGENTS_URL}#mcp-http`,
+        name: "envelop-lp-insight — hosted MCP server",
+        description:
+          "Read-only Model Context Protocol server for unisafe Uniswap v4 LP managers: position history and realised fees, authorised operators, which of a manager's pools pays best, and whether moving a position is worth it. Streamable HTTP, no install, no API key; it holds no key and cannot sign a transaction.",
+        url: MCP_HTTP_URL,
+        documentation: MCP_DOCS_URL,
+        provider: { "@id": `${SITE_URL}#organization` },
+        isAccessibleForFree: true,
+        potentialAction: {
+          "@type": "Action",
+          name: "Call an MCP tool (JSON-RPC 2.0 over Streamable HTTP)",
+          target: {
+            "@type": "EntryPoint",
+            urlTemplate: MCP_HTTP_URL,
+            httpMethod: "POST",
+            contentType: "application/json",
+            encodingType: "application/json",
+          },
+        },
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": `${AGENTS_URL}#mcp-local`,
+        name: "@envelop/mcp-lp",
+        alternateName: "envelop-mcp-lp",
+        applicationCategory: "DeveloperApplication",
+        operatingSystem: "Node.js 20+ (macOS, Linux, Windows)",
+        description:
+          "Local MCP server that holds a dedicated operator key and signs: allocate, recenter, move liquidity between the manager's pools, claim and reinvest. It can never withdraw, change the price oracle or authorise another operator.",
+        installUrl: PLUGIN_MARKETPLACE_URL,
+        softwareHelp: { "@type": "CreativeWork", url: MCP_DOCS_URL },
+        provider: { "@id": `${SITE_URL}#organization` },
+        offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+      },
+      {
+        "@type": "CreativeWork",
+        "@id": `${AGENTS_URL}#skill`,
+        name: "envelop-mcp-lp agent skill",
+        description:
+          "Documentation an agent loads: what a Manager NFT is, how Stable differs from Volatile, what the fees are, and which steps only the NFT holder can do in the browser. It connects nothing and cannot move funds.",
+        url: SKILL_ZIP_URL,
+        encodingFormat: "application/zip",
+        about: { "@id": `${SITE_URL}#app` },
+      },
+    ],
   };
 }

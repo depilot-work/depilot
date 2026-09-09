@@ -7,7 +7,10 @@ import { SITE_URL } from "@config/app";
 // costs nothing and means a build that ever ships with the flag on still keeps it out of crawls.
 // `/create` is gone (it redirects to /app now). `/app` is deliberately NOT listed: it carries a
 // noindex header of its own, and disallowing it would stop a crawler ever reading that.
-const DISALLOW = ["/api/", "/manager/", "/pool/", "/position/", "/charts"];
+// `/mcp` and `/v2/` are the hosted read service's own surfaces — JSON-RPC and REST. A crawler that
+// follows them gets a 406 or a 404 and files it as a broken page; agents reach them through the URL
+// printed on the page and in llms.txt, and MCP clients do not read robots.txt at all.
+const DISALLOW = ["/api/", "/v2/", "/mcp", "/manager/", "/pool/", "/position/", "/charts"];
 
 // Explicitly welcome major AI crawlers on the public content (so they're never blocked by default).
 const AI_BOTS = [

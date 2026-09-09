@@ -24,7 +24,7 @@ You pick one when the Manager is created, and it cannot be changed afterwards. R
 
 1. Tokens on your wallet — start with the tokens you already hold, in your own wallet.
 2. Create & fund — create a Manager (an NFT), choose Stable or Volatile, and move tokens onto its balance.
-3. Deploy to Uniswap pools — open positions from idle balances across up to eight pools, in a single transaction.
+3. Deploy to Uniswap pools — open positions from idle balances across up to 32 pools, in a single transaction.
 4. Earn & compound fees — collect fees to the Manager, or (on Stable) reinvest them back into the position.
 5. Withdraw anytime — exit to the token you choose, sent to any address.
 
@@ -38,15 +38,18 @@ You pick one when the Manager is created, and it cannot be changed afterwards. R
 
 ## Using unisafe from an AI agent
 
-unisafe ships two things for agents, and they are useful separately.
+unisafe ships three things for agents, and they are useful separately. The order below is the order to try them in: the first needs nothing at all.
+
+The hosted MCP server is the entry point that costs nothing to set up: `https://unisafe.envelop.is/mcp`, HTTP transport, no install, no key, no configuration. It answers read and strategy questions — every position of a manager with its realised fees and timeline, who is authorized to operate it, which of that manager's pools pays best over the last complete day, and whether moving a position to one of them is worth the move. It reads an index built from the chain with Substreams and falls back to the Envelop history service and then to a log scan, saying in every answer which source served it and how current that source is. It holds no key and cannot sign: what it returns are numbers — a pool id, two ticks, an amount — never a transaction.
 
 The agent skill (`envelop-mcp-lp`) is documentation an agent loads: what a Manager NFT is, how a Stable manager (one frozen range per pool) differs from a Volatile one (ranges you choose and can recenter), what the fees are, which steps only the NFT holder can do in the browser, and the deep link for each. It needs no keys and no configuration, and it is the whole story on a client that cannot run a local process.
 
-The MCP server (`@envelop/mcp-lp`) is a local stdio process that turns the agent into an authorized operator: it reads the portfolio and proposes then executes allocate, recenter, claim fees and reinvest, signing with a dedicated operator key that stays on your machine. The contract is the boundary, not the server's restraint — an operator cannot withdraw funds, change the price oracle or authorize another operator, its swaps must be vouched for by the price oracle and fail closed otherwise, and one `setOperator(addr, false)` transaction from the owner revokes it. It requires Node 20 or newer on the machine where your keys live, so phone apps and remote-only MCP clients cannot run it.
+The local MCP server (`@envelop/mcp-lp`) is a stdio process that turns the agent into an authorized operator: it proposes and then executes allocate, recenter, moving a position between the manager's pools, claim fees and reinvest, signing with a dedicated operator key that stays on your machine. Reading moved out of it in version 1.0.0 — history, operators and pool ranking come from the hosted server above — so the half that holds the key makes no outbound call except to the chain, and a remote service cannot hand it a transaction to sign. The contract is the boundary, not the server's restraint — an operator cannot withdraw funds, change the price oracle or authorize another operator, its swaps must be vouched for by the price oracle and fail closed otherwise, and one `setOperator(addr, false)` transaction from the owner revokes it. It requires Node 20 or newer on the machine where your keys live, so phone apps and remote-only MCP clients cannot run it.
 
 How to install, by client:
 
-- Claude Code — one plugin brings the skill and the server, and updates arrive on their own: `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop`.
+- Any MCP client, hosted read server only — `claude mcp add --transport http envelop-lp-insight https://unisafe.envelop.is/mcp`, or just hand the agent that URL. Nothing to install, nothing that can move money.
+- Claude Code — one plugin brings the skill and the local server, and updates arrive on their own: `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop`.
 - Codex, Cursor and other agents — the skill: `npx skills add https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip`; register the server separately if you want it to act.
 - claude.ai and Claude Desktop — download https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip and upload it under Skills. The server cannot run there.
 
@@ -56,7 +59,7 @@ Q: What is unisafe?
 A: unisafe is an NFT-owned vault (a "Manager") that holds your tokens and earns fees by providing liquidity on Uniswap v4. A Stable manager holds stablecoins and earns auto-compounding fees in stablecoin pools; a Volatile manager runs any other Uniswap v4 pair, such as ETH/USDC. Whoever holds the Manager NFT controls the funds.
 
 Q: How does unisafe work?
-A: Create a Manager (minted as an NFT) and choose its type — Stable for pegged pairs, Volatile for any other Uniswap v4 pair. Fund it with tokens, deploy them to up to eight pools in a single transaction, then collect or compound the fees and withdraw to any address at any time.
+A: Create a Manager (minted as an NFT) and choose its type — Stable for pegged pairs, Volatile for any other Uniswap v4 pair. Fund it with tokens, deploy them to up to 32 pools in a single transaction, then collect or compound the fees and withdraw to any address at any time.
 
 Q: Stable or Volatile — which manager should I pick?
 A: Pick Stable if you want to earn on pegged pairs like USDC/USDT with the least upkeep: you set one price range per pool when the Manager is created, it stays fixed, each pool holds one position, and reinvest compounds the earned fees for you. Pick Volatile if you want to provide liquidity to any other Uniswap v4 pair — ETH/USDC, WBTC/USDC and so on: you choose the price range each time you allocate, you can hold several ranges in the same pool at once, and recenter moves a position to a new range in a single transaction. Volatile has no reinvest, so you compound by claiming fees and allocating them again. The trade-off is upkeep and risk: a volatile pair moves, so a position can drift out of its range and stop earning until you recenter, and holding both sides of a moving pair can end up worth less than simply holding the tokens — the app computes that impermanent loss for each position. The type is chosen when the Manager is created and cannot be changed afterwards, so if you want both, create one of each.
@@ -92,10 +95,10 @@ Q: Can I delegate management to an operator?
 A: Yes. The owner can authorize operator addresses to allocate, recenter, reinvest and claim fees on the Manager's behalf. An operator can never withdraw funds, change the price oracle or authorize another operator.
 
 Q: Can I use unisafe with an AI agent?
-A: Yes. unisafe ships an agent skill and an MCP (Model Context Protocol) server for clients such as Claude Code and Codex. The skill alone needs no keys and no configuration — install it and the agent can explain what a Manager is, how Stable differs from Volatile, what the fees are, and which steps you have to do yourself in the browser. Adding the MCP server lets the agent also place transactions as an authorized operator; it runs locally, so your operator key never leaves your machine. In Claude Code both arrive together as a plugin (add the unisafe marketplace, then install it, and updates come automatically); other agents install the skill with a single npx skills add command; on claude.ai you upload the skill folder as a zip.
+A: Yes, and the cheapest way needs nothing installed: point your agent at https://unisafe.envelop.is/mcp and it can read your positions, the fees they have earned, who is authorised to operate a manager, and which of that manager's pools pays best — that server holds no key and cannot sign anything. Second, the agent skill is documentation your agent loads: what a Manager is, how Stable differs from Volatile, what the fees are, and which steps you have to do yourself in the browser; it needs no keys either. Third, the local MCP server runs on your machine, holds a dedicated operator key and places the transactions once you authorise its address as an operator. In Claude Code the skill and the local server arrive together as a plugin; other agents install the skill with one npx skills add command; on claude.ai you upload the skill folder as a zip.
 
 Q: What can an AI agent do with my Manager, and what can it not do?
-A: An agent authorized as an operator can only move liquidity around inside the Manager: allocate idle balance, recenter a position, claim fees and reinvest them. It cannot withdraw funds to any address, change the price oracle, or authorize another operator — those are restricted to the NFT holder by the contract itself, not by the agent's good behaviour. Any swap the operator triggers must be vouched for by the price oracle and is rejected outright if it cannot be, and the owner revokes the agent at any time with a single setOperator transaction.
+A: An agent authorized as an operator can only move liquidity around inside the Manager: allocate idle balance, recenter a position, move a position from one of the Manager's pools into another, claim fees and reinvest them. It cannot withdraw funds to any address, change the price oracle, or authorize another operator — those are restricted to the NFT holder by the contract itself, not by the agent's good behaviour. Any swap the operator triggers must be vouched for by the price oracle and is rejected outright if it cannot be, and the owner revokes the agent at any time with a single setOperator transaction.
 
 Q: What is a Manager NFT?
 A: Each Manager is a singleton NFT. Transferring the NFT transfers control of all the tokens and positions it holds.
@@ -107,5 +110,6 @@ A: Each Manager is a singleton NFT. Transferring the NFT transfers control of al
 - Create a Volatile manager: https://unisafe.envelop.is/app?create=volatile
 - Envelop (team): https://envelop.is
 - Claude Code plugin marketplace: https://unisafe.envelop.is/.claude-plugin/marketplace.json
+- Hosted MCP server (read and strategy, no install, no keys): https://unisafe.envelop.is/mcp
 - Agent skill zip (claude.ai upload, npx skills add): https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip
 - Skill and MCP server docs: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp
