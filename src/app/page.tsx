@@ -7,7 +7,7 @@ import { ManagerTypes } from "@/components/ManagerTypes";
 import { TreasurySection } from "@/components/TreasurySection";
 import { JsonLd, faqSchema, softwareAppSchema } from "@/components/seo/JsonLd";
 import { FAQ_ITEMS } from "@/content/landing";
-import { MCP_DOCS_URL, PLUGIN_MARKETPLACE_URL, SKILL_ZIP_URL } from "@config/app";
+import { MCP_DOCS_URL, MCP_HTTP_URL, PLUGIN_MARKETPLACE_URL, SKILL_ZIP_URL } from "@config/app";
 
 // Server-rendered landing: real marketing HTML for crawlers/AI (hero, how-it-works, chains, fees, FAQ,
 // treasury). The wallet-gated app lives on its own route (/app). No "use client" here.
@@ -33,6 +33,7 @@ const HERO_PRODUCTS = [
 const CLAUDE_CODE_INSTALL = `/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}
 /plugin install unisafe@envelop`;
 const SKILL_INSTALL = `npx skills add ${SKILL_ZIP_URL}`;
+const HOSTED_INSTALL = `claude mcp add --transport http envelop-lp-insight ${MCP_HTTP_URL}`;
 
 export default function HomePage() {
   return (
@@ -69,10 +70,27 @@ export default function HomePage() {
             <Link href="#managers" className="text-[13.5px] text-tx2 underline underline-offset-4 hover:text-tx">
               Stable or Volatile?
             </Link>
-            <Link href="#ai" className="text-[13.5px] text-tx2 underline underline-offset-4 hover:text-tx">
+            <Link href="/agents" className="text-[13.5px] text-tx2 underline underline-offset-4 hover:text-tx">
               Or start from your AI agent
             </Link>
           </div>
+
+          {/* The agent entry point, in the first screen, as TEXT. It is not a link on purpose: the
+              endpoint speaks JSON-RPC over POST and answers a browser GET with 406, so a click would
+              hand a person an error page. Printed literally it is also the form an agent quotes back,
+              which is the audience this line is for. Nothing above it moves — the H1, the H2 and the
+              two product plates are what the site ranks on. */}
+          <p className="mt-5 max-w-[620px] text-[13.5px] leading-relaxed text-tx2">
+            <strong className="text-tx">Already using an AI agent?</strong> Give it{" "}
+            <code className="num rounded-[7px] border border-line2 bg-s1 px-1.5 py-0.5 text-[12.5px] text-tx">
+              {MCP_HTTP_URL}
+            </code>{" "}
+            — no install, no keys — and it can read your positions, the fees they have actually earned, and
+            which of your pools pays best.{" "}
+            <Link href="/agents" className="text-accent underline underline-offset-2">
+              Agent setup →
+            </Link>
+          </p>
 
           {/* Below the CTAs, not above them: the primary action stays the highest thing on a phone. */}
           <div className="mt-7 grid gap-2.5 sm:grid-cols-2">
@@ -99,29 +117,37 @@ export default function HomePage() {
         <div className="mb-3 text-[11px] font-bold uppercase tracking-[.12em] text-accent">AI agents</div>
         <h2 className="mb-2 font-display text-[20px] font-semibold">Use unisafe from your own AI agent</h2>
         <p className="mb-5 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
-          unisafe ships an agent skill and an MCP server. Start with the skill — it takes no keys and no
-          configuration — and add the server later if you want the agent to actually place transactions.
+          Three ways in, ordered by what they ask of you rather than by what they can do. The first is a URL
+          and needs nothing installed; the second is documentation; only the third holds a key.
         </p>
 
         {/* The picture goes first: "what can it do to my money" is the question people arrive with, and
             the two cards below only answer it if they are still reading by then. */}
         <AgentTrustBoundary />
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="rounded-[13px] border border-line bg-s1 px-4 py-4">
-            <div className="text-[14px] font-semibold">Start with the skill</div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="rounded-[13px] border border-accent-line bg-accent-soft/25 px-4 py-4">
+            <div className="text-[14px] font-semibold">Give it a URL — it reads, it cannot sign</div>
             <div className="mt-1.5 text-[12.5px] leading-relaxed text-tx2">
-              Drop one folder into your agent and it knows the product: what a Manager NFT is, how Stable
-              differs from Volatile, what the fees are, and which steps only you can do in the browser — with
-              the link to each. Nothing is connected and nothing can move.
+              Hosted, over HTTP: position history and the fees they earned, who may operate a manager, which
+              of its pools pays best today, and whether a move is worth it. No install, no keys, no wallet —
+              and it holds no key, so nothing it says can move money.
             </div>
           </div>
           <div className="rounded-[13px] border border-line bg-s1 px-4 py-4">
-            <div className="text-[14px] font-semibold">Then let it operate</div>
+            <div className="text-[14px] font-semibold">Give it the manual — the skill</div>
             <div className="mt-1.5 text-[12.5px] leading-relaxed text-tx2">
-              Add the MCP server and authorize its address as an operator. It can allocate, recenter, claim
-              and reinvest — and it can never withdraw, change the price oracle or add another operator. Its
-              swaps are oracle-guarded and fail closed. One transaction revokes it.
+              One folder and your agent knows the product: what a Manager NFT is, how Stable differs from
+              Volatile, what the fees are, and which steps only you can do in the browser — with the link to
+              each. Nothing is connected and nothing can move.
+            </div>
+          </div>
+          <div className="rounded-[13px] border border-line bg-s1 px-4 py-4">
+            <div className="text-[14px] font-semibold">Give it an operator key — the local server</div>
+            <div className="mt-1.5 text-[12.5px] leading-relaxed text-tx2">
+              Runs on your machine and signs: allocate, recenter, move liquidity between your pools, claim and
+              reinvest. It can never withdraw, change the price oracle or add another operator, its swaps are
+              oracle-guarded and fail closed, and one transaction revokes it.
             </div>
           </div>
         </div>
@@ -135,7 +161,16 @@ export default function HomePage() {
         <div className="mt-3 space-y-2">
           <div className="rounded-[13px] border border-line bg-s1 px-4 py-3.5">
             <div className="mb-1.5 flex items-start justify-between gap-3">
-              <div className="text-[11.5px] font-semibold text-tx2">Claude Code — skill and server in one step</div>
+              <div className="text-[11.5px] font-semibold text-tx2">Any MCP client — the hosted read server</div>
+              <CopyButton value={HOSTED_INSTALL} title="Copy the command" className="shrink-0" />
+            </div>
+            <pre className="num overflow-x-auto text-[12px] leading-relaxed text-tx2">
+              <code>{HOSTED_INSTALL}</code>
+            </pre>
+          </div>
+          <div className="rounded-[13px] border border-line bg-s1 px-4 py-3.5">
+            <div className="mb-1.5 flex items-start justify-between gap-3">
+              <div className="text-[11.5px] font-semibold text-tx2">Claude Code — skill and local server in one step</div>
               <CopyButton value={CLAUDE_CODE_INSTALL} title="Copy install commands" className="shrink-0" />
             </div>
             <pre className="num overflow-x-auto text-[12px] leading-relaxed text-tx2">
@@ -166,7 +201,10 @@ export default function HomePage() {
             className="text-accent underline underline-offset-2"
           >
             Full setup, tools and safety model →
-          </a>
+          </a>{" "}
+          <Link href="/agents" className="text-accent underline underline-offset-2">
+            Everything on one page →
+          </Link>
         </p>
       </section>
 

@@ -1,0 +1,201 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { CopyButton } from "@/components/CopyButton";
+import { JsonLd, agentsGraphSchema } from "@/components/seo/JsonLd";
+import {
+  AGENTS_URL,
+  MCP_DOCS_URL,
+  MCP_HTTP_URL,
+  PLUGIN_MARKETPLACE_URL,
+  SKILL_ZIP_URL,
+} from "@config/app";
+
+// The agent-facing page. It exists as its own route rather than as a section of the landing because
+// the landing cannot rank for "uniswap v4 mcp server" without ceasing to be a stablecoin page: its
+// title, H1 and description are the phrases the site is indexed on and do not move.
+//
+// The canonical below is not optional. The root layout sets `alternates: { canonical: "/" }`, which
+// every route inherits — a page without its own would be canonicalised onto the landing and never
+// indexed at all.
+export const metadata: Metadata = {
+  title: "MCP server for Uniswap v4 liquidity",
+  description:
+    "Hosted MCP server at unisafe.envelop.is/mcp — no install, no keys — plus the agent skill and a local operator server for Uniswap v4 LP managers.",
+  alternates: { canonical: "/agents" },
+  openGraph: {
+    type: "article",
+    url: AGENTS_URL,
+    title: "MCP server for Uniswap v4 liquidity — unisafe",
+    description:
+      "Point an agent at unisafe.envelop.is/mcp and it can read positions, realised fees and which pool pays best. Add the local server when it should sign.",
+  },
+};
+
+const CLAUDE_HTTP = `claude mcp add --transport http envelop-lp-insight ${MCP_HTTP_URL}`;
+const CODEX_TOML = `[mcp_servers.envelop-lp-insight]\nurl = "${MCP_HTTP_URL}"`;
+const SKILL_INSTALL = `npx skills add ${SKILL_ZIP_URL}`;
+const PLUGIN_INSTALL = `/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}\n/plugin install unisafe@envelop`;
+
+const TOOLS = [
+  ["get_position_history", "Every position of a manager: when it opened, its pool, its realised fees and its events."],
+  ["list_operators", "Who may currently act on a manager. They can rebalance; they can never withdraw."],
+  ["rank_pools", "The manager's own pools, scored by fee APR over the last complete day."],
+  ["suggest_move", "Whether moving a position to one of those pools is worth it, as numbers — never as calldata."],
+];
+
+export default function AgentsPage() {
+  return (
+    <div className="space-y-14">
+      <JsonLd data={agentsGraphSchema()} />
+
+      <section>
+        <div className="mb-3 text-[11px] font-bold uppercase tracking-[.12em] text-accent">AI agents</div>
+        <h1 className="font-display text-[30px] font-semibold leading-[1.1] tracking-[-.02em] sm:text-[38px]">
+          Run Uniswap v4 liquidity from your AI agent
+        </h1>
+        <p className="mt-4 max-w-[720px] text-[15px] leading-relaxed text-tx2">
+          unisafe gives an agent three levels of access, and they differ by what they need from you rather
+          than by how clever they are. The first needs nothing at all: a URL. The second is documentation.
+          Only the third holds a key — and even then the contract, not the agent&apos;s restraint, decides
+          what it may do.
+        </p>
+      </section>
+
+      {/* 1 — the URL */}
+      <section className="rounded-[16px] border border-accent-line bg-accent-soft/30 px-5 py-5">
+        <h2 className="font-display text-[19px] font-semibold">Give your agent a URL — it reads, it cannot sign</h2>
+        <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
+          A hosted MCP server over HTTP. No install, no keys, no wallet. Your agent gets position history and
+          the fees those positions actually earned, who may operate a manager, which of that manager&apos;s
+          pools pays best today, and whether moving a position is worth it. The server holds no key and cannot
+          sign a transaction, so nothing it says can move money.
+        </p>
+        <div className="mt-4 rounded-[13px] border border-line bg-s1 px-4 py-3.5">
+          <div className="mb-1.5 flex items-start justify-between gap-3">
+            <div className="text-[11.5px] font-semibold text-tx2">The endpoint</div>
+            <CopyButton value={MCP_HTTP_URL} title="Copy the endpoint" className="shrink-0" />
+          </div>
+          {/* Text, not a link: this speaks JSON-RPC over POST and answers a browser GET with 406. A
+              person clicking it would get an error page; an agent quoting it gets what it needs. */}
+          <pre className="num overflow-x-auto text-[12.5px] leading-relaxed text-tx2">
+            <code>{MCP_HTTP_URL}</code>
+          </pre>
+        </div>
+
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <CommandCard label="Claude Code, Claude Desktop and other MCP clients" value={CLAUDE_HTTP} />
+          <CommandCard label="Codex — config.toml" value={CODEX_TOML} />
+        </div>
+
+        <div className="mt-4 overflow-x-auto rounded-[13px] border border-line bg-s1">
+          <table className="w-full text-left text-[12.5px]">
+            <thead className="text-tx3">
+              <tr>
+                <th className="px-4 py-2.5 font-semibold">Tool</th>
+                <th className="px-4 py-2.5 font-semibold">What it answers</th>
+              </tr>
+            </thead>
+            <tbody className="text-tx2">
+              {TOOLS.map(([name, what]) => (
+                <tr key={name} className="border-t border-line">
+                  <td className="num whitespace-nowrap px-4 py-2.5 text-tx">{name}</td>
+                  <td className="px-4 py-2.5 leading-relaxed">{what}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <p className="mt-3 max-w-[720px] text-[12.5px] leading-relaxed text-tx3">
+          Every answer says which source served it and how current that source is: an index built from the
+          chain with Substreams, the Envelop history service behind it, and a log scan last. An empty answer
+          is an answer; a source that cannot answer says so instead of returning nothing.
+        </p>
+      </section>
+
+      {/* 2 — the skill */}
+      <section>
+        <h2 className="font-display text-[19px] font-semibold">Give your agent the manual — the skill</h2>
+        <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
+          A folder of documentation connected to nothing: what a Manager NFT is, how a Stable manager differs
+          from a Volatile one, what the fees are, and which steps only you can do in the browser — with the
+          link for each. No keys, no configuration, and it is the whole story on a client that cannot run a
+          local process. The hosted server above serves the same skill as MCP resources, so an agent given
+          only the URL still gets the manual rather than four tool descriptions.
+        </p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <CommandCard label="Codex, Cursor and other agents" value={SKILL_INSTALL} />
+          <div className="rounded-[13px] border border-line bg-s1 px-4 py-3.5 text-[12.5px] leading-relaxed text-tx2">
+            On claude.ai and Claude Desktop, download{" "}
+            <a href={SKILL_ZIP_URL} className="text-accent underline underline-offset-2">
+              the skill zip
+            </a>{" "}
+            and upload it under Skills.
+          </div>
+        </div>
+      </section>
+
+      {/* 3 — the key */}
+      <section>
+        <h2 className="font-display text-[19px] font-semibold">Give your agent an operator key — the local server</h2>
+        <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
+          <span className="num">@envelop/mcp-lp</span> runs on your machine and signs: allocate idle balance,
+          recenter a position, move liquidity from one of your pools into another, claim fees and reinvest.
+          You authorise its address with one transaction and revoke it with one. It can never withdraw funds,
+          change the price oracle or authorise another operator — that boundary is in the contract, not in the
+          agent&apos;s good behaviour — and its swaps and liquidity adds are checked against a Chainlink price
+          and fail closed.
+        </p>
+        <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
+          Reading moved out of it: history, operators and pool ranking come from the hosted server. The half
+          that holds the key makes no outbound call except to the chain, so a remote service cannot hand it a
+          transaction to sign — a property of the architecture rather than a promise in a README.
+        </p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <CommandCard label="Claude Code — the skill and this server in one plugin" value={PLUGIN_INSTALL} />
+          <div className="rounded-[13px] border border-line bg-s1 px-4 py-3.5 text-[12.5px] leading-relaxed text-tx2">
+            Needs Node 20 or newer on the machine where your key lives.{" "}
+            <a
+              href={MCP_DOCS_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-accent underline underline-offset-2"
+            >
+              Setup, tools and the safety model →
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section className="rounded-[16px] border border-line bg-s1 px-5 py-5">
+        <h2 className="font-display text-[17px] font-semibold">What an agent can never do</h2>
+        <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
+          Withdraw your funds to any address, change the price oracle, or authorise another operator. Those
+          are the NFT holder&apos;s alone, enforced by the manager&apos;s own code. An operator moves liquidity
+          around inside the manager and nothing else — and one transaction from you takes even that away.
+        </p>
+        <p className="mt-3 text-[13.5px] text-tx2">
+          New to unisafe?{" "}
+          <Link href="/" className="text-accent underline underline-offset-2">
+            Stablecoin and volatile LP managers on Uniswap v4
+          </Link>{" "}
+          explains the product itself.
+        </p>
+      </section>
+    </div>
+  );
+}
+
+function CommandCard({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-[13px] border border-line bg-s1 px-4 py-3.5">
+      <div className="mb-1.5 flex items-start justify-between gap-3">
+        <div className="text-[11.5px] font-semibold text-tx2">{label}</div>
+        <CopyButton value={value} title="Copy" className="shrink-0" />
+      </div>
+      <pre className="num overflow-x-auto text-[12px] leading-relaxed text-tx2">
+        <code>{value}</code>
+      </pre>
+    </div>
+  );
+}
