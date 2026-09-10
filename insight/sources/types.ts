@@ -9,7 +9,10 @@
  */
 
 /** Which source produced an answer. Ordered by preference, not by trust. */
-export type Provenance = "graph" | "oracle" | "chain";
+// Where an answer came from. "lens" is the contract's own view through UniLens — a single call that
+// cannot lag, available only for managers whose implementation exposes the getter; "chain" is a log
+// scan, which is what everything older leaves.
+export type Provenance = "graph" | "oracle" | "chain" | "lens";
 
 /** A source was skipped or failed, and why. Carried to the caller rather than logged and forgotten. */
 export type Degradation = {

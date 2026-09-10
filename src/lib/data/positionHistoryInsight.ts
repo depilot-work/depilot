@@ -22,8 +22,15 @@ export class InsightUnavailable extends Error {
   }
 }
 
-/** Which source inside lp-insight produced the answer. `scan` is its own last-resort log scan. */
-export type InsightSource = "graph" | "oracle" | "scan";
+/**
+ * Which source inside lp-insight produced the answer: the Substreams index, the Envelop history API,
+ * a log scan, or — for reads the contract can answer directly — the lens.
+ *
+ * These are the service's own names and have to match it exactly. They did not: this list said `scan`
+ * where the service says `chain`, so an answer served by a log scan would have been rejected here as
+ * an unknown source and the app would have gone to the oracle behind its back.
+ */
+export type InsightSource = "graph" | "oracle" | "chain" | "lens";
 
 export type InsightHistory = {
   source: InsightSource;
@@ -45,7 +52,7 @@ export function insightBase(): string {
   return (process.env.INSIGHT_URL || "https://unisafe.envelop.is").replace(/\/+$/, "");
 }
 
-const SOURCES: InsightSource[] = ["graph", "oracle", "scan"];
+const SOURCES: InsightSource[] = ["graph", "oracle", "chain", "lens"];
 
 /**
  * Every indexed position of one manager, or one position with `salt`.

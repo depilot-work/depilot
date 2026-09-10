@@ -1,4 +1,5 @@
-import type { Address } from "viem";
+import type { Address, PublicClient } from "viem";
+import { UniLensAbi } from "@abi/index";
 import { fetchOperators } from "@/lib/data/operators";
 import type { LogClient } from "@/lib/data/logScan";
 import { SourceUnavailable, type Source } from "./types.js";
@@ -7,14 +8,17 @@ import type { Queryer } from "./graphHistory.js";
 /**
  * Who may act on a manager.
  *
- * This is the read where an index earns its keep most obviously. On chain the answer cannot be asked
- * for at all: the deployed managers are non-upgradeable clones whose implementation predates
- * `operatorCount()`, so enumeration reverts. What is left is folding `OperatorSet` logs over the
- * manager's whole history — dozens of RPC calls, and wrong in the dangerous direction when a span is
- * dropped, because a missing `OperatorSet(op, false)` leaves the earlier `true` as the last word and a
- * **revoked operator is reported as still active**.
+ * Three sources, and the order is not the usual one. For a question about *current state* the contract
+ * is the answer, not a view of it: `UniLens.operators` is a single call and cannot be behind, so it
+ * goes first wherever it works — which is every manager created from the 2026-09-08 implementations
+ * onward (task_042 made the list public; before that it was `internal` and the call reverts).
  *
- * In SQL it is one ordered fold, and the answer carries the block it is current as of.
+ * Behind it the index, and behind that a log scan — which is where this read used to start, and why it
+ * failed in practice. On chain the older managers cannot be asked at all, so folding `OperatorSet` over
+ * the manager's whole history was the only route: dozens of RPC calls on a slow chain, thousands on a
+ * fast one, and wrong in the dangerous direction when a span is dropped, because a missing
+ * `OperatorSet(op, false)` leaves the earlier `true` as the last word and a **revoked operator is
+ * reported as still active**.
  */
 
 export type OperatorQuery = {
@@ -99,6 +103,50 @@ export function chainOperatorsSource(opts: {
       // behind this source to fall through to, and "these are the operators I could see" is more use to
       // a caller than nothing at all, as long as it never pretends to be the whole list.
       return { data: { operators: res.operators, partial: res.truncated } };
+    },
+  };
+}
+
+/**
+ * The contract's own list, through the lens: one call, current by construction, never partial.
+ *
+ * Reverts for a manager whose implementation predates the public getter — that is a real "this source
+ * cannot answer", not an outage, so it falls through to the index and then to the scan.
+ */
+export function lensOperatorsSource(opts: {
+  enabled: boolean;
+  clientFor: (chainId: number) => PublicClient | undefined;
+  lensFor: (chainId: number) => Address | undefined;
+}): Source<OperatorQuery, OperatorList> {
+  return {
+    name: "lens",
+    enabled: opts.enabled,
+
+    async fetch(q) {
+      const client = opts.clientFor(q.chainId);
+      const lens = opts.lensFor(q.chainId);
+      // "Could not ask" vs "asked and refused": a missing client or lens address is configuration —
+      // deterministic, nothing to retry — and so is a revert, which says this manager's code has no
+      // enumeration and never will.
+      if (!client) throw new SourceUnavailable(`no RPC configured for chain ${q.chainId}`, true);
+      if (!lens) throw new SourceUnavailable(`no UniLens address for chain ${q.chainId}`, true);
+
+      try {
+        const operators = (await client.readContract({
+          address: lens,
+          abi: UniLensAbi,
+          functionName: "operators",
+          args: [q.manager],
+        })) as readonly Address[];
+        return { data: { operators: [...operators], partial: false } };
+      } catch (e) {
+        // A revert here means this manager's code has no enumeration — permanent for that manager,
+        // so it is not worth retrying, and the trail should say which it was.
+        throw new SourceUnavailable(
+          `manager ${q.manager} does not expose an operator list (${e instanceof Error ? e.message.split("\n")[0] : "revert"})`,
+          true,
+        );
+      }
     },
   };
 }

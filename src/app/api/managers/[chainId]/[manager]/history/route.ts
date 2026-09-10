@@ -44,7 +44,7 @@ import { HISTORY_REVALIDATE_SECONDS } from "@config/discovery";
 // been told nothing about.
 type Answer = {
   positions: OraclePosition[];
-  source: "graph" | "oracle" | "scan";
+  source: "graph" | "oracle" | "chain" | "lens";
   indexedToBlock?: number;
   degraded: { source: string; reason: string }[];
   updatedAt: number;
