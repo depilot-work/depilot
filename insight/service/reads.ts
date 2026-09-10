@@ -15,7 +15,7 @@ import {
 } from "../sources/operators.js";
 import type { Answer } from "../sources/types.js";
 import { deploymentAddresses } from "@/lib/contracts";
-import { fromBlockFor, type Config } from "../config.js";
+import { fromBlockFor, maxLagBlocks, type Config } from "../config.js";
 
 /**
  * The reads this service offers, each assembled from its own cascade.
@@ -43,8 +43,31 @@ export function makeReads(opts: {
   // A `db` that is absent leaves the graph source out entirely rather than present-and-failing: a
   // deployment without a database is a deployment that reads from the oracle, not a degraded one, and
   // the degradation trail should not fill up with the same expected miss on every single request.
+  // Chain head, cached for a few seconds: every request would otherwise cost an extra RPC round trip
+  // just to learn a number that moves once a block.
+  const headCache = new Map<number, { at: number; head: bigint }>();
+  const headFor = async (chainId: number) => {
+    const hit = headCache.get(chainId);
+    if (hit && Date.now() - hit.at < 5_000) return hit.head;
+    const client = clients.get(chainId) as { getBlockNumber?: () => Promise<bigint> } | undefined;
+    if (!client?.getBlockNumber) return undefined;
+    const head = await client.getBlockNumber();
+    headCache.set(chainId, { at: Date.now(), head });
+    return head;
+  };
+
   const historySources = [
-    ...(db ? [graphHistorySource({ enabled: true, schemaFor, db })] : []),
+    ...(db
+      ? [
+          graphHistorySource({
+            enabled: true,
+            schemaFor,
+            db,
+            maxLagBlocksFor: (chainId) => maxLagBlocks(chainId, config.maxIndexLagSeconds),
+            headFor,
+          }),
+        ]
+      : []),
     oracleHistorySource({ enabled: config.oracle.enabled, baseUrl: config.oracle.baseUrl }),
     chainHistorySource({ enabled: config.chainScan, clientFor, fromBlockFor }),
   ];

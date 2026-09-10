@@ -130,3 +130,65 @@ describe("graph operators source", () => {
     expect(indexedToBlock).toBe(487_600_000);
   });
 });
+
+describe("graphHistorySource — staleness budget", () => {
+  const rows = (n: number) => ({ rows: Array.from({ length: n }, () => ({ n: "1" })) as never });
+  const db = (cursor: number): Queryer => ({
+    query: async (text: string) => {
+      if (text.includes("cursors")) return { rows: [{ block_num: String(cursor) }] } as never;
+      if (text.includes("manager_deployed")) return rows(1) as never;
+      return { rows: [] } as never;
+    },
+  });
+  const q = { chainId: 130, manager: MANAGER };
+
+  // The failure this exists for: a claim lands on chain, the sink stopped an hour earlier, and the
+  // index answers "no fees" as though that were the state of the world.
+  it("declines when the index is further behind than its budget", async () => {
+    const src = graphHistorySource({
+      enabled: true,
+      schemaFor: () => "uni",
+      db: db(58_287_067),
+      maxLagBlocksFor: () => 600,
+      headFor: async () => 58_290_363n,
+    });
+    await expect(src.fetch(q)).rejects.toThrow(/behind chain head/);
+  });
+
+  it("answers when it is inside the budget", async () => {
+    const src = graphHistorySource({
+      enabled: true,
+      schemaFor: () => "uni",
+      db: db(58_290_000),
+      maxLagBlocksFor: () => 600,
+      headFor: async () => 58_290_363n,
+    });
+    await expect(src.fetch(q)).resolves.toBeDefined();
+  });
+
+  // Failing to read the head makes the lag unmeasurable, not the index stale. Knocking the primary
+  // source out on an RPC hiccup would be a worse failure than the one being prevented.
+  it("still answers when the head cannot be read", async () => {
+    const src = graphHistorySource({
+      enabled: true,
+      schemaFor: () => "uni",
+      db: db(1),
+      maxLagBlocksFor: () => 600,
+      headFor: async () => {
+        throw new Error("RPC down");
+      },
+    });
+    await expect(src.fetch(q)).resolves.toBeDefined();
+  });
+
+  it("answers unchanged when no budget is configured for the chain", async () => {
+    const src = graphHistorySource({
+      enabled: true,
+      schemaFor: () => "uni",
+      db: db(1),
+      maxLagBlocksFor: () => undefined,
+      headFor: async () => 58_290_363n,
+    });
+    await expect(src.fetch(q)).resolves.toBeDefined();
+  });
+});

@@ -49,6 +49,17 @@ export function graphHistorySource(opts: {
   /** chainId → Postgres schema. A chain with no schema is a chain this index does not cover. */
   schemaFor: (chainId: number) => string | undefined;
   db: Queryer;
+  /**
+   * How far behind the chain this index may be and still answer, in blocks, per chain.
+   *
+   * Without this the index answers whatever it has, however old — which is exactly the failure the
+   * cascade's own comment warns about and does not otherwise prevent. It was found the obvious way: a
+   * claim landed on chain, the sink had stopped an hour earlier, and the answer came back from the
+   * index with an empty degradation trail and no fees.
+   */
+  maxLagBlocksFor?: (chainId: number) => number | undefined;
+  /** Chain head, for measuring that lag. Absent or failing means the lag cannot be measured. */
+  headFor?: (chainId: number) => Promise<bigint | undefined>;
 }): Source<HistoryQuery, OraclePosition[]> {
   return {
     name: "graph",
@@ -66,6 +77,31 @@ export function graphHistorySource(opts: {
       const head = await indexedToBlock(opts.db, schema);
       if (head === undefined) {
         throw new SourceUnavailable("the index has no cursor yet — nothing has been ingested", false);
+      }
+
+      // Behind by more than its budget is not an answer, it is a stale one, and a stale answer to
+      // "what has this position done" is indistinguishable from "nothing has happened". Fall through
+      // to a source that is current and say why.
+      //
+      // Failing to READ the head is different: it cannot make the index stale, only unmeasurable, so
+      // it must not knock out the primary source. Fail open, deliberately.
+      const budget = opts.maxLagBlocksFor?.(q.chainId);
+      if (budget !== undefined && opts.headFor) {
+        let chainHead: bigint | undefined;
+        try {
+          chainHead = await opts.headFor(q.chainId);
+        } catch {
+          chainHead = undefined;
+        }
+        if (chainHead !== undefined) {
+          const lag = chainHead - BigInt(head);
+          if (lag > BigInt(budget)) {
+            throw new SourceUnavailable(
+              `the index is ${lag} blocks behind chain head (${head} of ${chainHead}, budget ${budget})`,
+              false,
+            );
+          }
+        }
       }
 
       // Is this manager known to the index at all? It matters because an empty result has two very
