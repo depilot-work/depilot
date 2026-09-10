@@ -45,7 +45,12 @@ fi
 # The bundle inlines ~900 lines of planner/ABI code shared with the UI (see build.mjs), and the only
 # tests covering it live in the root project. A tag pipeline skips the root `test` job, so run it here
 # rather than publish code whose shared half was never exercised.
-( cd .. && npm run test:run )
+#
+# `app` and `mcp` only. The third vitest project, `insight`, covers a separate service this bundle does
+# not contain a line of, and its dependencies live in insight/node_modules — which this job does not
+# install (the `test` job does; see .gitlab-ci.yml). A bare `npm run test:run` therefore could not even
+# LOAD insight/indexDb.test.ts ("Cannot find package 'pg'"), and took the publish down with it.
+( cd .. && npm run test:run -- --project app --project mcp )
 
 npm run typecheck
 # The tag pipeline has no `changes:` rule, so mcp-typecheck does not run for it — without this line a tag
