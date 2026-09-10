@@ -34,6 +34,12 @@ export type Config = {
   oracle: { enabled: boolean; baseUrl: string };
   /** Falling back to a log scan is expensive; it is on by default but can be turned off outright. */
   chainScan: boolean;
+  /**
+   * How stale the index may be and still answer, in SECONDS of chain time. Blocks would need a
+   * different number per chain to mean the same thing — 600 blocks is ten minutes on Ethereum and ten
+   * minutes' worth is 600 blocks on Unichain only by coincidence.
+   */
+  maxIndexLagSeconds: number;
   chains: number[];
 };
 
@@ -63,6 +69,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       baseUrl: env.ENVELOP_API_URL?.trim() || "https://api.envelop.is",
     },
     chainScan: env.INSIGHT_CHAIN_SCAN !== "false",
+    // Ten minutes by default: long enough that a slow segment or a restart does not bounce every read
+    // onto the oracle, short enough that a person who just sent a transaction is not told it never
+    // happened. A sink that stops is caught in minutes rather than whenever someone notices.
+    maxIndexLagSeconds: Number(env.INSIGHT_MAX_LAG_SECONDS ?? 600),
     chains: Object.keys(CHAIN_BY_ID).map(Number),
   };
 }
@@ -103,4 +113,22 @@ export function fromBlockFor(chainId: number): bigint {
 
 export function isAddress(v: string): v is Address {
   return /^0x[0-9a-fA-F]{40}$/.test(v);
+}
+
+/**
+ * Nominal seconds per block, per chain — the conversion from a staleness budget in time to one in
+ * blocks. Approximate on purpose: this decides when to prefer a source, not what to show a user, and
+ * a chain drifting from its nominal rate moves the threshold by minutes, not by hours.
+ */
+const BLOCK_SECONDS: Record<number, number> = {
+  1: 12,
+  130: 1,
+  1301: 1,
+  8453: 2,
+  42161: 0.25,
+};
+
+export function maxLagBlocks(chainId: number, seconds: number): number | undefined {
+  const per = BLOCK_SECONDS[chainId];
+  return per ? Math.max(1, Math.round(seconds / per)) : undefined;
 }
