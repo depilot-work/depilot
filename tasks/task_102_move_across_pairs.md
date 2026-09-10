@@ -127,9 +127,33 @@ cd mcp && npm run typecheck && npm run check:skill
 `recenter.test.ts`, две policy-причины в `mcp/write.test.ts`, достижимость назначения в
 `insight/service/strategy.test.ts`.
 
-Регрессия на цепи (read-only, `https://mainnet.unichain.org`, блок 58292954, отправитель
-`0xB72993Eb…`): параметры для пула 1, собранные новой раскладкой, `eth_call` возвращает `0x`; старые —
-`ERC20: transfer amount exceeds balance`.
+Регрессия на цепи: настоящие `moveDestinations` + `planMove` прогнаны против живого состояния
+(read-only, `https://mainnet.unichain.org`, блок 58292954, менеджер `0x7C77e35F…`, позиция
+`0xab98ef8b…`, отправитель `0xB72993Eb…`), каждый результат закодирован и отправлен в `eth_call`:
+
+```
+configured pools: 8, offered destinations: 6
+    --   0x3258f413…  ETH/USDC     fee=500    (пул самой позиции)
+  OFFER  0x04b7dd02…  ETH/USD₮0    fee=500
+  OFFER  0xbd0f3a7c…  WBTC/USDC    fee=3000
+  OFFER  0x51f9d63d…  ETH/WBTC     fee=500
+    --   0x05dbb214…  WBTC/USD₮0   fee=500    ← упавший перенос: общих валют нет
+  OFFER  0xc4f39378…  USDC/HYPE    fee=500
+  OFFER  0x53b06f1b…  USDC/WBTC    fee=3000
+  OFFER  0x764afe9a…  ETH/WBTC     fee=500
+
+  0x04b7dd02…  idle0=0                 idle1=2699867  → OK
+  0xbd0f3a7c…  idle0=1121685268365683  idle1=0        → OK
+  0x51f9d63d…  idle0=0                 idle1=2699867  → OK
+  0xc4f39378…  idle0=1121685268365683  idle1=0        → OK
+  0x53b06f1b…  idle0=1121685268365683  idle1=0        → OK
+  0x764afe9a…  idle0=0                 idle1=2699867  → OK
+```
+
+До фикса на том же блоке ревертили **все шесть**. Пул `0x05dbb214…` из списка ушёл, а не «стал
+падать по-другому». Строки `idle*` — это то, что UI показывает предупреждением: перенос в
+`0xc4f39378…` (USDC/HYPE) законен, но несёт ~0.1% стоимости позиции, остальное ждёт свободным
+балансом.
 
 ## Что этим не закрыто
 
