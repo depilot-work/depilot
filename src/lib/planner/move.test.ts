@@ -127,6 +127,21 @@ describe("planMove", () => {
     expect(p.add.swapPriceLimit).toBeGreaterThan(0n);
   });
 
+  // The mirror of the above: a range above the live price wants token0, so the pre-swap buys it.
+  it("credits the bought side when the pre-swap runs the other way", () => {
+    const swapAmountIn = 100_000n;
+    const p = planMove(
+      source(),
+      { key: KEY, tickLower: -60, tickUpper: 60, sqrtPriceX96: AT_PARITY },
+      { preSwap: { zeroForOne: false, swapAmountIn } },
+    );
+    const out = estimateSwapOut(AT_PARITY, false, swapAmountIn, KEY.fee);
+    expect(p.add.zeroForOne).toBe(false);
+    expect(p.add.amount1Desired).toBeLessThan(900_000n);
+    expect(p.add.amount0Desired).toBeGreaterThan(1_000_000n);
+    expect(p.add.amount0Desired).toBeLessThanOrEqual(1_000_000n + out);
+  });
+
   it("refuses a swap larger than the side it is selling", () => {
     expect(() =>
       planMove(
