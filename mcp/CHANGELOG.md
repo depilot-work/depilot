@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — a move now has to be fundable
+## 1.1.0 — a move now has to be fundable
 
 `propose_move` built its add from the source position's `amount0`/`amount1` copied slot-for-slot into the
 destination pool. The two pools are two different pairs, so that retyped one token's units as another's;
