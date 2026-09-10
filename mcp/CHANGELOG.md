@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased — a move now has to be fundable
+
+`propose_move` built its add from the source position's `amount0`/`amount1` copied slot-for-slot into the
+destination pool. The two pools are two different pairs, so that retyped one token's units as another's;
+the ratio still matched the destination's price, nothing downstream noticed, and the transaction reverted
+on-chain settling a currency the manager holds none of. On a manager whose eight pools are eight distinct
+pairs, that was every move.
+
+- The freed principal now crosses to the destination **by currency address**. A currency the destination
+  does not trade is not declared — it lands on the manager as an idle balance, and the plan reports it
+  under `idle`.
+- Two new policy reasons: `move_no_shared_currency` (the destination trades neither of the position's
+  currencies, so there is nothing to fund the add with) and `move_destination_price_unavailable` (no live
+  price for the destination; the old code fell back to the *source* pool's price, which prices the pair
+  being left behind).
+- The balancing pre-swap in `propose_move` and `propose_recenter` is now bounded by the leg's own
+  `swapPriceLimit`. Past that bound the swap partially fills and the manager answers `SwapSlippage` —
+  what a rebalancing swap does in a thin pool.
+- `insight/suggest_move` no longer recommends a pool the position cannot be moved into, and says when a
+  better-paying one exists but shares no currency with it.
+
 ## 1.0.0 — the read side moved out
 
 **Breaking.** Three tools are gone from this server. They did not disappear: they moved to a hosted MCP

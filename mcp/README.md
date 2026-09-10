@@ -370,7 +370,7 @@ Every chain-specific tool takes `chainId` (see `list_chains`).
 | `use_wallet` | wallet | Hot-swap the signer on every chain |
 | `propose_allocate` | build+sim | Size legs, simulate `allocate`/`allocateFrom`, return plan + intentId |
 | `propose_recenter` | build+sim | Volatile-only; simulate `recenter` (new range, same pool) |
-| `propose_move` | build+sim | Volatile-only; simulate `moveLiquidity` — free a position and re-deploy it in another of the manager's pools, in one transaction |
+| `propose_move` | build+sim | Volatile-only; simulate `moveLiquidity` — free a position and re-deploy it in another of the manager's pools, one that shares a currency with it, in one transaction |
 | `propose_claim_fees` | build+sim | Simulate `claimFees(salt)` |
 | `propose_reinvest` | build+sim | Stable-only; simulate `reinvest(leg)` |
 | `execute_<op>(intentId)` | policy+resim | Re-simulate at the current block, enforce limits, broadcast on the intent's own chain |
