@@ -44,6 +44,40 @@ describe("recenterPreSwap", () => {
     expect(s?.zeroForOne).toBe(false);
     expect(s!.swapAmountIn).toBeGreaterThan(0n);
   });
+
+  // The leg's own `swapPriceLimit` scales √P by the slippage figure, so a pre-swap that moves the price
+  // further than that partially fills and the manager answers SwapSlippage. That is what a rebalancing
+  // swap does in a thin pool, and nothing used to bound it for an owner.
+  describe("bounded by the leg's own price limit", () => {
+    const freed = { amount0: 1_000_000n, amount1: 0n, sqrtPriceX96: Q };
+    const unbounded = () => recenterPreSwap(freed, -600, 600)!.swapAmountIn;
+
+    it("clamps the swap in a pool too thin to absorb it", () => {
+      const s = recenterPreSwap(freed, -600, 600, { poolLiquidity: 1_000_000n, priceLimitBps: 50 })!;
+      expect(s.clamped).toBe(true);
+      expect(s.swapAmountIn).toBeLessThan(unbounded());
+    });
+
+    it("leaves the swap alone when the pool is deep enough", () => {
+      const s = recenterPreSwap(freed, -600, 600, { poolLiquidity: 10n ** 12n, priceLimitBps: 50 })!;
+      expect(s.clamped).toBe(false);
+      expect(s.swapAmountIn).toBe(unbounded());
+    });
+
+    it("bounds nothing without a liquidity read — an absent limit, not a zero one", () => {
+      const s = recenterPreSwap(freed, -600, 600, { priceLimitBps: 50 })!;
+      expect(s.clamped).toBe(false);
+      expect(s.swapAmountIn).toBe(unbounded());
+    });
+
+    // Both bounds exist for different reasons; whichever is tighter is the one that must apply.
+    it("takes the tighter of the price limit and the operator spot guard", () => {
+      const poolLiquidity = 10n ** 9n;
+      const priceOnly = recenterPreSwap(freed, -600, 600, { poolLiquidity, priceLimitBps: 50 })!;
+      const both = recenterPreSwap(freed, -600, 600, { poolLiquidity, priceLimitBps: 50, spotToleranceBps: 5 })!;
+      expect(both.swapAmountIn).toBeLessThan(priceOnly.swapAmountIn);
+    });
+  });
 });
 
 const pos = (over: Partial<PositionView> = {}): PositionView =>

@@ -2,7 +2,8 @@ import type { Address, Hex } from "viem";
 import { feeAprLast24h } from "@/lib/valuation";
 import { fetchPool, rangeAroundTick, type PoolStats } from "@/lib/data/pools";
 import { poolIdOf } from "@/lib/planner/allocate";
-import type { ManagerConfig, PositionView } from "@/lib/types";
+import { sharesCurrency } from "@/lib/planner/currency";
+import type { ManagerConfig, PoolKey, PositionView } from "@/lib/types";
 
 /**
  * The strategy side: which of a manager's pools is currently paying best, and whether that is worth
@@ -15,6 +16,11 @@ import type { ManagerConfig, PositionView } from "@/lib/types";
  * suggestion that named the highest-yielding pool on the chain would look smarter and be useless, so
  * the candidate set is read from the manager itself, not from a market-wide ranking.
  *
+ * **And only pools that share a currency with the position.** A move re-deploys what the position
+ * frees; a destination trading neither of its two tokens can only owe what the manager does not hold.
+ * The ranking still lists every pool — the number is real and worth seeing — but a pool that cannot be
+ * moved into is not a suggestion.
+ *
  * **This returns numbers, never calldata.** The suggestion is `poolId`, ticks and an amount; turning
  * that into a transaction happens in the local server that holds the key, which re-derives every one of
  * them against chain state and passes them through the same policy and oracle guard as a hand-written
@@ -23,6 +29,8 @@ import type { ManagerConfig, PositionView } from "@/lib/types";
 
 export type RankedPool = {
   poolId: Hex;
+  /** The pool's key — what decides whether a given position can actually be moved into it. */
+  key: PoolKey;
   fee: number;
   tickSpacing: number;
   symbol0?: string;
@@ -93,6 +101,7 @@ export async function rankPools(
     }
     ranked.push({
       poolId,
+      key: pool.key,
       fee: stats.fee,
       tickSpacing: stats.tickSpacing,
       symbol0: stats.symbol0,
@@ -141,6 +150,7 @@ const CAVEATS = [
   "Fee APR is measured over the last complete day, not forecast — a pool that paid well yesterday may not today.",
   "Fees already earned are realised by the move, not carried: the destination starts from zero.",
   "The comparison ignores impermanent loss and any price divergence between the two pools.",
+  "Only the currency the two pools share re-deploys. If they share one, the other side lands on the manager as an idle balance and stops earning until it is allocated or swapped.",
   "The destination range is a symmetric default around the live tick; a narrower range earns more while it stays in range and nothing once it leaves.",
   "Moving costs gas and briefly crosses the spread on any pre-swap the destination needs.",
 ];
@@ -164,7 +174,11 @@ export async function suggestMove(
 
   const ranking = await rankPools(chainId, manager, deps);
   const current = ranking.ranked.find((p) => p.poolId.toLowerCase() === currentPoolId.toLowerCase());
-  const best = ranking.ranked[0];
+  // The ranking keeps every pool; the candidates are the ones this position can actually reach. The
+  // current pool shares both currencies with itself, so the "already in the best pool" branch below
+  // still fires when it should.
+  const reachable = ranking.ranked.filter((p) => sharesCurrency(position.key, p.key));
+  const best = reachable[0];
 
   const from = {
     salt,
@@ -174,10 +188,21 @@ export async function suggestMove(
   };
 
   if (!best) {
-    return { chainId, manager, from, holdReason: "no pool in this manager could be scored", ranking, caveats: CAVEATS };
+    const reason = ranking.ranked.length
+      ? "no scored pool in this manager shares a currency with this position, so there is nothing it can be moved into"
+      : "no pool in this manager could be scored";
+    return { chainId, manager, from, holdReason: reason, ranking, caveats: CAVEATS };
   }
   if (best.poolId.toLowerCase() === currentPoolId.toLowerCase()) {
-    return { chainId, manager, from, holdReason: "the position is already in the best-paying pool of this manager", ranking, caveats: CAVEATS };
+    // "Best of what it can reach" and "best in the manager" are different claims, and reporting the
+    // second when only the first is true reads as "nothing better exists" when something better does.
+    const betterButUnreachable = ranking.ranked.find(
+      (p) => (p.feeAprPct ?? 0) > (best.feeAprPct ?? 0) && !sharesCurrency(position.key, p.key),
+    );
+    const holdReason = betterButUnreachable
+      ? `the position is already in the best-paying pool it can reach; ${betterButUnreachable.poolId} pays more but shares no currency with it, so a move could not be funded`
+      : "the position is already in the best-paying pool of this manager";
+    return { chainId, manager, from, holdReason, ranking, caveats: CAVEATS };
   }
   if (current?.feeAprPct === undefined) {
     // Without a figure for where it is now there is no gain to measure. Refusing beats comparing

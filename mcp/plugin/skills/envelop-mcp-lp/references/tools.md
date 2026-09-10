@@ -121,10 +121,20 @@ oracle checks at two different prices, and leaves the capital deployed nowhere i
 and cannot be added to — the contract reverts `UnknownPool` for anything else, so a "better pool" found
 elsewhere on the chain is not a destination this operation can reach. Refused with `pool_not_configured`.
 
+`toPoolId` must also **share at least one currency** with the position. A move re-deploys what the
+position frees and nothing else, so a destination trading neither of its tokens can only owe a token the
+manager does not hold, and the unlock dies settling it. Refused with `move_no_shared_currency`. Where the
+two pools share one currency the move works, but only that side re-deploys: the other is taken onto the
+manager's balance and sits idle until it is allocated or swapped. The plan reports it under `idle` —
+worth repeating to the human, because a "move" that carries 2% of a position is not what they pictured.
+
 Omit the ticks and the position keeps its current **width**, re-centred on the destination pool's price.
-`autoBalance` computes the pre-swap the destination range needs; it executes **in the destination pool**
-and goes through the oracle guard like any other operator swap. Omit `liquidity` to move the whole
-position. Moving into the pool the position is already in is refused with `move_same_pool` — that is
+That needs the destination's live price; without one (no StateView on the chain) the call is refused with
+`move_destination_price_unavailable` rather than sized against the source pool's price, which prices the
+pair being left behind. `autoBalance` computes the pre-swap the destination range needs; it executes **in
+the destination pool** and goes through the oracle guard like any other operator swap. Omit `liquidity`
+to move the whole position. Moving into the pool the position is already in is refused with
+`move_same_pool` — that is
 what `recenter` is for.
 
 **`propose_claim_fees`** — `chainId`, `manager`, `salt`. No swap, no oracle needed.

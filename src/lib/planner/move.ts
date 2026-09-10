@@ -2,6 +2,7 @@ import type { Hex } from "viem";
 import type { ManagerPool, PoolKey, PositionView } from "@/lib/types";
 import { estimateSwapOut, planVolatileAllocLeg, type VolatileAllocLeg } from "./volatileAllocate";
 import { recenterPreSwap } from "./recenter";
+import { sharesCurrency, slotOf } from "./currency";
 
 // VolatileLPManager.moveLiquidity param builder: free a position in one pool and re-deploy it in
 // another, in one transaction.
@@ -11,14 +12,21 @@ import { recenterPreSwap } from "./recenter";
 // recenter re-adds from the freed deltas the contract itself measures, while a move goes through the
 // ordinary allocate path, which sizes the add from `amount*Desired` supplied by the caller. So the
 // caller has to predict what the position will free — and then be a little conservative about it.
+//
+// Predicting it means re-labelling it. The two pools are two different pairs, so "what the position
+// frees" and "what the add may spend" are amounts of different tokens, and the crossing has to be made
+// by address — see `freedForDestination`.
 
 export type MoveParams = {
   fromSalt: Hex;
   liquidity: bigint;
   add: VolatileAllocLeg;
+  /** Freed principal the destination pool does not trade, in the SOURCE pool's slots. */
+  idle0: bigint;
+  idle1: bigint;
 };
 
-export type MoveSource = Pick<PositionView, "salt" | "liquidity" | "amount0" | "amount1">;
+export type MoveSource = Pick<PositionView, "salt" | "key" | "liquidity" | "amount0" | "amount1">;
 
 export type MoveDestination = {
   key: PoolKey;
@@ -28,7 +36,46 @@ export type MoveDestination = {
   sqrtPriceX96: bigint;
   /** Override the deterministic (pool, range) salt to open a second position at the same range. */
   salt?: Hex;
+  /** Active liquidity of the DESTINATION pool — bounds the balancing pre-swap. Absent ⇒ unbounded. */
+  liquidity?: bigint;
+  /** Oracle spot tolerance, for an OPERATOR move only. Absent ⇒ the owner's swap, which is not gated. */
+  spotToleranceBps?: number;
 };
+
+/**
+ * The freed principal, re-labelled by the destination pool's slots.
+ *
+ * A `PoolKey` orders its currencies by address, so a token sitting in slot 1 of the source can be slot 0
+ * of the destination — or absent from it. Carrying the amounts across by slot instead of by address is
+ * what turned a move of 0.0011 ETH into a declared 5.6 million WBTC: the ratio still matched the
+ * destination's price, so nothing downstream noticed, and the unlock died settling a currency the
+ * manager holds none of.
+ *
+ * A currency the destination does not trade contributes nothing to the add. It is not lost: the unlock
+ * leaves it as a positive delta, `_settleManaged` takes it onto the manager's balance, and the next
+ * allocate (or an idle swap) picks it up. It is returned as `idle*` so the caller can say so.
+ */
+export function freedForDestination(
+  source: PoolKey,
+  freed0: bigint,
+  freed1: bigint,
+  dest: PoolKey,
+): { amount0: bigint; amount1: bigint; idle0: bigint; idle1: bigint } {
+  const slots = [slotOf(dest, source.currency0), slotOf(dest, source.currency1)] as const;
+  const freed = [freed0, freed1] as const;
+  let amount0 = 0n;
+  let amount1 = 0n;
+  for (let i = 0; i < 2; i++) {
+    if (slots[i] === 0) amount0 += freed[i];
+    else if (slots[i] === 1) amount1 += freed[i];
+  }
+  return {
+    amount0,
+    amount1,
+    idle0: slots[0] === undefined ? freed0 : 0n,
+    idle1: slots[1] === undefined ? freed1 : 0n,
+  };
+}
 
 /**
  * How much of the freed principal to actually declare as the add.
@@ -70,27 +117,44 @@ export function planMove(
     throw new Error(`Position ${position.salt} holds ${position.liquidity}, cannot move ${liquidity}.`);
   }
 
+  if (!sharesCurrency(position.key, destination.key)) {
+    throw new Error("The destination pool trades neither of this position's currencies.");
+  }
+
   // A partial move frees that fraction of each side. Integer maths, floor — consistent with shading
   // the declared amounts down rather than up.
   const freed0 = (position.amount0 * liquidity) / position.liquidity;
   const freed1 = (position.amount1 * liquidity) / position.liquidity;
+
+  // Everything past this line is in the DESTINATION's slots. The re-labelling has to happen before the
+  // balancing swap is chosen: that swap answers "what does the destination range want", and asking it
+  // with the source pool's amounts balances against a pair that is not being entered.
+  const carried = freedForDestination(position.key, freed0, freed1, destination.key);
 
   let preSwap = opts.preSwap;
   if (!preSwap && opts.autoBalance) {
     // Priced against the DESTINATION pool, because that is where the swap runs and what its range
     // wants. Using the source pool's price here would balance for the range being left behind.
     preSwap = recenterPreSwap(
-      { amount0: freed0, amount1: freed1, sqrtPriceX96: destination.sqrtPriceX96 },
+      { amount0: carried.amount0, amount1: carried.amount1, sqrtPriceX96: destination.sqrtPriceX96 },
       destination.tickLower,
       destination.tickUpper,
+      {
+        poolLiquidity: destination.liquidity,
+        spotToleranceBps: destination.spotToleranceBps,
+        // The swap the leg carries is bounded by `swapPriceLimit`, derived from the same slippage
+        // figure; a pre-swap larger than that bound partially fills and the manager answers
+        // SwapSlippage. Sizing it here is the difference between a smaller rebalance and a revert.
+        priceLimitBps: opts.slippageBps ?? 50,
+      },
     );
   }
 
   // The add is sized from what the manager holds AFTER the pre-swap, not before it. The allocate path
   // takes `amount*Desired` at face value: leave them at the pre-swap figures and the sold side is
   // declared twice — once as itself and once as what it turned into.
-  let desired0 = freed0;
-  let desired1 = freed1;
+  let desired0 = carried.amount0;
+  let desired1 = carried.amount1;
   if (preSwap && preSwap.swapAmountIn > 0n) {
     const out = estimateSwapOut(
       destination.sqrtPriceX96,
@@ -122,17 +186,19 @@ export function planMove(
     preSwap,
   });
 
-  return { fromSalt: position.salt, liquidity, add };
+  return { fromSalt: position.salt, liquidity, add, idle0: carried.idle0, idle1: carried.idle1 };
 }
 
 /**
  * The pools a position may be moved into: the manager's own, minus the one it is already in, minus any
- * whose price could not be read.
+ * whose price could not be read, minus any that trades neither of the position's currencies.
  *
- * Both exclusions are the difference between an option and a revert. `moveLiquidity` can only name a
- * pool fixed into the manager at creation — the contract answers `UnknownPool` otherwise — and a
+ * All three exclusions are the difference between an option and a revert. `moveLiquidity` can only name
+ * a pool fixed into the manager at creation — the contract answers `UnknownPool` otherwise — and a
  * destination with no live price cannot be sized against, so the planner could not produce an add for
- * it. Offering either would be offering a failure.
+ * it. The third is the one this list used to offer: a move funds its add out of what the source frees
+ * and nothing else, so a destination with no currency in common can only ever owe a token the manager
+ * does not hold. Offering any of them would be offering a failure.
  */
 export function moveDestinations(
   pools: readonly ManagerPool[] | undefined,
@@ -140,5 +206,7 @@ export function moveDestinations(
   poolId: (k: PoolKey) => string,
 ): ManagerPool[] {
   const from = poolId(source).toLowerCase();
-  return (pools ?? []).filter((p) => poolId(p.key).toLowerCase() !== from && !!p.sqrtPriceX96);
+  return (pools ?? []).filter(
+    (p) => poolId(p.key).toLowerCase() !== from && !!p.sqrtPriceX96 && sharesCurrency(source, p.key),
+  );
 }

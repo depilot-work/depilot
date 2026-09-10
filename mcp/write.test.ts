@@ -4,6 +4,7 @@ import type { ChainConfig } from "./config.js";
 import { computeIntentId, IntentStore, type Intent } from "./intents.js";
 import { PolicyError, PolicyGuard } from "./policy.js";
 import { Writer } from "./write.js";
+import { poolIdOf } from "@/lib/planner/allocate";
 
 // execute() is the only place in this server that spends real money, and its ordering is the whole
 // safety property. It used to broadcast, THEN record the op, THEN delete the intent — so anything
@@ -261,5 +262,76 @@ describe("execute — the refusals that DO mean nothing happened", () => {
     const { writer, store, intent } = harness();
     await reasonOf(() => writer.execute(intent.id, "allocate"));
     expect(store.get(intent.id)?.broadcast).toBeUndefined();
+  });
+});
+
+// propose_move refusals that happen before any transaction is built.
+//
+// A move funds its add out of what the source position frees and nothing else. Aimed at a pool with no
+// currency in common it can only owe a token the manager does not hold — which is how the 2026-09-10
+// attempt reached the chain and reverted. These are policy reasons, not simulation failures: they are
+// knowable from the manager's own configuration.
+describe("proposeMove refuses what cannot be funded", () => {
+  const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
+  const USDT = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address;
+  const WBTC = "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f" as Address;
+  const ZERO_ADDR = "0x0000000000000000000000000000000000000000" as Address;
+  const poolKey = (c0: Address, c1: Address) => ({ currency0: c0, currency1: c1, fee: 500, tickSpacing: 10, hooks: ZERO_ADDR });
+
+  const SOURCE = poolKey(USDC, USDT);
+  const FOREIGN = poolKey(WBTC, "0x1111111111111111111111111111111111111111" as Address);
+  const SHARED = poolKey(USDT, "0x2222222222222222222222222222222222222222" as Address);
+
+  function moveWriter(opts: { pools: ReturnType<typeof poolKey>[]; hasSource?: boolean }) {
+    const reader = {
+      async findPosition() {
+        return {
+          salt: SALT,
+          key: SOURCE,
+          tickLower: -60,
+          tickUpper: 60,
+          liquidity: 1_000_000n,
+          openedAt: 0n,
+          sqrtPriceX96: 1n << 96n,
+          amount0: 1_000_000n,
+          amount1: 1_000_000n,
+          fees0: 0n,
+          fees1: 0n,
+        };
+      },
+      async managerConfig() {
+        return { pools: opts.pools.map((key) => ({ key, sqrtPriceX96: 1n << 96n, liquidity: 10n ** 12n })) };
+      },
+      async poolPrice() {
+        return opts.hasSource === false
+          ? { poolId: "0x" as Hex, hasSource: false as const, sqrtPriceX96: 0n, tick: 0, lpFee: 0, liquidity: undefined }
+          : { poolId: "0x" as Hex, hasSource: true as const, sqrtPriceX96: 1n << 96n, tick: 0, lpFee: 500, liquidity: 10n ** 12n };
+      },
+    };
+    const store = new IntentStore();
+    return new Writer({ chain: { id: 42161 }, publicClient: {}, walletClient: { account: {} } } as never, reader as never, chainCfg, store, new PolicyGuard(chainCfg));
+  }
+
+  const idOf = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      return "no-error";
+    } catch (e) {
+      return e instanceof PolicyError ? e.reason : `not-a-policy-error: ${String(e)}`;
+    }
+  };
+
+  it("refuses a destination that shares no currency with the position", async () => {
+    const writer = moveWriter({ pools: [SOURCE, FOREIGN] });
+    const toPoolId = poolIdOf(FOREIGN) as Hex;
+    expect(await idOf(() => writer.proposeMove({ manager: MANAGER, salt: SALT, toPoolId }))).toBe("move_no_shared_currency");
+  });
+
+  it("refuses a destination whose live price cannot be read, rather than sizing against the source's", async () => {
+    const writer = moveWriter({ pools: [SOURCE, SHARED], hasSource: false });
+    const toPoolId = poolIdOf(SHARED) as Hex;
+    expect(await idOf(() => writer.proposeMove({ manager: MANAGER, salt: SALT, toPoolId }))).toBe(
+      "move_destination_price_unavailable",
+    );
   });
 });

@@ -17,6 +17,7 @@ import {
 } from "@/lib/planner/allocate";
 import { freeSaltForRange, planVolatileAllocLeg, positionOnRange, type VolatileAllocLeg } from "@/lib/planner/volatileAllocate";
 import { planMove } from "@/lib/planner/move";
+import { sharesCurrency } from "@/lib/planner/currency";
 import {
   defaultRecenterRange,
   planRecenter,
@@ -236,6 +237,12 @@ export class Writer {
         { amount0: pos.amount0, amount1: pos.amount1, sqrtPriceX96: pos.sqrtPriceX96 },
         range.lower,
         range.upper,
+        // The leg's own swapPriceLimit comes from this same slippage figure, and a pre-swap larger than
+        // that bound partially fills — the manager then answers SwapSlippage.
+        {
+          poolLiquidity: price.liquidity,
+          priceLimitBps: input.slippageBps ?? this.cfg.policy.defaultSlippageBps,
+        },
       );
     }
 
@@ -307,18 +314,31 @@ export class Writer {
         "The destination is the pool the position is already in. To change its range in place, use recenter.",
       );
     }
+    // A move funds its add out of what the source position frees and nothing else. Share no currency
+    // and the add can only owe a token the manager does not hold, so the unlock dies settling it.
+    if (!sharesCurrency(pos.key, target.key)) {
+      throw new PolicyError(
+        "move_no_shared_currency",
+        `The destination trades ${target.key.currency0}/${target.key.currency1}, the position holds ${pos.key.currency0}/${pos.key.currency1}. A move re-deploys what the position frees, so the two pools must share at least one currency.`,
+      );
+    }
 
     // Priced against the DESTINATION pool: the pre-swap runs there, and its range is what the balance
     // has to suit.
     const price = await this.reader.poolPrice(target.key);
+    if (!price.hasSource) {
+      throw new PolicyError(
+        "move_destination_price_unavailable",
+        `No live price for the destination pool ${input.toPoolId} (this chain has no StateView configured). Sizing the add against the source pool's price would size it for the pair being left behind.`,
+      );
+    }
     const spacing = target.key.tickSpacing;
-    const destTick = price.hasSource ? price.tick : Math.round((pos.tickLower + pos.tickUpper) / 2);
     const range =
       input.tickLower !== undefined && input.tickUpper !== undefined
         ? { lower: input.tickLower, upper: input.tickUpper }
         : // Same width, re-centred on the destination price — the closest analogue to what recenter
           // does, and it keeps a deliberate choice of width across the move.
-          defaultRecenterRange(destTick, pos.tickLower, pos.tickUpper, spacing);
+          defaultRecenterRange(price.tick, pos.tickLower, pos.tickUpper, spacing);
 
     const params = planMove(
       pos,
@@ -326,8 +346,9 @@ export class Writer {
         key: target.key,
         tickLower: range.lower,
         tickUpper: range.upper,
-        sqrtPriceX96: price.hasSource ? price.sqrtPriceX96 : pos.sqrtPriceX96,
+        sqrtPriceX96: price.sqrtPriceX96,
         salt: input.toSalt,
+        liquidity: price.liquidity,
       },
       {
         liquidity: input.liquidity,
@@ -352,6 +373,9 @@ export class Writer {
       from: { salt: pos.salt, poolId: poolIdOf(pos.key), tickLower: pos.tickLower, tickUpper: pos.tickUpper },
       to: { poolId: input.toPoolId, salt: params.add.salt, tickLower: range.lower, tickUpper: range.upper },
       liquidity: params.liquidity,
+      // What the destination does not trade does not re-deploy: it lands on the manager's balance. The
+      // agent has to be able to see that a "move" carried only part of the position.
+      idle: { currency0: pos.key.currency0, amount0: params.idle0, currency1: pos.key.currency1, amount1: params.idle1 },
       params,
     });
   }

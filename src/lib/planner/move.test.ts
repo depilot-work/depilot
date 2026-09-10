@@ -1,16 +1,32 @@
 import { describe, expect, it } from "vitest";
 import type { Address, Hex } from "viem";
 import type { PoolKey } from "@/lib/types";
-import { moveDestinations, planMove, type MoveSource } from "./move";
+import { freedForDestination, moveDestinations, planMove, type MoveSource } from "./move";
 import { getSqrtRatioAtTick } from "./allocate";
 import { estimateSwapOut } from "./volatileAllocate";
 
+const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
+const FRAX = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address;
+const OTHER = "0xffffffffffffffffffffffffffffffffffffffff" as Address;
+const ZERO = "0x0000000000000000000000000000000000000000" as Address;
+
 const KEY: PoolKey = {
-  currency0: "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address,
-  currency1: "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address,
+  currency0: USDC,
+  currency1: FRAX,
   fee: 500,
   tickSpacing: 60,
-  hooks: "0x0000000000000000000000000000000000000000" as Address,
+  hooks: ZERO,
+};
+
+// Shares FRAX with KEY, but FRAX is its currency0 — the case a slot-wise copy gets wrong silently.
+const SLOT_SHIFTED: PoolKey = { currency0: FRAX, currency1: OTHER, fee: 500, tickSpacing: 60, hooks: ZERO };
+// Shares nothing with KEY.
+const FOREIGN: PoolKey = {
+  currency0: "0x1111111111111111111111111111111111111111" as Address,
+  currency1: "0x2222222222222222222222222222222222222222" as Address,
+  fee: 500,
+  tickSpacing: 60,
+  hooks: ZERO,
 };
 
 const SALT = ("0x" + "8c".repeat(32)) as Hex;
@@ -18,10 +34,48 @@ const AT_PARITY = getSqrtRatioAtTick(0);
 
 const source = (over: Partial<MoveSource> = {}): MoveSource => ({
   salt: SALT,
+  key: KEY,
   liquidity: 1_000_000n,
   amount0: 1_000_000n,
   amount1: 1_000_000n,
   ...over,
+});
+
+// The freed principal has to cross to the destination by currency address, not by slot. Getting this
+// wrong retypes wei of one token as raw units of another and every number downstream stays consistent.
+describe("freedForDestination", () => {
+  it("passes both sides through unchanged for the same pair at a different fee", () => {
+    expect(freedForDestination(KEY, 10n, 20n, { ...KEY, fee: 3000 })).toEqual({
+      amount0: 10n,
+      amount1: 20n,
+      idle0: 0n,
+      idle1: 0n,
+    });
+  });
+
+  it("follows the shared currency into the slot it occupies at the destination", () => {
+    // FRAX is the source's currency1 and the destination's currency0.
+    expect(freedForDestination(KEY, 10n, 20n, SLOT_SHIFTED)).toEqual({
+      amount0: 20n,
+      amount1: 0n,
+      idle0: 10n,
+      idle1: 0n,
+    });
+  });
+
+  it("declares nothing for a destination that trades neither currency", () => {
+    expect(freedForDestination(KEY, 10n, 20n, FOREIGN)).toEqual({
+      amount0: 0n,
+      amount1: 0n,
+      idle0: 10n,
+      idle1: 20n,
+    });
+  });
+
+  it("compares addresses case-insensitively", () => {
+    const upper = { ...KEY, currency0: USDC.toUpperCase() as Address, fee: 3000 };
+    expect(freedForDestination(KEY, 10n, 20n, upper)).toEqual({ amount0: 10n, amount1: 20n, idle0: 0n, idle1: 0n });
+  });
 });
 
 describe("planMove", () => {
@@ -102,6 +156,38 @@ describe("planMove", () => {
     expect(p.add.swapAmountIn).toBeGreaterThan(0n);
     expect(p.add.zeroForOne).toBe(true);
   });
+
+  // The move that could not work: an ETH/USDC position aimed at WBTC/USDT. Nothing the position frees
+  // can pay for that add, and before this check the planner produced one anyway — declaring wei of ETH
+  // as raw units of WBTC, which the pool's own price ratio then made look plausible.
+  it("refuses a destination that trades neither of the position's currencies", () => {
+    expect(() =>
+      planMove(source(), { key: FOREIGN, tickLower: -60, tickUpper: 60, sqrtPriceX96: AT_PARITY }),
+    ).toThrow(/trades neither/);
+  });
+
+  it("declares only the shared side, and reports the rest as idle", () => {
+    const p = planMove(source(), { key: SLOT_SHIFTED, tickLower: -60, tickUpper: 60, sqrtPriceX96: AT_PARITY });
+    // FRAX (the source's currency1) is the destination's currency0; USDC does not travel.
+    expect(p.add.amount0Desired).toBeGreaterThan(990_000n);
+    expect(p.add.amount0Desired).toBeLessThan(1_000_000n);
+    expect(p.add.amount1Desired).toBe(0n);
+    expect(p.idle0).toBe(1_000_000n);
+    expect(p.idle1).toBe(0n);
+  });
+
+  // Guards the ordering: the balancing swap answers "what does the destination range want", so it has
+  // to see the re-labelled amounts. Fed the source's slots instead, an all-FRAX position looks like it
+  // already holds the token1 this range wants and no swap is planned at all.
+  it("auto-balances from the re-labelled amounts, not the source's slots", () => {
+    const p = planMove(
+      source({ amount0: 0n, amount1: 2_000_000n }),
+      { key: SLOT_SHIFTED, tickLower: -6000, tickUpper: -3000, sqrtPriceX96: AT_PARITY },
+      { autoBalance: true },
+    );
+    expect(p.add.swapAmountIn).toBeGreaterThan(0n);
+    expect(p.add.zeroForOne).toBe(true);
+  });
 });
 
 describe("moveDestinations", () => {
@@ -115,14 +201,37 @@ describe("moveDestinations", () => {
   // Stand-in for poolIdOf: the identity that matters here is "same key, same id".
   const id = (k: PoolKey) => `${k.currency0}-${k.currency1}-${k.fee}`.toUpperCase();
 
+  // Shares currency1 with key(...), in the other slot.
+  const shifted: PoolKey = {
+    currency0: "0x2222222222222222222222222222222222222222",
+    currency1: "0x3333333333333333333333333333333333333333",
+    fee: 100,
+    tickSpacing: 60,
+    hooks: "0x0000000000000000000000000000000000000000",
+  };
+  // Shares nothing.
+  const foreign: PoolKey = { ...shifted, currency0: "0x4444444444444444444444444444444444444444", fee: 200 };
+
   const pools = [
     { key: key(500), sqrtPriceX96: 1n },
     { key: key(3000), sqrtPriceX96: 2n },
     { key: key(10_000) }, // configured, but its price was never read
+    { key: shifted, sqrtPriceX96: 3n },
+    { key: foreign, sqrtPriceX96: 4n },
   ];
 
   it("excludes the pool the position is already in", () => {
-    expect(moveDestinations(pools, key(500), id).map((p) => p.key.fee)).toEqual([3000]);
+    expect(moveDestinations(pools, key(500), id).map((p) => p.key.fee)).toEqual([3000, 100]);
+  });
+
+  // The list used to offer every other pool. A move funds its add out of what the source frees, so a
+  // destination with no currency in common can only ever owe a token the manager does not hold.
+  it("excludes a pool that trades neither of the position's currencies", () => {
+    expect(moveDestinations(pools, key(500), id).some((p) => p.key.fee === 200)).toBe(false);
+  });
+
+  it("keeps a pool that shares one currency, whichever slot it sits in", () => {
+    expect(moveDestinations(pools, key(500), id).some((p) => p.key.fee === 100)).toBe(true);
   });
 
   // A destination with no live price cannot be sized against — the planner has nothing to compute the
@@ -133,7 +242,7 @@ describe("moveDestinations", () => {
 
   it("matches ids case-insensitively, so a checksummed key is still the same pool", () => {
     const upper = { ...key(500), currency0: key(500).currency0.toUpperCase() as `0x${string}` };
-    expect(moveDestinations(pools, upper, (k) => id(k).toLowerCase()).map((p) => p.key.fee)).toEqual([3000]);
+    expect(moveDestinations(pools, upper, (k) => id(k).toLowerCase()).map((p) => p.key.fee)).toEqual([3000, 100]);
   });
 
   it("is empty when the manager has only the pool the position sits in", () => {

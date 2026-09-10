@@ -2,7 +2,7 @@
 name: envelop-mcp-lp
 description: Use for Envelop unisafe (unisafe.envelop.is) Uniswap v4 LP managers — both explaining the product to someone meeting it for the first time (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through the two MCP servers — envelop-mcp-lp (local, holds the operator key: allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and envelop-lp-insight (hosted, no key: position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it) — or installing and connecting either. Trigger on "unisafe", "manager NFT", "what is a manager", "recenter", "allocate", "move liquidity", "claim fees", "reinvest", "LP position", "position history", "which pool pays best", or any envelop-mcp-lp / envelop-lp-insight tool call.
 metadata:
-  version: 4.0.0
+  version: 4.1.0
   audience: agents operating live on-chain LP positions
   server: envelop-mcp-lp (@envelop/mcp-lp)
   package: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
@@ -123,7 +123,11 @@ propose_<op>(chainId, …)  →  show the human the decoded plan  →  execute_<
   pools**. Use it instead of withdraw-then-allocate, which costs two transactions, two settlement passes
   and two oracle checks, and leaves the capital deployed nowhere in between. The destination must be one
   of the manager's configured pools; that set is fixed at creation, so a better pool found elsewhere on
-  the chain is not reachable and saying so is the honest answer. Omit ticks to keep the current width
+  the chain is not reachable and saying so is the honest answer. It must also **share a currency** with
+  the position: a move funds its add out of what the position frees, so a destination trading neither of
+  its tokens can only owe what the manager does not hold. Sharing one currency works and moves that side;
+  the other lands on the manager as idle (`idle` in the plan) and stops earning until it is allocated or
+  swapped. Omit ticks to keep the current width
   re-centred on the destination price. To decide *whether* to move, ask the hosted server first:
   `insight/rank_pools` scores the manager's pools, `insight/suggest_move` says if the gap is worth it and
   returns the numbers — never calldata — that go into `propose_move`, which re-derives every one of them.

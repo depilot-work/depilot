@@ -91,10 +91,16 @@ Say which chain and manager, what was refused, and the one action that unblocks 
 it (you, the human, or the manager's owner). A `reason` or `errorName` quoted verbatim is worth more to
 them than a paraphrase.
 
-## Cross-pool move (`propose_move`) — three more policy reasons
+## Cross-pool move (`propose_move`) — five more policy reasons
 
 | `reason` | What happened | What to do |
 |---|---|---|
 | `move_volatile_only` | `moveLiquidity` was proposed on a Stable manager. Stable holds each position between bounds fixed at init and has no cross-pool operation. | Say so. There is no equivalent on Stable. |
 | `pool_not_configured` | The destination is not one of this manager's pools. The set is fixed when the manager is created and cannot be added to — the contract reverts `UnknownPool` for anything else. | Read `get_manager_config` and pick from `pools`. A better pool found elsewhere on the chain is not reachable, and saying so is the honest answer. |
 | `move_same_pool` | The destination is the pool the position is already in. | Use `propose_recenter` — changing a position's range inside its pool is what that is for. |
+| `move_no_shared_currency` | The destination trades neither of the position's two currencies. A move funds its add out of what the position frees, so there is nothing to pay with — the unlock would die settling a token the manager holds none of. | Pick a destination that shares a currency. Changing pair entirely takes two transactions: the contract allows one pre-swap and only in the destination pool. |
+| `move_destination_price_unavailable` | The destination's live price could not be read (this chain has no StateView configured), and the add cannot be sized without it. | Say the chain is missing a price source. Do not fall back to the source pool's price — it prices the pair being left behind. |
+
+A move between pools that share **one** currency does work, but only that side re-deploys. The other
+lands on the manager as an idle balance and stops earning until it is allocated or swapped. The plan
+reports it under `idle`; that is worth telling the human rather than leaving in the JSON.

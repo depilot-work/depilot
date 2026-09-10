@@ -71,17 +71,36 @@ export class Reader {
   }
 
   // Live pool price via StateView.getSlot0(poolId). hasSource=false when the chain has no StateView.
+  //
+  // Active liquidity rides along because every caller that sizes a pre-swap needs it: it is the only
+  // thing that turns "the price may move N bps" into "the swap may be this large", and without it the
+  // planners cap nothing.
   async poolPrice(key: PoolKey) {
     const stateView = this.addrs.stateView;
     const poolId = poolIdOf(key);
-    if (!stateView) return { poolId, hasSource: false as const, sqrtPriceX96: 0n, tick: 0, lpFee: 0 };
-    const [sqrtPriceX96, tick, , lpFee] = (await this.client.readContract({
-      address: stateView,
-      abi: StateViewAbi,
-      functionName: "getSlot0",
-      args: [poolId],
-    })) as readonly [bigint, number, number, number];
-    return { poolId, hasSource: true as const, sqrtPriceX96, tick, lpFee };
+    if (!stateView) {
+      return { poolId, hasSource: false as const, sqrtPriceX96: 0n, tick: 0, lpFee: 0, liquidity: undefined };
+    }
+    const [slot0, liquidity] = await Promise.all([
+      this.client.readContract({
+        address: stateView,
+        abi: StateViewAbi,
+        functionName: "getSlot0",
+        args: [poolId],
+      }) as Promise<readonly [bigint, number, number, number]>,
+      // A pool with no StateView entry is impossible here (getSlot0 just answered), but a read can still
+      // fail on a flaky endpoint; an absent bound is the honest answer, not a zero one.
+      (
+        this.client.readContract({
+          address: stateView,
+          abi: StateViewAbi,
+          functionName: "getLiquidity",
+          args: [poolId],
+        }) as Promise<bigint>
+      ).catch(() => undefined),
+    ]);
+    const [sqrtPriceX96, tick, , lpFee] = slot0;
+    return { poolId, hasSource: true as const, sqrtPriceX96, tick, lpFee, liquidity };
   }
 
   // Operator-guard status. Since the 2026-09-04 audit this is not only about swaps: an operator's

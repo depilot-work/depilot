@@ -14,6 +14,7 @@ import { defaultRecenterRange } from "@/lib/planner/recenter";
 import { fmtAmount, fmtPrice, priceAtTick, tickFromSqrtPriceX96 } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
 import { poolIdOf } from "@/lib/planner/allocate";
+import { poolLiquidityFor } from "@/lib/managerView";
 import type { ManagerPool, PositionView } from "@/lib/types";
 
 // Move a position into ANOTHER of the manager's pools, in one transaction: free it here, swap what
@@ -100,15 +101,20 @@ export function MoveModal({
           tickLower: lower,
           tickUpper: upper,
           sqrtPriceX96: destination.sqrtPriceX96,
+          liquidity: poolLiquidityFor(pools, destination.key),
+          // Only an operator is measured against the spot bound; the owner's own swap is not gated, so
+          // capping theirs would just leave the new position unbalanced for no reason.
+          spotToleranceBps: isOwner ? undefined : ref.maxSpotDeviationBps,
         },
         { slippageBps: Number(slippage) || 50, autoBalance: true },
       );
     } catch {
-      // The planner refuses impossible moves (nothing to move, a balancing swap larger than the
-      // position frees). That is a disabled button with the reason below, not a thrown render.
+      // The planner refuses impossible moves (nothing to move, a destination that trades neither of the
+      // position's currencies, a balancing swap larger than the position frees). That is a disabled
+      // button with the reason below, not a thrown render.
       return undefined;
     }
-  }, [position, destination, lower, upper, slippage]);
+  }, [position, destination, lower, upper, slippage, pools, isOwner, ref.maxSpotDeviationBps]);
 
   if (!position) return null;
 
@@ -129,6 +135,22 @@ export function MoveModal({
   const swapFrom = swap ? (swap.zeroForOne ? to0 : to1) : undefined;
   const swapTo = swap ? (swap.zeroForOne ? to1 : to0) : undefined;
 
+  // A destination that shares only one currency re-deploys only that side. The other is not lost — the
+  // unlock leaves it as a credit and the manager takes it onto its own balance — but it stops earning,
+  // and on a pair that overlaps in the small side that can be nearly the whole position. Valued in the
+  // SOURCE pool's token1, so the share needs no external price feed.
+  const srcPrice = (Number(position.sqrtPriceX96) / 2 ** 96) ** 2;
+  const freedValue = Number(position.amount1) + Number(position.amount0) * srcPrice;
+  const idleValue = plan ? Number(plan.idle1) + Number(plan.idle0) * srcPrice : 0;
+  const carriedPct = plan && freedValue > 0 ? Math.max(0, 1 - idleValue / freedValue) * 100 : undefined;
+  const idle = !plan
+    ? undefined
+    : plan.idle0 > 0n
+      ? { amount: plan.idle0, token: from0 }
+      : plan.idle1 > 0n
+        ? { amount: plan.idle1, token: from1 }
+        : undefined;
+
   return (
     <Modal open={open} onClose={onClose}>
       <div className="flex items-center justify-between border-b border-line px-6 py-4">
@@ -146,8 +168,9 @@ export function MoveModal({
       <div className="space-y-5 p-6">
         {destinations.length === 0 ? (
           <Notice>
-            This manager has no other pool with a readable price to move into. Pools are fixed when a
-            manager is created.
+            This manager has no other pool that trades {from0.symbol} or {from1.symbol} and has a
+            readable price. A move re-deploys what this position frees, so the destination has to share a
+            currency with it — and pools are fixed when a manager is created.
           </Notice>
         ) : (
           <>
@@ -215,6 +238,12 @@ export function MoveModal({
                   }
                 />
                 <Row k="New range (ticks)" v={<span className="num">{lower} … {upper}</span>} />
+                {carriedPct !== undefined && (
+                  <Row
+                    k="Carrying"
+                    v={<span className="num">{carriedPct.toFixed(carriedPct >= 99.95 ? 0 : 1)}% of the position</span>}
+                  />
+                )}
                 {swap && swapFrom && swapTo ? (
                   <Row
                     k="Balancing swap"
@@ -237,6 +266,16 @@ export function MoveModal({
         )}
 
         {!rangeValid && destinations.length > 0 && <Notice tone="danger">Lower tick must be below upper.</Notice>}
+
+        {idle && (
+          <Notice tone="warn">
+            The destination does not trade {idle.token.symbol}, so{" "}
+            <span className="num">{fmtAmount(idle.amount, idle.token.decimals, 6)}</span> {idle.token.symbol}
+            {carriedPct !== undefined && <> — {(100 - carriedPct).toFixed(1)}% of the position</>} stays on
+            the manager as an idle balance instead of being re-deployed. The next allocate picks it up, or
+            swap it into a destination currency first.
+          </Notice>
+        )}
 
         {noOracle && (
           <Notice tone="warn">

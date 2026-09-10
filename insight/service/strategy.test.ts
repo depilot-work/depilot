@@ -170,4 +170,47 @@ describe("suggestMove", () => {
       suggestMove(42161, MANAGER, "0x" + "11".repeat(32) as Hex, { lens: lensWith([500, 3000]), stats: goodAndBad }),
     ).rejects.toThrow(/No open position/);
   });
+
+  // The pool paying best is not necessarily one this position can reach. A move re-deploys what the
+  // position frees, so a destination sharing no currency with it can only ever owe a token the manager
+  // does not hold — and suggesting it is how a proposal that cannot be executed gets built.
+  describe("only pools this position can be moved into", () => {
+    const F0 = "0x1111111111111111111111111111111111111111" as Address;
+    const F1 = "0x2222222222222222222222222222222222222222" as Address;
+    const HOOKS = "0x0000000000000000000000000000000000000000" as Address;
+    const foreign = { currency0: F0, currency1: F1, fee: 3000, tickSpacing: 60, hooks: HOOKS };
+    // Shares USDT with the position's pool, in the other slot.
+    const shared = { currency0: F1, currency1: C1, fee: 3000, tickSpacing: 60, hooks: HOOKS };
+
+    const lensWithOther = (other: typeof foreign): LensReader => ({
+      async managerConfig() {
+        return {
+          pools: [key(500), other].map((k) => ({ key: k, sqrtPriceX96: 0n, liquidity: 0n })),
+        } as unknown as ManagerConfig;
+      },
+      async positions() {
+        return [
+          { salt: SALT, key: key(500), tickLower: -60, tickUpper: 60, liquidity: 717932n },
+        ] as unknown as readonly PositionView[];
+      },
+    });
+
+    const poorHereRichThere = async (_c: number, poolId: string) =>
+      poolId === POOL_LOW
+        ? stats({ fee: 500, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 10 }] })
+        : stats({ fee: 3000, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 500 }] });
+
+    it("holds when the best-paying pool trades neither of the position's currencies", async () => {
+      const s = await suggestMove(42161, MANAGER, SALT, { lens: lensWithOther(foreign), stats: poorHereRichThere });
+      expect(s.move).toBeUndefined();
+      expect(s.holdReason).toMatch(/shares no currency/);
+      // The ranking still shows it. The number is real; it is the move that is impossible.
+      expect(s.ranking.ranked[0].poolId).toBe(poolIdOf(foreign));
+    });
+
+    it("suggests a better pool that shares one currency, whichever slot it sits in", async () => {
+      const s = await suggestMove(42161, MANAGER, SALT, { lens: lensWithOther(shared), stats: poorHereRichThere });
+      expect(s.move?.toPoolId).toBe(poolIdOf(shared));
+    });
+  });
 });

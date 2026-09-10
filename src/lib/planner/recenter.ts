@@ -55,10 +55,18 @@ export function recenterPreSwap(
   freed: { amount0: bigint; amount1: bigint; sqrtPriceX96: bigint },
   newLower: number,
   newUpper: number,
-  // The spot guard runs on the price this very swap produces, and its tolerance is tighter than the
-  // swap's own. Given the pool's active liquidity and that tolerance, the swap is capped so the
-  // operation cannot reject its own add — the audit's R-7. Absent either number, nothing is capped.
-  guard?: { poolLiquidity?: bigint; spotToleranceBps?: number },
+  // Two bounds, both needing the pool's active liquidity to be expressed as an input amount:
+  //
+  // `spotToleranceBps` — the oracle spot guard, which runs on the price this very swap produces and is
+  // tighter than the swap's own tolerance, so an operation can execute its swap perfectly and then be
+  // rejected for the price it made (the audit's R-7). Operators only; the owner is not gated.
+  //
+  // `priceLimitBps` — the leg's own `swapPriceLimit`, which scales √P by the slippage figure and so
+  // allows the price to move about twice that. Past it the swap partially fills and the manager answers
+  // SwapSlippage, which is what a rebalancing swap does in a thin pool. Applies to everyone.
+  //
+  // Absent liquidity, or absent both tolerances, nothing is capped.
+  guard?: { poolLiquidity?: bigint; spotToleranceBps?: number; priceLimitBps?: number },
 ): { zeroForOne: boolean; swapAmountIn: bigint; clamped: boolean } | undefined {
   const sp = Number(freed.sqrtPriceX96) / 2 ** 96; // sqrt(price)
   if (!(sp > 0)) return undefined;
@@ -81,12 +89,14 @@ export function recenterPreSwap(
   const need1 = value * (1 - r0);
 
   const capped = (zeroForOne: boolean, amount: number) => {
-    const limit = maxPreSwapIn({
-      liquidity: guard?.poolLiquidity,
-      sqrtPriceX96: freed.sqrtPriceX96,
-      zeroForOne,
-      toleranceBps: guard?.spotToleranceBps ?? 0,
-    });
+    const bound = (toleranceBps: number, use?: number) =>
+      maxPreSwapIn({ liquidity: guard?.poolLiquidity, sqrtPriceX96: freed.sqrtPriceX96, zeroForOne, toleranceBps, use });
+    const spot = bound(guard?.spotToleranceBps ?? 0);
+    // √P moves by the slippage figure, so the price may move by twice it; `use` keeps a margin for the
+    // liquidity the swap crosses into, which the single-tick identity does not model.
+    const priceLimit = bound(2 * (guard?.priceLimitBps ?? 0), 0.9);
+    const limits = [spot, priceLimit].filter((l): l is bigint => l !== undefined);
+    const limit = limits.length ? limits.reduce((a, b) => (a < b ? a : b)) : undefined;
     return { zeroForOne, ...clampPreSwap(BigInt(Math.floor(amount)), limit) };
   };
 
