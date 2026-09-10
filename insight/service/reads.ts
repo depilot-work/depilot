@@ -6,8 +6,15 @@ import { resolve } from "../sources/cascade.js";
 import { graphHistorySource, type HistoryQuery, type Queryer } from "../sources/graphHistory.js";
 import { oracleHistorySource } from "../sources/oracleHistory.js";
 import { chainHistorySource } from "../sources/chainHistory.js";
-import { chainOperatorsSource, graphOperatorsSource, type OperatorList, type OperatorQuery } from "../sources/operators.js";
+import {
+  chainOperatorsSource,
+  graphOperatorsSource,
+  lensOperatorsSource,
+  type OperatorList,
+  type OperatorQuery,
+} from "../sources/operators.js";
 import type { Answer } from "../sources/types.js";
+import { deploymentAddresses } from "@/lib/contracts";
 import { fromBlockFor, type Config } from "../config.js";
 
 /**
@@ -31,6 +38,7 @@ export function makeReads(opts: {
   const { config, db, clients } = opts;
   const schemaFor = (chainId: number) => (db ? config.schemas[chainId] : undefined);
   const clientFor = (chainId: number) => clients.get(chainId);
+  const lensFor = (chainId: number) => deploymentAddresses(chainId).lens;
 
   // A `db` that is absent leaves the graph source out entirely rather than present-and-failing: a
   // deployment without a database is a deployment that reads from the oracle, not a degraded one, and
@@ -42,6 +50,10 @@ export function makeReads(opts: {
   ];
 
   const operatorSources = [
+    // The contract first, unlike every other read here: "who may act right now" is current state, and
+    // one lens call answers it without being able to lag. The index follows for the managers whose
+    // code cannot enumerate.
+    lensOperatorsSource({ enabled: true, clientFor: clientFor as never, lensFor }),
     ...(db ? [graphOperatorsSource({ enabled: true, schemaFor, db })] : []),
     // No oracle step: the Envelop history API deliberately exposes only position-scoped kinds
     // (fees, reinvest, recenter). Operators are a manager-wide fact and it has no route for them yet,

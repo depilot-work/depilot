@@ -517,13 +517,16 @@ function Field({
 
 // Wording, not jargon: a user reading a position's fees should not have to know what a Substreams
 // index is to know how much to trust the number.
-function sourceLabel(source: "graph" | "oracle" | "scan" | "chain", indexedToBlock?: number): string {
+function sourceLabel(source: "graph" | "oracle" | "chain" | "lens", indexedToBlock?: number): string {
   if (source === "graph") {
     return indexedToBlock !== undefined
       ? `From our index, current to block ${indexedToBlock.toLocaleString("en-US")}`
       : "From our index";
   }
   if (source === "oracle") return "From the Envelop history service";
-  if (source === "scan") return "Read from chain logs by the history service";
+  if (source === "lens") return "Read straight from the contract";
+  // The service's scan and the browser's are both log folds, but only one of them is bounded by this
+  // tab staying open, so they do not get the same caveat.
+  if (source === "chain") return "Read from chain logs by the history service";
   return "Read from chain logs in your browser — earlier history may be missing";
 }

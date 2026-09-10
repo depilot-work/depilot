@@ -18,8 +18,11 @@ import type { OracleHistoryEvent, OraclePosition } from "@/lib/data/positionHist
 // index, current to block N" and "from the oracle" are different promises to a person reading a
 // position's history, and until now the app made the stronger one silently.
 
-/** `graph` = the Substreams index, `oracle` = the Envelop history API, `scan` = lp-insight's own log scan. */
-export type HistorySource = "graph" | "oracle" | "scan";
+/**
+ * `graph` = the Substreams index, `oracle` = the Envelop history API, `chain` = lp-insight's own log
+ * scan, `lens` = read straight from the contract. The names are the service's, not ours.
+ */
+export type HistorySource = "graph" | "oracle" | "chain" | "lens";
 
 export type ManagerHistory = {
   source: HistorySource | "unsupported";
@@ -67,7 +70,7 @@ export async function fetchManagerHistoryFromApi(
     indexedToBlock?: unknown;
     degraded?: unknown;
   };
-  const answered = ["graph", "oracle", "scan"].includes(body.source as string);
+  const answered = ["graph", "oracle", "chain", "lens"].includes(body.source as string);
   if (!answered) {
     return UNSUPPORTED(typeof body.reason === "string" ? body.reason : "index cannot answer");
   }
