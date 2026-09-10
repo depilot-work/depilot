@@ -3,11 +3,12 @@ import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Address, Hex } from "viem";
-import { isAddress, loadConfig, makeClients } from "./config.js";
+import { isAddress, loadConfig, makeClients, maxLagBlocks } from "./config.js";
 import { openIndexDb } from "./indexDb.js";
 import { makeReads, historyToJson, operatorsToJson } from "./service/reads.js";
 import { makeLens } from "./service/lens.js";
 import { rankPools, suggestMove, type ContractClient } from "./service/strategy.js";
+import { indexedToBlock } from "./sources/graphHistory.js";
 import { NoSourceAnswered } from "./sources/types.js";
 import { SCHEME, SKILL_FILES, SKILL_TITLES, instructions, readSkillFile, skillDir } from "./skill.js";
 
@@ -200,7 +201,46 @@ async function handleHealth(res: ServerResponse) {
     index_configured: Boolean(index),
     index_reachable: probe ? probe.ok : null,
     ...(probe && !probe.ok ? { index_error: probe.error } : {}),
+    ...(index && probe?.ok ? { chains: await indexLag(index) } : {}),
   });
+}
+
+/**
+ * How far behind each indexed chain is, from outside the process.
+ *
+ * A sink that stops does not look broken from anywhere: the process may still be up (or restarting),
+ * the database answers, `/healthz` says ok, and reads keep succeeding from an hour-old view. That is
+ * how a stalled Unichain sink went an hour unnoticed on 2026-09-10 — the person who sent a transaction
+ * found it, not the monitoring.
+ *
+ * `stale` is the same judgement the read path makes, so a watchdog and an answer can never disagree
+ * about whether the index counts. A chain whose head cannot be read reports `stale: null` — unknown,
+ * which is not the same as healthy and must not be alerted on as if it were a stall.
+ */
+async function indexLag(db: NonNullable<typeof index>) {
+  const out: Record<string, unknown>[] = [];
+  for (const [id, schema] of Object.entries(config.schemas)) {
+    const chainId = Number(id);
+    const cursor = await indexedToBlock(db, schema).catch(() => undefined);
+    let head: number | undefined;
+    try {
+      head = Number(await clients.get(chainId)?.getBlockNumber());
+    } catch {
+      head = undefined;
+    }
+    const budget = maxLagBlocks(chainId, config.maxIndexLagSeconds);
+    const lag = cursor !== undefined && head !== undefined ? head - cursor : undefined;
+    out.push({
+      chain_id: chainId,
+      schema,
+      indexed_to_block: cursor ?? null,
+      head_block: head ?? null,
+      lag_blocks: lag ?? null,
+      budget_blocks: budget ?? null,
+      stale: lag === undefined || budget === undefined ? null : lag > budget,
+    });
+  }
+  return out;
 }
 
 function send(res: ServerResponse, status: number, body: unknown) {

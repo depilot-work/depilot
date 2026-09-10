@@ -161,7 +161,7 @@ export function graphHistorySource(opts: {
  * The sink's own cursor table is the honest answer to "how current is this": it is what the sink
  * commits alongside the rows, so it cannot claim a block whose rows are not there.
  */
-async function indexedToBlock(db: Queryer, schema: string): Promise<number | undefined> {
+export async function indexedToBlock(db: Queryer, schema: string): Promise<number | undefined> {
   const res = await db.query<{ block_num: string | number | null }>(
     `SELECT max(block_num) AS block_num FROM ${schema}.cursors`,
   );
