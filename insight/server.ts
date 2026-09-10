@@ -229,7 +229,14 @@ async function indexLag(db: NonNullable<typeof index>) {
       head = undefined;
     }
     const budget = maxLagBlocks(chainId, config.maxIndexLagSeconds);
-    const lag = cursor !== undefined && head !== undefined ? head - cursor : undefined;
+    // Clamped at zero, because the index legitimately runs AHEAD of this number: the sink is handed a
+    // block by Substreams before our own RPC will admit to having it, so `head - cursor` comes out at
+    // -1 or -2 several times a minute. A negative "how far behind" is not information anyone downstream
+    // wants to parse — it says the head source is the one lagging — and it breaks any consumer that
+    // reserves a sentinel for "no value". Both raw numbers stay above, so the inversion is still
+    // visible to anyone who cares.
+    const raw = cursor !== undefined && head !== undefined ? head - cursor : undefined;
+    const lag = raw === undefined ? undefined : Math.max(0, raw);
     out.push({
       chain_id: chainId,
       schema,
