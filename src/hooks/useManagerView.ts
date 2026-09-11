@@ -23,7 +23,7 @@ import { idleUsd as calcIdleUsd, positionsTvl } from "@/lib/valuation";
  */
 export function useManagerView(manager?: Address, chainId?: number, opts: { poll?: boolean } = {}) {
   const { address } = useAccount();
-  const infoQuery = useManagerInfo(manager, chainId);
+  const infoQuery = useManagerInfo(manager, chainId, { live: opts.poll });
   const positionsQuery = usePortfolio(manager, chainId, { poll: opts.poll });
   const info = infoQuery.data;
   const positions = positionsQuery.data;

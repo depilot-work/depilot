@@ -17,7 +17,14 @@ import { assembleManagerView, viewFromConfig } from "@/lib/managerView";
 // happy path from ~4 round-trips to one. Selectors are shared by Stable/Volatile, so one ABI reads both.
 // Returns the mapped ManagerView plus the raw `config` (product tag, decimals/symbol, live pool prices)
 // for callers that want the richer fields without another read.
-export function useManagerInfo(manager?: Address, chainId?: number) {
+/**
+ * `live` turns on refetch-on-window-focus for everything that can change under the page: the config
+ * call (which carries the idle balances) and the fallback's balance reads. Off by default, and the
+ * allocate/withdraw/deposit forms leave it off on purpose — having the numbers move while someone is
+ * typing against them is worse than slightly stale, the same reason `usePortfolio` gates its polling.
+ */
+export function useManagerInfo(manager?: Address, chainId?: number, opts: { live?: boolean } = {}) {
+  const onFocus = !!opts.live;
   const cid = chainId as SupportedChainId | undefined;
   const lens = chainId !== undefined ? deploymentAddresses(chainId).lens : undefined;
   // Candidates probed for *unmanaged* idle. Native leads the list: a manager with no native pool
@@ -36,7 +43,7 @@ export function useManagerInfo(manager?: Address, chainId?: number) {
     functionName: "managerConfig",
     args: manager ? [manager, extraTokens] : undefined,
     chainId: cid,
-    query: { enabled: !!lens && !!manager },
+    query: { enabled: !!lens && !!manager, refetchOnWindowFocus: onFocus },
   });
   const config = cfgQuery.data as ManagerConfig | undefined;
   // Only fall back to direct reads once the lens has actually failed (or there is no lens for the chain).
@@ -89,9 +96,13 @@ export function useManagerInfo(manager?: Address, chainId?: number) {
     contracts: erc20Idle.map(
       (address) => ({ abi: erc20Abi, address, functionName: "balanceOf", args: manager ? [manager] : undefined, chainId: cid }) as const,
     ),
-    query: { enabled: !!manager && useDirect && lists.isSuccess && erc20Idle.length > 0 },
+    query: { enabled: !!manager && useDirect && lists.isSuccess && erc20Idle.length > 0, refetchOnWindowFocus: onFocus },
   });
-  const native = useBalance({ address: hasNative && useDirect ? manager : undefined, chainId: cid });
+  const native = useBalance({
+    address: hasNative && useDirect ? manager : undefined,
+    chainId: cid,
+    query: { refetchOnWindowFocus: onFocus },
+  });
 
   const directReady = useDirect && meta.isSuccess && (sCount + pCount === 0 || lists.isSuccess) && (erc20Idle.length === 0 || balances.isSuccess) && (!hasNative || native.isSuccess);
 

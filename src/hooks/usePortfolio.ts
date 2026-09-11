@@ -23,7 +23,18 @@ export function usePortfolio(manager?: Address, chainId?: number, opts: { poll?:
     functionName: "positions",
     args: manager ? [manager] : undefined,
     chainId: chainId as SupportedChainId | undefined,
-    query: { enabled: !!lens && !!manager, refetchInterval: opts.poll ? 30_000 : false },
+    query: {
+      enabled: !!lens && !!manager,
+      refetchInterval: opts.poll ? 30_000 : false,
+      // The interval does not tick while the tab is hidden, and the app turns TanStack's
+      // refetch-on-focus off globally (providers.tsx). Between them, the one moment a user most
+      // expects fresh numbers — coming back to the tab after acting somewhere else, through the agent
+      // or another wallet — was the one moment nothing refetched, and the page kept showing the state
+      // from before the transaction. Gated on the same flag as the polling, and for the same reason:
+      // the manager's own page, never one refetch per card on the list. `staleTime` still applies, so
+      // an alt-tab seconds after a read costs nothing.
+      refetchOnWindowFocus: !!opts.poll,
+    },
   });
   return { ...q, data: q.data as readonly PositionView[] | undefined };
 }
