@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.0 — an operator's range is built on the oracle reference
+
+Since task_054 the manager measures an operator's range midpoint against the oracle reference and
+rejects anything past `maxMidOffsetBps`. This server centred it on the **pool tick** instead, in both
+`propose_move` and `propose_recenter`, so every operator-driven move and recenter was refused exactly
+when the pool had drifted — which is when either is worth doing. The dApp has centred on the reference
+since task_091; only the server was missed. Measured on a live manager while it was failing: 20.4 bps
+off on one pool and 17.7 on another, against a 10 bps bound.
+
+- The owner keeps the pool price — the oracle does not measure them, so moving their range off the
+  price they are about to trade at would cost them for nothing.
+- Two refusals that now happen before a simulation instead of as a revert: `operator_no_oracle_feed`
+  (the oracle has no feed for one of the pool's currencies, so `checkOp` returns no opinion and an
+  operator's swap or add fails closed) and `operator_range_off_reference`.
+- `oracle_status` gained nothing; the reference is resolved per pool from the feeds it already reports.
+
 ## 1.1.0 — a move now has to be fundable
 
 `propose_move` built its add from the source position's `amount0`/`amount1` copied slot-for-slot into the

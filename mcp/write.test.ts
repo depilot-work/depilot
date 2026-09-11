@@ -435,7 +435,7 @@ describe("proposeMove centres an operator's range on the oracle reference", () =
   };
 
   it("builds an operator's default range around the reference, not the pool tick", async () => {
-    const res = (await move(writerFor({ owner: OTHER_OWNER, ref: { tick: REF_TICK } }))) as { plan: { to: { tickLower: number; tickUpper: number } } };
+    const res = (await move(writerFor({ owner: OTHER_OWNER, ref: { tick: REF_TICK } }))) as unknown as { plan: { to: { tickLower: number; tickUpper: number } } };
     const mid = (res.plan.to.tickLower + res.plan.to.tickUpper) / 2;
     expect(mid).toBe(REF_TICK);
   });
@@ -443,7 +443,7 @@ describe("proposeMove centres an operator's range on the oracle reference", () =
   // The owner is not measured against the oracle, so moving their range off the price they are about
   // to trade at would cost them for nothing.
   it("leaves the owner's range on the pool price", async () => {
-    const res = (await move(writerFor({ owner: SIGNER, ref: { tick: REF_TICK } }))) as { plan: { to: { tickLower: number; tickUpper: number } } };
+    const res = (await move(writerFor({ owner: SIGNER, ref: { tick: REF_TICK } }))) as unknown as { plan: { to: { tickLower: number; tickUpper: number } } };
     const mid = (res.plan.to.tickLower + res.plan.to.tickUpper) / 2;
     expect(mid).toBe(0);
   });

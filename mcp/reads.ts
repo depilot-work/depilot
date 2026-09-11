@@ -208,7 +208,9 @@ export class Reader {
    */
   async oracleReference(manager: Address, key: PoolKey) {
     const st = await this.oracleStatus(manager);
-    const feeds = "feeds" in st ? st.feeds : [];
+    // The direct-read fallback in `oracleStatus` carries no feeds at all (it runs against contracts
+    // that predate the lens call). No feeds ⇒ no reference, which is the honest answer, not an empty one.
+    const feeds = ("feeds" in st ? st.feeds : undefined) ?? [];
     const feedFor = (c: Address) =>
       feeds.find((f) => f.currency.toLowerCase() === c.toLowerCase() && f.aggregator !== ZERO_ADDRESS);
     const f0 = feedFor(key.currency0);

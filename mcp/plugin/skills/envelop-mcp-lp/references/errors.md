@@ -91,6 +91,19 @@ Say which chain and manager, what was refused, and the one action that unblocks 
 it (you, the human, or the manager's owner). A `reason` or `errorName` quoted verbatim is worth more to
 them than a paraphrase.
 
+## Operator range and the oracle reference — two policy reasons on `propose_move` / `propose_recenter`
+
+Since task_054 the manager compares an operator's range **midpoint** against the oracle reference and
+rejects anything past `maxMidOffsetBps` (10 bps on every chain today). The pool tick is **not** that
+reference — they agree only while the pool tracks the feeds, and the moment they stop agreeing is the
+moment a recenter or a move is worth making. The server centres an operator's default range on the
+reference for you; the owner keeps the pool price, because the oracle does not measure them.
+
+| `reason` | What happened | What to do |
+|---|---|---|
+| `operator_no_oracle_feed` | The oracle has no feed for one of the pool's currencies, so `checkOp` returns "no opinion" — which an operator's swap or add reads as a refusal. Nothing an operator does in that pool can succeed. | Report the currency by name and say the manager's **owner** must wire a feed (`setFeed` on the oracle). Until then only the owner can operate in that pool. Do not retry. |
+| `operator_range_off_reference` | The range's midpoint sits further from the reference than the bound allows. With caller-supplied ticks, they are the cause. Without them, the pool's `tickSpacing` is: the midpoint can only land on a multiple of it, so on a wide-spacing pool no range an operator can build may be inside a 10 bps bound. | Omit `tickLower`/`tickUpper` and let the server centre it. If it still refuses, say so plainly — the owner is not measured against the bound and can do the operation. |
+
 ## Cross-pool move (`propose_move`) — five more policy reasons
 
 | `reason` | What happened | What to do |
