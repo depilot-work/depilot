@@ -9,8 +9,8 @@ import type { Address } from "viem";
 // from before the transaction until someone pressed reload. These tests pin the one flag that fixes it
 // and, just as importantly, pin where it must stay off.
 
-const useReadContract = vi.fn(() => ({ data: undefined }));
-vi.mock("wagmi", () => ({ useReadContract: (...a: unknown[]) => useReadContract(...(a as [])) }));
+const useReadContract = vi.fn((_args: unknown) => ({ data: undefined }));
+vi.mock("wagmi", () => ({ useReadContract: (args: unknown) => useReadContract(args) }));
 vi.mock("@/lib/contracts", () => ({
   deploymentAddresses: () => ({ lens: "0x000000000000000000000000000000000000beef" as Address }),
 }));
@@ -20,7 +20,8 @@ const { usePortfolio } = await import("./usePortfolio");
 const MANAGER = "0x7c77e35faed086b948e68cd2ab534991995c3b3b" as Address;
 const CHAIN = 130;
 
-const queryOpts = () => (useReadContract.mock.calls.at(-1)![0] as { query: Record<string, unknown> }).query;
+const queryOpts = () =>
+  (useReadContract.mock.calls.at(-1)![0] as { query: Record<string, unknown> }).query;
 
 describe("usePortfolio", () => {
   beforeEach(() => useReadContract.mockClear());
