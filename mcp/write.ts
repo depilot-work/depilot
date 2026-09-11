@@ -18,6 +18,7 @@ import {
 import { freeSaltForRange, planVolatileAllocLeg, positionOnRange, type VolatileAllocLeg } from "@/lib/planner/volatileAllocate";
 import { planMove } from "@/lib/planner/move";
 import { sharesCurrency } from "@/lib/planner/currency";
+import { midOffsetBps } from "@/lib/oracleReference";
 import {
   defaultRecenterRange,
   planRecenter,
@@ -135,6 +136,59 @@ export class Writer {
     return this.clients.walletClient.account!;
   }
 
+  /**
+   * The range an operation should be built around, and the refusals that belong before a simulation.
+   *
+   * The owner is not measured against the oracle at all, so their range stays centred on the pool —
+   * the price they are actually going to trade at. An operator's is measured: since task_054 the
+   * manager compares the midpoint against the oracle reference and rejects anything past
+   * `maxMidOffsetBps`. Centring an operator's range on the pool tick therefore produces a range the
+   * contract refuses exactly when the pool has drifted, which is when a recenter or a move is wanted —
+   * the dApp has centred on the reference since task_091 and this server did not.
+   */
+  private async rangeFor(args: {
+    manager: Address;
+    key: PoolKey;
+    byOwner: boolean;
+    curTick: number;
+    tickLower: number;
+    tickUpper: number;
+    tickSpacing: number;
+    explicit?: { lower: number; upper: number };
+  }): Promise<{ lower: number; upper: number }> {
+    const { manager, key, byOwner, curTick, tickLower, tickUpper, tickSpacing, explicit } = args;
+    if (byOwner) {
+      return explicit ?? defaultRecenterRange(curTick, tickLower, tickUpper, tickSpacing);
+    }
+
+    const ref = await this.reader.oracleReference(manager, key);
+    // No feed is not a weaker reference, it is none: `checkOp` answers "no opinion", which an
+    // operator's call reads as a refusal. Nothing the operator does in this pool can succeed until the
+    // owner wires a feed, so say that instead of simulating a revert.
+    if (ref.missing.length) {
+      throw new PolicyError(
+        "operator_no_oracle_feed",
+        `The manager's price oracle (${ref.oracle}) has no feed for ${ref.missing.join(" and ")}, so it returns no opinion for this pool and an operator's swap or add fails closed. The manager's owner sets one with setFeed; until then only the owner can operate in this pool.`,
+      );
+    }
+
+    const range = explicit ?? defaultRecenterRange(curTick, tickLower, tickUpper, tickSpacing, ref.tick);
+    if (ref.tick !== undefined && ref.maxMidOffsetBps !== undefined) {
+      const off = midOffsetBps(range.lower, range.upper, ref.tick);
+      if (off > ref.maxMidOffsetBps) {
+        throw new PolicyError(
+          "operator_range_off_reference",
+          `The range ${range.lower}…${range.upper} has its midpoint ${off.toFixed(1)} bps from the oracle reference (tick ${ref.tick}); an operator's range may sit at most ${ref.maxMidOffsetBps} bps from it. ${
+            explicit
+              ? "Omit tickLower/tickUpper to have the range centred on the reference."
+              : `The pool's tick spacing is ${tickSpacing}, so the midpoint can only land on a multiple of it — no range this operator can build is inside the bound while the reference sits where it does. The owner is not measured against it.`
+          }`,
+        );
+      }
+    }
+    return range;
+  }
+
   // ---- propose_allocate (stable & volatile) ----
   async proposeAllocate(input: { manager: Address; legs: AllocLegInput[]; from?: { stable: Address; amount: bigint } }) {
     const entry = this.policy.requireManager(input.manager);
@@ -226,10 +280,20 @@ export class Writer {
     const spacing = pos.key.tickSpacing;
     const price = await this.reader.poolPrice(pos.key);
     const curTick = price.hasSource ? price.tick : Math.round((pos.tickLower + pos.tickUpper) / 2);
-    const range =
-      input.newTickLower !== undefined && input.newTickUpper !== undefined
-        ? { lower: input.newTickLower, upper: input.newTickUpper }
-        : defaultRecenterRange(curTick, pos.tickLower, pos.tickUpper, spacing);
+    const owner = await this.reader.managerOwner(input.manager);
+    const range = await this.rangeFor({
+      manager: input.manager,
+      key: pos.key,
+      byOwner: owner.toLowerCase() === this.account.address.toLowerCase(),
+      curTick,
+      tickLower: pos.tickLower,
+      tickUpper: pos.tickUpper,
+      tickSpacing: spacing,
+      explicit:
+        input.newTickLower !== undefined && input.newTickUpper !== undefined
+          ? { lower: input.newTickLower, upper: input.newTickUpper }
+          : undefined,
+    });
 
     let preSwap = input.preSwap;
     if (!preSwap && input.autoBalance) {
@@ -333,12 +397,22 @@ export class Writer {
       );
     }
     const spacing = target.key.tickSpacing;
-    const range =
-      input.tickLower !== undefined && input.tickUpper !== undefined
-        ? { lower: input.tickLower, upper: input.tickUpper }
-        : // Same width, re-centred on the destination price — the closest analogue to what recenter
-          // does, and it keeps a deliberate choice of width across the move.
-          defaultRecenterRange(price.tick, pos.tickLower, pos.tickUpper, spacing);
+    // Same width, re-centred on the destination — on its price for the owner, on the oracle's reference
+    // for an operator. Keeping the width is the closest analogue to what recenter does, and it carries a
+    // deliberate choice across the move.
+    const range = await this.rangeFor({
+      manager: input.manager,
+      key: target.key,
+      byOwner: cfg.owner.toLowerCase() === this.account.address.toLowerCase(),
+      curTick: price.tick,
+      tickLower: pos.tickLower,
+      tickUpper: pos.tickUpper,
+      tickSpacing: spacing,
+      explicit:
+        input.tickLower !== undefined && input.tickUpper !== undefined
+          ? { lower: input.tickLower, upper: input.tickUpper }
+          : undefined,
+    });
 
     const params = planMove(
       pos,

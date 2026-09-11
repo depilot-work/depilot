@@ -3,6 +3,8 @@ import { UniLensAbi, StableLPManagerAbi, ChainlinkPriceOracleAbi } from "@abi/in
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 import { StateViewAbi } from "@/lib/abi/stateView";
+import { AggregatorV3Abi } from "@/lib/abi/aggregatorV3";
+import { referenceTick, type FeedPrice } from "@/lib/oracleReference";
 import type { ChainAddresses } from "./addresses.js";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { stablecoinsFor } from "@config/stablecoins";
@@ -181,4 +183,57 @@ export class Reader {
     return { manager, oracle, wired, maxDeviationBps, source: "direct" as const };
   }
 
+  /** Current holder of the manager's singleton NFT. Whoever holds it is not gated by the oracle. */
+  async managerOwner(manager: Address): Promise<Address> {
+    return (await this.client.readContract({
+      address: manager,
+      abi: StableLPManagerAbi,
+      functionName: "ownerOf",
+      args: [1n],
+    })) as Address;
+  }
+
+  /**
+   * Where the manager's oracle thinks `key` trades, as a pool tick — the point an OPERATOR's range has
+   * to be centred on.
+   *
+   * The pool tick is not that point. They agree only while the pool tracks the feeds, and the moment
+   * they stop agreeing is exactly the moment a recenter is wanted: since task_054 the manager measures
+   * the range's midpoint against the reference and rejects anything beyond `maxMidOffsetBps`, so a
+   * range built around a drifted pool is refused (`PositionOffReference`) precisely when it is needed.
+   *
+   * `missing` names the pool currencies the oracle has no feed for. That is not a degraded reference
+   * but a total one: `checkOp` returns "no opinion", which an operator's call reads as a refusal, so
+   * the operator can do nothing in that pool at all until the owner wires a feed.
+   */
+  async oracleReference(manager: Address, key: PoolKey) {
+    const st = await this.oracleStatus(manager);
+    const feeds = "feeds" in st ? st.feeds : [];
+    const feedFor = (c: Address) =>
+      feeds.find((f) => f.currency.toLowerCase() === c.toLowerCase() && f.aggregator !== ZERO_ADDRESS);
+    const f0 = feedFor(key.currency0);
+    const f1 = feedFor(key.currency1);
+    const missing = [
+      ...(f0 ? [] : [key.currency0]),
+      ...(f1 ? [] : [key.currency1]),
+    ];
+    const maxMidOffsetBps = "maxMidOffsetBps" in st ? st.maxMidOffsetBps : undefined;
+    if (!f0 || !f1) return { tick: undefined, missing, maxMidOffsetBps, oracle: st.oracle };
+
+    const read = async (f: { aggregator: Address; feedDecimals: number; tokenDecimals: number }) => {
+      try {
+        const r = (await this.client.readContract({
+          address: f.aggregator,
+          abi: AggregatorV3Abi,
+          functionName: "latestRoundData",
+        })) as readonly [bigint, bigint, bigint, bigint, bigint];
+        return { answer: r[1], feedDecimals: f.feedDecimals, tokenDecimals: f.tokenDecimals } satisfies FeedPrice;
+      } catch {
+        // A feed that cannot be read is the same as one that is not there: no reference, no centring.
+        return undefined;
+      }
+    };
+    const [p0, p1] = await Promise.all([read(f0), read(f1)]);
+    return { tick: referenceTick(p0, p1), missing, maxMidOffsetBps, oracle: st.oracle };
+  }
 }

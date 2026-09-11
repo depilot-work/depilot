@@ -276,14 +276,33 @@ describe("proposeMove refuses what cannot be funded", () => {
   const USDT = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address;
   const WBTC = "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f" as Address;
   const ZERO_ADDR = "0x0000000000000000000000000000000000000000" as Address;
+  const SIGNER = "0x1111111111111111111111111111111111111111" as Address;
   const poolKey = (c0: Address, c1: Address) => ({ currency0: c0, currency1: c1, fee: 500, tickSpacing: 10, hooks: ZERO_ADDR });
 
   const SOURCE = poolKey(USDC, USDT);
   const FOREIGN = poolKey(WBTC, "0x1111111111111111111111111111111111111111" as Address);
   const SHARED = poolKey(USDT, "0x2222222222222222222222222222222222222222" as Address);
 
-  function moveWriter(opts: { pools: ReturnType<typeof poolKey>[]; hasSource?: boolean }) {
+  function moveWriter(opts: {
+    pools: ReturnType<typeof poolKey>[];
+    hasSource?: boolean;
+    /** Signer is the NFT owner unless an operator address is given. */
+    owner?: Address;
+    /** Oracle reference for the destination; undefined `tick` mimics an unreadable feed. */
+    ref?: { tick?: number; missing?: Address[]; maxMidOffsetBps?: number };
+  }) {
     const reader = {
+      async managerOwner() {
+        return opts.owner ?? SIGNER;
+      },
+      async oracleReference() {
+        return {
+          tick: opts.ref?.tick,
+          missing: opts.ref?.missing ?? [],
+          maxMidOffsetBps: opts.ref?.maxMidOffsetBps ?? 10,
+          oracle: "0x000000000000000000000000000000000000dead" as Address,
+        };
+      },
       async findPosition() {
         return {
           salt: SALT,
@@ -309,7 +328,18 @@ describe("proposeMove refuses what cannot be funded", () => {
       },
     };
     const store = new IntentStore();
-    return new Writer({ chain: { id: 42161 }, publicClient: {}, walletClient: { account: {} } } as never, reader as never, chainCfg, store, new PolicyGuard(chainCfg));
+    const publicClient = {
+      getBlockNumber: async () => 1000n,
+      simulateContract: async () => ({ request: {} }),
+      estimateContractGas: async () => 100_000n,
+    };
+    return new Writer(
+      { chain: { id: 42161 }, publicClient, walletClient: { account: { address: SIGNER } } } as never,
+      reader as never,
+      chainCfg,
+      store,
+      new PolicyGuard(chainCfg),
+    );
   }
 
   const idOf = async (fn: () => Promise<unknown>) => {
@@ -333,5 +363,109 @@ describe("proposeMove refuses what cannot be funded", () => {
     expect(await idOf(() => writer.proposeMove({ manager: MANAGER, salt: SALT, toPoolId }))).toBe(
       "move_destination_price_unavailable",
     );
+  });
+});
+
+// An operator's range is measured against the oracle reference, not the pool (task_054), and the two
+// disagree exactly when a move is worth making. The dApp has centred on the reference since task_091;
+// this server centred on the pool tick and the manager answered PositionOffReference.
+describe("proposeMove centres an operator's range on the oracle reference", () => {
+  const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
+  const USDT = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address;
+  const SPARE = "0x2222222222222222222222222222222222222222" as Address;
+  const ZERO_ADDR = "0x0000000000000000000000000000000000000000" as Address;
+  const SIGNER = "0x1111111111111111111111111111111111111111" as Address;
+  const OTHER_OWNER = "0x3333333333333333333333333333333333333333" as Address; // an owner that is not the signer
+  const pk = (c0: Address, c1: Address) => ({ currency0: c0, currency1: c1, fee: 500, tickSpacing: 10, hooks: ZERO_ADDR });
+  const SOURCE = pk(USDC, USDT);
+  const DEST = pk(USDT, SPARE);
+
+  // The destination pool sits at tick 0; the oracle says the pair really trades at 600.
+  const REF_TICK = 600;
+
+  function writerFor(opts: { owner: Address; ref?: { tick?: number; missing?: Address[]; maxMidOffsetBps?: number } }) {
+    const reader = {
+      async managerOwner() {
+        return opts.owner;
+      },
+      async oracleReference() {
+        return {
+          tick: opts.ref?.tick,
+          missing: opts.ref?.missing ?? [],
+          maxMidOffsetBps: opts.ref?.maxMidOffsetBps ?? 10,
+          oracle: "0x000000000000000000000000000000000000dead" as Address,
+        };
+      },
+      async findPosition() {
+        return {
+          salt: SALT, key: SOURCE, tickLower: -100, tickUpper: 100, liquidity: 1_000_000n, openedAt: 0n,
+          sqrtPriceX96: 1n << 96n, amount0: 1_000_000n, amount1: 1_000_000n, fees0: 0n, fees1: 0n,
+        };
+      },
+      async managerConfig() {
+        // proposeMove reads the owner off the config it already fetched; proposeRecenter reads it
+        // directly. Both have to see the same answer.
+        return { owner: opts.owner, pools: [SOURCE, DEST].map((key) => ({ key, sqrtPriceX96: 1n << 96n, liquidity: 10n ** 12n })) };
+      },
+      async poolPrice() {
+        return { poolId: "0x" as Hex, hasSource: true as const, sqrtPriceX96: 1n << 96n, tick: 0, lpFee: 500, liquidity: 10n ** 12n };
+      },
+    };
+    return new Writer(
+      {
+        chain: { id: 42161 },
+        publicClient: { getBlockNumber: async () => 1000n, simulateContract: async () => ({ request: {} }), estimateContractGas: async () => 100_000n },
+        walletClient: { account: { address: SIGNER } },
+      } as never,
+      reader as never,
+      chainCfg,
+      new IntentStore(),
+      new PolicyGuard(chainCfg),
+    );
+  }
+
+  const move = (w: Writer) => w.proposeMove({ manager: MANAGER, salt: SALT, toPoolId: poolIdOf(DEST) as Hex });
+  const reason = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      return "no-error";
+    } catch (e) {
+      return e instanceof PolicyError ? e.reason : `not-a-policy-error: ${String(e)}`;
+    }
+  };
+
+  it("builds an operator's default range around the reference, not the pool tick", async () => {
+    const res = (await move(writerFor({ owner: OTHER_OWNER, ref: { tick: REF_TICK } }))) as { plan: { to: { tickLower: number; tickUpper: number } } };
+    const mid = (res.plan.to.tickLower + res.plan.to.tickUpper) / 2;
+    expect(mid).toBe(REF_TICK);
+  });
+
+  // The owner is not measured against the oracle, so moving their range off the price they are about
+  // to trade at would cost them for nothing.
+  it("leaves the owner's range on the pool price", async () => {
+    const res = (await move(writerFor({ owner: SIGNER, ref: { tick: REF_TICK } }))) as { plan: { to: { tickLower: number; tickUpper: number } } };
+    const mid = (res.plan.to.tickLower + res.plan.to.tickUpper) / 2;
+    expect(mid).toBe(0);
+  });
+
+  it("refuses an operator's move into a pool the oracle has no feed for", async () => {
+    const w = writerFor({ owner: OTHER_OWNER, ref: { missing: [SPARE] } });
+    expect(await reason(() => move(w))).toBe("operator_no_oracle_feed");
+  });
+
+  // The same refusal the chain would give, before the gas: a caller-supplied range too far off.
+  it("refuses caller ticks whose midpoint is past the bound", async () => {
+    const w = writerFor({ owner: OTHER_OWNER, ref: { tick: REF_TICK, maxMidOffsetBps: 10 } });
+    const r = await reason(() =>
+      w.proposeMove({ manager: MANAGER, salt: SALT, toPoolId: poolIdOf(DEST) as Hex, tickLower: -100, tickUpper: 100 }),
+    );
+    expect(r).toBe("operator_range_off_reference");
+  });
+
+  it("accepts caller ticks that do sit on the reference", async () => {
+    const w = writerFor({ owner: OTHER_OWNER, ref: { tick: REF_TICK, maxMidOffsetBps: 10 } });
+    expect(await reason(() =>
+      w.proposeMove({ manager: MANAGER, salt: SALT, toPoolId: poolIdOf(DEST) as Hex, tickLower: REF_TICK - 100, tickUpper: REF_TICK + 100 }),
+    )).toBe("no-error");
   });
 });
