@@ -45,7 +45,12 @@ export function useRealisedYield(
     queryFn: () => fetchManagerHistoryFromApi(chainId!, manager!),
   });
 
-  const indexed = history.data?.source === "oracle" ? history.data.positions : undefined;
+  // Any source that ANSWERED carries the same `positions` shape — the parser builds it identically
+  // for all four. This used to test `=== "oracle"`, written when the Envelop service was the only
+  // index; once the Substreams index became the first choice, every graph-served chain (Ethereum,
+  // Unichain) silently lost its indexed history here, which drops closed positions from the
+  // manager's realised yield and the lifetime fees of the open ones.
+  const indexed = history.data && history.data.source !== "unsupported" ? history.data.positions : undefined;
 
   const poolByPoolId = new Map<string, PoolKey>();
   for (const pool of info?.pools ?? []) poolByPoolId.set(poolIdOf(pool.key).toLowerCase(), pool.key);

@@ -22,6 +22,8 @@ import { CopyButton } from "@/components/CopyButton";
 import { ChainIcon } from "@/components/ChainIcon";
 import { useAvgApr } from "@/hooks/useAvgApr";
 import { useRealisedYield } from "@/hooks/useRealisedYield";
+import { useHistorySource } from "@/hooks/useHistorySource";
+import { historySourceLabel, historySourceShort } from "@/lib/data/historySource";
 import { earnedNetUsd } from "@/lib/data/realisedYield";
 import { deploymentAddresses } from "@/lib/contracts";
 import { chainShort } from "@config/chainMeta";
@@ -62,6 +64,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const avgApr = useAvgApr(positions, chainId, get, priceGet);
   // …and the FACT half: fees this manager actually earned, in dollars and in percent a year.
   const earned = useRealisedYield(chainId, manager, positions, get, priceGet, info);
+  const dataSource = useHistorySource(chainId, manager);
   // Округление то же, что на карточке позиции: у менеджера с одной позицией эти два числа
   // стоят на одном экране и обязаны совпасть.
   const earnedNet = earnedNetUsd(earned.data);
@@ -129,6 +132,15 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                   {chainShort(chainId)}
                 </span>
                 {product && <span className="pill">{isVol ? "Volatile" : "Stable"}</span>}
+                {/* Which source the numbers on this page came from. It was only ever visible inside an
+                    expanded position, after the user clicked Load — so the page's own provenance was
+                    the one thing you had to dig for. This reads the request `useRealisedYield` already
+                    makes; it costs nothing and is never the reason a request happens. */}
+                {dataSource.source && (
+                  <span className="pill" title={historySourceLabel(dataSource.source, dataSource.indexedToBlock)}>
+                    Data · {historySourceShort(dataSource.source)}
+                  </span>
+                )}
               </div>
               <div className="num flex items-center gap-2 text-[13px] text-tx2">
                 {advanced ? manager : shortAddr(manager, 6, 4)}

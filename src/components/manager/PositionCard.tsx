@@ -23,6 +23,7 @@ import { fmtAge, fmtAmount, fmtAprWindow, fmtDateTime, fmtPoolSharePct, fmtUsd, 
 import { poolSharePct } from "@/lib/valuation";
 import { valueUsd } from "@/lib/pricing/usd";
 import { earnedRows, realisedYield } from "@/lib/data/realisedYield";
+import { historySourceLabel } from "@/lib/data/historySource";
 import { impermanentLossDetail } from "@/lib/data/positionHistory";
 import type { PositionView } from "@/lib/types";
 
@@ -406,7 +407,7 @@ export function PositionCard({
             could reach before the RPC cut it off. Saying which one answered is the difference between a
             figure and a figure you can weigh. */}
         {history.loaded && history.data && history.source && (
-          <div className="mt-2 text-[11px] text-tx3">{sourceLabel(history.source, history.indexedToBlock)}</div>
+          <div className="mt-2 text-[11px] text-tx3">{historySourceLabel(history.source, history.indexedToBlock)}</div>
         )}
 
         {history.loaded && history.data && ilDetail && (
@@ -515,18 +516,3 @@ function Field({
   );
 }
 
-// Wording, not jargon: a user reading a position's fees should not have to know what a Substreams
-// index is to know how much to trust the number.
-function sourceLabel(source: "graph" | "oracle" | "chain" | "lens", indexedToBlock?: number): string {
-  if (source === "graph") {
-    return indexedToBlock !== undefined
-      ? `From our index, current to block ${indexedToBlock.toLocaleString("en-US")}`
-      : "From our index";
-  }
-  if (source === "oracle") return "From the Envelop history service";
-  if (source === "lens") return "Read straight from the contract";
-  // The service's scan and the browser's are both log folds, but only one of them is bounded by this
-  // tab staying open, so they do not get the same caveat.
-  if (source === "chain") return "Read from chain logs by the history service";
-  return "Read from chain logs in your browser — earlier history may be missing";
-}
