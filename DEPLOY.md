@@ -1,6 +1,6 @@
 # Deploy — unisafe.envelop.is
 
-Production deploy of `stablelp-ui` ("unisafe") to the Hetzner host **88.99.35.38**, served behind
+Production deploy of `stablelp-ui` ("unisafe") to the Hetzner production host, served behind
 the shared host **Traefik** (repo `ai-devops/hetzner-api-server`).
 
 ## How it works
@@ -36,7 +36,8 @@ Only the chains with RPC set will work; at minimum set `UNICHAIN_RPC_URL` (where
 The project must have access to the **`envshell-ha`** runner (shared with the other envelop apps).
 
 ### 3. DNS + Cloudflare
-- `A` record **unisafe.envelop.is → 88.99.35.38**, **proxied** (orange cloud). ✅ (already created)
+- `A` record **unisafe.envelop.is → the origin host**, **proxied** (orange cloud). ✅ (already created)
+  The origin address is deliberately not written down here — see the note at the top of `.gitlab-ci.yml`.
 - Cloudflare **SSL/TLS → Overview → Full (strict)** (Traefik presents a real Let's Encrypt cert
   obtained via DNS-01, so this works behind the proxy).
 - The Traefik `CF_DNS_API_TOKEN` already covers the `envelop.is` zone, so the cert for the new

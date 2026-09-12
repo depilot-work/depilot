@@ -6,7 +6,9 @@ import { describe, expect, it } from "vitest";
 import { indexPoolConfig, openIndexDb, translate } from "./indexDb.js";
 import { SourceUnavailable } from "./sources/types.js";
 
-const DSN = "postgresql://sink:s3cret@116.202.229.108:25060/substreams?sslmode=require";
+// A stand-in host, not the real one. The fixture exercises DSN parsing, which does not care what the
+// address is — and this repository is public, so naming the index host here would publish it.
+const DSN = "postgresql://sink:s3cret@index-db.internal:25060/substreams?sslmode=require";
 
 describe("index DSN", () => {
   // The production incident. One DSN, two clients: the sink's libpq-style client took `require` as
@@ -15,7 +17,7 @@ describe("index DSN", () => {
   it("reads sslmode=require the way libpq and the sink do: encrypted, chain not verified", () => {
     const c = indexPoolConfig(DSN);
     expect(c.ssl).toEqual({ rejectUnauthorized: false });
-    expect(c).toMatchObject({ host: "116.202.229.108", port: 25060, database: "substreams", user: "sink", password: "s3cret" });
+    expect(c).toMatchObject({ host: "index-db.internal", port: 25060, database: "substreams", user: "sink", password: "s3cret" });
     // Built from the parsed fields, never from the string — see the trap below.
     expect(c).not.toHaveProperty("connectionString");
   });

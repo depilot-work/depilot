@@ -1,4 +1,6 @@
-# Deploy unisafe (stablelp-ui) to the Hetzner host (88.99.35.38) behind the host Traefik.
+# Deploy unisafe (stablelp-ui) to the Hetzner production host, behind the host Traefik. The host is
+# not named here on purpose: unisafe.envelop.is is Cloudflare-proxied, so publishing the origin
+# address in a public repository is the one thing that defeats the proxy.
 # The `envshell-ha` runner is a shell executor on the server (has Docker + access to /home/devops).
 #
 # `APP_COMMIT` is written from $CI_COMMIT_SHORT_SHA rather than configured: /api/health reports it,

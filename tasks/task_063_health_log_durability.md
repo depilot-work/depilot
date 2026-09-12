@@ -36,7 +36,7 @@ for (const c of failed) {
 Сток существует, пережил деплои — и пуст:
 
 ```
-$ ssh devops@88.99.35.38 'ls -la /home/devops/unisafe/logs/'
+$ ssh devops@<prod-host> 'ls -la /home/devops/unisafe/logs/'
 total 8
 drwxrwxrwx  2 gitlab-runner gitlab-runner 4096 Aug 11 08:31 .
 drwxrwxr-x 17 gitlab-runner gitlab-runner 4096 Aug 11 14:26 ..
