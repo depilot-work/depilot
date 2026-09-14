@@ -63,3 +63,41 @@ tickSpacing/decimals)». На Unichain это верно, на Base нет, и �
 
 Пул `0x534b0833…` — это ETH / `0xb200…` с TVL выше $10k, он попадает в первую дюжину выдачи на Base.
 Любой, кто выберет его в Explore и нажмёт allocate, получит реверт.
+
+## Обновление 2026-09-14: это уже упало в проде, на mainnet
+
+`/api/health` = `degraded`, `discovery:1` (`critical:true`) падает **каждый цикл revalidate** —
+24 события в час, непрерывно с `2026-09-13T21:22 UTC` (были и более ранние эпизоды с 12-го).
+Алерты в Envelop-WatchDog уходят и повторяются каждые 30 минут; сторож и синки при этом здоровы,
+индекс отстаёт на 0 блоков.
+
+**Причина не в шлюзе.** Explore-шлюз с прод-бокса отвечает `200` за 1.3 с, 300 записей `poolStats`.
+Через наш фильтр (`V4` + пустой хук + оба символа стейблы + TVL ≥ $1000) проходят **восемь** пулов:
+
+```
+USDT/USDS  feeTier=6   $50.2M      USDC/USDT feeTier=10  $4.3M
+PYUSD/USDS feeTier=6   $39.9M      USDE/USDC feeTier=31  $2.2M
+USDC/USDT  feeTier=9   $7.7M       USDE/USDT feeTier=57  $1.2M
+USDC/USDT  feeTier=12  $6.8M       DAI/USDT  feeTier=86  $0.8M
+```
+
+Восемь входит, **ноль выходит**: всех отбрасывает восстановление ключа
+(`if (!f) continue` после `v(e.id, c0, c1, Number(e.feeTier))`). Эффективные комиссии стали
+однозначными — 6, 9, 10, 12, 31, 57, 86, — и сетка кандидатов `STATIC_FEE_TIERS × COMMON_TICK_SPACINGS`
+по ним не сходится ни разу. Раньше хотя бы один пул (USDC/USDT, fee 100) попадал — отсюда «1 pools»
+в снапшоте.
+
+Два следствия для этой задачи:
+
+- **Фолбэк не страхует.** `tried: ["explore","topV4"]` — `fetchTopV4Pools` падает вместе с основным
+  путём, потому что использует то же восстановление. Проверить и это.
+- **`detail` в `/api/health` вводит в заблуждение.** «1 pools via gateway» — размер протухшего
+  снапшота, а не результат живого вызова; живой отдаёт ноль. Читается как «почти работает».
+  Показывать там число из последнего *успешного* вызова и возраст отдельно.
+
+Дословно из логов прода:
+
+```
+{"evt":"cache.revalidate.failed","key":"stable-pools,1","reason":"discovery returned no pools","tried":["explore","topV4"]}
+{"evt":"health.probe.failed","name":"discovery:1","critical":true,"detail":"1 pools via gateway, snapshot 485m old — stale beyond 2x TTL"}
+```
