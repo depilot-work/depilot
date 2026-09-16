@@ -11,9 +11,12 @@ import { WETH_BY_CHAIN } from "@config/tokens";
 // /api/prices/<chainId> (explore gateway), and returns `get(token) => usd | undefined`:
 //   1. Uniswap API price for the token (native ETH aliases to the chain's WETH).
 //   2. else $1 floor for a known stablecoin (so a stable the gateway missed still values at par).
-//   3. else undefined — callers must NOT fake a volatile token at $1 (valuation treats it as 0).
-// The pool-spot and Chainlink-oracle fallbacks (see src/lib/pricing/usd.ts) slot in ahead of step 3
-// where per-manager pool context / oracle feeds are available.
+//   3. else undefined — callers must NOT fake a volatile token at $1, and since task_078 valuation
+//      does not fake it at $0 either: the value is unknown and is shown as such.
+// The pool-spot fallback slots in ahead of step 3 where a manager's pools are at hand:
+// `withPoolSpotPrices` (src/lib/valuation.ts) wraps this `get` in useManagerView and the volatile
+// Allocate screen. The Chainlink-oracle source (src/lib/pricing/usd.ts:chainlinkPriceUsd) is still
+// unwired — it needs feed addresses per token, which only the manager's oracle knows.
 export function usePricesUsd(chainId?: number) {
   const q = useQuery<Record<string, number>>({
     queryKey: ["token-prices", chainId],

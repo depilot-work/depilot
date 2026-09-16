@@ -30,7 +30,7 @@ function OrbFill({ seed }: { seed: string }) {
 }
 
 export function ManagerCard({ manager, chainId }: { manager: Address; chainId: number; blockNumber?: bigint }) {
-  const { info, tvl, get, positions, priceGet } = useManagerView(manager, chainId);
+  const { info, tvl, unpriced, get, positions, priceGet } = useManagerView(manager, chainId);
   // Плитка «Avg APR» здесь показывала жёсткий прочерк с task_013 и не считала ничего никогда
   // (audit 2026-08, п.227). Заменена на «заработано» — то же число, что в шапке менеджера, из того
   // же модуля: список и страница не должны отвечать на один вопрос по-разному.
@@ -74,7 +74,10 @@ export function ManagerCard({ manager, chainId }: { manager: Address; chainId: n
         </div>
 
         <div>
-          <div className="num font-display text-[20px] font-semibold tabular-nums leading-none">{fmtUsd(tvl)}</div>
+          <div className="num font-display text-[20px] font-semibold tabular-nums leading-none" title={unpriced.length ? `No USD price for ${unpriced.map((a) => get(a).symbol).join(", ")} — not counted` : undefined}>
+            {unpriced.length ? "≥ " : ""}
+            {fmtUsd(tvl)}
+          </div>
           <div className="mt-0.5 text-[10.5px] text-tx3">Total value managed</div>
         </div>
 

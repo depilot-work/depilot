@@ -47,7 +47,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const advanced = mode === "advanced";
   const toast = useToast();
 
-  const { info, positions, idle, isOwner, tvl, get, priceGet, product, refetch } = useManagerView(manager, chainId, { poll: true });
+  const { info, positions, idle, isOwner, tvl, unpriced, get, priceGet, product, refetch } = useManagerView(manager, chainId, { poll: true });
   const isVol = product === "volatile";
   const nft = useManagerNft(manager, chainId);
   const stableFees = useFeeActions(manager, chainId);
@@ -157,7 +157,17 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
 
             <div>
               <div className="text-[12.5px] text-tx3">Total value managed</div>
-              <div className="num font-display text-[42px] font-semibold tabular-nums leading-none tracking-[-.025em]">{fmtUsd(tvl)}</div>
+              <div className="num font-display text-[42px] font-semibold tabular-nums leading-none tracking-[-.025em]">
+                {unpriced.length ? "≥ " : ""}
+                {fmtUsd(tvl)}
+              </div>
+              {/* A sum that skips a leg must say so where the sum is read (task_078). "≥" alone
+                  reads as rounding; the names say which money is missing and why. */}
+              {unpriced.length > 0 && (
+                <div className="mt-1 text-[12px] text-warn" data-testid="unpriced-note">
+                  No USD price for {unpriced.map((a) => get(a).symbol).join(", ")} — not counted
+                </div>
+              )}
             </div>
 
             {/* Plan and fact, named and adjacent. Three different yield figures used to sit on this

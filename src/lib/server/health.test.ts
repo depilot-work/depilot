@@ -8,6 +8,7 @@ import {
   probeChain,
   probeDiscovery,
   probeSubgraph,
+  pricesChainIds,
   probedChainIds,
   subgraphChainIds,
   type HealthCheck,
@@ -342,15 +343,19 @@ describe("healthReport", () => {
     ]),
   );
   const healthyEnv: Record<string, string> = { ...allRpcEnv, THEGRAPH_API_KEY: "key" };
-  const CHECK_COUNT = probedChainIds().length + subgraphChainIds().length + discoveryChainIds().length;
+  const CHECK_COUNT = probedChainIds().length + subgraphChainIds().length + discoveryChainIds().length + pricesChainIds().length;
 
   /** A world where every upstream answers; `broken` names the ones that should not. */
-  const upstream = (broken: { rpc?: boolean; subgraph?: boolean; discovery?: boolean } = {}) =>
+  const upstream = (broken: { rpc?: boolean; subgraph?: boolean; discovery?: boolean; prices?: boolean } = {}) =>
     vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
       if (u.includes("rpc.example")) {
         if (broken.rpc) throw new Error("network down");
         return jsonResponse([{ id: 1, result: "0x1" }, { id: 2, result: "0x60" }]);
+      }
+      if (u.includes("/api/prices/")) {
+        if (broken.prices) return jsonResponse({ prices: {}, source: "empty" }, 502);
+        return jsonResponse({ prices: { "0xabc": 1.5 }, source: "gateway" });
       }
       if (u.includes("127.0.0.1")) {
         if (broken.discovery) return jsonResponse({ pools: [], source: "empty" });
@@ -373,6 +378,15 @@ describe("healthReport", () => {
     expect(report.checks.map((c) => c.name)).toEqual(
       expect.arrayContaining(["rpc:130", "subgraph:130", "subgraph:8453", "discovery:8453"]),
     );
+  });
+
+  // task_078: an empty price map is a degradation nobody could see. It is still not an outage.
+  it("names an empty price map without going degraded", async () => {
+    const report = await run(upstream({ prices: true }), healthyEnv);
+
+    expect(report.status).toBe("ok");
+    expect(report.failed).toEqual(expect.arrayContaining(["prices:1", "prices:8453"]));
+    expect(report.checks.find((c) => c.name === "prices:8453")).toMatchObject({ ok: false, critical: false, detail: "prices HTTP 502" });
   });
 
   it("fails when nothing critical answers", async () => {

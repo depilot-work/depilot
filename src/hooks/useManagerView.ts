@@ -9,7 +9,7 @@ import { useTokenMetas } from "@/hooks/useTokenMetas";
 import { usePricesUsd } from "@/hooks/usePricesUsd";
 import { useProduct } from "@/hooks/useProduct";
 import { idleView } from "@/lib/managerView";
-import { idleUsd as calcIdleUsd, positionsTvl } from "@/lib/valuation";
+import { idleUsd as calcIdleUsd, positionsTvl, unpricedTokens, withPoolSpotPrices } from "@/lib/valuation";
 
 /**
  * Composes the two manager reads (info + portfolio) that almost every manager
@@ -30,16 +30,29 @@ export function useManagerView(manager?: Address, chainId?: number, opts: { poll
   // Union of managed stables + unmanaged idle (idleExtra) — for the idle panel, TVL and token metas.
   const idle = useMemo(() => idleView(info), [info]);
   const { get } = useTokenMetas(idle.tokens, chainId);
-  const { get: priceGet } = usePricesUsd(chainId);
+  const { get: apiPriceGet, isLoading: pricesLoading } = usePricesUsd(chainId);
   const { product } = useProduct(manager, chainId);
+
+  // API price first, the position's own pool spot second (task_078): a leg the gateway does not
+  // list is priced through the leg it does, at the rate the pool is trading at right now.
+  const priceGet = useMemo(
+    () => withPoolSpotPrices(apiPriceGet, [...(info?.pools ?? []), ...(positions ?? [])], get),
+    [apiPriceGet, info, positions, get],
+  );
 
   const isOwner = !!address && !!info && address.toLowerCase() === info.owner.toLowerCase();
   const idleUsd = calcIdleUsd(idle.tokens, idle.balances, get, priceGet);
   const tvl = idleUsd + positionsTvl(positions, get, priceGet);
+  // What `tvl` leaves out. Non-empty means the figure is a lower bound and must be shown as one;
+  // while the price map is still loading every volatile token is "unknown", which is not a finding.
+  const unpriced = useMemo(
+    () => (pricesLoading ? [] : unpricedTokens(idle.tokens, idle.balances, positions, priceGet)),
+    [pricesLoading, idle.tokens, idle.balances, positions, priceGet],
+  );
 
   const refetch = () => {
     infoQuery.refetch();
     positionsQuery.refetch();
   };
-  return { info, positions, idle, isOwner, idleUsd, tvl, get, priceGet, product, refetch };
+  return { info, positions, idle, isOwner, idleUsd, tvl, unpriced, get, priceGet, product, refetch };
 }

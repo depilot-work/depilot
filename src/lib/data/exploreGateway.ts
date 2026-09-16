@@ -1,4 +1,4 @@
-import { type Address, type Hex, getAddress } from "viem";
+import { type Hex, getAddress } from "viem";
 import {
   exploreStatsUrl,
   EXPLORE_HEADERS,

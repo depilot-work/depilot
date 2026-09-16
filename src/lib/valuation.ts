@@ -1,27 +1,31 @@
 import type { Address } from "viem";
 import { stableToUsd } from "@/lib/format";
-import { valueUsd } from "@/lib/pricing/usd";
-import type { PositionView } from "@/lib/types";
+import { poolTokenUsd, resolvePriceUsd, valueUsd } from "@/lib/pricing/usd";
+import type { PoolKey, PositionView } from "@/lib/types";
 
 /** Decimals lookup, as returned by `useTokenMetas().get`. */
 export type MetaGet = (a: Address) => { decimals: number };
 /** USD price per whole token, or `undefined` when unknown (Uniswap API → pool → oracle). */
 export type PriceGet = (a: Address) => number | undefined;
 
-// USD of a raw amount. When a `price` lookup is supplied (the pricing service), use the real price and
-// treat an unknown token as 0 — never fake a volatile token at $1 (the service already floors known
-// stables at $1). With no `price` lookup, keep the legacy $1-par stable model (backwards compatible).
-function amountUsd(raw: bigint, token: Address, get: MetaGet, price?: PriceGet): number {
+// USD of a raw amount, or `undefined` when it cannot be known. With a `price` lookup (the pricing
+// service) an unknown token is an unknown value — not $0 and not $1. Both are inventions: $1 fakes a
+// volatile token at par; $0 (what this returned until task_078) hides half of a RYZE/USDC position
+// inside a confident, plausible, understated "Total value". This is the same refusal `feeAprFromDaily`
+// and `poolSharePct` below make, and for the same reason: a number the reader will act on has to be
+// one we can stand behind. With no `price` lookup, keep the legacy $1-par stable model.
+function amountUsd(raw: bigint, token: Address, get: MetaGet, price?: PriceGet): number | undefined {
   if (price) {
     const p = price(token);
-    return p !== undefined ? valueUsd(raw, get(token).decimals, p) : 0;
+    return p !== undefined ? valueUsd(raw, get(token).decimals, p) : undefined;
   }
   return stableToUsd(raw, get(token).decimals);
 }
 
 /**
- * USD value of the idle (unallocated) balances sitting on a manager.
- * `stables[i]` pairs with `idleBalances[i]`; a missing balance counts as 0.
+ * USD value of the idle (unallocated) balances sitting on a manager — the sum of what can be priced.
+ * `stables[i]` pairs with `idleBalances[i]`; a missing balance counts as 0. A token without a price
+ * adds nothing here and is reported by {@link unpricedTokens}; callers show the sum as a lower bound.
  */
 export function idleUsd(
   stables: readonly Address[] | undefined,
@@ -30,17 +34,79 @@ export function idleUsd(
   price?: PriceGet,
 ): number {
   if (!stables || !idleBalances) return 0;
-  return stables.reduce((s, a, i) => s + amountUsd(idleBalances[i] ?? 0n, a, get, price), 0);
+  return stables.reduce((s, a, i) => s + (amountUsd(idleBalances[i] ?? 0n, a, get, price) ?? 0), 0);
 }
 
-/** USD value locked in a manager's open Uniswap positions (both legs). */
+/** USD value locked in a manager's open Uniswap positions (both legs) — the sum of what can be priced. */
 export function positionsTvl(positions: readonly PositionView[] | undefined, get: MetaGet, price?: PriceGet): number {
   return (
     positions?.reduce(
-      (s, p) => s + amountUsd(p.amount0, p.key.currency0, get, price) + amountUsd(p.amount1, p.key.currency1, get, price),
+      (s, p) =>
+        s + (amountUsd(p.amount0, p.key.currency0, get, price) ?? 0) + (amountUsd(p.amount1, p.key.currency1, get, price) ?? 0),
       0,
     ) ?? 0
   );
+}
+
+/**
+ * Tokens among the idle balances and position legs that `price` cannot value — the ones a "Total
+ * value" built from {@link idleUsd} + {@link positionsTvl} silently leaves out. Empty without a
+ * price lookup (the $1-par model prices everything by definition). Only tokens that actually hold
+ * something are reported: an unpriced token with a zero balance changes no number.
+ */
+export function unpricedTokens(
+  idleTokens: readonly Address[] | undefined,
+  idleBalances: readonly bigint[] | undefined,
+  positions: readonly PositionView[] | undefined,
+  price?: PriceGet,
+): Address[] {
+  if (!price) return [];
+  const out = new Map<string, Address>();
+  const note = (token: Address, amount: bigint) => {
+    if (amount > 0n && price(token) === undefined) out.set(token.toLowerCase(), token);
+  };
+  idleTokens?.forEach((a, i) => note(a, idleBalances?.[i] ?? 0n));
+  positions?.forEach((p) => {
+    note(p.key.currency0, p.amount0);
+    note(p.key.currency1, p.amount1);
+  });
+  return [...out.values()];
+}
+
+/**
+ * The second pricing source the UI promised and never wired (task_078): a token the price service
+ * does not know, priced from a pool it sits in, through the leg that IS known. Every open position
+ * carries its pool's live `sqrtPriceX96` (and so does every configured pool in `ManagerView.pools`),
+ * so a RYZE/USDC pool prices RYZE off USDC at the pool's own rate. Wraps `price` so callers see one
+ * lookup: API first, pool spot second, unknown third.
+ */
+export function withPoolSpotPrices(
+  price: PriceGet,
+  pools: readonly { key: PoolKey; sqrtPriceX96?: bigint }[] | undefined,
+  get: MetaGet,
+): PriceGet {
+  if (!pools?.length) return price;
+  const derived = new Map<string, number>();
+  for (const p of pools) {
+    if (p.sqrtPriceX96 === undefined) continue; // a pool whose price was never read anchors nothing
+    const c0 = p.key.currency0;
+    const c1 = p.key.currency1;
+    const p0 = price(c0);
+    const p1 = price(c1);
+    if ((p0 === undefined) === (p1 === undefined)) continue; // both known or both unknown
+    const tokenIsCurrency0 = p0 === undefined;
+    const usd = poolTokenUsd({
+      sqrtPriceX96: p.sqrtPriceX96,
+      tokenIsCurrency0,
+      dec0: get(c0).decimals,
+      dec1: get(c1).decimals,
+      otherUsd: (tokenIsCurrency0 ? p1 : p0) as number,
+    });
+    const token = tokenIsCurrency0 ? c0 : c1;
+    if (usd !== undefined && !derived.has(token.toLowerCase())) derived.set(token.toLowerCase(), usd);
+  }
+  if (derived.size === 0) return price;
+  return (a: Address) => resolvePriceUsd(price(a), derived.get(a.toLowerCase()));
 }
 
 /** Mean daily fees across a pool's recent days (0 when there is no history). */

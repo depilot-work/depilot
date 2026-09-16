@@ -11,6 +11,7 @@ import { useMode } from "@/mode/ModeProvider";
 import { usePortfolio } from "@/hooks/usePortfolio";
 import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
 import { usePricesUsd } from "@/hooks/usePricesUsd";
+import { withPoolSpotPrices } from "@/lib/valuation";
 import { useVolatileAllocate } from "@/hooks/useVolatileAllocate";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useToast } from "@/components/ui/Toast";
@@ -48,7 +49,10 @@ export function VolatileAllocate({
   const pools = useMemo(() => info?.pools ?? [], [info]);
   const stables = useMemo(() => info?.managedStables ?? [], [info]);
   const { data: positions } = usePortfolio(manager, chainId);
-  const { get: priceGet } = usePricesUsd(chainId);
+  const { get: apiPriceGet } = usePricesUsd(chainId);
+  // API price first, the pool's own spot second (task_078): the split must not hand a leg out at $0
+  // just because the gateway does not list its token.
+  const priceGet = useMemo(() => withPoolSpotPrices(apiPriceGet, pools, get), [apiPriceGet, pools, get]);
 
   const poolIds = useMemo(() => pools.map((pc) => poolIdOf(pc.key)), [pools]);
   const { liquidity, hasSource: hasLiquidity } = usePoolsLiquidity(poolIds, chainId);
@@ -154,10 +158,16 @@ export function VolatileAllocate({
   function handleOptimize() {
     if (!info) return;
     const idleUsd: Record<string, number> = {};
+    const skipped: string[] = [];
     stables.forEach((a, i) => {
       const px = priceGet(a);
-      idleUsd[a.toLowerCase()] = px ? Number(formatUnits(info.idleBalances[i] ?? 0n, get(a).decimals)) * px : 0;
+      const bal = info.idleBalances[i] ?? 0n;
+      if (px === undefined && bal > 0n) skipped.push(get(a).symbol);
+      idleUsd[a.toLowerCase()] = px ? Number(formatUnits(bal, get(a).decimals)) * px : 0;
     });
+    // A leg the optimiser cannot price is a leg it cannot weigh; say so instead of quietly leaving
+    // that idle behind (task_078).
+    if (skipped.length) toast(`No USD price for ${skipped.join(", ")} — left out of the split`);
     const optPools = pools.map((pc) => {
       const id = poolIdOf(pc.key);
       return {

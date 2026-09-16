@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { positionView } from "@/test/fixtures";
 import type { Address } from "viem";
 import type { PositionView } from "@/lib/types";
-import { avgDailyFees, feeAprFromDaily, feeAprPct, idleUsd, poolSharePct, positionsTvl } from "@/lib/valuation";
+import { avgDailyFees, feeAprFromDaily, feeAprPct, idleUsd, poolSharePct, positionsTvl, unpricedTokens, withPoolSpotPrices } from "@/lib/valuation";
 
 const A = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Address;
 const B = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as Address;
@@ -49,6 +49,38 @@ describe("positionsTvl", () => {
   });
   it("returns 0 for undefined", () => {
     expect(positionsTvl(undefined, get)).toBe(0);
+  });
+});
+
+// task_078: with a price lookup, a token the lookup does not know is an unknown value — not $0.
+describe("an unpriced token (task_078)", () => {
+  const priced = (a: Address) => (a === A ? 1 : undefined); // A is priced at $1, B is unknown
+
+  it("adds nothing to the sums instead of a silent zero, and is named as left out", () => {
+    const positions = [pos({ amount0: 5_000000n, amount1: 7_000000000000000000n })];
+    expect(positionsTvl(positions, get, priced)).toBeCloseTo(5); // the B leg is not $0 — it is absent
+    expect(idleUsd([A, B], [1_000000n, 3_000000000000000000n], get, priced)).toBeCloseTo(1);
+    expect(unpricedTokens([A, B], [1_000000n, 3_000000000000000000n], positions, priced)).toEqual([B]);
+  });
+
+  it("is not reported when it holds nothing — a zero balance changes no number", () => {
+    expect(unpricedTokens([A, B], [1_000000n, 0n], [pos({ amount0: 1n, amount1: 0n })], priced)).toEqual([]);
+  });
+
+  it("is never reported under the $1-par model, which prices everything by definition", () => {
+    expect(unpricedTokens([A, B], [1n, 1n], undefined)).toEqual([]);
+  });
+
+  it("is priced through its pool when the other leg is known — the second source, finally wired", () => {
+    // Pool A/B at sqrtPriceX96 for 1 A (6dp) = 2 B (18dp): ratio c1/c0 raw = 2e12, sqrt = ~1.414e6,
+    // × 2^96. So B = A / 2 in human terms = $0.50 with A at $1.
+    const sqrt = BigInt(Math.round(Math.sqrt(2e12) * 2 ** 48)) * 2n ** 48n;
+    const p = withPoolSpotPrices(priced, [pos({ amount0: 1n, amount1: 1n, sqrtPriceX96: sqrt })], get);
+    expect(p(A)).toBe(1);
+    expect(p(B)).toBeCloseTo(0.5, 6);
+    // A pool whose price was never read anchors nothing, and both legs unknown derive nothing.
+    expect(withPoolSpotPrices(priced, [pos({ amount0: 1n, amount1: 1n, sqrtPriceX96: 0n })], get)(B)).toBeUndefined();
+    expect(withPoolSpotPrices(() => undefined, [pos({ amount0: 1n, amount1: 1n, sqrtPriceX96: sqrt })], get)(B)).toBeUndefined();
   });
 });
 

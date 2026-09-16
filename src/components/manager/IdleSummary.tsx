@@ -4,7 +4,7 @@ import Link from "next/link";
 import { formatUnits, type Address } from "viem";
 import { TokenIcon } from "@/components/TokenIcon";
 import { fmtAmount, fmtUsd } from "@/lib/format";
-import { idleUsd as calcIdleUsd, type PriceGet } from "@/lib/valuation";
+import { idleUsd as calcIdleUsd, unpricedTokens, type PriceGet } from "@/lib/valuation";
 
 // "Idle on manager" panel — uninvested stablecoin balances sitting on the manager. Shared by the
 // Portfolio and Allocate tabs. `idleBalances` is index-aligned to `stables` (info.managedStables).
@@ -31,12 +31,20 @@ export function IdleSummary({
 }) {
   if (!stables.length) return null;
   const idleUsd = calcIdleUsd(stables, idleBalances, get, price);
+  // Idle a price lookup cannot value is left out of the sum, so the sum is shown as a floor.
+  const unpriced = unpricedTokens(stables, idleBalances, undefined, price);
   const overSet = new Set((over ?? []).map((a) => a.toLowerCase()));
 
   return (
     <div className="card flex flex-wrap items-center gap-3 p-4">
       <span className="text-[11px] uppercase tracking-[.06em] text-tx3">Idle on manager</span>
-      <span className="num text-[13px] font-semibold">{fmtUsd(idleUsd)}</span>
+      <span
+        className="num text-[13px] font-semibold"
+        title={unpriced.length ? `No USD price for ${unpriced.map((a) => get(a).symbol).join(", ")} — not counted` : undefined}
+      >
+        {unpriced.length ? "≥ " : ""}
+        {fmtUsd(idleUsd)}
+      </span>
       <div className="ml-1 flex flex-wrap items-center gap-2">
         {stables.map((a, i) => {
           const m = get(a);

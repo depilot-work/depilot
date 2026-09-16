@@ -1,7 +1,7 @@
 import { CHAIN_BY_ID, RPC_ENV_BY_CHAIN_ID } from "@config/chains";
 import { deploymentAddresses } from "@/lib/contracts";
 import { v4SubgraphUrl, V4_SUBGRAPH_IDS } from "@config/subgraphs";
-import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
+import { GATEWAY_CHAINS, POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 
 // The probes behind GET /api/health. They answer the question the landing page cannot: not "did
 // something respond" but "are the things this app reads from actually answering". A 200 from `/`
@@ -336,6 +336,32 @@ function defaultLog(line: string): void {
   console.warn(line);
 }
 
+/**
+ * Whether the chain's token→USD map is populated. Non-critical: prices do not switch the service
+ * off. But an empty map, cached for an hour, valued every volatile token on the chain at nothing
+ * and nothing observed it (task_078) — the same "invisible to every watcher" shape as the stale
+ * discovery snapshot above, so it gets the same treatment. Chains with a gateway only: a chain
+ * without one answers `source: "none"` by design and must not train anyone to ignore this probe.
+ */
+export function pricesChainIds(): number[] {
+  return discoveryChainIds().filter((id) => GATEWAY_CHAINS.has(id));
+}
+
+export async function probePrices(chainId: number, opts: ProbeOptions = {}): Promise<HealthCheck> {
+  const { fetchImpl = fetch, env = process.env, timeoutMs = DISCOVERY_TIMEOUT_MS, now = Date.now } = opts;
+
+  return timed(`prices:${chainId}`, false, now, async () => {
+    const res = await fetchImpl(`${selfOrigin(env)}/api/prices/${chainId}`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return { ok: false, detail: `prices HTTP ${res.status}` };
+    const body = (await res.json()) as { prices?: Record<string, number>; source?: string; stale?: boolean };
+    const count = body.prices ? Object.keys(body.prices).length : 0;
+    if (count === 0) return { ok: false, detail: `no prices (source ${body.source ?? "?"})` };
+    return { ok: true, detail: `${count} tokens priced${body.stale ? " (stale)" : ""}` };
+  });
+}
+
 export async function healthReport(opts: ProbeOptions = {}): Promise<HealthReport> {
   const { now = Date.now, env = process.env, log = defaultLog } = opts;
   const started = now();
@@ -343,6 +369,7 @@ export async function healthReport(opts: ProbeOptions = {}): Promise<HealthRepor
     ...probedChainIds().map((id) => probeChain(id, opts)),
     ...subgraphChainIds().map((id) => probeSubgraph(id, opts)),
     ...discoveryChainIds().map((id) => probeDiscovery(id, opts)),
+    ...pricesChainIds().map((id) => probePrices(id, opts)),
   ]);
 
   const version = buildVersion(env);

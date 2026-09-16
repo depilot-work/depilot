@@ -69,15 +69,24 @@ export function PositionCard({
   // the fees panel, or Arbitrum's honest "not indexed here" turns into a blank chart.
   const { pool, apr, isPending, isError, hasFeeHistory } = usePool(chainId, poolId);
 
-  // Real USD when the pricing service knows the token, else the legacy $1-par stable fallback.
-  const usd = (raw: bigint, token: Address, decimals: number): number => {
-    const px = price?.(token);
-    return px !== undefined ? valueUsd(raw, decimals, px) : stableToUsd(raw, decimals);
+  // Real USD when the pricing service knows the token. Without a price lookup at all (the stable
+  // screens), the legacy $1-par model. With a lookup that does not know the token: `undefined` —
+  // not $1 (a volatile token faked at par) and not $0 (task_078). The card then shows what it can
+  // price as a floor and names the leg it cannot.
+  const usd = (raw: bigint, token: Address, decimals: number): number | undefined => {
+    if (!price) return stableToUsd(raw, decimals);
+    const px = price(token);
+    return px !== undefined ? valueUsd(raw, decimals, px) : undefined;
   };
-  const usd0 = usd(p.amount0, p.key.currency0, t0.decimals);
-  const usd1 = usd(p.amount1, p.key.currency1, t1.decimals);
+  const usd0raw = usd(p.amount0, p.key.currency0, t0.decimals);
+  const usd1raw = usd(p.amount1, p.key.currency1, t1.decimals);
+  const unpricedLegs = [usd0raw === undefined && p.amount0 > 0n ? t0.symbol : null, usd1raw === undefined && p.amount1 > 0n ? t1.symbol : null].filter(
+    (x): x is string => !!x,
+  );
+  const usd0 = usd0raw ?? 0;
+  const usd1 = usd1raw ?? 0;
   const totalUsd = usd0 + usd1;
-  const feesUsd = usd(p.fees0, p.key.currency0, t0.decimals) + usd(p.fees1, p.key.currency1, t1.decimals);
+  const feesUsd = (usd(p.fees0, p.key.currency0, t0.decimals) ?? 0) + (usd(p.fees1, p.key.currency1, t1.decimals) ?? 0);
 
   const feesState = feesPanelState({ hasSource: hasFeeHistory, isPending, isError, days: pool?.days, poolResolved: !isPending && !isError });
 
@@ -197,7 +206,13 @@ export function PositionCard({
 
         <div className="ml-auto flex flex-wrap items-center gap-x-5 gap-y-2.5">
           <div className="text-right">
-            <div className="num font-display text-[18px] font-semibold leading-none">{fmtUsd(totalUsd)}</div>
+            <div
+              className="num font-display text-[18px] font-semibold leading-none"
+              title={unpricedLegs.length ? `No USD price for ${unpricedLegs.join(", ")} — not counted` : undefined}
+            >
+              {unpricedLegs.length ? "≥ " : ""}
+              {fmtUsd(totalUsd)}
+            </div>
             {/* The window rides along with the figure (fmtAprWindow → "4.11% APR · 24h"). Since
                 task_083 the headline is one day on every source, so the suffix no longer separates
                 two meanings — it states the one they now share, and the fortnight (where the source
@@ -291,7 +306,14 @@ export function PositionCard({
                 <Swatch color={r.color} />
                 {fmtAmount(r.amt, r.m.decimals, 4)} {r.m.symbol}
               </span>
-              <span className="num text-[12px] text-tx3">{fmtUsd(usd(r.amt, r.addr, r.m.decimals))}</span>
+              {(() => {
+                const v = usd(r.amt, r.addr, r.m.decimals);
+                return (
+                  <span className="num text-[12px] text-tx3" title={v === undefined ? "No USD price for this token" : undefined}>
+                    {v === undefined ? "—" : fmtUsd(v)}
+                  </span>
+                );
+              })()}
             </div>
           ))}
           {/* Raw scalars, not a prebuilt model — see the header comment in SplitBar. */}
