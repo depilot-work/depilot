@@ -123,3 +123,13 @@ npm run test -- analytics                            # тест синхрони
 `.seo-ops/context.md:44-53` (через `export GOOGLE_APPLICATION_CREDENTIALS=…`) в текущей конфигурации
 прав **не работает**: отбивается любое присваивание переменной окружения. Рабочая форма — передать
 `keyFile` прямо в `google.auth.GoogleAuth` внутри `node -e`.
+
+## Сделано 2026-09-16 (ветка `task/111-swap-idle-provisioned`)
+
+1. `analytics/config.mjs`: `swap_idle` с `["chain_id", "fee_bps"]` в `EVENTS`, `fee_bps` («Swap fee,
+   bps», EVENT) в `CUSTOM_DIMENSIONS`; `KEY_EVENTS` не тронуты.
+2. Расхождение больше не молчит: в `src/lib/analytics.ts` — `ANALYTICS_EVENT_PARAMS`, рантайм-зеркало
+   типа `AnalyticsEvents` под `satisfies` (TS не даст разойтись с типом); `src/lib/analytics.test.ts`
+   сверяет его с `EVENTS` из `config.mjs` **в обе стороны** (имена и параметры), плюс «key events ⊂
+   events и без swap_idle», плюс кастомные измерения для строковых параметров.
+3. Прогон провижининга (`apply-gtm.mjs --publish`, `apply-ga4.mjs`) — через `seo-web-ops`, см. ниже.

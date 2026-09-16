@@ -29,6 +29,22 @@ export type AnalyticsEvents = {
 
 export type AnalyticsEvent = keyof AnalyticsEvents;
 
+/**
+ * The same map at runtime, for the provisioning config to be checked against (task_111): `swap_idle`
+ * shipped in the type and in `track()` calls and never reached `analytics/config.mjs`, so GTM had no
+ * trigger for it and GA4 never saw one. `satisfies` makes TypeScript refuse an event here that the
+ * type does not have and vice versa; `analytics.test.ts` holds config.mjs to this list both ways.
+ */
+export const ANALYTICS_EVENT_PARAMS = {
+  wallet_connect: ["connector", "chain_id"],
+  wallet_disconnect: ["chain_id"],
+  create_manager: ["chain_id", "pool_count", "manager"],
+  deposit: ["chain_id", "token", "usd_total"],
+  allocate: ["chain_id", "positions", "usd_total", "mode"],
+  withdraw: ["chain_id", "kind", "usd_total"],
+  swap_idle: ["chain_id", "fee_bps"],
+} as const satisfies { [E in AnalyticsEvent]: readonly (keyof AnalyticsEvents[E] & string)[] };
+
 // Emit a typed event to the dataLayer. Safe to call from any client component; no-op without a
 // container. GTM triggers/tags (configured via analytics/ scripts) forward these to GA4.
 export function track<E extends AnalyticsEvent>(event: E, params: AnalyticsEvents[E]): void {

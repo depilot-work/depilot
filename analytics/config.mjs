@@ -25,6 +25,9 @@ export const EVENTS = [
   { name: "deposit", params: ["chain_id", "token", "usd_total"] },
   { name: "allocate", params: ["chain_id", "positions", "usd_total", "mode"] },
   { name: "withdraw", params: ["chain_id", "kind", "usd_total"] },
+  // Idle converted inside the manager (task_084). Not a key event: it is not a conversion, and
+  // promoting it for visibility would spoil the one funnel metric that is honest (task_111).
+  { name: "swap_idle", params: ["chain_id", "fee_bps"] },
 ];
 
 // Distinct dataLayer param names across all events → GTM Data Layer Variables + GA4 event params.
@@ -38,6 +41,7 @@ export const CUSTOM_DIMENSIONS = [
   { parameterName: "mode", displayName: "Allocate mode", scope: "EVENT" },
   { parameterName: "kind", displayName: "Withdraw kind", scope: "EVENT" },
   { parameterName: "token", displayName: "Token", scope: "EVENT" },
+  { parameterName: "fee_bps", displayName: "Swap fee, bps", scope: "EVENT" },
 ];
 
 // Events promoted to GA4 key events (conversions).
