@@ -6,12 +6,13 @@ import { Stat, Field } from "@/components/ui/DataRow";
 import { unstable_cache } from "next/cache";
 import { SUPPORTED_CHAINS } from "@config/chains";
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
+import { V4_SUBGRAPH_IDS } from "@config/subgraphs";
 import { aprWindowSuffix, fmtDate, fmtUsd, shortAddr } from "@/lib/format";
 import { feeAprLast24h, feeAprPct } from "@/lib/valuation";
 import { type PoolStats } from "@/lib/data/pools";
 import { discoverPools } from "@/lib/data/discover";
 import { fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
-import { loadPoolView, type PoolFacts } from "@/lib/data/poolView";
+import { loadPoolView, type PoolFacts, feeHistoryUnavailableCopy } from "@/lib/data/poolView";
 import { cachedPoolLoader } from "@/lib/data/poolCache";
 import type { PoolApr } from "@/lib/data/poolApr";
 
@@ -56,7 +57,7 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
       {view.pool ? (
         <PoolCard chainId={chainId} pool={view.pool} />
       ) : view.facts ? (
-        <PartialPoolCard chainId={chainId} poolId={poolId} facts={view.facts} apr={view.apr} />
+        <PartialPoolCard chainId={chainId} poolId={poolId} facts={view.facts} apr={view.apr} indexFailed={!!view.poolError} />
       ) : view.poolError ? (
         <div className="panel p-6 text-danger">Failed to load pool.</div>
       ) : (
@@ -79,13 +80,22 @@ function PartialPoolCard({
   poolId,
   facts,
   apr,
+  indexFailed,
 }: {
   chainId: number;
   poolId: Hex;
   facts: PoolFacts;
   apr?: PoolApr;
+  /** The chain's index was asked and did not answer (`poolError`), as opposed to there being none. */
+  indexFailed?: boolean;
 }) {
   const explorer = SUPPORTED_CHAINS.find((c) => c.id === chainId)?.blockExplorers?.default?.url;
+  // This card was written for chains with no index and became, through task_066, the degraded path
+  // for chains whose index is failing too. One wording for both blamed the chain for a broken source
+  // (task_080). The fork is by configuration — computed on the server already — with `poolError` as
+  // the proof when the index is configured: an index that is configured and did not answer is a
+  // temporary state, and the copy must say so instead of "this chain has no index".
+  const indexConfigured = chainId in V4_SUBGRAPH_IDS;
   const sym0 = facts.symbol0 ?? (facts.currency0 ? shortAddr(facts.currency0) : "?");
   const sym1 = facts.symbol1 ?? (facts.currency1 ? shortAddr(facts.currency1) : "?");
 
@@ -131,9 +141,8 @@ function PartialPoolCard({
       {/* Прямо сказать, чего здесь нет и почему. Пустая таблица истории читалась бы как «комиссий не
           было», а это другое утверждение: гейтвей отдаёт только сегодняшний объём, дневных точек у
           него нет вовсе. */}
-      <div className="panel p-4 text-sm text-muted">
-        Fee history is unavailable for this chain: it has no V4 analytics index, and the fallback
-        source reports only the last 24 hours. TVL and APR above come from that source.
+      <div className="panel p-4 text-sm text-muted" data-testid="fee-history-unavailable">
+        {feeHistoryUnavailableCopy(indexConfigured, !!indexFailed)}
       </div>
 
       <div className="flex flex-wrap gap-3 text-xs">

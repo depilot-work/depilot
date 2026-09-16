@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { loadPoolView } from "@/lib/data/poolView";
+import { feeHistoryUnavailableCopy, loadPoolView } from "@/lib/data/poolView";
 import type { PoolCandidate, PoolStats } from "@/lib/data/pools";
 
 // Этот файл существует ради одного класса ошибки: «источник не ответил» не должно превращаться в
@@ -179,5 +179,15 @@ describe("loadPoolView", () => {
       loadGatewayAprs: noAprs,
     });
     expect(view).toEqual({ pool: null, facts: undefined, apr: undefined, poolError: "subgraph error" });
+  });
+});
+
+// task_080: one wording blamed the chain ("it has no index") for an index that exists and is down.
+describe("feeHistoryUnavailableCopy", () => {
+  it("says 'no index' only for a chain without one, and 'not answering' for a configured one that failed", () => {
+    expect(feeHistoryUnavailableCopy(false, false)).toMatch(/has no V4 analytics index/);
+    expect(feeHistoryUnavailableCopy(true, true)).toMatch(/temporarily unavailable.*not answering/);
+    expect(feeHistoryUnavailableCopy(true, false)).toMatch(/temporarily unavailable.*not available right now/);
+    expect(feeHistoryUnavailableCopy(true, true)).not.toMatch(/has no/);
   });
 });

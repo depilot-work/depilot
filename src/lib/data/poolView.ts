@@ -127,3 +127,15 @@ export async function loadPoolView(
 
   return { pool, facts, apr, poolError };
 }
+
+/**
+ * What the pool page says under the facts when it cannot show fee history. Two different truths
+ * (task_080): a chain with no analytics index at all, and a chain whose index is configured and is
+ * not answering. The first is permanent, the second is a source outage, and the card used one
+ * wording for both — blaming the chain for a broken index.
+ */
+export function feeHistoryUnavailableCopy(indexConfigured: boolean, indexFailed: boolean): string {
+  const tail = "the fallback source reports only the last 24 hours. TVL and APR above come from that source.";
+  if (!indexConfigured) return `Fee history is unavailable for this chain: it has no V4 analytics index, and ${tail}`;
+  return `Fee history is temporarily unavailable: this chain's V4 analytics index is ${indexFailed ? "not answering" : "not available right now"}, and ${tail}`;
+}

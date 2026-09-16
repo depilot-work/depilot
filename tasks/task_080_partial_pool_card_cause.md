@@ -127,3 +127,12 @@ curl -sS '.../pool/1/0xe018f09a…56a5'  | grep -c 'has no V4 analytics index'  
 ```
 
 **Контроль отсутствия регресса:** `/pool/8453/0xe000cf0b…716a` по-прежнему рисует полную карточку и панели не показывает вовсе.
+
+## Сделано 2026-09-16 (ветка `task/080-fallback-card-blames-the-index`)
+
+Развилка по конфигурации плюс уточнение по `poolError`, как предложено: `feeHistoryUnavailableCopy(indexConfigured,
+indexFailed)` в `poolView.ts` (чистая, с тестом); `PartialPoolCard` получает `indexFailed={!!view.poolError}`
+и считает `indexConfigured = chainId in V4_SUBGRAPH_IDS`. Сеть без индекса — прежний текст; сеть с
+индексом — «temporarily unavailable: … index is not answering» (при `poolError`) / «not available right
+now». Панель и подпись `· 24h` на месте. С task_106 индекс сконфигурирован на всех четырёх боевых
+сетях, так что старый текст остаётся только для Sepolia.
