@@ -58,6 +58,16 @@ describe("planIdleSwap", () => {
     expect(p!.params.amount).toBe(p!.minOut);
   });
 
+  // task_112: "Expected" in the card was the spot figure, so it overstated every swap by the fee.
+  it("offers a net expectation with the pool fee out, sitting between spot and the floor", () => {
+    const { plan: p } = plan({ amountIn: 1_000_000n, slippageBps: 25, pools: [pool(USDC, USDT, 3000)] });
+    expect(p!.netExpectedOut).toBe((1_000_000n * (10_000n - 30n)) / 10_000n);
+    expect(p!.netExpectedOut).toBeLessThan(p!.expectedOut);
+    expect(p!.netExpectedOut).toBeGreaterThan(p!.minOut);
+    // …and the floor is still cut from spot, once, not from the net figure — no double fee.
+    expect(p!.minOut).toBe((1_000_000n * (10_000n - 55n)) / 10_000n);
+  });
+
   it("takes the fee from the pool key rather than assuming 0.3%", () => {
     // The withdraw path hardcodes slippage + 15 bps, which is a 0.3%-pool assumption. A 0.05% pool
     // must not be discounted by a fee it does not charge, and a 1% pool must not under-shoot.

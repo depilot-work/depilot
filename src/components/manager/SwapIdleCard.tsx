@@ -159,7 +159,8 @@ export function SwapIdleCard({
       {plan && toMeta && route && (
         <div className="space-y-1.5 rounded-[12px] border border-line bg-s1 p-3.5 text-[12px]">
           <PreviewRow k="Route" v={`${fromMeta?.symbol} → ${toMeta.symbol} · ${fmtFeePct(route.key.fee)} pool`} />
-          <PreviewRow k="Expected" v={`${fmtAmount(plan.expectedOut, toMeta.decimals, 4)} ${toMeta.symbol}`} />
+          {/* Net of the pool fee (task_112): the number the pool can deliver, not the spot value. */}
+          <PreviewRow k="Expected" v={`${fmtAmount(plan.netExpectedOut, toMeta.decimals, 4)} ${toMeta.symbol}`} />
           <PreviewRow
             k="You receive at least"
             v={`${fmtAmount(plan.minOut, toMeta.decimals, 4)} ${toMeta.symbol}`}

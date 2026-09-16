@@ -103,3 +103,10 @@ live price, before the 0.05% pool fee». Дешевле, формально че
 Не трогает price impact: `Expected` останется оценкой при нулевом проскальзывании. Это осознанно —
 честная оценка impact требует чтения ликвидности по тикам, а карточка уже предупреждает о крупной сделке
 отдельным `Notice` (`heavy`). Если решим считать impact — это отдельная задача.
+
+## Сделано 2026-09-16 (ветка `task/112-expected-net-of-fee`)
+
+Ровно по «Что сделать»: `IdleSwapPlan.netExpectedOut = haircutOther(expectedOut, ceil(feeBps))`,
+`minOut` по-прежнему от спота (комиссия в полу один раз), `SwapIdleCard` печатает «Expected» из
+`netExpectedOut`, комментарий у `expectedOut` говорит, что в UI он не идёт. Тест: на пуле 0.3 % нетто
+= спот − 30 bps, лежит между спотом и полом, пол = спот − 55 bps (25 slip + 30 fee), не −85.

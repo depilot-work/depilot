@@ -30,8 +30,14 @@ export type IdleSwapPlan = {
   params: WithdrawToParams;
   /** The pool the swap routes through, for the preview. */
   poolId: `0x${string}`;
-  /** What the live price says the swap returns, before any haircut. */
+  /**
+   * Spot value of the input — the basis the floor is cut from, NOT a forecast: the pool's own fee is
+   * not in it. It does not go to the UI (task_112): shown as "Expected" it overstated every swap by
+   * the fee, 1–30 bps depending on the pool, while `minOut` right under it had the fee taken out.
+   */
   expectedOut: bigint;
+  /** What the pool can actually deliver at the live price: spot minus the pool's own fee. */
+  netExpectedOut: bigint;
   /** The floor written into `amount`: under this, the transaction reverts and nothing moves. */
   minOut: bigint;
   /** Pool fee in bps, derived from the key rather than assumed (withdrawHaircutBps assumes 0.3%). */
@@ -93,6 +99,9 @@ export function planIdleSwap(args: {
   // slippage, which is a 0.3%-pool assumption inherited from the withdraw path; a 1% pool would
   // under-shoot the floor and revert on every attempt.
   const feeBps = pool.key.fee / 100;
+  // Fee and slippage are subtracted from the SPOT figure once, together — never from a number that
+  // already has the fee out of it, or the fee is charged twice in the floor.
+  const netExpectedOut = haircutOther(expectedOut, Math.ceil(feeBps));
   const minOut = haircutOther(expectedOut, Math.ceil(slip + feeBps));
   if (minOut <= 0n) return { error: "Amount is too small to swap." };
 
@@ -117,6 +126,7 @@ export function planIdleSwap(args: {
       },
       poolId: poolIdOf(pool.key),
       expectedOut,
+      netExpectedOut,
       minOut,
       feeBps,
     },
