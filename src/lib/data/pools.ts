@@ -176,7 +176,7 @@ type SubgraphPool = {
 };
 
 const MAX_PLAUSIBLE_TVL_USD = 10_000_000_000;
-const SUBGRAPH_TIMEOUT_MS = 10_000;
+const SUBGRAPH_TIMEOUT_MS = 5_000;
 
 // Discover hookless pools via the official Uniswap V4 subgraph (mainnets only). Returns [] when
 // no subgraph/key is configured for the chain (e.g. Unichain Sepolia — use manual entry there).
@@ -221,6 +221,9 @@ export async function fetchHooklessPools(
     body: JSON.stringify({ query }),
     // A gateway that neither answers nor refuses would otherwise hold the whole revalidation; the
     // fall-through to the explore gateway in discoverPools only helps if this call actually ends.
+    // Five seconds, not ten: the health probe gives cold discovery eight in total, and the first
+    // deploy of task_106 showed exactly that — the unserved mainnet subgraph hung for the full ten,
+    // the gateway answered in one, and discovery:1 reported a TimeoutError on the first request.
     signal: AbortSignal.timeout(SUBGRAPH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`subgraph ${res.status}`);
