@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { installApiFixtures, RECORDING, type Fixtures } from "./apiFixtures";
 
 // Baseline UI screenshots. Volatile bits (live financial numbers, the pulsing status dot, external
 // token icons, the on-chain NFT image) are masked or blocked so the diff reflects LAYOUT changes only
@@ -38,9 +39,12 @@ const MODES = ["retail", "advanced"] as const;
 // CSS that neutralizes every animation/transition so screenshots are frame-stable.
 const FREEZE_CSS = `*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}`;
 
-async function prepare(page: Page) {
+async function prepare(page: Page): Promise<Fixtures> {
   // Block external token-icon CDN → deterministic letter-badge fallbacks.
   await page.route(/token-icons\.llamao\.fi/, (r) => r.abort());
+  // Everything the screens ask our own API for comes from e2e/fixtures/visual-api.json (task_096).
+  // Re-record after a change that alters what the screens request: VISUAL_RECORD=1 npm run test:visual
+  return installApiFixtures(page);
 }
 
 async function snap(page: Page, id: string, path: string, mode: string, maskPlots = true) {
@@ -58,6 +62,9 @@ async function snap(page: Page, id: string, path: string, mode: string, maskPlot
   }
   // Let ModeProvider apply ?mode + on-chain data settle after connect.
   await page.waitForTimeout(3000);
+  // Recording only: let the late fan-out (per-pool APR after the cards mount) land before the test
+  // ends, so the store is the full set of what a screen asks for.
+  if (RECORDING) await page.waitForLoadState("networkidle").catch(() => {});
   await page.addStyleTag({ content: FREEZE_CSS });
   await expect(page).toHaveScreenshot(`${id}-${mode}.png`, {
     fullPage: true,
@@ -75,8 +82,18 @@ async function snap(page: Page, id: string, path: string, mode: string, maskPlot
   });
 }
 
+let fixtures: Fixtures;
 test.beforeEach(async ({ page }) => {
-  await prepare(page);
+  fixtures = await prepare(page);
+});
+test.afterEach(async () => {
+  if (!fixtures) return; // the browser never launched; there is nothing to flush or to judge
+  await fixtures.flush();
+  // A miss means the screen rendered without data it asked for — a quiet empty state is the exact
+  // failure this suite used to hide. Fail loudly and say what to re-record.
+  if (!RECORDING) {
+    expect(fixtures.misses, `requests with no fixture — re-record with VISUAL_RECORD=1 npm run test:visual`).toEqual([]);
+  }
 });
 
 for (const [id, path] of Object.entries(ROUTES)) {

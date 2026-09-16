@@ -11,9 +11,19 @@ to **not break the layout**. Diffs are pixel-based and tolerant of internal DOM 
   (`0xB72993…`, owner of `0xb70Ec5…`) — see `src/lib/wagmi.ts`. This unlocks wallet-gated and
   owner-only screens for capture. **No transactions are signed; it is render-only.** The flag is off
   in normal/prod builds.
-- Data is **live** from the chain (`/api/rpc`), so volatile values are neutralized in the spec:
-  animations frozen, external token icons blocked, and `.dot-live` / `.num` / `img` **masked** so the
-  diff reflects layout, not changing numbers.
+- Everything the browser asks our own API for — JSON-RPC through `/api/rpc/<chain>`, `/api/managers`,
+  `/api/prices`, `/api/pool/…`, `/api/tokens` — is answered from **recorded fixtures**
+  (`e2e/fixtures/visual-api.json`, see `e2e/apiFixtures.ts`; task_096). A screenshot therefore
+  depends on the code, not on what the owner's manager holds today. A request with no fixture
+  **fails the test** and names the key. Volatile values are still neutralized: animations frozen,
+  external token icons blocked, `.dot-live` / `.num` / `img` **masked**.
+- **Re-record** after a change that alters what a screen requests (a new read, a new route):
+  `VISUAL_RECORD=1 npm run test:visual` (or the same env passed to the docker command from
+  `e2e/run-in-image.mjs`) — forwards to the live server, stores the answers, then re-baseline with
+  `npm run test:visual:ci:update`. Recording needs the RPC URLs in `.env`; replay needs nothing.
+- Still live: what the **server** renders on its own — the pool page (`/pool/…`) reads the subgraph
+  and the gateway during SSR, which `page.route` cannot see. Its numbers are masked; its shape
+  (full card vs the partial fallback) follows the upstream of the day.
 
 ## Commands
 
@@ -27,7 +37,7 @@ npx playwright show-report     # open the HTML diff report after a failure
 First-time setup for the local run: `npx playwright install chromium`. The `:ci` variants need a
 local docker daemon and nothing else.
 
-### The suite needs RPC credentials, and silently lies without them
+### The suite needed RPC credentials, and silently lied without them (history; fixtures since task_096)
 
 The screens render **live** data through `/api/rpc`. With no upstream configured, every one of them
 renders its empty state instead — and the diff is then enormous and completely uninformative.
@@ -60,11 +70,9 @@ way to reproduce a CI-only failure before pushing again.
 
 ## Caveats
 
-- Baselines are tied to the **live state** of `0xb70Ec5…` (its set of positions/pools). Masking hides
-  values, but a structural change (a position closed → fewer rows) will diff → re-capture. **Don't
-  mutate that manager while working the audit tasks**, or point the harness at a dedicated stable one
-  (edit `MANAGER`/`POOL_ID` in `visual.spec.ts`).
-- Requires `MAINNET_RPC_URL` in `.env` (the `/api/rpc/1` proxy target).
+- Baselines are tied to the **recorded state** of `0xb70Ec5…` in `e2e/fixtures/visual-api.json`,
+  not to the chain. Mutating the manager changes nothing until someone re-records.
+- Recording (not replay) requires `MAINNET_RPC_URL` in `.env` (the `/api/rpc/1` proxy target).
 
 ## Ad-hoc screenshots (`e2e/shot.mjs`)
 
