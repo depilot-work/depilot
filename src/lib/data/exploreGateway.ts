@@ -1,4 +1,4 @@
-import { type Address, type Hex, keccak256, encodeAbiParameters, getAddress } from "viem";
+import { type Address, type Hex, getAddress } from "viem";
 import {
   exploreStatsUrl,
   EXPLORE_HEADERS,
@@ -7,6 +7,9 @@ import {
 } from "@config/discovery";
 import { stablecoinsFor } from "@config/stablecoins";
 import { feeAprPct, isV4PoolId, looksStable, type PoolCandidate } from "./pools";
+import { ZERO_HOOKS, resolvePoolKeyParams } from "./poolKey";
+
+export { resolvePoolKeyParams } from "./poolKey";
 
 // Pool discovery via the Uniswap "explore gateway" (the same Connect-RPC the uniswap.org Explore ›
 // Pools page calls). Server-side only. Returns hookless stable/stable V4 pools as PoolCandidates.
@@ -20,24 +23,6 @@ import { feeAprPct, isV4PoolId, looksStable, type PoolCandidate } from "./pools"
 // *effective* fee (625, 3499, 125, 10990 …) rather than the static tier, so keying on it alone
 // matched nothing and discarded ~80% of every chain's pools. We therefore brute-force the fee too —
 // see {@link resolvePoolKeyParams}.
-
-const ZERO_HOOKS: Address = "0x0000000000000000000000000000000000000000";
-const TICK_SPACING_MAX = 2000; // covers every real stable-pool spacing (1, 10, 60, 200, customs)
-// Static fee tiers a V4 pool may have been created at, to try when the gateway's reported fee does
-// not reproduce the poolId. 0 covers zero-fee pools.
-const STATIC_FEE_TIERS = [100, 200, 300, 400, 500, 1000, 2500, 3000, 5000, 10000, 20000, 30000, 0];
-// Spacings those tiers are created with in practice. Probing the tier×spacing grid is ~180 hashes
-// and, measured against every hookless V4 pool the gateway lists on all four chains, recovers
-// exactly what an exhaustive tier×1..2000 sweep does (234/234) — for 1/25th of the time (4.1 s vs
-// 104 s). Widening this list is cheap; widening the sweep is not.
-const COMMON_TICK_SPACINGS = [1, 2, 4, 8, 10, 20, 40, 50, 60, 100, 200, 400, 600, 1200];
-const POOL_KEY_ABI = [
-  { type: "address" }, // currency0
-  { type: "address" }, // currency1
-  { type: "uint24" }, //  fee
-  { type: "int24" }, //   tickSpacing
-  { type: "address" }, // hooks
-] as const;
 
 type GwToken = { address: string; symbol?: string; decimals?: number; price?: { value?: number } };
 const NATIVE = "0x0000000000000000000000000000000000000000";
@@ -54,40 +39,6 @@ type GwPool = {
   token0: GwToken;
   token1: GwToken;
 };
-
-/// Recover a hookless pool's PoolKey fee + tickSpacing by matching its poolId, or null when no
-/// hooks=0 key reproduces it (the pool is hooked, or its spacing is outside the searched range).
-///
-/// Two probes, in this order:
-///  1. the static tier × common spacing grid — what an effective-fee row resolves to
-///     (3499 → 3000/60, 625 → 500/10, 125 → 100/1, 20980 → 20000/400);
-///  2. `gatewayFee` swept across the spacing range — where the gateway reports the true PoolKey fee
-///     it is often a non-standard value no tier list would contain (Unichain USDC/USDT0 at
-///     18/20/29/40, mainnet USDE/USDC at 25), and the spacing is then almost always 1, so the sweep
-///     exits on its first iteration.
-///
-/// Order is a pure speed choice: a poolId has exactly one preimage, so whichever probe hits is the
-/// right answer, and a miss is proof the pool is hooked rather than a guess gone wrong.
-export function resolvePoolKeyParams(
-  poolId: string,
-  currency0: Address,
-  currency1: Address,
-  gatewayFee: number,
-): { fee: number; tickSpacing: number } | null {
-  const target = poolId.toLowerCase();
-  const idOf = (fee: number, ts: number) =>
-    keccak256(encodeAbiParameters(POOL_KEY_ABI, [currency0, currency1, fee, ts, ZERO_HOOKS])).toLowerCase();
-
-  for (const fee of STATIC_FEE_TIERS) {
-    for (const tickSpacing of COMMON_TICK_SPACINGS) {
-      if (idOf(fee, tickSpacing) === target) return { fee, tickSpacing };
-    }
-  }
-  for (let ts = 1; ts <= TICK_SPACING_MAX; ts++) {
-    if (idOf(gatewayFee, ts) === target) return { fee: gatewayFee, tickSpacing: ts };
-  }
-  return null;
-}
 
 /// Fetch hookless V4 pools for `chainId` from the explore gateway. `stableOnly` (default true) keeps
 /// only stable/stable pairs (the Stable product); false returns any hookless pair (Volatile discovery).

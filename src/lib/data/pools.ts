@@ -3,6 +3,7 @@ import { v4SubgraphUrl } from "@config/subgraphs";
 import { stablecoinsFor } from "@config/stablecoins";
 import { NATIVE_ADDRESS } from "@/lib/types";
 import { poolIdOf } from "@/lib/planner/allocate";
+import { poolIdMatches, resolvePoolKeyParams } from "./poolKey";
 // feeAprPct is re-exported below with the SCALAR signature (feeAprFromDaily) for the discovery
 // modules, so the array form must arrive under a different local name — the audit (2026-08, 1.2)
 // found two copies of this formula precisely because the same name meant two things.
@@ -174,6 +175,9 @@ type SubgraphPool = {
   poolDayData?: { feesUSD: string }[];
 };
 
+const MAX_PLAUSIBLE_TVL_USD = 10_000_000_000;
+const SUBGRAPH_TIMEOUT_MS = 10_000;
+
 // Discover hookless pools via the official Uniswap V4 subgraph (mainnets only). Returns [] when
 // no subgraph/key is configured for the chain (e.g. Unichain Sepolia — use manual entry there).
 export async function fetchHooklessPools(
@@ -197,6 +201,10 @@ export async function fetchHooklessPools(
   // Drop dust/spam pools at the source. V4 lets anyone open a pool at any fee tier, so a stable
   // pair has dozens of near-empty ($0–$3 TVL) deployments; a TVL floor keeps the list meaningful.
   if (opts.minTvlUsd) whereParts.push(`totalValueLockedUSD_gte: "${opts.minTvlUsd}"`);
+  // …and the opposite end: the subgraphs price some tokens from a single thin pool, and the result is
+  // a $2.3T ETH/1xETH row on Arbitrum and a $23T ETH/mmETH row on Base sitting above every real pool
+  // in a TVL-ordered list. No V4 pool holds $10B; anything claiming more is a pricing artefact.
+  whereParts.push(`totalValueLockedUSD_lt: "${MAX_PLAUSIBLE_TVL_USD}"`);
   const query = `{
     pools(first: ${first}, orderBy: totalValueLockedUSD, orderDirection: desc,
           where: { ${whereParts.join(", ")} }) {
@@ -211,6 +219,9 @@ export async function fetchHooklessPools(
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ query }),
+    // A gateway that neither answers nor refuses would otherwise hold the whole revalidation; the
+    // fall-through to the explore gateway in discoverPools only helps if this call actually ends.
+    signal: AbortSignal.timeout(SUBGRAPH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`subgraph ${res.status}`);
   const json = await res.json();
@@ -219,16 +230,37 @@ export async function fetchHooklessPools(
   // V4-only: keep pools whose id is a bytes32 poolId. The V4 subgraph returns only V4 pools, but this
   // makes the invariant explicit and hard-fails safely if the URL ever points at a non-V4 deployment.
   const pools: SubgraphPool[] = (json.data?.pools ?? []).filter((p: SubgraphPool) => isV4PoolId(p.id));
-  const mapped = pools.map((p): PoolCandidate => {
+  const mapped: PoolCandidate[] = [];
+  let unresolved = 0;
+  for (const p of pools) {
+    const currency0 = normalizeCurrency(p.token0.id);
+    const currency1 = normalizeCurrency(p.token1.id);
+    // `feeTier` is not always the PoolKey fee: on Base and Arbitrum the subgraph reports an
+    // *effective* fee (10990 for a 10000 pool, 625 for 500) exactly as the explore gateway does, and
+    // a key built from it hashes to a poolId that does not exist — an allocation into it reverts
+    // with UnknownPool. The poolId is the one field that cannot be wrong, so every row is checked
+    // against it and, when it does not reproduce, recovered the same way the gateway rows are.
+    // A row that cannot be recovered is dropped: a key the chain will reject is worse than no row.
+    let fee = Number(p.feeTier);
+    let tickSpacing = Number(p.tickSpacing);
+    if (!poolIdMatches(p.id, currency0, currency1, fee, tickSpacing)) {
+      const key = resolvePoolKeyParams(p.id, currency0, currency1, fee);
+      if (!key) {
+        unresolved++;
+        continue;
+      }
+      fee = key.fee;
+      tickSpacing = key.tickSpacing;
+    }
     const tvlUsd = Number(p.totalValueLockedUSD);
     // Newest first (`orderDirection: desc`), so days[0] is today and still filling — see feeAprLast24h.
     const days = (p.poolDayData ?? []).map((d) => ({ feesUsd: Number(d.feesUSD) }));
-    return {
+    mapped.push({
       poolId: p.id as Hex,
-      currency0: normalizeCurrency(p.token0.id),
-      currency1: normalizeCurrency(p.token1.id),
-      fee: Number(p.feeTier),
-      tickSpacing: Number(p.tickSpacing),
+      currency0,
+      currency1,
+      fee,
+      tickSpacing,
       hooks: ZERO_HOOKS,
       symbol0: p.token0.symbol,
       symbol1: p.token1.symbol,
@@ -242,8 +274,12 @@ export async function fetchHooklessPools(
       aprAvgPct: days.length ? feeAprOverDays(days, tvlUsd) : undefined,
       aprAvgWindowDays: days.length || undefined,
       source: "subgraph",
-    };
-  });
+    });
+  }
+  if (unresolved > 0) {
+    // Counted, not swallowed: the duty reads this the way it reads cache.revalidate.failed.
+    console.warn(JSON.stringify({ evt: "discovery.poolkey.unresolved", chainId, source: "subgraph", dropped: unresolved, kept: mapped.length }));
+  }
 
   // Allowlist path is already pure stable/stable. Otherwise fall back to the symbol regex
   // (subgraph chains without an allowlist), or pass through for the advanced (non-stable) path.

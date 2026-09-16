@@ -15,13 +15,23 @@ export const V4_SUBGRAPH_IDS: Record<number, string> = {
   // fallback that existed for exactly that case started answering `null`, leaving the chain with no
   // source at all. It also finds stable/stable pairs the gateway never surfaced.
   8453: "Gqm2b5J85n1bhCyDMpGbtbVn4935EvvdyHdHrx3dibyj",
-  // Ethereum (1) and Arbitrum (42161): intentionally absent. Their official V4 *analytics* subgraphs
-  // were not served by a healthy indexer when probed ("indexer unavailable"; the old mainnet id
-  // 6XvRX3… is a minimal Initialize-only indexer with no TVL/feeTier/symbol, so discovery errored
-  // against it). Both discover fine through ExploreStats, so there is nothing to fix there — worth
-  // re-probing if that ever changes.
+  // Ethereum — the official V4 analytics subgraph from the Uniswap docs. Re-probed 2026-09-13/14:
+  // at the chain head, full schema, and all 12 top hookless pools reproduce their poolId from
+  // feeTier/tickSpacing (no effective-fee rows on mainnet). Added by task_106 because the explore
+  // gateway had become the only source for mainnet and its effective fees (6, 9, 12, 31, 57, 86)
+  // stopped reproducing any key: the stable shelf showed one pool of eight and discovery:1 went red
+  // every cycle (task_105). The gateway's indexers for this id flap ("bad indexers", 2026-09-16
+  // evening) — that costs a subgraph:1 probe going non-critical red and a fall-through to the
+  // gateway, not availability (discoverPools).
+  1: "DiYPVdygkfjDWhbxGSqAQxwBKmfKnkWQojqeM2rkLb3G",
+  // Arbitrum — official V4 analytics subgraph, one of three live ids (G5Ts… and A2Dk… index the same
+  // deployment; G5Ts… prices a synthetic USDC/1xUSDC pool at $1B and is skipped for that). At the
+  // head, no indexing errors, 14-day poolDayData. Its feeTier IS an effective fee (625 for 500/10,
+  // 3499 for 3000/60), so it depends on the poolId verification in fetchHooklessPools (task_105):
+  // enabling it before that landed would have shipped wrong PoolKeys to a fourth chain.
+  42161: "EpEZyTnADuwvqpMh7vcTPFHDN3MwqiUN9QHapCBPbRWW",
   //
-  // Note this is a *preference*, not a replacement: discoverPools tries the subgraph first and falls
+  // Note the subgraph is a *preference*, not a replacement: discoverPools tries it first and falls
   // through to the gateway when it is missing, unhealthy or empty (config/discovery.ts +
   // src/lib/data/{exploreGateway,discover}.ts). A subgraph going stale therefore costs latency, not
   // availability.

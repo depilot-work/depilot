@@ -101,3 +101,22 @@ USDC/USDT  feeTier=12  $6.8M       DAI/USDT  feeTier=86  $0.8M
 {"evt":"cache.revalidate.failed","key":"stable-pools,1","reason":"discovery returned no pools","tried":["explore","topV4"]}
 {"evt":"health.probe.failed","name":"discovery:1","critical":true,"detail":"1 pools via gateway, snapshot 485m old — stale beyond 2x TTL"}
 ```
+
+## Сделано 2026-09-16 (ветка `task/105-poolkey-verified`, вместе с task_106)
+
+* `src/lib/data/poolKey.ts` (новый) — арифметика PoolKey ↔ poolId вынесена из `exploreGateway.ts`:
+  `resolvePoolKeyParams` получил **третью пробу** — перебор `fee` вниз от `gatewayFee - 1` в полосе
+  1000 × `COMMON_TICK_SPACINGS`; `poolIdMatches` — проверка ключа по хэшу.
+* `fetchHooklessPools` (сабграф): каждая строка проверяется `poolIdMatches`; при расхождении —
+  `resolvePoolKeyParams`; не восстановилось — строка **выбрасывается** и считается событием
+  `{"evt":"discovery.poolkey.unresolved","chainId":…,"dropped":N,"kept":M}` в stdout контейнера.
+* Фикстуры: два пула Base из «Доказательства» (`0x534b…` → 10000/200, `0x45b5…` → drop) в
+  `pools.test.ts`; три строки mainnet-шлюза (USDT/USDS 6 → 5/1, PYUSD/USDS 6 → 5/1, USDC/USDT
+  9 → 7/1) в `exploreGateway.test.ts`. Тест «PYUSD/USDS — хукованный» переписан: он утверждал
+  обратное истине (ключ 5/1 воспроизводит id), `task_021` исправлен той же правкой.
+* Полоса 1000 выбрана по цене промаха: 14 000 хэшей ≈ 0,5 с на пул, который не восстанавливается
+  (три таких в топе Base); полоса 5000 стоила 3 с.
+
+**Проверка после деплоя:** `curl -s 'https://unisafe.envelop.is/api/pools/1?stableOnly=true'` →
+≥ 8 пулов, среди них `0x3b1b1f2e…` с `fee: 5, tickSpacing: 1`; `docker logs` за сутки — 0 строк
+`cache.revalidate.failed` с `stable-pools,1`; `/api/health` — `discovery:1` зелёная сутки.

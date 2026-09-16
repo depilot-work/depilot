@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolvePoolApr } from "./poolApr";
 import { fetchHooklessPools } from "./pools";
+import { poolIdOf } from "@/lib/planner/allocate";
 
 // One pool, one number — across surfaces, not just across queries.
 //
@@ -17,9 +18,17 @@ import { fetchHooklessPools } from "./pools";
 // If those drift, a user comparing two screens sees two numbers for one pool. That is the confusion
 // the window suffix was introduced to prevent (task_031) and the drift task_075 removed once already.
 
-const POOL_ID = "0x864abca0a6202dba775b9d60ac017c5b1b6b8b0b8b0b8b0b8b0b8b0b8b0b8b0b";
 const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831";
 const USDT = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9";
+// The real hash of the fixture key: since task_105 a subgraph row whose id does not reproduce from
+// its fee/tickSpacing is recovered or dropped, so a placeholder id would never reach the assertions.
+const POOL_ID = poolIdOf({
+  currency0: USDC,
+  currency1: USDT,
+  fee: 100,
+  tickSpacing: 1,
+  hooks: "0x0000000000000000000000000000000000000000",
+});
 const UNICHAIN = 130; // has a V4 analytics subgraph configured
 
 // Today (partial, deliberately small) first, then thirteen complete days.

@@ -208,6 +208,24 @@ const USDC_MAINNET: Address = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 const USDC_ARBITRUM: Address = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831";
 
 describe("resolvePoolKeyParams", () => {
+  it("sweeps the fee down from an effective fee whose PoolKey fee is itself non-standard (task_105)", () => {
+    // Live mainnet explore-gateway rows, 2026-09-16. Each is what the gateway calls a stable pool and
+    // reported with a fee no tier list contains; until the third probe every one was dropped as
+    // "hooked", which is why the mainnet stable shelf showed one pool of eight.
+    const USDS = "0xdC035D45d973E3EC169d2276DDab16f1e407384F";
+    const PYUSD = "0x6c3ea9036406852006290770BEdFcAbA0e23A0e8";
+    const USDT = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
+    expect(resolvePoolKeyParams("0x3b1b1f2e775a6db1664f8e7d59ad568605ea2406312c11aef03146c0cf89d5b9", USDT, USDS, 6)).toEqual({ fee: 5, tickSpacing: 1 });
+    expect(resolvePoolKeyParams("0xe63e32b2ae40601662f760d6bf5d771057324fbd97784fe1d3717069f7b75d45", PYUSD, USDS, 6)).toEqual({ fee: 5, tickSpacing: 1 });
+    expect(resolvePoolKeyParams("0x0fb0e40cec3bb23e13abc585958a93c796fbea56955e19a23727a716a0423239", USDC_MAINNET, USDT, 9)).toEqual({ fee: 7, tickSpacing: 1 });
+  });
+
+  it("still answers null for a key outside every probe (Base ETH/jUSDC 900100/18000)", () => {
+    expect(
+      resolvePoolKeyParams("0x45b5071121b28bd8945d169f63ab834860a741f523c85d8df17032ffd9523ced", NATIVE, "0x944766f715b51967e56afde5f0aa76ceacc9e7f9", 900100),
+    ).toBeNull();
+  });
+
   it("recovers the static tier when the gateway reports an effective fee", () => {
     // mainnet ETH/USDC, ~$34M TVL — reported as 3499, actually the 0.30% tier
     expect(
@@ -265,9 +283,12 @@ describe("resolvePoolKeyParams", () => {
     ).toEqual({ fee: 25, tickSpacing: 1 });
   });
 
-  it("returns null for a hooked pool", () => {
-    // mainnet PYUSD/USDS, ~$100M TVL, but hook-managed: no hooks=0 key reproduces its poolId, and
-    // this product only operates hookless pools. Widening the fee search must not invent a match.
+  it("does not call a pool hooked just because its fee is odd: PYUSD/USDS is 5/1, hookless", () => {
+    // This test used to assert null here, with the comment "hook-managed: no hooks=0 key reproduces
+    // its poolId". That was the conclusion of a search that never tried fee 5 — the preimage
+    // (PYUSD, USDS, 5, 1, hooks=0) hashes to exactly this id, so the pool is hookless and the
+    // ~$44M it holds belongs on the shelf. A poolId has one preimage; a hit is proof, a miss is
+    // only proof within the range searched (task_021 → task_105).
     expect(
       resolvePoolKeyParams(
         "0xe63e32b2ae40601662f760d6bf5d771057324fbd97784fe1d3717069f7b75d45",
@@ -275,7 +296,7 @@ describe("resolvePoolKeyParams", () => {
         "0xdC035D45d973E3EC169d2276DDab16f1e407384F",
         6,
       ),
-    ).toBeNull();
+    ).toEqual({ fee: 5, tickSpacing: 1 });
   });
 
   it("returns null when the currencies do not belong to the pool", () => {

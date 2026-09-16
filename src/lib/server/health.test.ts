@@ -391,7 +391,7 @@ describe("healthReport", () => {
     const report = await run(upstream({ subgraph: true }), healthyEnv);
 
     expect(report.status).toBe("ok");
-    expect(report.failed).toEqual(["subgraph:130", "subgraph:8453"]);
+    expect(report.failed).toEqual(["subgraph:1", "subgraph:130", "subgraph:8453", "subgraph:42161"]);
     expect(report.checks.find((c) => c.name === "subgraph:130")?.detail).toContain("indexing_error");
   });
 

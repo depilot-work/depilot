@@ -83,7 +83,7 @@ function isTestnet(chainId: number): boolean {
   return CHAIN_BY_ID[chainId]?.testnet === true;
 }
 
-/** Chains with a configured V4 subgraph (config/subgraphs.ts) — currently Unichain and Base. */
+/** Chains with a configured V4 subgraph (config/subgraphs.ts) — Unichain, Base, Ethereum, Arbitrum since task_106. */
 export function subgraphChainIds(): number[] {
   return Object.keys(V4_SUBGRAPH_IDS)
     .map(Number)

@@ -60,6 +60,12 @@ chains, the shipped probe resolves **234/234** — identical to an exhaustive ti
 **4.1 s versus 104 s**. Cold discovery for a chain is ~1 s; an earlier, wider variant of this fix cost
 23.5 s on mainnet and was rejected for it.
 
-Still legitimately unavailable: the large hooked stable pools (PYUSD/USDS $100M, USDT/USDS $50M,
+~~Still legitimately unavailable: the large hooked stable pools (PYUSD/USDS $100M, USDT/USDS $50M,
 USDC/USDT $10M). The product operates hookless pools only, so no fee search can surface them — Base Stable
-stays empty for that reason, and the UI now says so.
+stays empty for that reason, and the UI now says so.~~
+
+**Corrected 2026-09-16 (task_105):** those pools are not hooked. Their PoolKey fees are simply
+non-standard and *below* the effective fee the gateway reports (USDT/USDS 6 → 5/1, PYUSD/USDS
+6 → 5/1, USDC/USDT 9 → 7/1); the search above never tried a fee under the reported one, and a
+miss was read as "hooked". A third probe (descending fee band) recovers all eight mainnet stable
+pools the gateway lists.

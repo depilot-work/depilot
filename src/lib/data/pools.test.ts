@@ -20,8 +20,10 @@ const USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
 const USDT = "0xdac17f958d2ee523a2206206994597c13d831ec7";
 const DAI = "0x6b175474e89094c44da98b954eedeac495271d0f";
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
-// A valid V4 poolId is bytes32 (0x + 64 hex); the subgraph keys pools by this.
-const POOL_ID = "0x" + "ab".repeat(32);
+// A valid V4 poolId is bytes32 (0x + 64 hex); the subgraph keys pools by this. Since task_105 every
+// subgraph row is checked against its id, so the fixture id is the real hash of the fixture key
+// (USDC/USDT, fee 100, spacing 1, no hooks) rather than a placeholder.
+const POOL_ID = poolIdOf({ currency0: USDC, currency1: USDT, fee: 100, tickSpacing: 1, hooks: ZERO });
 
 function mockFetch(payload: unknown, ok = true, status = 200) {
   const fn = vi.fn(async () => ({ ok, status, json: async () => payload }) as unknown as Response);
@@ -298,6 +300,58 @@ describe("fetchHooklessPools", () => {
     const fn = mockFetch({ data: { pools: [] } });
     await fetchHooklessPools(130, { stableOnly: false });
     expect(lastBody(fn)).not.toContain("token0_in");
+  });
+
+  it("recovers the PoolKey when feeTier is an effective fee, and drops a row no key reproduces (task_105)", async () => {
+    // Both rows are real Base subgraph output (2026-09-13/16). The first is ETH/WOFI: feeTier 10990
+    // with tickSpacing 200, while the key that hashes to the id is fee 10000 — an allocation built
+    // from the row as reported would revert with UnknownPool. The second, ETH/jUSDC at 900100/18000,
+    // reproduces from no hookless key at all.
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const WOFI = "0xb2000000000000000000003a911b5112fb5a1df7";
+    const JUSDC = "0x944766f715b51967e56afde5f0aa76ceacc9e7f9";
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockFetch({
+      data: {
+        pools: [
+          {
+            id: "0x534b0833e499146d66fc2af394f1fbcd54b7530edfc4114ca437f2ded77f0b79",
+            feeTier: "10990",
+            tickSpacing: "200",
+            hooks: "0x0000000000000000000000000000000000000000",
+            totalValueLockedUSD: "109.56",
+            token0: { id: ZERO, symbol: "ETH", decimals: "18" },
+            token1: { id: WOFI, symbol: "WOFI", decimals: "18" },
+            poolDayData: [],
+          },
+          {
+            id: "0x45b5071121b28bd8945d169f63ab834860a741f523c85d8df17032ffd9523ced",
+            feeTier: "900100",
+            tickSpacing: "18000",
+            hooks: "0x0000000000000000000000000000000000000000",
+            totalValueLockedUSD: "34259393.78",
+            token0: { id: ZERO, symbol: "ETH", decimals: "18" },
+            token1: { id: JUSDC, symbol: "jUSDC", decimals: "6" },
+            poolDayData: [],
+          },
+        ],
+      },
+    });
+    const out = await fetchHooklessPools(8453, { stableOnly: false });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ fee: 10000, tickSpacing: 200, symbol1: "WOFI" });
+    expect(poolIdOf({ currency0: NATIVE_ADDRESS, currency1: WOFI, fee: 10000, tickSpacing: 200, hooks: ZERO })).toBe(out[0].poolId);
+    // The drop is counted, not swallowed.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(warn.mock.calls[0][0]))).toMatchObject({ evt: "discovery.poolkey.unresolved", chainId: 8453, dropped: 1, kept: 1 });
+    warn.mockRestore();
+  });
+
+  it("caps TVL at the top of the query too: a $23T pricing artefact must not lead the list", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const fn = mockFetch({ data: { pools: [] } });
+    await fetchHooklessPools(8453, { stableOnly: false });
+    expect(lastBody(fn)).toContain('totalValueLockedUSD_lt: "10000000000"');
   });
 
   it("drops non-V4 pools (address-length id) — V4-only", async () => {
