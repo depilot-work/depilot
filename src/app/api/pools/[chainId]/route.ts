@@ -58,6 +58,7 @@ function cachedDiscover(chainId: number, stableOnly: boolean) {
         logHealthLine(
           JSON.stringify({
             evt: "cache.revalidate.failed",
+            t: Date.now(),
             key,
             reason: e instanceof Error ? e.message : "discovery failed",
             version: process.env.APP_COMMIT || "dev",
@@ -69,6 +70,7 @@ function cachedDiscover(chainId: number, stableOnly: boolean) {
         logHealthLine(
           JSON.stringify({
             evt: "cache.revalidate.failed",
+            t: Date.now(),
             key,
             reason: "discovery returned no pools",
             tried: r.tried,

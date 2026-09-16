@@ -41,7 +41,7 @@ export class Cushion<T extends object> {
       this.mem.set(key, value);
       // Visible in the durable log, so a snapshot served across a deploy can be told from one
       // rebuilt after it — the check task_115 asks for.
-      logHealthLine(JSON.stringify({ evt: "cushion.restored", key, version: process.env.APP_COMMIT || "dev" }));
+      logHealthLine(JSON.stringify({ evt: "cushion.restored", t: Date.now(), key, version: process.env.APP_COMMIT || "dev" }));
       return value;
     } catch {
       return undefined; // no file yet, or unreadable: the cushion is simply empty

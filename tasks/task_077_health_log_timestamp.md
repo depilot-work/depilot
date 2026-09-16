@@ -99,3 +99,14 @@ for (const c of failed) {
 5. Контроль: `npm run coverage` — `src/lib/server/health.ts` не потерял покрытия; дублирование в
    stdout сохранено (`console.warn` в `logHealthLine` не трогать — это единственный канал, когда том
    не примонтирован).
+
+## Сделано 2026-09-16 (ветка `task/077-log-time`)
+
+Файл задачи лежал в `master` с августа, а код — нет: `INDEX.md` контура называл её «уже смержена»,
+проверка 16.09 показала запись без времени. Внесено: `t: now()` в `health.probe.failed`
+(инъектированное `now`, как и просил п.3), `t: Date.now()` в `cache.revalidate.failed` во всех
+писателях (`/api/pools` — две точки, `/api/prices` — task_078) и в `cushion.restored` (task_115).
+Тест проверяет, что `t` — число. Формат — epoch ms, как у `clientErrors`.
+
+**Проверка:** `tail -1 /home/devops/unisafe/logs/health.ndjson | grep -c '"t":'` → 1 после первой
+красной пробы на новой версии.

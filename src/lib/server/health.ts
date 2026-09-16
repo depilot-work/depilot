@@ -410,6 +410,10 @@ export async function healthReport(opts: ProbeOptions = {}): Promise<HealthRepor
     log(
       JSON.stringify({
         evt: "health.probe.failed",
+        // Epoch ms, the same field the client-error sink writes (task_058), so both durable files
+        // read with one `awk -F'"t":'`. Without it the only time axis was `version`, i.e. "some
+        // time during that deploy" (task_077).
+        t: now(),
         name: c.name,
         critical: c.critical,
         ms: c.ms,

@@ -32,6 +32,7 @@ function cachedPrices(chainId: number) {
         logHealthLine(
           JSON.stringify({
             evt: "cache.revalidate.failed",
+            t: Date.now(),
             key: `token-prices,${chainId}`,
             reason: e instanceof Error ? e.message : "price fetch failed",
             version: process.env.APP_COMMIT || "dev",

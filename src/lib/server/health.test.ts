@@ -476,8 +476,9 @@ describe("healthReport", () => {
       await healthReport({ fetchImpl: dead as unknown as typeof fetch, env: {}, log: (l) => lines.push(l) });
 
       expect(lines).toHaveLength(CHECK_COUNT);
-      const first = JSON.parse(lines[0]) as { evt: string; name: string; detail: string | null };
+      const first = JSON.parse(lines[0]) as { evt: string; t: number; name: string; detail: string | null };
       expect(first.evt).toBe("health.probe.failed");
+      expect(typeof first.t).toBe("number"); // task_077: the record carries its own time
       expect(first.name).toBe(`rpc:${probedChainIds()[0]}`);
       expect(first.detail).toBeTruthy();
 
