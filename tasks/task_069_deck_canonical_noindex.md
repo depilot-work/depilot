@@ -95,3 +95,13 @@ indexed`. Дека — единственная дыра в аккуратно �
 основного сайта за неделю **0** (за всю историю property — 3 показа, все по главной). Это риск,
 который срабатывает в момент первой публичной ссылки на деку, — то есть ровно тогда, когда она
 понадобится по назначению. Две строки сейчас стоят дешевле, чем расклеивание переиндексации потом.
+
+## Сделано 2026-09-16 (ветка `task/069-deck-canonical`)
+
+`<head>` деки собирает не шаблон, а конверт в `deck/src/build.mjs` — обе строки добавлены туда
+(`<link rel="canonical" href="https://unisafe.envelop.is">`, `<meta name="robots" content="noindex, follow">`),
+`deck/site/index.html` пересобран и закоммичен вместе, `build.mjs --check` зелёный. В
+`docs/seo-post-deploy.md` §3 — пункт «каждый другой origin с нашим контентом» с командой проверки.
+Джоб `pages` выложит по мержу (rules: `deck/**`).
+
+**Проверка:** `curl -s https://envelop.gitlab.io/protocol-v2/stablelp-ui/ | grep -E 'canonical|name="robots"'`.

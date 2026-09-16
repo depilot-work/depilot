@@ -65,6 +65,8 @@ const html = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${TITLE}</title>
 <meta name="description" content="${DESCRIPTION}">
+<link rel="canonical" href="https://unisafe.envelop.is">
+<meta name="robots" content="noindex, follow">
 <meta name="theme-color" content="#0A0C10">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta property="og:type" content="website">
