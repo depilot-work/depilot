@@ -41,7 +41,8 @@ export const CUSTOM_DIMENSIONS = [
   { parameterName: "mode", displayName: "Allocate mode", scope: "EVENT" },
   { parameterName: "kind", displayName: "Withdraw kind", scope: "EVENT" },
   { parameterName: "token", displayName: "Token", scope: "EVENT" },
-  { parameterName: "fee_bps", displayName: "Swap fee, bps", scope: "EVENT" },
+  // Letters, digits, underscore and space only: the GA4 Admin API rejects a comma in a display name.
+  { parameterName: "fee_bps", displayName: "Swap fee bps", scope: "EVENT" },
 ];
 
 // Events promoted to GA4 key events (conversions).

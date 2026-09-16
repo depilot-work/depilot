@@ -133,3 +133,10 @@ npm run test -- analytics                            # тест синхрони
    сверяет его с `EVENTS` из `config.mjs` **в обе стороны** (имена и параметры), плюс «key events ⊂
    events и без swap_idle», плюс кастомные измерения для строковых параметров.
 3. Прогон провижининга (`apply-gtm.mjs --publish`, `apply-ga4.mjs`) — через `seo-web-ops`, см. ниже.
+
+**Провижининг прогнан `seo-web-ops` 2026-09-16 20:14Z:** `apply-gtm.mjs --publish` → контейнер
+GTM-KJD9FNTX **версия 3** (создано `DLV - fee_bps` [25], `CE - swap_idle` [26], `GA4 Event - swap_idle`
+[27]; 22 существующие сущности обновлены in-place, удалений и дублей нет). `apply-ga4.mjs` упал на
+`displayName: "Swap fee, bps"` — GA4 Admin API не принимает запятую; dimension создана тем же API как
+«Swap fee bps» (`customDimensions/15791790312`), `config.mjs` исправлен на это имя, повторный
+`apply-ga4.mjs` — идемпотентно зелёный. Данные в отчётах — после первых боевых `swap_idle`.
