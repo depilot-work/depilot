@@ -138,7 +138,7 @@ describe("probeChain", () => {
   it("reports an upstream HTTP error without a body", async () => {
     const fetchImpl = vi.fn(async () => jsonResponse({}, 502));
     const out = await probeChain(130, { fetchImpl: fetchImpl as unknown as typeof fetch, env });
-    expect(out).toMatchObject({ ok: false, detail: "upstream HTTP 502" });
+    expect(out).toMatchObject({ ok: false, detail: "upstream HTTP 502 (rpc.example, 2 attempts, first: HTTP 502)" });
   });
 
   it("surfaces a JSON-RPC error instead of pretending the chain answered", async () => {
@@ -147,12 +147,37 @@ describe("probeChain", () => {
     expect(out).toMatchObject({ ok: false, detail: "rate limited" });
   });
 
-  it("turns a hanging upstream into a failed check, not a thrown request", async () => {
+  it("turns a hanging upstream into a failed check, not a thrown request — after a second try", async () => {
     const fetchImpl = vi.fn(async () => {
       throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
     });
     const out = await probeChain(130, { fetchImpl: fetchImpl as unknown as typeof fetch, env });
     expect(out).toMatchObject({ ok: false, detail: "TimeoutError" });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  // task_062: Base stalled to its full budget four times in a day while the public RPC answered in
+  // 200 ms. A blink is not an outage; the check says it took two attempts, and names the host.
+  it("passes when the upstream blinks once and answers on the retry, and says so", async () => {
+    const fetchImpl = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
+      })
+      .mockImplementationOnce(async () => jsonResponse([{ id: 1, result: "0x10" }, { id: 2, result: "0x6080" }]));
+    const out = await probeChain(130, { fetchImpl: fetchImpl as unknown as typeof fetch, env });
+    expect(out).toMatchObject({ ok: true, detail: "block 16 (rpc.example, 2 attempts, first: TimeoutError)" });
+  });
+
+  it("retries a 429 or 5xx but not a 4xx that will not change", async () => {
+    const limited = vi.fn(async () => jsonResponse({}, 429));
+    const out = await probeChain(130, { fetchImpl: limited as unknown as typeof fetch, env });
+    expect(out).toMatchObject({ ok: false, detail: "upstream HTTP 429 (rpc.example, 2 attempts, first: HTTP 429)" });
+    expect(limited).toHaveBeenCalledTimes(2);
+
+    const forbidden = vi.fn(async () => jsonResponse({}, 403));
+    await probeChain(130, { fetchImpl: forbidden as unknown as typeof fetch, env });
+    expect(forbidden).toHaveBeenCalledTimes(1);
   });
 
   it("marks the testnet non-critical so its flakiness cannot degrade production", async () => {

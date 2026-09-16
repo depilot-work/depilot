@@ -140,14 +140,36 @@ export async function probeChain(chainId: number, opts: ProbeOptions = {}): Prom
       { jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] },
       ...(lens ? [{ jsonrpc: "2.0", id: 2, method: "eth_getCode", params: [lens, "latest"] }] : []),
     ];
+    // The hostname is not the secret — the path is. Naming it is what lets a 429 from one provider
+    // be told from a stall at another (task_062).
+    const host = hostOf(upstream);
 
-    const res = await fetchImpl(upstream, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(calls),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) return { ok: false, detail: `upstream HTTP ${res.status}` };
+    // One retry after a short pause, and only for what looks like the upstream blinking: a timeout,
+    // a network error, a 5xx or a 429. Base did this four times in a day — every time a stall to the
+    // full 4000 ms budget while the public RPC answered in 200 ms — and each one was an alert and a
+    // synthetic FAIL (task_062). "The provider blinked" stops being an alert; "the provider is down"
+    // stays one, and says it took two attempts to conclude that. The budget is not raised: 4000 ms
+    // against a 70 ms norm is not tight, and a bigger budget only postpones the same alert.
+    let first: string | undefined;
+    let res: Response;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        res = await fetchImpl(upstream, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(calls),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (res.ok || attempt > 1 || !(res.status >= 500 || res.status === 429)) break;
+        first = `HTTP ${res.status}`;
+      } catch (e) {
+        if (attempt > 1) throw e;
+        first = e instanceof Error ? e.name : "failed";
+      }
+      await new Promise((r) => setTimeout(r, RPC_RETRY_DELAY_MS));
+    }
+    const retried = first ? ` (${host}, 2 attempts, first: ${first})` : "";
+    if (!res.ok) return { ok: false, detail: `upstream HTTP ${res.status}${retried}` };
 
     const parsed: unknown = await res.json();
     const rows: RpcResponse[] = Array.isArray(parsed) ? (parsed as RpcResponse[]) : [parsed as RpcResponse];
@@ -160,8 +182,18 @@ export async function probeChain(chainId: number, opts: ProbeOptions = {}): Prom
     if (lens && (typeof code?.result !== "string" || code.result === "0x")) {
       return { ok: false, detail: `no code at lens ${lens}` };
     }
-    return { ok: true, detail: `block ${Number(block.result)}` };
+    return { ok: true, detail: `block ${Number(block.result)}${retried}` };
   });
+}
+
+const RPC_RETRY_DELAY_MS = 300;
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "upstream";
+  }
 }
 
 /**
