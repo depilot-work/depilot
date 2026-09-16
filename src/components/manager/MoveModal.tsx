@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Address } from "viem";
 import { Modal } from "@/components/ui/Modal";
 import { Notice } from "@/components/ui/Notice";
@@ -75,16 +75,30 @@ export function MoveModal({
     reset();
   }, [open, position?.salt]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Seeding the range waits for the destination, and re-seeds when it changes: a range from the pool
-  // being left behind means nothing in the pool being entered.
+  // Seeding the range waits for the destination, and re-seeds when the destination changes: a range
+  // from the pool being left behind means nothing in the pool being entered.
+  //
+  // Once per destination, not once per tick (task_108). The manager page re-reads managerConfig when
+  // the tab regains focus (task_104), so the destination's live tick moves under the modal, and a
+  // seed keyed on it threw away whatever the user had dragged the range to. The tick is read at seed
+  // time and is not a dependency — the way Recenter treats curTick. The operator's `centreOn` stays
+  // a key: their range is anchored to the oracle reference (task_054) and following it is deliberate.
+  const hasDestPrice = destination?.sqrtPriceX96 !== undefined;
+  const seededFor = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!open || !destination) return;
+    if (!open) {
+      seededFor.current = undefined;
+      return;
+    }
+    if (!destination || !hasDestPrice) return;
+    const seedKey = `${toPoolId}:${centreOn ?? ""}`;
+    if (seededFor.current === seedKey) return;
+    seededFor.current = seedKey;
     const width = position ? position.tickUpper - position.tickLower : destSpacing * 20;
     const d = defaultRecenterRange(destTick, 0, width, destSpacing, centreOn);
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- seeded from the chosen destination
     setLower(d.lower);
     setUpper(d.upper);
-  }, [open, toPoolId, destTick, centreOn]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, toPoolId, centreOn, hasDestPrice]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useOnConfirmed(isConfirmed, () => {
     onMoved();
