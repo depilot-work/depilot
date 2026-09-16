@@ -87,7 +87,7 @@ describe("usePositionHistory", () => {
     await act(async () => { await result.current.load(); });
 
     await waitFor(() => expect(result.current.data).toEqual(scanned));
-    expect(result.current.source).toBe("chain");
+    expect(result.current.source).toBe("browser");
     expect(fetchPositionHistory).toHaveBeenCalledTimes(1);
   });
 
@@ -99,7 +99,7 @@ describe("usePositionHistory", () => {
     await act(async () => { await result.current.load(); });
 
     await waitFor(() => expect(fetchPositionHistory).toHaveBeenCalledTimes(1));
-    expect(result.current.source).toBe("chain");
+    expect(result.current.source).toBe("browser");
   });
 
   it("matches the salt case-insensitively", async () => {

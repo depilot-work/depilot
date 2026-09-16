@@ -64,10 +64,11 @@ export function usePositionHistory(manager: Address | undefined, chainId: number
     data: indexed ?? scan.data,
     /**
      * Which path answered — `undefined` until one has. `graph` is the Substreams index, `oracle` the
-     * Envelop history API, `scan` lp-insight's own log scan, `chain` this browser's scan. They are not
-     * interchangeable: the first knows the whole history, the last knows what it could reach.
+     * Envelop history API, `chain` lp-insight's own log scan, `browser` this tab's scan. They are not
+     * interchangeable: the first knows the whole history, the last knows what it could reach — and
+     * the last is the only one whose reach is bounded by this tab, so it carries its own tag (task_107).
      */
-    source: indexed ? (indexedSource(oracle.data) ?? ("oracle" as const)) : scan.data ? ("chain" as const) : undefined,
+    source: indexed ? (indexedSource(oracle.data) ?? ("oracle" as const)) : scan.data ? ("browser" as const) : undefined,
     /** Head of the index that answered, when one did. */
     indexedToBlock: indexed ? oracle.data?.indexedToBlock : undefined,
     /** True while the oracle answered from a snapshot taken during an upstream outage. */

@@ -54,3 +54,12 @@
    говорит «в вашем браузере».
 2. На chain 1 / 130 (`graph`) и 42161 (`oracle`) подписи не изменились.
 3. `historySource.ts` в отчёте покрытия — не 0 %.
+
+## Сделано 2026-09-16 (ветка `task/107-history-source-label`)
+
+`DisplayedSource = HistorySource | "browser" | "unsupported"` в `historySource.ts`; `"browser"` ставит
+`usePositionHistory` на скан браузера, `"chain"` остаётся сервису; `"unsupported"` подписан честно —
+«No history service for this manager — showing what the contract reports now» / пилюля `contract`,
+проваливания в `else` больше нет (`switch` исчерпывающий, TS не даст добавить значение без подписи).
+`historySource.test.ts` — по ожиданию на каждое из шести значений, плюс «браузер ≠ сервис,
+unsupported ≠ браузер»; покрытие файла 100 %.
