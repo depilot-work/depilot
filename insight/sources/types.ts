@@ -18,6 +18,12 @@ export type Provenance = "graph" | "oracle" | "chain" | "lens";
 export type Degradation = {
   source: Provenance;
   reason: string;
+  /**
+   * `true`: the source answered "not here" (unknown manager, chain not covered, feature absent);
+   * `false`: it could not ask (timeout, connection refused, lagging index). Absent for a disabled
+   * source or an unexpected error. This is what lets the HTTP layer tell 404 from 503 (task_114).
+   */
+  deterministic?: boolean;
 };
 
 export type Answer<T> = {
@@ -58,6 +64,17 @@ export class NoSourceAnswered extends Error {
   constructor(readonly degraded: Degradation[]) {
     super(`No source could answer: ${degraded.map((d) => `${d.source} (${d.reason})`).join("; ")}`);
     this.name = "NoSourceAnswered";
+  }
+
+  /**
+   * Every source that was asked answered "not here", and at least one was asked. That is a definite
+   * "no such manager" — a 404 — not a service that cannot answer. Until task_114 both were 503, and
+   * an address that was never a manager on the chain was reported (transient) with an invitation to
+   * retry forever.
+   */
+  get notFound(): boolean {
+    const asked = this.degraded.filter((d) => d.reason !== "disabled in config");
+    return asked.length > 0 && asked.every((d) => d.deterministic === true);
   }
 }
 

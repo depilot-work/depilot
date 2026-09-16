@@ -60,6 +60,12 @@ export function graphHistorySource(opts: {
   maxLagBlocksFor?: (chainId: number) => number | undefined;
   /** Chain head, for measuring that lag. Absent or failing means the lag cannot be measured. */
   headFor?: (chainId: number) => Promise<bigint | undefined>;
+  /**
+   * Whether an address has code on the chain. Consulted only for a manager the index has never seen,
+   * to tell "ingestion has not reached it" (transient) from "it is not a contract at all" (permanent).
+   * Absent or failing means the question stays open and the miss stays transient.
+   */
+  hasCode?: (chainId: number, address: string) => Promise<boolean | undefined>;
 }): Source<HistoryQuery, OraclePosition[]> {
   return {
     name: "graph",
@@ -114,6 +120,17 @@ export function graphHistorySource(opts: {
         [manager],
       );
       if (Number(known.rows[0]?.n ?? 0) === 0) {
+        // An address with no code is not a manager the index is late for; it is not a manager. Say
+        // so deterministically, or the caller keeps retrying a 404 dressed as a 503 (task_114).
+        let code: boolean | undefined;
+        try {
+          code = await opts.hasCode?.(q.chainId, manager);
+        } catch {
+          code = undefined;
+        }
+        if (code === false) {
+          throw new SourceUnavailable(`${manager} has no code on chain ${q.chainId} — not a manager`, true);
+        }
         throw new SourceUnavailable(`manager ${manager} is not in the index (indexed to ${head})`, false);
       }
 

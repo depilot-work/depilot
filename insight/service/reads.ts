@@ -56,6 +56,14 @@ export function makeReads(opts: {
     return head;
   };
 
+  // Asked only when the index has never seen the manager, so it costs one call per miss, not per read.
+  const hasCode = async (chainId: number, address: string) => {
+    const client = clients.get(chainId) as { getCode?: (a: { address: `0x${string}` }) => Promise<string | undefined> } | undefined;
+    if (!client?.getCode) return undefined;
+    const code = await client.getCode({ address: address as `0x${string}` });
+    return !!code && code !== "0x";
+  };
+
   const historySources = [
     ...(db
       ? [
@@ -65,6 +73,7 @@ export function makeReads(opts: {
             db,
             maxLagBlocksFor: (chainId) => maxLagBlocks(chainId, config.maxIndexLagSeconds),
             headFor,
+            hasCode,
           }),
         ]
       : []),

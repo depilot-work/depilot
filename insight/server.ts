@@ -254,7 +254,10 @@ const server = createServer((req, res) => {
   handler.catch((err: unknown) => {
     if (res.headersSent) return;
     if (err instanceof NoSourceAnswered) {
-      // 503, not 500: nothing is broken here — every source declined, and the trail says which and why.
+      // Every source declined, and the trail says which and why. When each one answered "not here"
+      // that is a 404 — the manager does not exist as far as anyone can tell (task_114). When any
+      // source could not be asked it is a 503, not a 500: nothing is broken, the answer is unavailable.
+      if (err.notFound) return send(res, 404, { error: "no source knows this manager", degraded: err.degraded });
       return send(res, 503, { error: "no source could answer", degraded: err.degraded });
     }
     send(res, 500, { error: err instanceof Error ? err.message : String(err) });

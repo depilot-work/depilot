@@ -50,7 +50,7 @@ describe("source cascade", () => {
       { id: 1 },
     );
     expect(a.source).toBe("oracle");
-    expect(a.degraded).toEqual([{ source: "graph", reason: "index behind (transient)" }]);
+    expect(a.degraded).toEqual([{ source: "graph", reason: "index behind (transient)", deterministic: false }]);
   });
 
   it("records a disabled source as a decision rather than a failure", async () => {
@@ -113,5 +113,42 @@ describe("source cascade", () => {
     );
     expect(a.source).toBe("chain");
     expect(a.degraded.map((d) => d.source)).toEqual(["graph", "oracle"]);
+  });
+});
+
+// task_114: 404 and 503 were the same NoSourceAnswered. The trail now says which it is.
+describe("NoSourceAnswered.notFound", () => {
+  const trail = (...d: Array<[boolean | undefined, string?]>) =>
+    new NoSourceAnswered(d.map(([deterministic, reason], i) => ({ source: "graph" as const, reason: reason ?? `r${i}`, deterministic })));
+
+  it("is true when every asked source answered 'not here'", () => {
+    expect(trail([true], [true]).notFound).toBe(true);
+    expect(trail([true], [undefined, "disabled in config"]).notFound).toBe(true);
+  });
+
+  it("is false when any source could not be asked, or none was asked", () => {
+    expect(trail([true], [false]).notFound).toBe(false);
+    expect(trail([undefined, "disabled in config"]).notFound).toBe(false);
+    expect(trail([undefined, "unexpected TypeError: x"]).notFound).toBe(false);
+  });
+
+  it("is what resolve() records for each declined source", async () => {
+    const err = (await resolve<Q, string[]>(
+      [
+        src("graph", async () => {
+          throw new SourceUnavailable("not covered", true);
+        }),
+        src("oracle", async () => {
+          throw new SourceUnavailable("envelop oracle 404", true);
+        }),
+        src("chain", async () => ({ data: [] }), false),
+      ],
+      { id: 1 },
+    ).then(
+      () => undefined,
+      (e: unknown) => e as NoSourceAnswered,
+    ))!;
+    expect(err.notFound).toBe(true);
+    expect(err.degraded.map((d) => d.deterministic)).toEqual([true, true, undefined]);
   });
 });

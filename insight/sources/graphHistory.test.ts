@@ -56,6 +56,18 @@ describe("graph history source", () => {
     await expect(s.fetch({ chainId: 42161, manager: MANAGER })).rejects.toBeInstanceOf(SourceUnavailable);
   });
 
+  // task_114: "never seen" is transient for a contract ingestion may not have reached, and permanent
+  // for an address that is not a contract at all — the difference between a 503 and a 404.
+  it("calls the miss transient for a contract and permanent for an address with no code", async () => {
+    const db = fakeDb({ cursor: 487_600_000, managerRows: 0 });
+    const contract = graphHistorySource({ enabled: true, schemaFor, db, hasCode: async () => true });
+    const nothing = graphHistorySource({ enabled: true, schemaFor, db, hasCode: async () => false });
+    const unknown = graphHistorySource({ enabled: true, schemaFor, db, hasCode: async () => { throw new Error("rpc down"); } });
+    await expect(contract.fetch({ chainId: 42161, manager: MANAGER })).rejects.toMatchObject({ deterministic: false });
+    await expect(nothing.fetch({ chainId: 42161, manager: MANAGER })).rejects.toMatchObject({ deterministic: true, message: expect.stringContaining("not a manager") });
+    await expect(unknown.fetch({ chainId: 42161, manager: MANAGER })).rejects.toMatchObject({ deterministic: false });
+  });
+
   // ...but for a manager it does know, no rows is a real answer and must not fall through.
   it("answers with an empty list for a known manager that has no positions", async () => {
     const s = graphHistorySource({ enabled: true, schemaFor, db: fakeDb({ cursor: 487_600_000, managerRows: 1 }) });

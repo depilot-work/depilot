@@ -119,3 +119,20 @@ curl -o /dev/null -w "%{http_code}\n" \
 `task_097`). Риск коллизии с продуктовой линией известен и описан в находке
 `2026-09-07-duty-task-numbers-collide-with-the-product-line`: соглашения о разделении диапазонов
 пока нет, и четыре номера (087–090) уже были выданы дважды.
+
+## Сделано 2026-09-16 (ветка `task/114-unknown-manager-404`)
+
+1. `Degradation.deterministic` — каскад (`cascade.ts`) переносит флаг `SourceUnavailable.deterministic`
+   в след; `NoSourceAnswered.notFound` — «все опрошенные источники ответили „не здесь“, и хотя бы
+   один был опрошен» (выключенные не считаются, неожиданная ошибка — не «ответил»).
+2. `server.ts`: `notFound` → **404** `{error:"no source knows this manager", degraded}`; иначе 503,
+   как было.
+3. Маркер `(transient)` для «не в индексе»: `graphHistorySource` получил `hasCode(chainId, address)`
+   (в `reads.ts` — `client.getCode`, вызывается только на промахе по индексу); адрес без кода →
+   `SourceUnavailable("… has no code on chain N — not a manager", deterministic: true)`; с кодом или
+   при недоступном RPC — прежний transient.
+4. Тесты: `notFound` на трёх формах следа; `resolve()` проставляет флаги; `graphHistory` — контракт /
+   не контракт / RPC упал.
+
+**Проверка после деплоя:** `curl -s -o /dev/null -w '%{http_code}' https://unisafe.envelop.is/mcp/v2/managers/130/0x0000000000000000000000000000000000000001/history`
+→ `404` (не 503); настоящий менеджер — 200 как и был.

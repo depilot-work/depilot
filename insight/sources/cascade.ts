@@ -24,7 +24,11 @@ export async function resolve<Q, T>(sources: readonly Source<Q, T>[], query: Q):
       const { data, indexedToBlock } = await source.fetch(query);
       return { data, source: source.name, indexedToBlock, degraded };
     } catch (err) {
-      degraded.push({ source: source.name, reason: describe(err) });
+      degraded.push({
+        source: source.name,
+        reason: describe(err),
+        ...(err instanceof SourceUnavailable ? { deterministic: err.deterministic } : {}),
+      });
     }
   }
 
