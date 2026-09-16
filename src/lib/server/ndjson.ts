@@ -24,8 +24,15 @@ import { appendFile } from "node:fs/promises";
  */
 export function appendLine(file: string | undefined, line: string): void {
   if (!file) return;
-  appendFile(file, line + "\n").catch(() => {});
+  appendFile(file, line + "\n").catch((err: unknown) => {
+    // Swallowed, still — but not silently: the first failure per process and file is printed, or a
+    // sink that cannot be written is indistinguishable from one nothing is written to (task_110).
+    if (warned.has(file)) return;
+    warned.add(file);
+    console.warn(JSON.stringify({ evt: "sink.append.failed", t: Date.now(), file, reason: err instanceof Error ? err.message : String(err) }));
+  });
 }
+const warned = new Set<string>();
 
 /** То же для объекта. Сериализация здесь, чтобы вызывающие не расходились в формате. */
 export function appendRecord(file: string | undefined, record: unknown): void {

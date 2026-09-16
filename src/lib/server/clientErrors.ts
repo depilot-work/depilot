@@ -50,6 +50,13 @@ export type ClientErrorRecord = {
   version: string;
   /** Stable across occurrences: this is the field a human (or the duty run) groups on. */
   fingerprint: string;
+  /**
+   * Prefix of the requesting client's key (task_110) — enough to tell our own probe from a scanner,
+   * not enough to rebuild an address list from the journal. Only on refusals the server records itself.
+   */
+  client?: string;
+  /** Records of this type suppressed by the rate cap since the previous one was written. */
+  dropped?: number;
 };
 
 const KINDS = new Set(["error", "unhandledrejection", "boundary", "server"]);

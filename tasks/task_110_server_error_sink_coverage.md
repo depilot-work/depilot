@@ -135,3 +135,30 @@ tail -3 /home/devops/unisafe/logs/client-errors.ndjson
 
 Юнит-тесты: `src/lib/server/clientErrors.test.ts` и `ndjson.test.ts` рядом — новый путь покрывать
 там же, а не отдельным харнессом.
+
+## Сделано 2026-09-16 (ветка `task/110-server-refusals-visible`)
+
+**П. 1 — гипотезы разведены локально:** сборка с `CLIENT_ERROR_LOG`, `POST / next-action: x` →
+404 за 12 мс, в стоке **пусто**, в stdout — стек «Server Reference ID did not match». Гипотеза 1
+подтверждена: `onRequestError` на этот класс не вызывается; сток при этом писался (проверено тем же
+прогоном после правки).
+
+**П. 2 — закрыто на входе.** `src/proxy.ts` (Next 16, всегда Node runtime): `POST` с заголовком
+`next-action` — а Server Actions в продукте нет вовсе, так что любой такой запрос — проба — пишется в
+сток через `recordServerRefusal` (`src/lib/server/serverRefusals.ts`) и получает тот же 404, что
+отдавал Next. Потолок 5 записей/с на вид, счётчик `dropped` в следующей записи — по образцу
+`rpcLog.ts`. Стек Next в stdout больше не печатается (запрос до него не доходит).
+
+**П. 3 — клиент записывается:** `client: clientKey(headers).slice(0, 7)` (`cf-connecting-ip`, иначе
+первый хоп `x-forwarded-for`).
+
+**П. 4 — `appendLine` больше не глотает молча:** первая неудача записи на процесс и файл →
+`{"evt":"sink.append.failed",…}` в stdout.
+
+**П. 5 —** запись через `toRecord`, поле `t` есть. Локальная проверка: три быстрых запроса → одна
+запись, четвёртый через 500 мс → запись с `dropped: 2`, `client: "203.0.1"`; `/api/health` и
+`/api/pools/130` через прокси — 200. Тесты: `serverRefusals.test.ts`.
+
+**Проверка после деплоя:** `curl -s -o /dev/null -w '%{http_code}' -X POST -H 'next-action: x' https://unisafe.envelop.is/` → 404;
+затем на проде `tail -1 /home/devops/unisafe/logs/client-errors.ndjson` — запись `ServerActionRefused`
+с `client` (файл был 0 байт с 08-24).
