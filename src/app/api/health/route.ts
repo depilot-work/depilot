@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { unstable_cache } from "next/cache";
 import { checkerKeyMatches, healthReport, type HealthReport } from "@/lib/server/health";
 import { healthLogDurable, logHealthLine } from "@/lib/server/healthLog";
+import { cushionDurable } from "@/lib/server/cushion";
 
 // GET /api/health — the one endpoint that distinguishes "the site answered" from "the site works".
 // Consumed by the external synthetic checker (qa-workspace/ops/monitoring/) and by the daily
@@ -91,6 +92,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       "cache-control": "no-store",
       "x-health-cache": fresh ? "bypass" : "hit",
       "x-health-sink": healthLogDurable ? "durable" : "stdout",
+      // Same reason, same header family: whether the discovery/price cushion outlives a deploy
+      // (SNAPSHOT_DIR reached the process) or is memory-only (task_115).
+      "x-health-cushion": cushionDurable ? "durable" : "memory",
     },
   });
 }

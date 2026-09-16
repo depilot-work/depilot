@@ -316,6 +316,7 @@ deploy:
       CLIENT_ERROR_LOG=/app/logs/client-errors.ndjson
       HEALTH_LOG=/app/logs/health.ndjson
       RPC_LOG=/app/logs/rpc.ndjson
+      SNAPSHOT_DIR=/app/logs/snapshots
       THEGRAPH_API_KEY=${THEGRAPH_API_KEY}
       NEXT_PUBLIC_DEFAULT_CHAIN_ID=${NEXT_PUBLIC_DEFAULT_CHAIN_ID:-130}
       NEXT_PUBLIC_GTM_ID=${NEXT_PUBLIC_GTM_ID}
@@ -326,8 +327,10 @@ deploy:
       UNICHAIN_SEPOLIA_RPC_URL=${UNICHAIN_SEPOLIA_RPC_URL}
       EOF
     - chmod 600 .env
-    # 2b. Durable log directory for the two sinks above: client error reports (task_058) and failing
-    # health probes (task_063). The container runs as the image's `nextjs` user (uid 1001) while this
+    # 2b. Durable log directory for the sinks above: client error reports (task_058), failing
+    # health probes (task_063), and — as a subdirectory the app creates itself — the last good
+    # discovery and price snapshots (task_115), which is what lets a deploy during a gateway outage
+    # keep serving the shelf instead of a blank one. The container runs as the image's `nextjs` user (uid 1001) while this
     # directory belongs to the host user, and the runner cannot chown across that boundary — hence
     # the permissive mode on this one directory. Both sinks are fire-and-forget, so getting this
     # wrong loses records silently rather than failing loudly.

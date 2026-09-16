@@ -4,6 +4,7 @@ import { parseChainId } from "@/lib/server/chainRoute";
 import { discoverPools, type DiscoveryProbe, type DiscoveryResult } from "@/lib/data/discover";
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 import { logHealthLine } from "@/lib/server/healthLog";
+import { Cushion } from "@/lib/server/cushion";
 
 // Hourly-cached, server-side stable/stable V4 pool discovery for the create flow. The browser GETs
 // /api/pools/<chainId>; the result is recomputed at most once per hour (Next Data Cache), so the
@@ -18,9 +19,12 @@ import { logHealthLine } from "@/lib/server/healthLog";
 // like a real answer blanked a whole chain's create flow for the full hour, so:
 //   * an empty discovery THROWS below — unstable_cache does not store a rejected promise, so the
 //     bad snapshot is never pinned and the next request retries;
-//   * the last non-empty result per (chain, product) is kept in-process and served as a `stale`
-//     fallback meanwhile. Per-process and lost on restart: a cushion, not a guarantee.
-const lastGood = new Map<string, DiscoveryResult & { updatedAt: number }>();
+//   * the last non-empty result per (chain, product) is kept and served as a `stale` fallback
+//     meanwhile. It used to be per-process and lost on restart — "a cushion, not a guarantee" —
+//     and on 2026-09-08 a deploy during a gateway outage emptied it for 35 minutes of blank Base
+//     (task_115). It is now a Cushion: memory over a JSON file in SNAPSHOT_DIR that a new process
+//     reads on its first miss.
+const lastGood = new Cushion<DiscoveryResult & { updatedAt: number }>();
 
 class EmptyDiscovery extends Error {
   // Carries the upstreams that were queried, so the "nothing found" answer can name where we looked
@@ -100,7 +104,7 @@ export async function GET(req: Request, props: { params: Promise<{ chainId: stri
       },
     );
   } catch (e) {
-    const fallback = lastGood.get(key);
+    const fallback = await lastGood.get(key);
     if (fallback) {
       return NextResponse.json(
         { chainId, ...fallback, stale: true },

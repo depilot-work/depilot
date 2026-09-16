@@ -3,6 +3,7 @@ import { unstable_cache } from "next/cache";
 import { EmptyPrices, fetchGatewayTokenPricesStrict } from "@/lib/data/gatewayPrices";
 import { parseChainId } from "@/lib/server/chainRoute";
 import { logHealthLine } from "@/lib/server/healthLog";
+import { Cushion } from "@/lib/server/cushion";
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 
 // Hourly-cached, server-side Uniswap-API token USD prices (the primary pricing source). The browser
@@ -17,8 +18,8 @@ import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 export const revalidate = 3600;
 
 type PricesPayload = { prices: Record<string, number>; source: "gateway" | "none"; updatedAt: number };
-// Per-process, lost on restart: a cushion, not a guarantee (the same trade-off as /api/pools).
-const lastGood = new Map<number, PricesPayload>();
+// Memory over a file in SNAPSHOT_DIR, the same two-tier cushion /api/pools uses (task_115).
+const lastGood = new Cushion<PricesPayload>();
 
 function cachedPrices(chainId: number) {
   return unstable_cache(
@@ -52,13 +53,13 @@ export async function GET(_req: Request, props: { params: Promise<{ chainId: str
   }
   try {
     const data = await cachedPrices(chainId);
-    lastGood.set(chainId, data);
+    lastGood.set(`token-prices,${chainId}`, data);
     return NextResponse.json(
       { chainId, ...data },
       { headers: { "cache-control": "public, max-age=300, stale-while-revalidate=3600" } },
     );
   } catch (e) {
-    const fallback = lastGood.get(chainId);
+    const fallback = await lastGood.get(`token-prices,${chainId}`);
     if (fallback) {
       return NextResponse.json(
         { chainId, ...fallback, stale: true },
