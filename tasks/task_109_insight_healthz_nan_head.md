@@ -41,3 +41,13 @@ lag_blocks: null, stale: null`. Заодно — тест на ветку `catch
 
 1. Юнит-тест: схема есть, клиента нет → `stale === null`.
 2. Прод `/healthz`: обе сети по-прежнему `stale: false` с числовыми `head_block`/`lag_blocks`.
+
+## Сделано 2026-09-16 (ветка `task/109-healthz-unknown-head`)
+
+Вердикт по отставанию вынесен в `insight/lag.ts` (`headBlock`, `lagVerdict`) — чистые функции,
+`server.ts` их только вызывает. `headBlock(undefined)` → `undefined` (не `NaN`), и `lagVerdict` без
+головы отдаёт `head_block: null, lag_blocks: null, stale: null`. Тесты: клиент отсутствует / бросает
+→ `stale: null`; нет курсора или бюджета → `null`; индекс впереди головы → `lag_blocks: 0`.
+
+**Проверка после деплоя:** `curl -s https://unisafe.envelop.is/mcp/healthz` (или где отвечает
+lp-insight) — у обеих схем `stale` — булево; симптом появится, если добавить схему без RPC.
