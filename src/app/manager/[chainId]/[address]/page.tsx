@@ -270,7 +270,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
             ))}
           </div>
         ) : (
-          <Notice>No open positions yet. Use Allocate to deploy idle stablecoins into pools.</Notice>
+          <Notice>No open positions yet. Use Allocate to deploy idle balances into pools.</Notice>
         )}
         {fees.error && <div className="mt-2 text-[12px] text-danger">{friendlyError(fees.error)}</div>}
       </section>

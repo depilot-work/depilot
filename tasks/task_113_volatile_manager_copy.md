@@ -120,3 +120,12 @@ curl -sS https://unisafe.envelop.is/manager/42161/<волатильный-без
 * Лендинг не трогаем: его копия про стейблкоины верна и согласована с `task_053`.
 * `opengraph-image.tsx` не трогаем по той же причине.
 * Ветвление UI по типу менеджера в этой задаче не вводится — только текст.
+
+## Сделано 2026-09-16 (ветка `task/113-manager-copy`)
+
+`layout.tsx`: слова карточки вынесены в чистую `managerMetadata()`; шаблон — «`<name>` — an NFT-owned
+Uniswap v4 LP manager on `<chain>`, earning auto-compounding fees via unisafe» (без сети — без «on»);
+класс актива называет только имя менеджера. `page.tsx`: «deploy idle balances into pools». Тест:
+Volatile-менеджер — ни одно из трёх описаний не содержит `stablecoin`, заголовок сохранён.
+
+**Проверка после деплоя:** `curl -sS https://unisafe.envelop.is/manager/42161/0x60723973ABF3BBC2ce7EB4400B728390D55e264b | grep -o 'name="description" content="[^"]*"'` — без `stablecoin`.

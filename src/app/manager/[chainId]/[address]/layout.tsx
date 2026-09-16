@@ -18,17 +18,26 @@ export async function generateMetadata(
   const params = await props.params;
   const chainId = Number(params.chainId);
   const meta = await getManagerMeta(chainId, params.address);
-  const name = meta.name || "Manager";
-  const short = shortAddr(params.address);
-  const title = `${name} · ${short}`;
-  const description = `${name} — a stablecoin LP manager on ${meta.chainName ?? "Uniswap v4"}, earning auto-compounding fees via unisafe.`;
   const url = `${SITE_URL}/manager/${chainId}/${params.address}`;
+  return managerMetadata({ name: meta.name, chainName: meta.chainName, address: params.address, url });
+}
 
+/**
+ * The share card's words, as a pure function so a test can hold them to account. The asset class
+ * is NOT in the template: the manager's own name already says Stable or Volatile, and the copy that
+ * hard-wired "a stablecoin LP manager" here called every volatile manager a stablecoin one for 48
+ * days after Volatile shipped (task_113). A third kind of manager must not need a third edit.
+ */
+export function managerMetadata(m: { name?: string | null; chainName?: string | null; address: string; url: string }): Metadata {
+  const name = m.name || "Manager";
+  const title = `${name} · ${shortAddr(m.address)}`;
+  const where = m.chainName ? ` on ${m.chainName}` : "";
+  const description = `${name} — an NFT-owned Uniswap v4 LP manager${where}, earning auto-compounding fees via unisafe.`;
   return {
     title,
     description,
     robots: { index: false, follow: true },
-    openGraph: { type: "website", url, title, description },
+    openGraph: { type: "website", url: m.url, title, description },
     twitter: { card: "summary_large_image", title, description },
   };
 }
