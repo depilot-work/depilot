@@ -94,7 +94,8 @@ export async function GET(req: Request, props: { params: Promise<{ chainId: stri
   }
   // Volatile discovery passes ?stableOnly=false; default (Stable) keeps stable/stable pairs.
   const stableOnly = new URL(req.url).searchParams.get("stableOnly") !== "false";
-  const key = `${chainId}:${stableOnly}`;
+  // The same key the cache log records, so the snapshot file is stable-pools-1.json, not 1-true.json.
+  const key = `${stableOnly ? "stable-pools" : "all-pools"},${chainId}`;
   try {
     const data = await cachedDiscover(chainId, stableOnly);
     lastGood.set(key, data);
