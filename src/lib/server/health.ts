@@ -294,11 +294,17 @@ export async function probeSubgraph(chainId: number, opts: ProbeOptions = {}): P
  * `stale: true` still counts as ok: serving the last good snapshot is the fallback working, which is
  * the difference between "degraded" and "the create flow is empty" that task_061 exists to draw.
  */
-export async function probeDiscovery(chainId: number, opts: ProbeOptions = {}): Promise<HealthCheck> {
-  const { fetchImpl = fetch, env = process.env, timeoutMs = DISCOVERY_TIMEOUT_MS, now = Date.now } = opts;
+export async function probeDiscovery(chainId: number, opts: ProbeOptions & { stableOnly?: boolean } = {}): Promise<HealthCheck> {
+  const { fetchImpl = fetch, env = process.env, timeoutMs = DISCOVERY_TIMEOUT_MS, now = Date.now, stableOnly = true } = opts;
 
-  return timed(`discovery:${chainId}`, true, now, async () => {
-    const res = await fetchImpl(`${selfOrigin(env)}/api/pools/${chainId}`, {
+  // Two shelves, two cache entries, two probes (task_081). The Stable and Volatile lists are
+  // separate unstable_cache keys that fail independently — the volatile snapshot was 24 hours old on
+  // every chain while `discovery:<chain>` reported the stable one fresh. Same body, same threshold,
+  // same criticality: an empty volatile shelf means "cannot create a Volatile manager" exactly as
+  // the stable one does for Stable. The name says which half to fix.
+  const name = stableOnly ? `discovery:${chainId}` : `discovery:${chainId}:volatile`;
+  return timed(name, true, now, async () => {
+    const res = await fetchImpl(`${selfOrigin(env)}/api/pools/${chainId}${stableOnly ? "" : "?stableOnly=false"}`, {
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return { ok: false, detail: `pools HTTP ${res.status}` };
@@ -400,7 +406,7 @@ export async function healthReport(opts: ProbeOptions = {}): Promise<HealthRepor
   const checks = await Promise.all([
     ...probedChainIds().map((id) => probeChain(id, opts)),
     ...subgraphChainIds().map((id) => probeSubgraph(id, opts)),
-    ...discoveryChainIds().map((id) => probeDiscovery(id, opts)),
+    ...discoveryChainIds().flatMap((id) => [probeDiscovery(id, opts), probeDiscovery(id, { ...opts, stableOnly: false })]),
     ...pricesChainIds().map((id) => probePrices(id, opts)),
   ]);
 
