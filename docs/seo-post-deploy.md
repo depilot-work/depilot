@@ -35,7 +35,7 @@ all present **with JavaScript disabled**.
       `curl -s $BASE/app | grep '<meta name="robots"'` → `noindex, follow`;
       same for `$BASE/manager/1/0x0...0`, `/pool/...`, `/position/...`. Home `/` → `index, follow`.
 - [ ] **Every other origin that serves our content** — today the deck on GitLab Pages
-      (`https://envelop.gitlab.io/protocol-v2/stablelp-ui/`, built from `deck/src/`): `curl -s <url> |
+      (`https://stablelp-ui-4fbcf0.gitlab.io/`, built from `deck/src/`): `curl -s <url> |
       grep -E 'canonical|name="robots"'` → `<link rel="canonical" href="https://unisafe.envelop.is">`
       and `noindex, follow`. A second indexable copy of the landing, without a canonical, was the
       only inbound link Google knew for the home page for a month (task_069). Check it before the

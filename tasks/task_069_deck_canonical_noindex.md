@@ -104,4 +104,4 @@ indexed`. Дека — единственная дыра в аккуратно �
 `docs/seo-post-deploy.md` §3 — пункт «каждый другой origin с нашим контентом» с командой проверки.
 Джоб `pages` выложит по мержу (rules: `deck/**`).
 
-**Проверка:** `curl -s https://envelop.gitlab.io/protocol-v2/stablelp-ui/ | grep -E 'canonical|name="robots"'`.
+**Проверка:** `curl -s https://stablelp-ui-4fbcf0.gitlab.io/ | grep -E 'canonical|name="robots"'`.
