@@ -8,6 +8,9 @@ import { isChainDeployed } from "@/lib/contracts";
 import { parseCreateProduct } from "@/lib/create/initData";
 import { useManagers } from "@/hooks/useManagers";
 import { ManagerCard } from "@/components/ManagerCard";
+import { ManagerFilters } from "@/components/ManagerFilters";
+import { useManagerFilters } from "@/hooks/useManagerFilters";
+import { byChain, chainsOf, DUST_USD } from "@/lib/managerFilter";
 import { Notice } from "@/components/ui/Notice";
 import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
@@ -27,6 +30,10 @@ export function ManagersHub() {
   const deployed = isChainDeployed(chainId);
   const { data, isLoading, error } = useManagers();
   const managers = data?.managers;
+  // Chain is filtered here, value in the card: the row carries a chainId, the USD total is only
+  // known once each card has read its manager (see src/lib/managerFilter.ts).
+  const { filters, setChain, setHideDust } = useManagerFilters();
+  const visible = byChain(managers ?? [], filters.chainId);
   const [createOpen, setCreateOpen] = useState(false);
   const [dismissed, setDismissed] = useState(false);
 
@@ -96,9 +103,18 @@ export function ManagersHub() {
             </Notice>
           )}
 
+          {managers && managers.length > 0 && (
+            <ManagerFilters chains={chainsOf(managers)} filters={filters} onChain={setChain} onHideDust={setHideDust} />
+          )}
+
           <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-4">
-            {managers?.map((m) => (
-              <ManagerCard key={`${m.chainId}:${m.manager}`} manager={m.manager} chainId={m.chainId} />
+            {visible.map((m) => (
+              <ManagerCard
+                key={`${m.chainId}:${m.manager}`}
+                manager={m.manager}
+                chainId={m.chainId}
+                hideBelowUsd={filters.hideDust ? DUST_USD : undefined}
+              />
             ))}
             <button
               onClick={() => setCreateOpen(true)}

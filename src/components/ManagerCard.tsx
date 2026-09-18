@@ -10,6 +10,7 @@ import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { ChainIcon } from "@/components/ChainIcon";
 import { chainShort } from "@config/chainMeta";
 import { fmtUsd, shortAddr } from "@/lib/format";
+import { isDust } from "@/lib/managerFilter";
 
 // Generative mint orb shown (full-bleed) when the NFT has no on-chain image yet.
 function OrbFill({ seed }: { seed: string }) {
@@ -29,7 +30,17 @@ function OrbFill({ seed }: { seed: string }) {
   );
 }
 
-export function ManagerCard({ manager, chainId }: { manager: Address; chainId: number; blockNumber?: bigint }) {
+export function ManagerCard({
+  manager,
+  chainId,
+  hideBelowUsd,
+}: {
+  manager: Address;
+  chainId: number;
+  blockNumber?: bigint;
+  /** The list's "hide dust" switch: render nothing once the value is known to be below this. */
+  hideBelowUsd?: number;
+}) {
   const { info, tvl, unpriced, get, positions, priceGet } = useManagerView(manager, chainId);
   // Плитка «Avg APR» здесь показывала жёсткий прочерк с task_013 и не считала ничего никогда
   // (audit 2026-08, п.227). Заменена на «заработано» — то же число, что в шапке менеджера, из того
@@ -40,6 +51,11 @@ export function ManagerCard({ manager, chainId }: { manager: Address; chainId: n
 
   const stables = info?.managedStables ?? [];
   const glyphTokens = stables.map((a) => ({ address: a, symbol: get(a).symbol }));
+
+  // After every hook: the card stays mounted and keeps its reads, it just draws nothing. `tvl` is 0
+  // until info and positions arrive, so "loaded" is what stops the card blinking out on first paint.
+  const loaded = info !== undefined && positions !== undefined;
+  if (hideBelowUsd !== undefined && isDust({ tvl, unpriced, loaded }, hideBelowUsd)) return null;
 
   return (
     <Link
