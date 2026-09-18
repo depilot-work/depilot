@@ -116,7 +116,18 @@ async function timed(
   }
 }
 
-type RpcResponse = { id?: number; result?: unknown; error?: { message?: string } };
+type RpcResponse = { id?: number; result?: unknown; error?: { code?: number; message?: string } };
+
+/**
+ * A JSON-RPC row that says "not now" rather than "no": the provider's per-second limit inside an
+ * HTTP 200. QuickNode answers -32007 ("request limit reached"), others -32005/-32029 or a plain
+ * 429 in the code; the message is the more stable signal across providers. Retried like HTTP 429.
+ */
+function isThrottleError(error: RpcResponse["error"] | undefined): boolean {
+  if (!error) return false;
+  if ([-32005, -32007, -32029, 429].includes(error.code ?? 0)) return true;
+  return /rate.?limit|request limit|too many|capacity|quota|throttl/i.test(error.message ?? "");
+}
 
 /**
  * One batched JSON-RPC round-trip per chain: `eth_blockNumber` proves the upstream answers, and
@@ -150,8 +161,15 @@ export async function probeChain(chainId: number, opts: ProbeOptions = {}): Prom
     // synthetic FAIL (task_062). "The provider blinked" stops being an alert; "the provider is down"
     // stays one, and says it took two attempts to conclude that. The budget is not raised: 4000 ms
     // against a 70 ms norm is not tight, and a bigger budget only postpones the same alert.
+    //
+    // The same blink also arrives as HTTP 200 with the limit error INSIDE a batch row: the provider
+    // let `eth_blockNumber` through and refused `eth_getCode` a millisecond later, or dropped the row
+    // altogether. On 2026-09-17 that read as "no code at lens" eleven times in 1.5 h — five 🔴/✅
+    // pairs for a contract that never moved — because the row check only knew `result` (task_117).
+    // A throttled or missing row is retried like a 429; only a literal "0x" is "no code".
     let first: string | undefined;
     let res: Response;
+    let rows: RpcResponse[] = [];
     for (let attempt = 1; ; attempt++) {
       try {
         res = await fetchImpl(upstream, {
@@ -160,8 +178,16 @@ export async function probeChain(chainId: number, opts: ProbeOptions = {}): Prom
           body: JSON.stringify(calls),
           signal: AbortSignal.timeout(timeoutMs),
         });
-        if (res.ok || attempt > 1 || !(res.status >= 500 || res.status === 429)) break;
-        first = `HTTP ${res.status}`;
+        if (!res.ok) {
+          if (attempt > 1 || !(res.status >= 500 || res.status === 429)) break;
+          first = `HTTP ${res.status}`;
+        } else {
+          const parsed: unknown = await res.json();
+          rows = Array.isArray(parsed) ? (parsed as RpcResponse[]) : [parsed as RpcResponse];
+          const throttled = throttledRow(rows, calls.length);
+          if (!throttled || attempt > 1) break;
+          first = throttled;
+        }
       } catch (e) {
         if (attempt > 1) throw e;
         first = e instanceof Error ? e.name : "failed";
@@ -171,22 +197,42 @@ export async function probeChain(chainId: number, opts: ProbeOptions = {}): Prom
     const retried = first ? ` (${host}, 2 attempts, first: ${first})` : "";
     if (!res.ok) return { ok: false, detail: `upstream HTTP ${res.status}${retried}` };
 
-    const parsed: unknown = await res.json();
-    const rows: RpcResponse[] = Array.isArray(parsed) ? (parsed as RpcResponse[]) : [parsed as RpcResponse];
     const block = rows.find((r) => r.id === 1);
     const code = rows.find((r) => r.id === 2);
 
     if (typeof block?.result !== "string") {
-      return { ok: false, detail: block?.error?.message ?? "no block number" };
+      return { ok: false, detail: `${rpcRowDetail("eth_blockNumber", block)}${retried}` };
     }
-    if (lens && (typeof code?.result !== "string" || code.result === "0x")) {
-      return { ok: false, detail: `no code at lens ${lens}` };
+    if (lens) {
+      if (typeof code?.result !== "string") {
+        return { ok: false, detail: `${rpcRowDetail("eth_getCode", code)}${retried}` };
+      }
+      if (code.result === "0x") return { ok: false, detail: `no code at lens ${lens}` };
     }
     return { ok: true, detail: `block ${Number(block.result)}${retried}` };
   });
 }
 
 const RPC_RETRY_DELAY_MS = 300;
+
+/**
+ * What a batch that came back HTTP 200 still owes us: every row answered, none of them a limit
+ * error. Returns the reason to retry, in the shape `first:` shows, or undefined when the batch is
+ * complete — a real error row (wrong method, bad params) is not retried, it is reported.
+ */
+function throttledRow(rows: RpcResponse[], expected: number): string | undefined {
+  const limited = rows.find((r) => isThrottleError(r.error));
+  if (limited) return `rpc ${limited.error?.code ?? "error"}`;
+  if (rows.filter((r) => typeof r.id === "number").length < expected) return `${rows.length}/${expected} rows`;
+  return undefined;
+}
+
+/** A row that did not carry a result, named by what it did carry — never "no code" or "no block". */
+function rpcRowDetail(method: string, row: RpcResponse | undefined): string {
+  if (!row) return `${method}: no row in batch response`;
+  if (row.error) return `${method}: rpc ${row.error.code ?? "error"} ${row.error.message ?? ""}`.trimEnd();
+  return `${method}: no result`;
+}
 
 function hostOf(url: string): string {
   try {
