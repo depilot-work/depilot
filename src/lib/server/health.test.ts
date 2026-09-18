@@ -141,10 +141,64 @@ describe("probeChain", () => {
     expect(out).toMatchObject({ ok: false, detail: "upstream HTTP 502 (rpc.example, 2 attempts, first: HTTP 502)" });
   });
 
-  it("surfaces a JSON-RPC error instead of pretending the chain answered", async () => {
-    const fetchImpl = vi.fn(async () => jsonResponse([{ id: 1, error: { message: "rate limited" } }]));
+  it("surfaces a JSON-RPC error instead of pretending the chain answered — and does not retry one that will not change", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse([{ id: 1, error: { code: -32601, message: "method not found" } }, { id: 2, result: "0x6080" }]),
+    );
     const out = await probeChain(130, { fetchImpl: fetchImpl as unknown as typeof fetch, env });
-    expect(out).toMatchObject({ ok: false, detail: "rate limited" });
+    expect(out).toMatchObject({ ok: false, detail: "eth_blockNumber: rpc -32601 method not found" });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  // task_117: 2026-09-17, eleven times in 1.5 h — the provider let eth_blockNumber through and
+  // refused eth_getCode inside the same HTTP 200 batch, and the probe called it "no code at lens".
+  // The contract had not moved; the provider's per-second limit had.
+  describe("a limit error inside a 200 batch is the provider blinking, not a missing contract", () => {
+    const limited = { id: 2, error: { code: -32007, message: "30/second request limit reached" } };
+    const clean = [
+      { id: 1, result: "0x10" },
+      { id: 2, result: "0x6080" },
+    ];
+
+    it("passes with a note when the retry answers cleanly", async () => {
+      const fetchImpl = vi
+        .fn()
+        .mockImplementationOnce(async () => jsonResponse([{ id: 1, result: "0x10" }, limited]))
+        .mockImplementationOnce(async () => jsonResponse(clean));
+      const out = await probeChain(130, { fetchImpl: fetchImpl as unknown as typeof fetch, env });
+      expect(out).toMatchObject({ ok: true, detail: "block 16 (rpc.example, 2 attempts, first: rpc -32007)" });
+    });
+
+    it("names the provider's error when the retry is throttled too — never 'no code'", async () => {
+      const fetchImpl = vi.fn(async () => jsonResponse([{ id: 1, result: "0x10" }, limited]));
+      const out = await probeChain(130, { fetchImpl: fetchImpl as unknown as typeof fetch, env });
+      expect(out.ok).toBe(false);
+      expect(out.detail).toBe(
+        "eth_getCode: rpc -32007 30/second request limit reached (rpc.example, 2 attempts, first: rpc -32007)",
+      );
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
+    it("treats a batch that came back without the eth_getCode row the same way", async () => {
+      const fetchImpl = vi.fn(async () => jsonResponse([{ id: 1, result: "0x10" }]));
+      const out = await probeChain(130, { fetchImpl: fetchImpl as unknown as typeof fetch, env });
+      expect(out).toMatchObject({
+        ok: false,
+        detail: "eth_getCode: no row in batch response (rpc.example, 2 attempts, first: 1/2 rows)",
+      });
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
+    it("recognises the limit by message when the code is a provider's own", async () => {
+      const fetchImpl = vi
+        .fn()
+        .mockImplementationOnce(async () =>
+          jsonResponse([{ id: 1, result: "0x10" }, { id: 2, error: { code: -32000, message: "Too Many Requests" } }]),
+        )
+        .mockImplementationOnce(async () => jsonResponse(clean));
+      const out = await probeChain(130, { fetchImpl: fetchImpl as unknown as typeof fetch, env });
+      expect(out).toMatchObject({ ok: true, detail: "block 16 (rpc.example, 2 attempts, first: rpc -32000)" });
+    });
   });
 
   it("turns a hanging upstream into a failed check, not a thrown request — after a second try", async () => {
