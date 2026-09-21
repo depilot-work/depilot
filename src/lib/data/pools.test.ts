@@ -442,6 +442,57 @@ describe("fetchPool", () => {
     mockFetch({ data: { pool: { id: USDC, token0: {}, token1: {} } } });
     expect(await fetchPool(130, USDC)).toBeNull();
   });
+
+  // The pool page and the shelf must name one fee for one pool (task_122). Arbitrum's subgraph
+  // reports 625 for a 500/10 pool and 3499 for 3000/60; the shelf has recovered the key since
+  // task_105, the page printed 0.0625 % as is.
+  const poolRow = (id: string, feeTier: string, tickSpacing: string, hooks = ZERO) => ({
+    id,
+    feeTier,
+    tickSpacing,
+    hooks,
+    liquidity: "1",
+    tick: "0",
+    token0Price: "1",
+    token1Price: "1",
+    volumeUSD: "0",
+    feesUSD: "0",
+    txCount: "0",
+    totalValueLockedUSD: "1",
+    totalValueLockedToken0: "1",
+    totalValueLockedToken1: "0",
+    createdAtTimestamp: "1700000000",
+    token0: { id: USDC, symbol: "USDC", decimals: "6" },
+    token1: { id: USDT, symbol: "USDT", decimals: "6" },
+    poolDayData: [],
+  });
+
+  it("recovers the PoolKey fee when feeTier is an effective fee (625 → 500/10)", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const id = poolIdOf({ currency0: USDC, currency1: USDT, fee: 500, tickSpacing: 10, hooks: ZERO });
+    mockFetch({ data: { pool: poolRow(id, "625", "10") } });
+    expect(await fetchPool(42161, id)).toMatchObject({ fee: 500, tickSpacing: 10 });
+  });
+
+  it("keeps a verified feeTier as is", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    mockFetch({ data: { pool: poolRow(POOL_ID, "100", "1") } });
+    expect(await fetchPool(130, POOL_ID)).toMatchObject({ fee: 100, tickSpacing: 1 });
+  });
+
+  it("verifies a hooked pool against its own hooks address, and leaves fee out when nothing reproduces the id", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const hooks = "0x00000000000000000000000000000000000000c0" as Address;
+    const hooked = poolIdOf({ currency0: USDC, currency1: USDT, fee: 3000, tickSpacing: 60, hooks });
+    mockFetch({ data: { pool: poolRow(hooked, "3000", "60", hooks) } });
+    expect(await fetchPool(130, hooked)).toMatchObject({ fee: 3000, tickSpacing: 60 });
+
+    // An effective fee on a hooked pool: recovery only searches hookless keys, so the fee is unknown.
+    mockFetch({ data: { pool: poolRow(hooked, "3499", "60", hooks) } });
+    const p = await fetchPool(130, hooked);
+    expect(p?.fee).toBeUndefined();
+    expect(p?.tickSpacing).toBe(60);
+  });
 });
 
 // Один пул — одно окно, на всех экранах.

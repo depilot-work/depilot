@@ -1,6 +1,6 @@
 # task_122 — Страница пула печатает эффективную комиссию сабграфа, а не комиссию `PoolKey`
 
-**Ветка:** `task/122-pool-page-fee-from-poolid` · **Находка:**
+**Статус:** done (2026-09-21, в master) · **Ветка:** `task/122-pool-page-fee-from-poolid` · **Находка:**
 `qa-workspace/quality/findings/2026-09-21-pool-page-prints-the-effective-fee-the-shelf-refuses.md`
 · **Severity:** S3 · **Заведена:** quality-duty weekly 2026-09-21
 
@@ -80,3 +80,12 @@ curl -s https://unisafe.envelop.is/api/pool/8453/0x867dbb1b6417abcb3696d5a5d9cc3
 
 и для каждого `keccak256(PoolKey)` с этим fee равен `poolId`; HTML `/pool/42161/0x09588c…`
 содержит `0.05<!-- -->%`. Витрина и страница называют одну комиссию.
+
+## Сделано (2026-09-21)
+
+`src/lib/data/poolKey.ts`: `verifyPoolKey(poolId, c0, c1, fee, tickSpacing, hooks = 0)` — подтверждённый
+ключ как есть, иначе `resolvePoolKeyParams` (только для hookless), иначе `null`; `poolIdMatches`
+получил необязательный `hooks`. `fetchHooklessPools` и `fetchPool` зовут один хелпер. `PoolStats.fee`
+→ `number | undefined`; страница пула печатает комиссию только когда она есть (как fallback-карточка).
+Хукованный пул сверяется со своим `hooks`. Тесты: `pools.test.ts` — 625 → 500/10, верифицированный
+100/1, хукованный пул с настоящим и с эффективным `feeTier`.

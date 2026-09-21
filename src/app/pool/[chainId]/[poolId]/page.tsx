@@ -183,7 +183,7 @@ function PoolCard({ chainId, pool }: { chainId: number; pool: PoolStats }) {
           <div>
             <div className="text-base font-bold">
               {pool.symbol0}/{pool.symbol1}
-              <span className="ml-2 text-sm text-muted">{pool.fee / 10000}%</span>
+              {pool.fee !== undefined && <span className="ml-2 text-sm text-muted">{pool.fee / 10000}%</span>}
             </div>
             <div className="num text-xs text-muted">
               <Copyable value={pool.poolId}>poolId {shortAddr(pool.poolId, 10, 6)}</Copyable>
