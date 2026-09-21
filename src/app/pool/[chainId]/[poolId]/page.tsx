@@ -15,6 +15,7 @@ import { fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
 import { loadPoolView, type PoolFacts, feeHistoryUnavailableCopy, indexAgeNotice, poolUnavailableCopy } from "@/lib/data/poolView";
 import { cachedPoolLoader } from "@/lib/data/poolCache";
 import type { PoolApr } from "@/lib/data/poolApr";
+import { e2ePoolView } from "@/lib/server/e2ePoolPage";
 
 // Server-rendered read-only pool card: stats come from the V4 subgraph on the server (the API key
 // stays server-side), so the client ships only the small interactive islands (copy, token icons,
@@ -31,7 +32,11 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
   const chainId = Number(params.chainId);
   const poolId = params.poolId as Hex;
 
-  const view = await loadPoolView(chainId, poolId, {
+  // The visual suite's build renders a recorded pool instead of asking the index (task_085); every
+  // other build takes the live path below.
+  const view =
+    e2ePoolView() ??
+    (await loadPoolView(chainId, poolId, {
     // Кэш и конвертация `bigint` -> строка живут одной функцией (task_074): `unstable_cache` пишет
     // запись через `JSON.stringify`, а `PoolStats.liquidity` — `bigint`, на котором тот бросает.
     // Здесь это уже ломалось — молча, потому что ответ оставался корректным, а не наполнялся кэш.
@@ -48,7 +53,7 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
         revalidate: POOLS_REVALIDATE_SECONDS,
         tags: [`discovery-${c}`],
       })(),
-  });
+    }));
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">

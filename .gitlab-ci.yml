@@ -109,7 +109,10 @@ workflow:
   - "insight/**/*"       # lp-insight read service — its vitest project runs under `npm run coverage`
   - ".claude-plugin/**"  # plugin marketplace catalog — copied into public/ by the prebuild generator
   - "e2e/**/*.ts"        # visual.spec.ts is typechecked
+  - "e2e/**/*.mjs"       # run-in-image.mjs is linted by `eslint .`
+  - "e2e/fixtures/**"    # what the visual job replays (browser API answers, the SSR pool record) — a re-record must run it
   - "e2e/visual.spec.ts-snapshots/**"  # the visual job's baselines — a re-baseline must run it
+  - "analytics/**"       # GTM/GA4 provisioning — *.mjs linted by `eslint .`
   - "*.ts"               # root: next-env.d.ts, tailwind/vitest/playwright configs (all typechecked)
   - "*.mjs"              # root: next.config, postcss.config, eslint.config
   - "*.json"             # root: package.json, package-lock.json, tsconfig.json
@@ -191,10 +194,16 @@ test:
 # Own stage, like mcp-typecheck: the shell runner shares $CI_PROJECT_DIR, and a second job installing
 # into the same node_modules while `test` runs corrupts both.
 #
-# `allow_failure: true` is a deliberate two-week probation, not a permanent setting: the suite has
-# never run on this runner, and its flake rate under docker is unknown. Flip it to blocking once a
-# fortnight of pipelines shows it failing only when something really moved. (Whoever flips it: say so
-# in the commit, and delete this paragraph.)
+# `allow_failure: true` stays, and the job stays after `deploy` (4aa4725): the suite is a signal, not a
+# gate, and the eight minutes it would put in front of every deploy were measured and declined. What
+# it lacked was a voice — 2026-08-29 three deploys shipped with six red snapshots and three green
+# pipelines, and the duty agent found out two hours later by its own initiative (task_085). So a red
+# run now SAYS SO: `after_script` posts one message to Envelop-WatchDog with the pipeline link, using
+# the Telegram env file the runner host already keeps for its other monitors. No file — no message,
+# and the job prints that it could not tell anyone. The probation paragraph that used to sit here
+# promised a flip to blocking "once a fortnight shows it failing only when something really moved";
+# a fortnight showed the opposite (task_096: the screens read live data), and the suite has been on
+# fixtures since — the pool page as of task_085, the last one still rendering the upstream of the day.
 #
 # The playwright image is pinned to the @playwright/test version in package.json — browsers and
 # client must match, and a floating tag would silently re-baseline reality out from under the
@@ -257,6 +266,25 @@ visual:
       -v "$CI_PROJECT_DIR":/app -w /app
       mcr.microsoft.com/playwright:v1.61.1-noble
       sh -c "rm -rf .next && npm ci && npx playwright test"
+  after_script:
+    # The shell runner's own environment, not the container's: the token file never enters a job
+    # command line or an image. `CI_JOB_STATUS` is GitLab's — `failed` here means the snapshots moved.
+    - |
+      if [ "$CI_JOB_STATUS" = "failed" ] && [ "$CI_COMMIT_BRANCH" = "master" ]; then
+        TG_ENV="${VISUAL_TG_ENV:-$HOME/monitor/telegram.env}"
+        if [ -f "$TG_ENV" ]; then
+          . "$TG_ENV"
+          # Playwright keeps one directory per failed test under test-results/, named after it
+          # (`visual-pool-·-advanced-mobile`): the list of names is the whole diagnosis a message needs.
+          failed="$(ls test-results 2>/dev/null | grep -v '^\.' | head -n 8 | tr '\n' ' ')"
+          curl -s --max-time 15 \
+            --data-urlencode "chat_id=${TG_CHAT}" \
+            --data-urlencode "text=🟠 unisafe visual: snapshots moved on master (${CI_COMMIT_SHORT_SHA})"$'\n'"${failed}"$'\n'"${CI_JOB_URL}"$'\n'"deploy was not held — re-baseline or fix: tasks/task_085" \
+            "https://api.telegram.org/bot${TG_TOKEN}/sendMessage" >/dev/null && echo "visual: red, told Envelop-WatchDog" || echo "visual: red, Telegram send failed"
+        else
+          echo "visual: red, and $TG_ENV is missing on the runner host — nobody was told (task_085)"
+        fi
+      fi
   artifacts:
     # `when: always` — the report is worth keeping on success too (it carries the timings that say
     # whether the suite is drifting slower), and on failure it carries the actual/expected/diff PNGs
