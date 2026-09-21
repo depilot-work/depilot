@@ -1,6 +1,6 @@
 # task_119 — Discovery отбрасывает пулы с комиссией-ловушкой: 75–99.99 % за своп на витрине, ETH/CMETH первым на Ethereum, APR 748 % на Base
 
-**Статус:** open · **Ветка:** `quality/2026-09-19` · **Заведено:** quality-duty daily 2026-09-19
+**Статус:** done (2026-09-21, в master) · **Ветка:** `task/119-discovery-fee-ceiling` · **Заведено:** quality-duty daily 2026-09-19
 **Находка:** `qa-workspace/quality/findings/2026-09-19-shelf-lists-honeypot-fee-pools-as-places-to-earn.md`
 **Severity:** S3 (домен A). **Корень:** `src/lib/data/discover.ts` (общая точка), `src/lib/data/pools.ts` `fetchHooklessPools`, `src/lib/data/exploreGateway.ts` `fetchGatewayPools` / `fetchTopV4Pools`.
 
@@ -91,3 +91,12 @@ done
 # первая строка `?stableOnly=false` на chain 1 — не ETH/CMETH; в stdout — discovery.fee.rejected с dropped ≥ 1 на 1/130/42161/8453
 npm run check:pools -- --base=https://unisafe.envelop.is   # Ethereum volatile: не «ok ETH/CMETH»
 ```
+
+## Сделано (2026-09-21)
+
+`src/lib/data/discover.ts`: `MAX_LP_FEE = 100_000` (10 %) и `withoutFeeTraps()` на всех трёх путях
+(`subgraph`, `explore`, `topV4`) — одна точка после восстановления ключа, событие
+`discovery.fee.rejected {chainId, source, dropped, kept, maxFee}` только когда отброшено ≥ 1.
+`docs/data-sources.md` дописан. Тесты — `discover.test.ts`: пул 840000/16800 (реальный Base) уходит,
+6/1 остаётся, событие `dropped: 1`; без ловушек события нет. Значение порога — 10 %, как предложено;
+владелец может сдвинуть одной константой.
