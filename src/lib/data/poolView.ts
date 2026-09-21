@@ -140,6 +140,18 @@ export function feeHistoryUnavailableCopy(indexConfigured: boolean, indexFailed:
   return `Fee history is temporarily unavailable: this chain's V4 analytics index is ${indexFailed ? "not answering" : "not available right now"}, and ${tail}`;
 }
 
+/**
+ * What the pool page says when the index failed AND no other source knows the pool. Not "Failed to
+ * load pool." — that names the page as the culprit, and the page is fine (task_116). The pool may
+ * well exist: on Ethereum the gateway lists the top hundred, and the manager's own pool sat just
+ * below that line while the subgraph was red.
+ */
+export function poolUnavailableCopy(indexConfigured: boolean): string {
+  return indexConfigured
+    ? "This pool cannot be shown right now: the chain's V4 analytics index is not answering, and no other source lists it. Try again in a minute."
+    : "This pool cannot be shown: the chain has no V4 analytics index, and no other source lists it.";
+}
+
 /** How old the index may be before the pool page says so (seconds). Two hours: a live index is seconds behind. */
 export const INDEX_AGE_NOTICE_SECONDS = 2 * 3600;
 

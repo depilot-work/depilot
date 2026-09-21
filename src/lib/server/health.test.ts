@@ -646,3 +646,39 @@ describe("probeDiscovery — возраст данных под снимком (
     expect(out.detail).toBe("1 pools via subgraph, snapshot 35m old");
   });
 });
+
+describe("probeSubgraph — причина вместо TimeoutError (task_116)", () => {
+  const PROBED = subgraphChainIds()[0];
+
+  it("на таймауте называет последний отказ загрузчика пула, когда он есть", async () => {
+    const { cachedPoolLoader, resetPoolFetchFailures } = await import("@/lib/data/poolCache");
+    resetPoolFetchFailures();
+    const now = () => 1_789_900_000_000;
+    const load = cachedPoolLoader(
+      (fn) => fn,
+      { keyPrefix: "pool", revalidate: 300, now, log: () => {} },
+      async () => {
+        throw new Error("bad indexers: {0x2f09…: Unavailable(no status: failed to get indexing progress)}");
+      },
+    );
+    await load(PROBED, "0x1").catch(() => {});
+
+    const fetchImpl = vi.fn(async () => {
+      throw new DOMException("aborted", "TimeoutError");
+    });
+    const out = await probeSubgraph(PROBED, { fetchImpl: fetchImpl as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" }, now });
+    expect(out.ok).toBe(false);
+    expect(out.detail).toBe("TimeoutError; last pool fetch: bad indexers: {0x2f09…: Unavailable(no status: failed to get indexing progress)}");
+    resetPoolFetchFailures();
+  });
+
+  it("без свежего отказа — как раньше: одно имя исключения", async () => {
+    const { resetPoolFetchFailures } = await import("@/lib/data/poolCache");
+    resetPoolFetchFailures();
+    const fetchImpl = vi.fn(async () => {
+      throw new DOMException("aborted", "TimeoutError");
+    });
+    const out = await probeSubgraph(PROBED, { fetchImpl: fetchImpl as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" } });
+    expect(out).toMatchObject({ ok: false, detail: "TimeoutError" });
+  });
+});

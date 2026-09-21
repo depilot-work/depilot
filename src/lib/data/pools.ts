@@ -184,6 +184,13 @@ const indexedAtOf = (meta: SubgraphMeta | undefined): number | undefined => {
 
 const MAX_PLAUSIBLE_TVL_USD = 10_000_000_000;
 const SUBGRAPH_TIMEOUT_MS = 5_000;
+/**
+ * Budget for one pool's stats. A live subgraph answers in 0.2–0.3 s on every chain; a gateway with
+ * `bad indexers` tries each indexer in turn and answers after 9–11 s, and until task_116 `fetchPool`
+ * waited for all of it — on every visit, since a thrown loader is never cached. Three seconds is ten
+ * times the healthy round-trip and still lets the page answer from its fallback with a sane TTFB.
+ */
+export const POOL_STATS_TIMEOUT_MS = 3_000;
 
 // Discover hookless pools via the official Uniswap V4 subgraph (mainnets only). Returns [] when
 // no subgraph/key is configured for the chain (e.g. Unichain Sepolia — use manual entry there).
@@ -365,6 +372,9 @@ export async function fetchPool(chainId: number, poolId: string): Promise<PoolSt
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ query }),
+    // The one call task_106 did not give a budget to. A TimeoutError takes the same road into
+    // `poolError` as `bad indexers` does.
+    signal: AbortSignal.timeout(POOL_STATS_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`subgraph ${res.status}`);
   const json = await res.json();

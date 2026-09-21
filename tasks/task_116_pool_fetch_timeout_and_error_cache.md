@@ -1,6 +1,6 @@
 # task_116 — Страница пула ждёт индекс без таймаута: 10 с TTFB на каждом пуле Ethereum, 502 вне шлюза, и ни строки в логе
 
-**Статус:** open · **Ветка:** `quality/2026-09-17` · **Заведено:** quality-duty daily 2026-09-17
+**Статус:** done (2026-09-21, в master) · **Ветка:** `task/116-pool-fetch-timeout-and-error-cache` · **Заведено:** quality-duty daily 2026-09-17
 **Находка:** `qa-workspace/quality/findings/2026-09-17-ethereum-pool-page-waits-ten-seconds-for-an-index-that-never-answers.md`
 **Severity:** S3 (домен A). **Корень:** `src/lib/data/pools.ts` `fetchPool` + `src/lib/data/poolCache.ts` + `src/app/api/pool/[chainId]/[poolId]/route.ts`.
 
@@ -129,3 +129,23 @@ curl -sS -o /dev/null -w "%{http_code}\n" https://unisafe.envelop.is/api/pool/1/
 
 Регрессии: `poolCache.test.ts`, `poolView.test.ts`, `health.test.ts`; визуальный сьют — фикстуры
 (task_096) роут не трогают.
+
+## Сделано (2026-09-21)
+
+1. `pools.ts`: `fetchPool` с `signal: AbortSignal.timeout(POOL_STATS_TIMEOUT_MS = 3000)`.
+2. `poolCache.ts`: отрицательный кэш **на сеть** (`POOL_ERROR_TTL_MS = 60 000`) внутри кэшируемой
+   функции `cachedPoolLoader`: свежий отказ индекса бросается сразу, без похода наверх; `null` не
+   запоминается. `recentPoolFetchError(chainId)` — наружу для пробы.
+3. `route.ts`: при `poolError` без `apr` — **200** `{pool:null, poolError}` с `max-age=60`; 502 только на
+   исключение самого `loadPoolView`. Заодно `indexedAt` на верхнем уровне ответа (task_121).
+   Страница: вместо «Failed to load pool.» — `poolUnavailableCopy()` («…index is not answering, and no
+   other source lists it», `data-testid="pool-index-unavailable"`).
+4. Событие `{"evt":"pool.fetch.failed","t","chainId","poolId","reason","ms","version"}` через
+   `logHealthLine` (stdout + `health.ndjson`), не чаще раза в минуту на сеть; `reason` — имя исключения
+   (`TimeoutError`) либо сообщение до 160 символов.
+5. `probeSubgraph`: на исключении fetch (таймаут) при свежем отказе загрузчика — `detail:
+   "TimeoutError; last pool fetch: bad indexers: {…}"`; без него — как раньше.
+
+Тесты: `poolCache.test.ts` (минута без похода наверх, соседняя сеть не задета, одна строка на минуту,
+`null` не запоминается, `TimeoutError` по имени), `pools.test.ts` (сигнал у `fetchPool`),
+`health.test.ts` (проба называет причину / одно имя без неё), `poolView.test.ts` (текст).
