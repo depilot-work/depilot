@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { discoverPools } from "./discover";
+import { discoverPools, MAX_LP_FEE } from "./discover";
 
 // Real hookless USDC/USDT0 V4 pool (Unichain) — its poolId lets tickSpacing be recovered to 1.
 const USDC = "0x078D782b760474a361dDA0AF3839290b0EF57AD6";
@@ -152,3 +152,65 @@ describe("discoverPools with a configured subgraph (Base)", () => {
     expect(tried).toEqual(["subgraph", "explore", "topV4"]);
   });
 })
+
+describe("discoverPools drops fee traps (task_119)", () => {
+  // Real Base subgraph rows (2026-09-19): USDe/USDC at 840000 (84 %) with a 748 % "APR", and the
+  // honest USDC/USDbC pool beside it. Both hash to their ids, so the fee is the PoolKey fee, not an
+  // effective one — a trap, not a reporting artefact.
+  const USDE = "0x5d3a1ff2b6bab83b63cd9ad0787074081a52ef34";
+  const USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+  const USDBC = "0xd9aaec86b65d86f6a7b5b1b0c42ffa531710b6ca";
+  const row = (id: string, t0: string, t1: string, feeTier: string, tickSpacing: string, tvl: string) => ({
+    id,
+    feeTier,
+    tickSpacing,
+    hooks: "0x0000000000000000000000000000000000000000",
+    totalValueLockedUSD: tvl,
+    token0: { id: t0, symbol: "A", decimals: "6" },
+    token1: { id: t1, symbol: "B", decimals: "6" },
+    poolDayData: [{ feesUSD: "59" }, { feesUSD: "0" }],
+  });
+
+  it("keeps a real tier and drops an 84 % pool, counting the drop", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { poolIdOf } = await import("@/lib/planner/allocate");
+    const ZERO = "0x0000000000000000000000000000000000000000";
+    const trap = poolIdOf({ currency0: USDE, currency1: USDC_BASE, fee: 840000, tickSpacing: 16800, hooks: ZERO });
+    const real = poolIdOf({ currency0: USDC_BASE, currency1: USDBC, fee: 6, tickSpacing: 1, hooks: ZERO });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              pools: [row(trap, USDE, USDC_BASE, "840000", "16800", "2897"), row(real, USDC_BASE, USDBC, "6", "1", "21960")],
+            },
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+    const { pools, source } = await discoverPools(8453, { stableOnly: false });
+    expect(source).toBe("subgraph");
+    expect(pools.map((p) => p.poolId)).toEqual([real]);
+    expect(pools[0].fee).toBeLessThanOrEqual(MAX_LP_FEE);
+    const events = warn.mock.calls.map((c) => JSON.parse(String(c[0]))).filter((e) => e.evt === "discovery.fee.rejected");
+    expect(events).toEqual([{ evt: "discovery.fee.rejected", chainId: 8453, source: "subgraph", dropped: 1, kept: 1, maxFee: MAX_LP_FEE }]);
+    warn.mockRestore();
+    vi.unstubAllEnvs();
+  });
+
+  it("says nothing when nothing was dropped", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { poolIdOf } = await import("@/lib/planner/allocate");
+    const real = poolIdOf({ currency0: USDC_BASE, currency1: USDBC, fee: 6, tickSpacing: 1, hooks: "0x0000000000000000000000000000000000000000" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ data: { pools: [row(real, USDC_BASE, USDBC, "6", "1", "21960")] } }), { status: 200 })));
+    const { pools } = await discoverPools(8453, { stableOnly: false });
+    expect(pools).toHaveLength(1);
+    expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("discovery.fee.rejected"))).toEqual([]);
+    warn.mockRestore();
+    vi.unstubAllEnvs();
+  });
+});
