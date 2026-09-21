@@ -1,6 +1,6 @@
 # task_123 — `Cushion.get` при холодном старте отдаёт `undefined` второму из двух одновременных запросов
 
-**Ветка:** `task/123-cushion-inflight-read` · **Находка:**
+**Статус:** done (2026-09-21, в master) · **Ветка:** `task/123-cushion-inflight-read` · **Находка:**
 `qa-workspace/quality/findings/2026-09-21-cushion-cold-read-race-answers-a-blank-shelf.md`
 · **Severity:** S3 · **Заведена:** quality-duty weekly 2026-09-21
 
@@ -82,3 +82,12 @@ first: 3 | second concurrent: undefined
 discovery не даёт ни одного ответа `"source":"empty"` на `/api/pools/*` при непустом
 `logs/snapshots/` (проверить по `docker logs` + `traefik` в минуту деплоя, либо локально:
 `SNAPSHOT_DIR` со снимком, discovery отключён, два параллельных `curl`).
+
+## Сделано (2026-09-21)
+
+`src/lib/server/cushion.ts`: `loaded: Set` → `reads: Map<key, Promise>`; второй одновременный `get`
+ждёт тот же промис. `set()` пишет на диск только когда `updatedAt` значения отличается от последнего
+записанного (оба потребителя — `/api/pools`, `/api/prices` — несут `updatedAt`), tmp-файл —
+`${file}.${randomUUID()}.tmp`. Значение, поставленное `set()` во время чтения файла, побеждает файл.
+Тесты — `cushion.test.ts`, три новых (гонка, `set` во время чтения, отсутствие лишних записей).
+Воспроизведение из задачи печатает `first: 3 | second concurrent: 3`.
