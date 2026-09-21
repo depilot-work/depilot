@@ -22,11 +22,28 @@ export type DiscoverySource = "subgraph" | "gateway" | "none";
 // fallback answers null, so the honest message is "we asked both of these, they came back empty".
 export type DiscoveryProbe = "subgraph" | "explore" | "topV4";
 
+/**
+ * How one upstream answered — not just that it was asked. `cache.revalidate.failed` used to record
+ * `tried: ["subgraph","explore","topV4"]` and nothing else, and for Base-stable the two gateway
+ * surfaces are empty by construction, so the line named three sources and hid the one that failed and
+ * how: eighteen "no pools" an hour apart over 13 h, and no way to tell a 5 s timeout from a 502 from
+ * `bad indexers` (task_120). `detail` is shaped like the `subgraph:<chain>` probe's — the error name
+ * for a thrown DOMException (TimeoutError), the message otherwise, cut to 120 characters.
+ */
+export type DiscoveryProbeOutcome = {
+  source: DiscoveryProbe;
+  outcome: "ok" | "empty" | "error";
+  ms: number;
+  detail?: string;
+};
+
 export type DiscoveryResult = {
   source: DiscoverySource;
   pools: PoolCandidate[];
-  /** Upstreams actually queried, in order. */
+  /** Upstreams actually queried, in order. The wire shape `/api/pools` answers and the UI reads. */
   tried: DiscoveryProbe[];
+  /** The same upstreams with their outcomes — for the log, not for the wire. */
+  probes: DiscoveryProbeOutcome[];
 };
 
 const DEFAULT_FIRST = 50;
@@ -64,34 +81,57 @@ export async function discoverPools(
   const minTvlUsd = opts.minTvlUsd ?? DEFAULT_MIN_TVL_USD;
   const stableOnly = opts.stableOnly ?? true;
   const gatewayAvailable = GATEWAY_CHAINS.has(chainId);
-  const tried: DiscoveryProbe[] = [];
+  const probes: DiscoveryProbeOutcome[] = [];
+  const result = (source: DiscoverySource, pools: PoolCandidate[]): DiscoveryResult => ({
+    source,
+    pools,
+    tried: probes.map((p) => p.source),
+    probes,
+  });
+
+  // One upstream, timed and judged. Throws exactly what the upstream threw, after recording it — the
+  // callers decide whether that ends discovery or moves it on.
+  const probe = async (source: DiscoveryProbe, run: () => Promise<PoolCandidate[]>): Promise<PoolCandidate[]> => {
+    const started = Date.now();
+    try {
+      const pools = withoutFeeTraps(chainId, source, await run());
+      probes.push({ source, outcome: pools.length > 0 ? "ok" : "empty", ms: Date.now() - started });
+      return pools;
+    } catch (e) {
+      probes.push({ source, outcome: "error", ms: Date.now() - started, detail: probeErrorDetail(e) });
+      throw e;
+    }
+  };
 
   // Prefer the V4 subgraph (richest data) but fall back to the explore gateway when the subgraph is
   // unhealthy (indexer "too far behind" → throws) or returns nothing. The Graph's decentralized
   // indexers go stale intermittently, so without this fallback discovery hard-errors on those windows.
   if (v4SubgraphUrl(chainId)) {
-    tried.push("subgraph");
     try {
-      const pools = withoutFeeTraps(chainId, "subgraph", await fetchHooklessPools(chainId, { stableOnly, first, minTvlUsd }));
-      if (pools.length > 0 || !gatewayAvailable) return { source: "subgraph", pools, tried };
+      const pools = await probe("subgraph", () => fetchHooklessPools(chainId, { stableOnly, first, minTvlUsd }));
+      if (pools.length > 0 || !gatewayAvailable) return result("subgraph", pools);
     } catch (e) {
       if (!gatewayAvailable) throw e; // no fallback source for this chain
     }
   }
   if (gatewayAvailable) {
-    tried.push("explore");
-    const pools = withoutFeeTraps(chainId, "explore", await fetchGatewayPools(chainId, { first, minTvlUsd, stableOnly }));
-    if (pools.length > 0) return { source: "gateway", pools, tried };
+    const pools = await probe("explore", () => fetchGatewayPools(chainId, { first, minTvlUsd, stableOnly }));
+    if (pools.length > 0) return result("gateway", pools);
     // ExploreStats returned no V4 (its top-N spans all versions; on Base the V4 pools fall below that
     // cutoff). Fall back to the version-native topV4Pools query so Base V4 pools surface here.
-    tried.push("topV4");
-    return {
-      source: "gateway",
-      pools: withoutFeeTraps(chainId, "topV4", await fetchTopV4Pools(chainId, { first, minTvlUsd, stableOnly })),
-      tried,
-    };
+    return result("gateway", await probe("topV4", () => fetchTopV4Pools(chainId, { first, minTvlUsd, stableOnly })));
   }
-  return { source: "none", pools: [], tried };
+  return result("none", []);
+}
+
+/** `TimeoutError` / `subgraph 502` / the first 120 characters of `bad indexers: {…}`. */
+function probeErrorDetail(e: unknown): string {
+  // Not `instanceof Error`: an aborted fetch throws a DOMException, which does not extend Error in
+  // every runtime the suite runs under, and its `name` is the whole point.
+  const { name, message } = (e ?? {}) as { name?: unknown; message?: unknown };
+  if (typeof name === "string" && name && name !== "Error") return name;
+  const compact = typeof message === "string" ? message.replace(/\s+/g, " ").trim() : "";
+  return compact.length > 120 ? `${compact.slice(0, 119)}…` : compact || "failed";
 }
 
 // Stable/stable-only discovery (the Stable product surface).

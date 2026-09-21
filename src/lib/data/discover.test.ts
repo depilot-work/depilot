@@ -214,3 +214,52 @@ describe("discoverPools drops fee traps (task_119)", () => {
     vi.unstubAllEnvs();
   });
 });
+
+describe("discoverPools names how each source answered (task_120)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("records a subgraph timeout as an error outcome, and the empty gateway surfaces as empty", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) => {
+        const u = String(url);
+        if (u.includes("gateway.thegraph.com")) throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+        if (u.includes("/v1/graphql")) return new Response(JSON.stringify({ data: { topV4Pools: null } }), { status: 200 });
+        return new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 });
+      }),
+    );
+    const r = await discoverPools(8453, { stableOnly: true });
+    expect(r.source).toBe("gateway");
+    expect(r.pools).toEqual([]);
+    // The wire field keeps its shape…
+    expect(r.tried).toEqual(["subgraph", "explore", "topV4"]);
+    // …and the log field says what happened at each stop.
+    expect(r.probes.map(({ ms, ...p }) => p)).toEqual([
+      { source: "subgraph", outcome: "error", detail: "TimeoutError" },
+      { source: "explore", outcome: "empty" },
+      { source: "topV4", outcome: "empty" },
+    ]);
+    expect(r.probes.every((p) => Number.isInteger(p.ms) && p.ms >= 0)).toBe(true);
+  });
+
+  it("compacts a gateway error message into the detail", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const long = `bad indexers: {${"0xabc: Unavailable(no status: failed to get indexing progress), ".repeat(4)}}`;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) => {
+        const u = String(url);
+        if (u.includes("gateway.thegraph.com")) return new Response(JSON.stringify({ errors: [{ message: long }] }), { status: 200 });
+        if (u.includes("/v1/graphql")) return new Response(JSON.stringify(TOP_V4), { status: 200 });
+        return new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 });
+      }),
+    );
+    const r = await discoverPools(8453, { stableOnly: true });
+    expect(r.source).toBe("gateway");
+    expect(r.probes[0]).toMatchObject({ source: "subgraph", outcome: "error" });
+    expect(r.probes[0].detail!.startsWith("bad indexers: {0xabc")).toBe(true);
+    expect(r.probes[0].detail!.length).toBeLessThanOrEqual(120);
+    expect(r.probes[2]).toMatchObject({ source: "topV4", outcome: "ok" });
+  });
+});
