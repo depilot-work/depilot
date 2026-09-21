@@ -109,7 +109,7 @@ describe("cachedPoolLoader", () => {
     // `loadPoolView` рассчитывает поймать это исключение и превратить в `poolError`; проглоти мы его
     // здесь — деградация страницы молча перестала бы отличать «нет пула» от «источник упал».
     await expect(
-      cachedPoolLoader(cache, { keyPrefix: "pool", revalidate: 300 }, boom)(130, POOL_ID),
+      cachedPoolLoader(cache, { keyPrefix: "pool", revalidate: 300, log: () => {} }, boom)(130, POOL_ID),
     ).rejects.toThrow("bad indexers");
   });
 });

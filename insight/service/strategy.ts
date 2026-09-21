@@ -94,7 +94,7 @@ export async function rankPools(
       unranked.push({ poolId, reason: "no pool statistics source for this chain" });
       continue;
     }
-    const feeApr = feeAprLast24h(stats.days, stats.tvlUsd);
+    const feeApr = feeAprLast24h(stats.days, stats.tvlUsd, stats.indexedAt);
     if (feeApr === undefined) {
       unranked.push({ poolId, reason: "no complete day of fee data, or zero TVL" });
       continue;
@@ -102,8 +102,10 @@ export async function rankPools(
     ranked.push({
       poolId,
       key: pool.key,
-      fee: stats.fee,
-      tickSpacing: stats.tickSpacing,
+      // From the manager's own PoolKey, not the subgraph row: since task_122 `stats.fee` is absent
+      // when the row's feeTier does not reproduce the poolId, and the key is what the chain accepts.
+      fee: pool.key.fee,
+      tickSpacing: pool.key.tickSpacing,
       symbol0: stats.symbol0,
       symbol1: stats.symbol1,
       tvlUsd: stats.tvlUsd,
