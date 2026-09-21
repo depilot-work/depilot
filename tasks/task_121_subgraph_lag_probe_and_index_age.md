@@ -1,6 +1,6 @@
 # task_121 — Сабграф Base замер на сутки, проба `subgraph:8453` зелёная, страницы Base называют вчерашние цифры «24h»
 
-**Статус:** open · **Ветка:** `task/121-subgraph-lag-probe-and-index-age` · **Заведено:** 2026-09-20 дежурным (`qa-workspace`, находка `2026-09-20-base-subgraph-froze-a-day-ago-and-the-probe-stays-green`)
+**Статус:** done (2026-09-21, в master) · **Ветка:** `task/121-subgraph-lag-probe-and-index-age` · **Заведено:** 2026-09-20 дежурным (`qa-workspace`, находка `2026-09-20-base-subgraph-froze-a-day-ago-and-the-probe-stays-green`)
 **Severity:** S3 (домен A — прод/наблюдаемость; пересмотр до S2, если индекс стоит > 72 ч или замирание найдётся на сети с позициями). **Корень:** `src/lib/server/health.ts` `probeSubgraph`, `src/lib/data/pools.ts` (`discoverPoolsFromSubgraph`, `fetchPool`), `src/lib/valuation.ts` `feeAprLast24h`.
 
 ## Симптом
@@ -119,3 +119,22 @@ curl -sS https://unisafe.envelop.is/api/pools/8453 | jq '{updatedAt, indexedAt}'
   `quality/2026-09-19`).
 * Снимки: `qa-workspace/.duty/health-2026-09-{17,18,19,20}.json`, `.duty/pool-8453-2026-09-20.json`,
   `.duty/poolpage-8453-2026-09-20.html`.
+
+## Сделано (2026-09-21)
+
+1. `health.ts`: `SUBGRAPH_PROBE_QUERY` просит `_meta { block { number timestamp } }`; `SUBGRAPH_MAX_LAG_SECONDS = 1800`;
+   при `now − timestamp > порога` проба красная (`critical:false`), `detail: indexed to block N, ~X min behind head`.
+   Без `timestamp` — как раньше. Вариант со сравнением номера блока с `rpc:<chain>` не понадобился.
+2. `pools.ts`: `_meta` в обоих запросах; `fetchHooklessPoolsIndexed()` → `{pools, indexedAt}` (старый
+   `fetchHooklessPools` — обёртка); `PoolStats.indexedAt?`; `discoverPools` кладёт `indexedAt` в результат
+   для источника `subgraph` → в ответе `/api/pools/<chain>` рядом с `updatedAt`, в `/api/pool/<chain>/<id>` —
+   внутри `pool`. `poolDayData` discovery теперь с `date`.
+3. `valuation.ts`: `feeAprLast24h(days, tvl, indexedAt = now)` — первая строка, чей день закончился к
+   `indexedAt`; без дат — позиционное правило. `resolvePoolApr` и страница пула передают `pool.indexedAt`.
+4. `probeDiscovery` дописывает `, index Xh behind` при `indexedAt` за порогом, остаётся зелёной.
+5. Страница пула: `indexAgeNotice()` (`poolView.ts`, порог 2 ч) — панель «data as of Sep 19, 09:49 UTC — the
+   index is behind» над цифрами (`data-testid="index-age-notice"`).
+
+Тесты: `health.test.ts` (проба красная на 78 615 с, зелёная на 10 с и на границе; `probeDiscovery` с
+`indexedAt`), `valuation.test.ts` (замёрзший/живой индекс, одна строка, без дат), `pools.test.ts`
+(`indexedAt` из `_meta`, `date` в запросе), `poolView.test.ts` (текст подписи).

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { feeHistoryUnavailableCopy, loadPoolView } from "@/lib/data/poolView";
+import { feeHistoryUnavailableCopy, indexAgeNotice, loadPoolView } from "@/lib/data/poolView";
 import type { PoolCandidate, PoolStats } from "@/lib/data/pools";
 
 // Этот файл существует ради одного класса ошибки: «источник не ответил» не должно превращаться в
@@ -189,5 +189,17 @@ describe("feeHistoryUnavailableCopy", () => {
     expect(feeHistoryUnavailableCopy(true, true)).toMatch(/temporarily unavailable.*not answering/);
     expect(feeHistoryUnavailableCopy(true, false)).toMatch(/temporarily unavailable.*not available right now/);
     expect(feeHistoryUnavailableCopy(true, true)).not.toMatch(/has no/);
+  });
+});
+
+describe("indexAgeNotice (task_121)", () => {
+  const INDEXED = 1789811383; // 2026-09-19 09:49:43Z — where the Base index stood for a day
+  it("says when the data is from once the index is more than two hours behind", () => {
+    expect(indexAgeNotice(INDEXED, INDEXED + 22 * 3600)).toBe("data as of Sep 19, 09:49 UTC — the index is behind");
+  });
+  it("says nothing on a live index, and nothing when the age is unknown", () => {
+    expect(indexAgeNotice(INDEXED, INDEXED + 30)).toBeUndefined();
+    expect(indexAgeNotice(INDEXED, INDEXED + 2 * 3600)).toBeUndefined();
+    expect(indexAgeNotice(undefined, INDEXED)).toBeUndefined();
   });
 });

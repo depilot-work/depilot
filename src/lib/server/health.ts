@@ -288,7 +288,21 @@ function gatewayErrorDetail(errors: { message?: string }[]): string {
  * `_meta` остаётся в том же запросе ради `detail`: форма «indexed to block N» не меняется, и всё, что
  * на неё смотрит, продолжает работать.
  */
-const SUBGRAPH_PROBE_QUERY = "{ _meta { block { number } } pools(first: 1) { id poolDayData(first: 1) { feesUSD } } }";
+const SUBGRAPH_PROBE_QUERY =
+  "{ _meta { block { number timestamp } } pools(first: 1) { id poolDayData(first: 1) { feesUSD } } }";
+
+/**
+ * How far behind the chain an index may be before the probe calls it red (seconds).
+ *
+ * An indexer that has stopped answers fast and without errors, and passes every check above: the
+ * Base index stood at block 51511018 from 2026-09-19 09:49Z for over a day while `subgraph:8453`
+ * stayed green and every shelf and pool page served that block as "24h" (task_121). The gateway
+ * itself only declares `too far behind` much later — on Unichain that took more than a day. Healthy
+ * indexes on all four chains sit 1–23 s behind head; 30 minutes is well clear of that and well
+ * inside the hourly shelf TTL, so the index is called out before its staleness has propagated
+ * through a whole cache cycle. One constant, so the owner can move it.
+ */
+export const SUBGRAPH_MAX_LAG_SECONDS = 1_800;
 
 export async function probeSubgraph(chainId: number, opts: ProbeOptions = {}): Promise<HealthCheck> {
   const { fetchImpl = fetch, env = process.env, timeoutMs = DEFAULT_TIMEOUT_MS, now = Date.now } = opts;
@@ -309,7 +323,7 @@ export async function probeSubgraph(chainId: number, opts: ProbeOptions = {}): P
     if (!res.ok) return { ok: false, detail: `gateway HTTP ${res.status}` };
 
     const body = (await res.json()) as {
-      data?: { _meta?: { block?: { number?: number } }; pools?: unknown[] };
+      data?: { _meta?: { block?: { number?: number; timestamp?: number } }; pools?: unknown[] };
       errors?: { message?: string }[];
     };
 
@@ -321,8 +335,19 @@ export async function probeSubgraph(chainId: number, opts: ProbeOptions = {}): P
     const block = body.data?._meta?.block?.number;
     if (typeof block !== "number") return { ok: false, detail: "no _meta block" };
 
+    // Возраст индекса, а не только его наличие: стоящий индексер отвечает быстро и без ошибок, и до
+    // task_121 проходил все проверки выше (Base, сутки на одном блоке при зелёной пробе). Гейтвей
+    // отдаёт `_meta.block.timestamp`; без него — как раньше, по одному номеру блока не судим.
+    const timestamp = body.data?._meta?.block?.timestamp;
+    if (typeof timestamp === "number" && timestamp > 0) {
+      const lag = Math.max(0, Math.round(now() / 1000 - timestamp));
+      if (lag > SUBGRAPH_MAX_LAG_SECONDS) {
+        return { ok: false, detail: `indexed to block ${block}, ~${Math.round(lag / 60)} min behind head` };
+      }
+    }
+
     // Пустой массив `pools` пробу НЕ краснит: пустой сабграф — это состояние данных, а не отказ
-    // источника. Красным делает только `errors` выше.
+    // источника. Красным делает только `errors` выше и отставание индекса.
     return { ok: true, detail: `indexed to block ${block}` };
   });
 }
@@ -360,9 +385,16 @@ export async function probeDiscovery(chainId: number, opts: ProbeOptions & { sta
       source?: string;
       stale?: boolean;
       updatedAt?: number;
+      indexedAt?: number;
     };
     const count = Array.isArray(body.pools) ? body.pools.length : 0;
     if (count === 0) return { ok: false, detail: `no pools (source ${body.source ?? "?"})` };
+
+    // «snapshot 35m old» — возраст НАШЕГО снимка; когда индекс под ним стоит, эта фраза читается
+    // как свежесть данных. Возраст самих данных — `indexedAt` (task_121): дописывается, когда он за
+    // порогом пробы сабграфа, и пробу не краснит — витрина есть, менеджер создать можно.
+    const indexLag = typeof body.indexedAt === "number" ? Math.round(now() / 1000 - body.indexedAt) : null;
+    const behind = indexLag !== null && indexLag > SUBGRAPH_MAX_LAG_SECONDS ? `, index ${fmtLag(indexLag)} behind` : "";
 
     // Возраст снимка, а не его наличие. Пять суток подряд эта проба была зелёной, пока фоновая
     // ревалидация падала 561 раз в сутки и витрина отдавала запись четырёхчасовой давности при
@@ -385,10 +417,15 @@ export async function probeDiscovery(chainId: number, opts: ProbeOptions & { sta
     // себе продукт не ломает — пулы отдаются. Поэтому красным он делает пробу, а не весь отчёт: у
     // `aggregate` одна красная критичная проба из нескольких даёт `degraded`, а не `fail`.
     if (ageMin !== null && ageMin * 60_000 > 2 * POOLS_REVALIDATE_SECONDS * 1000) {
-      return { ok: false, detail: `${source}${age} — stale beyond 2x TTL` };
+      return { ok: false, detail: `${source}${age}${behind} — stale beyond 2x TTL` };
     }
-    return { ok: true, detail: `${source}${age}` };
+    return { ok: true, detail: `${source}${age}${behind}` };
   });
+}
+
+/** `47m` under an hour, `22h` from there — the granularity a lag is read at. */
+function fmtLag(seconds: number): string {
+  return seconds < 3600 ? `${Math.round(seconds / 60)}m` : `${Math.round(seconds / 3600)}h`;
 }
 
 /**

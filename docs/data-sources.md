@@ -80,7 +80,7 @@ flowchart LR
   classDef fail fill:#f3f3f3,stroke:#888,stroke-dasharray:3 3
 
   subgraph L["Список пулов (stable / volatile), TVL, APR в списке — /api/pools/{chain}"]
-    D0(["discoverPools"]) -->|1| SG["The Graph V4-сабграф<br/>pools(hooks=0, TVL 1k…1e10)<br/>+ poolDayData(14)<br/>таймаут 5 с, ключ сверяется по poolId<br/>fee > 10 % отбрасывается на всех путях (MAX_LP_FEE, task_119)"]:::graphq
+    D0(["discoverPools"]) -->|1| SG["The Graph V4-сабграф<br/>pools(hooks=0, TVL 1k…1e10)<br/>+ poolDayData(14)<br/>таймаут 5 с, ключ сверяется по poolId<br/>fee > 10 % отбрасывается на всех путях (MAX_LP_FEE, task_119)<br/>_meta.block.timestamp → indexedAt: возраст данных, не снимка (task_121)"]:::graphq
     SG -.->|"throw / 0 пулов"| GW1["Explore gateway ExploreStats<br/>TVL, volume1Day, feeTier (эффективная!),<br/>цены токенов; ключ подбирается по хэшу"]:::ext
     GW1 -.->|"0 v4-пулов (Base)"| GW2["Explore gateway GraphQL topV4Pools<br/>только TVL + токены, без APR"]:::ext
     GW2 -.->|"всё пусто / ошибка"| CUSH["Cushion lastGood<br/>(память + SNAPSHOT_DIR) → stale:true"]:::fail

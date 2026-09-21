@@ -1,6 +1,6 @@
 import { v4SubgraphUrl } from "@config/subgraphs";
 import { GATEWAY_CHAINS } from "@config/discovery";
-import { fetchHooklessPools, type PoolCandidate } from "./pools";
+import { fetchHooklessPoolsIndexed, type PoolCandidate } from "./pools";
 import { fetchGatewayPools, fetchTopV4Pools } from "./exploreGateway";
 
 // Single server-side entry point for hookless V4 pool discovery. Prefers the V4 subgraph (full data,
@@ -44,6 +44,11 @@ export type DiscoveryResult = {
   tried: DiscoveryProbe[];
   /** The same upstreams with their outcomes — for the log, not for the wire. */
   probes: DiscoveryProbeOutcome[];
+  /**
+   * When the subgraph index last saw the chain (unix seconds), on the subgraph source only. The
+   * route's `updatedAt` is when WE took the snapshot; this is when the DATA was true (task_121).
+   */
+  indexedAt?: number;
 };
 
 const DEFAULT_FIRST = 50;
@@ -82,11 +87,12 @@ export async function discoverPools(
   const stableOnly = opts.stableOnly ?? true;
   const gatewayAvailable = GATEWAY_CHAINS.has(chainId);
   const probes: DiscoveryProbeOutcome[] = [];
-  const result = (source: DiscoverySource, pools: PoolCandidate[]): DiscoveryResult => ({
+  const result = (source: DiscoverySource, pools: PoolCandidate[], indexedAt?: number): DiscoveryResult => ({
     source,
     pools,
     tried: probes.map((p) => p.source),
     probes,
+    ...(indexedAt !== undefined ? { indexedAt } : {}),
   });
 
   // One upstream, timed and judged. Throws exactly what the upstream threw, after recording it — the
@@ -108,8 +114,13 @@ export async function discoverPools(
   // indexers go stale intermittently, so without this fallback discovery hard-errors on those windows.
   if (v4SubgraphUrl(chainId)) {
     try {
-      const pools = await probe("subgraph", () => fetchHooklessPools(chainId, { stableOnly, first, minTvlUsd }));
-      if (pools.length > 0 || !gatewayAvailable) return result("subgraph", pools);
+      let indexedAt: number | undefined;
+      const pools = await probe("subgraph", async () => {
+        const r = await fetchHooklessPoolsIndexed(chainId, { stableOnly, first, minTvlUsd });
+        indexedAt = r.indexedAt;
+        return r.pools;
+      });
+      if (pools.length > 0 || !gatewayAvailable) return result("subgraph", pools, indexedAt);
     } catch (e) {
       if (!gatewayAvailable) throw e; // no fallback source for this chain
     }

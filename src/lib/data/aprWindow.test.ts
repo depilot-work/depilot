@@ -95,7 +95,8 @@ describe("fee APR window, across surfaces", () => {
     // Source check, in the manner of the task_075 window test: this surface computes inline instead
     // of calling resolvePoolApr, so nothing else can catch it drifting back to a 14-day headline.
     const src = await readFile(resolve(process.cwd(), "src/app/pool/[chainId]/[poolId]/page.tsx"), "utf8");
-    expect(src).toMatch(/const feeApr = feeAprLast24h\(pool\.days, pool\.tvlUsd\)/);
+    // The third argument is the index's clock (task_121); the helper and its first two inputs are the invariant.
+    expect(src).toMatch(/const feeApr = feeAprLast24h\(pool\.days, pool\.tvlUsd, pool\.indexedAt\)/);
     expect(src).toMatch(/aprWindowSuffix\(1\)/);
   });
 });
