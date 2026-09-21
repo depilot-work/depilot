@@ -19,9 +19,16 @@ import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 //               confident wrong answer.
 //   apr       — just the fee APR, from whichever source can produce one, with the window it averaged.
 //               See src/lib/data/poolApr.ts for why a second source exists at all.
-//   poolError — the subgraph failed but something else answered. Not fatal, so it rides along on a
-//               200; the client shows the APR and still reports the fee history as broken rather
-//               than merely absent.
+//   poolError — the subgraph failed. Rides along on a 200 whether or not something else answered:
+//               the client shows the APR when there is one and reports the fee history as broken
+//               rather than merely absent. Until task_116 "poolError and no apr" was a 502 — the rule
+//               "only a total loss is a server error", written when the subgraph was the only source
+//               of pool metadata. Through Cloudflare a 502 body never reaches the browser (the edge
+//               substitutes its own `error code: 502`), so the code carried nothing the client could
+//               act on, and a real pool below the gateway's cutoff looked exactly like a broken
+//               route. A 502 is now reserved for the route itself failing.
+//   indexedAt — when the subgraph index last saw the chain (unix s), beside `pool` so a client can
+//               judge the age of the data without digging (task_121).
 
 export const revalidate = 300;
 
@@ -59,23 +66,27 @@ export async function GET(
   // `loadCandidates` is deliberately not passed: the wire format of this route is fixed and the page
   // is the only consumer that needs the gateway's metadata, so the API path keeps its single
   // upstream call.
-  const view = await loadPoolView(chainId, poolId, {
-    // Кэш и конвертация `bigint` -> строка склеены в `cachedPoolLoader` и разъехаться не могут:
-    // порознь они уже разъезжались (task_074), и стоило это молчаливо неработающего кэша.
-    loadPool: cachedPoolLoader(unstable_cache, { keyPrefix: "pool", revalidate }),
-    loadGatewayAprs: cachedGatewayAprs,
-  });
+  let view;
+  try {
+    view = await loadPoolView(chainId, poolId, {
+      // Кэш и конвертация `bigint` -> строка склеены в `cachedPoolLoader` и разъехаться не могут:
+      // порознь они уже разъезжались (task_074), и стоило это молчаливо неработающего кэша.
+      loadPool: cachedPoolLoader(unstable_cache, { keyPrefix: "pool", revalidate }),
+      loadGatewayAprs: cachedGatewayAprs,
+    });
+  } catch (e) {
+    // The route itself, not a source: `loadPoolView` folds every source failure into the view.
+    return NextResponse.json({ pool: null, error: e instanceof Error ? e.message : "pool view failed" }, { status: 502 });
+  }
 
   // `liquidity` is a bigint in PoolStats and not JSON-serialisable, so it crosses as a string.
   const pool: WirePool = view.pool ? toWirePool(view.pool) : null;
   const { apr, poolError } = view;
 
-  // Only a total loss is a server error.
-  if (poolError !== undefined && apr === undefined) {
-    return NextResponse.json({ pool: null, error: poolError }, { status: 502 });
-  }
   return NextResponse.json(
-    { pool, apr, poolError },
-    { headers: { "cache-control": "public, max-age=60, stale-while-revalidate=300" } },
+    { pool, apr, poolError, indexedAt: view.pool?.indexedAt },
+    // A failed index is cached for the minute the negative cache holds it, not for the 5 min a
+    // good answer gets: the next request after that should find out whether it recovered.
+    { headers: { "cache-control": poolError !== undefined ? "public, max-age=60" : "public, max-age=60, stale-while-revalidate=300" } },
   );
 }

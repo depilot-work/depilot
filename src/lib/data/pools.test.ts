@@ -493,6 +493,17 @@ describe("fetchPool", () => {
     expect((await fetchPool(130, POOL_ID))?.indexedAt).toBeUndefined();
   });
 
+  it("gives the gateway a budget: a request that never answers is aborted (task_116)", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const fn = vi.fn(async (_u: string, init?: RequestInit) => {
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      return { ok: true, status: 200, json: async () => ({ data: { pool: null } }) } as unknown as Response;
+    });
+    vi.stubGlobal("fetch", fn);
+    await fetchPool(1, POOL_ID);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps a verified feeTier as is", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     mockFetch({ data: { pool: poolRow(POOL_ID, "100", "1") } });

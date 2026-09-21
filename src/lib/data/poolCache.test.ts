@@ -1,5 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
-import { cachedPoolLoader, fromWirePool, toWirePool, type CacheWrapper } from "@/lib/data/poolCache";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  cachedPoolLoader,
+  fromWirePool,
+  POOL_ERROR_TTL_MS,
+  recentPoolFetchError,
+  resetPoolFetchFailures,
+  toWirePool,
+  type CacheWrapper,
+} from "@/lib/data/poolCache";
 import type { PoolStats } from "@/lib/data/pools";
 
 // Смысл этого файла — один тест, «значение, уходящее в кэш, переживает JSON.stringify». Остальные
@@ -103,5 +111,68 @@ describe("cachedPoolLoader", () => {
     await expect(
       cachedPoolLoader(cache, { keyPrefix: "pool", revalidate: 300 }, boom)(130, POOL_ID),
     ).rejects.toThrow("bad indexers");
+  });
+});
+
+describe("cachedPoolLoader — отрицательный кэш отказа индекса (task_116)", () => {
+  beforeEach(() => resetPoolFetchFailures());
+
+  const failing = () =>
+    vi.fn(async () => {
+      throw new Error("bad indexers: {0x2f09: Unavailable(no status), 0x3b9b: BadResponse(indexing_error)}");
+    });
+
+  it("после отказа минуту отвечает им сразу, не ходя наверх, и один раз пишет pool.fetch.failed", async () => {
+    let t = 1_700_000_000_000;
+    const now = () => t;
+    const log = vi.fn();
+    const { cache } = fakeCache();
+    const boom = failing();
+    const load = cachedPoolLoader(cache, { keyPrefix: "pool", revalidate: 300, now, log }, boom);
+
+    await expect(load(1, POOL_ID)).rejects.toThrow("bad indexers");
+    t += 5_000;
+    // Другой пул той же сети — тот же отказ, без похода наверх: отказ индекса общий для сети.
+    await expect(load(1, "0x" + "ab".repeat(32))).rejects.toThrow("bad indexers");
+    expect(boom).toHaveBeenCalledTimes(1);
+    expect(recentPoolFetchError(1, t)).toContain("bad indexers");
+    expect(recentPoolFetchError(130, t)).toBeUndefined(); // соседняя сеть не задета
+
+    // Одна строка в сток, с причиной, сетью и пулом.
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(log.mock.calls[0][0]))).toMatchObject({
+      evt: "pool.fetch.failed",
+      chainId: 1,
+      poolId: POOL_ID.toLowerCase(),
+      reason: expect.stringContaining("bad indexers"),
+      ms: 0,
+    });
+
+    // Через минуту — снова наверх, и снова (одна) строка.
+    t += POOL_ERROR_TTL_MS;
+    await expect(load(1, POOL_ID)).rejects.toThrow("bad indexers");
+    expect(boom).toHaveBeenCalledTimes(2);
+    expect(log).toHaveBeenCalledTimes(2);
+  });
+
+  it("не запоминает null: «пула нет» — ответ, а не отказ", async () => {
+    const { cache } = fakeCache();
+    const load = cachedPoolLoader(cache, { keyPrefix: "pool", revalidate: 300, log: vi.fn() }, vi.fn(async () => null));
+    expect(await load(1, POOL_ID)).toBeNull();
+    expect(recentPoolFetchError(1)).toBeUndefined();
+  });
+
+  it("называет TimeoutError по имени, а не текстом", async () => {
+    const log = vi.fn();
+    const { cache } = fakeCache();
+    const load = cachedPoolLoader(
+      cache,
+      { keyPrefix: "pool", revalidate: 300, log },
+      vi.fn(async () => {
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      }),
+    );
+    await expect(load(1, POOL_ID)).rejects.toThrow();
+    expect(JSON.parse(String(log.mock.calls[0][0]))).toMatchObject({ reason: "TimeoutError" });
   });
 });

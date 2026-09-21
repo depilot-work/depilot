@@ -1,4 +1,5 @@
 import { fetchPool, type PoolStats } from "./pools";
+import { logHealthLine } from "@/lib/server/healthLog";
 
 // Кэширование одной записи пула — в одном месте, потому что мест вызова два.
 //
@@ -23,6 +24,37 @@ export type WirePoolStats = Omit<PoolStats, "liquidity"> & { liquidity: string }
 export const toWirePool = (p: PoolStats): WirePoolStats => ({ ...p, liquidity: p.liquidity.toString() });
 export const fromWirePool = (w: WirePoolStats): PoolStats => ({ ...w, liquidity: BigInt(w.liquidity) });
 
+/**
+ * Сколько держать последний отказ индекса сети и отвечать им, не ходя наверх (мс).
+ *
+ * `unstable_cache` не кэширует исключение: пока сабграф красный, КАЖДЫЙ запрос страницы пула шёл на
+ * шлюз и ждал его полный ответ — 9–12 с TTFB на каждом визите пять суток подряд (task_116). Минута —
+ * это «спросить шлюз не чаще раза в минуту», а не «считать индекс мёртвым»: следующий запрос после
+ * неё идёт наверх снова. `null` («пула нет») сюда не попадает — это ответ, а не отказ.
+ */
+export const POOL_ERROR_TTL_MS = 60_000;
+
+/** Как часто одна сеть может оставить строку `pool.fetch.failed` (мс) — стоимость стока, не сигнала. */
+const POOL_FAILURE_LOG_INTERVAL_MS = 60_000;
+
+type RecentFailure = { error: Error; at: number; logged: number };
+const recentFailures = new Map<number, RecentFailure>();
+
+/**
+ * Последний отказ индекса этой сети, если он моложе `POOL_ERROR_TTL_MS`. Читает проба
+ * `subgraph:<chain>`: её бюджет (4 с) короче ответа шлюза при `bad indexers`, и без этого она
+ * говорила `TimeoutError`, когда правда — `bad indexers` (task_116 п.5).
+ */
+export function recentPoolFetchError(chainId: number, now: number = Date.now()): string | undefined {
+  const f = recentFailures.get(chainId);
+  return f && now - f.at <= POOL_ERROR_TTL_MS ? f.error.message : undefined;
+}
+
+/** Только для тестов: забыть все отказы. */
+export function resetPoolFetchFailures(): void {
+  recentFailures.clear();
+}
+
 /** Форма `unstable_cache`, сведённая к тому, чем здесь пользуются. */
 export type CacheWrapper = <T>(
   fn: () => Promise<T>,
@@ -39,15 +71,45 @@ export type CacheWrapper = <T>(
  */
 export function cachedPoolLoader(
   cache: CacheWrapper,
-  opts: { keyPrefix: string; revalidate: number },
+  opts: { keyPrefix: string; revalidate: number; now?: () => number; log?: (line: string) => void },
   fetchImpl: (chainId: number, poolId: string) => Promise<PoolStats | null> = fetchPool,
 ): (chainId: number, poolId: string) => Promise<PoolStats | null> {
+  const now = opts.now ?? Date.now;
+  const log = opts.log ?? logHealthLine;
   return async (chainId, poolId) => {
     const id = poolId.toLowerCase();
     const wire = await cache<WirePoolStats | null>(
       async () => {
-        const p = await fetchImpl(chainId, id);
-        return p ? toWirePool(p) : null;
+        // Отрицательный кэш на сеть, не на пул: отказ индекса общий для всех пулов сети, и страница
+        // соседнего пула не должна платить свои 3 с за то, что уже известно.
+        const recent = recentFailures.get(chainId);
+        const started = now();
+        if (recent && started - recent.at <= POOL_ERROR_TTL_MS) throw recent.error;
+        try {
+          const p = await fetchImpl(chainId, id);
+          return p ? toWirePool(p) : null;
+        } catch (e) {
+          const error = asError(e);
+          const at = now();
+          const logged = recent && at - recent.logged < POOL_FAILURE_LOG_INTERVAL_MS ? recent.logged : at;
+          recentFailures.set(chainId, { error, at, logged });
+          // Одно структурное событие в тот же сток, что `cache.revalidate.failed`: до task_116 ни
+          // 502, ни десятисекундный ответ не оставляли в журнале ни строки.
+          if (logged === at) {
+            log(
+              JSON.stringify({
+                evt: "pool.fetch.failed",
+                t: at,
+                chainId,
+                poolId: id,
+                reason: error.name !== "Error" && error.name ? error.name : compact(error.message),
+                ms: at - started,
+                version: process.env.APP_COMMIT || "dev",
+              }),
+            );
+          }
+          throw error;
+        }
       },
       [opts.keyPrefix, String(chainId), id],
       { revalidate: opts.revalidate, tags: [`pool-${chainId}-${id}`] },
@@ -55,3 +117,21 @@ export function cachedPoolLoader(
     return wire ? fromWirePool(wire) : null;
   };
 }
+
+/**
+ * The thrown thing as an Error that keeps its name. Not `instanceof Error`: an aborted fetch throws a
+ * DOMException, which does not extend Error in every runtime, and its `name` ("TimeoutError") is the
+ * whole reason.
+ */
+const asError = (e: unknown): Error => {
+  if (e instanceof Error) return e;
+  const { name, message } = (e ?? {}) as { name?: unknown; message?: unknown };
+  const error = new Error(typeof message === "string" ? message : String(e));
+  if (typeof name === "string" && name) error.name = name;
+  return error;
+};
+
+const compact = (message: string): string => {
+  const one = message.replace(/\s+/g, " ").trim();
+  return one.length > 160 ? `${one.slice(0, 159)}…` : one || "failed";
+};

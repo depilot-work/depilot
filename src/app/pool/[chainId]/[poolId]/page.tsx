@@ -12,7 +12,7 @@ import { feeAprLast24h, feeAprPct } from "@/lib/valuation";
 import { type PoolStats } from "@/lib/data/pools";
 import { discoverPools } from "@/lib/data/discover";
 import { fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
-import { loadPoolView, type PoolFacts, feeHistoryUnavailableCopy, indexAgeNotice } from "@/lib/data/poolView";
+import { loadPoolView, type PoolFacts, feeHistoryUnavailableCopy, indexAgeNotice, poolUnavailableCopy } from "@/lib/data/poolView";
 import { cachedPoolLoader } from "@/lib/data/poolCache";
 import type { PoolApr } from "@/lib/data/poolApr";
 
@@ -59,7 +59,12 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
       ) : view.facts ? (
         <PartialPoolCard chainId={chainId} poolId={poolId} facts={view.facts} apr={view.apr} indexFailed={!!view.poolError} />
       ) : view.poolError ? (
-        <div className="panel p-6 text-danger">Failed to load pool.</div>
+        // The index was asked and did not answer, and nothing else knows this pool — a pool below
+        // the gateway's cutoff on a chain whose subgraph is red. "Failed to load pool." blamed the
+        // page; the page is fine, the source is not (task_116, same fork as task_080).
+        <div className="panel p-6 text-muted" data-testid="pool-index-unavailable">
+          {poolUnavailableCopy(chainId in V4_SUBGRAPH_IDS)}
+        </div>
       ) : (
         <div className="panel p-6 text-muted">Pool not found.</div>
       )}

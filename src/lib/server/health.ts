@@ -2,6 +2,7 @@ import { CHAIN_BY_ID, RPC_ENV_BY_CHAIN_ID } from "@config/chains";
 import { deploymentAddresses } from "@/lib/contracts";
 import { v4SubgraphUrl, V4_SUBGRAPH_IDS } from "@config/subgraphs";
 import { GATEWAY_CHAINS, POOLS_REVALIDATE_SECONDS } from "@config/discovery";
+import { recentPoolFetchError } from "@/lib/data/poolCache";
 
 // The probes behind GET /api/health. They answer the question the landing page cannot: not "did
 // something respond" but "are the things this app reads from actually answering". A 200 from `/`
@@ -99,6 +100,12 @@ export function discoveryChainIds(): number[] {
   return probedChainIds().filter((id) => !isTestnet(id));
 }
 
+/** `TimeoutError` for an aborted fetch — a DOMException, which is not `instanceof Error` everywhere. */
+function errorName(e: unknown): string {
+  const name = (e as { name?: unknown } | null)?.name;
+  return typeof name === "string" && name ? name : "failed";
+}
+
 /** Round-trip a probe, so a thrown timeout still produces a check rather than a 500. */
 async function timed(
   name: string,
@@ -111,8 +118,7 @@ async function timed(
     const { ok, detail } = await run();
     return { name, ok, ms: now() - started, critical, ...(detail ? { detail } : {}) };
   } catch (e) {
-    const detail = e instanceof Error ? e.name : "failed";
-    return { name, ok: false, ms: now() - started, critical, detail };
+    return { name, ok: false, ms: now() - started, critical, detail: errorName(e) };
   }
 }
 
@@ -314,12 +320,23 @@ export async function probeSubgraph(chainId: number, opts: ProbeOptions = {}): P
     const url = v4SubgraphUrl(chainId, env.THEGRAPH_API_KEY);
     if (!url) return { ok: false, detail: "no subgraph url" };
 
-    const res = await fetchImpl(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ query: SUBGRAPH_PROBE_QUERY }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    let res: Response;
+    try {
+      res = await fetchImpl(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ query: SUBGRAPH_PROBE_QUERY }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (e) {
+      // The probe's budget (4 s) is shorter than the gateway's `bad indexers` answer (9–11 s), so for
+      // five days it said `TimeoutError` while the pool page, a second later, got the real reason.
+      // The page's loader remembers that reason for a minute (task_116); when it has one, say it.
+      const last = recentPoolFetchError(chainId, now());
+      if (!last) throw e;
+      const name = errorName(e);
+      return { ok: false, detail: `${name}; last pool fetch: ${last.length > 120 ? `${last.slice(0, 119)}…` : last}` };
+    }
     if (!res.ok) return { ok: false, detail: `gateway HTTP ${res.status}` };
 
     const body = (await res.json()) as {

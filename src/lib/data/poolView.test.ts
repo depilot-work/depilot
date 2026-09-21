@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { feeHistoryUnavailableCopy, indexAgeNotice, loadPoolView } from "@/lib/data/poolView";
+import { feeHistoryUnavailableCopy, indexAgeNotice, loadPoolView, poolUnavailableCopy } from "@/lib/data/poolView";
 import type { PoolCandidate, PoolStats } from "@/lib/data/pools";
 
 // Этот файл существует ради одного класса ошибки: «источник не ответил» не должно превращаться в
@@ -201,5 +201,13 @@ describe("indexAgeNotice (task_121)", () => {
     expect(indexAgeNotice(INDEXED, INDEXED + 30)).toBeUndefined();
     expect(indexAgeNotice(INDEXED, INDEXED + 2 * 3600)).toBeUndefined();
     expect(indexAgeNotice(undefined, INDEXED)).toBeUndefined();
+  });
+});
+
+describe("poolUnavailableCopy (task_116)", () => {
+  it("blames the index, not the page, and forks on whether the chain has one", () => {
+    expect(poolUnavailableCopy(true)).toContain("index is not answering");
+    expect(poolUnavailableCopy(false)).toContain("no V4 analytics index");
+    expect(poolUnavailableCopy(true)).not.toContain("Failed");
   });
 });
