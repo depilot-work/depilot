@@ -672,6 +672,21 @@ describe("probeSubgraph — причина вместо TimeoutError (task_116)"
     resetPoolFetchFailures();
   });
 
+  it("не повторяет себя, когда загрузчик тоже упал по таймауту", async () => {
+    const { cachedPoolLoader, resetPoolFetchFailures } = await import("@/lib/data/poolCache");
+    resetPoolFetchFailures();
+    const now = () => 1_789_900_000_000;
+    await cachedPoolLoader((fn) => fn, { keyPrefix: "pool", revalidate: 300, now, log: () => {} }, async () => {
+      throw new DOMException("aborted", "TimeoutError");
+    })(PROBED, "0x1").catch(() => {});
+    const fetchImpl = vi.fn(async () => {
+      throw new DOMException("aborted", "TimeoutError");
+    });
+    const out = await probeSubgraph(PROBED, { fetchImpl: fetchImpl as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" }, now });
+    expect(out).toMatchObject({ ok: false, detail: "TimeoutError" });
+    resetPoolFetchFailures();
+  });
+
   it("без свежего отказа — как раньше: одно имя исключения", async () => {
     const { resetPoolFetchFailures } = await import("@/lib/data/poolCache");
     resetPoolFetchFailures();

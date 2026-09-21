@@ -196,7 +196,9 @@ describe("discoverPools drops fee traps (task_119)", () => {
     expect(pools.map((p) => p.poolId)).toEqual([real]);
     expect(pools[0].fee).toBeLessThanOrEqual(MAX_LP_FEE);
     const events = warn.mock.calls.map((c) => JSON.parse(String(c[0]))).filter((e) => e.evt === "discovery.fee.rejected");
-    expect(events).toEqual([{ evt: "discovery.fee.rejected", chainId: 8453, source: "subgraph", dropped: 1, kept: 1, maxFee: MAX_LP_FEE }]);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ evt: "discovery.fee.rejected", chainId: 8453, source: "subgraph", dropped: 1, kept: 1, maxFee: MAX_LP_FEE });
+    expect(typeof events[0].t).toBe("number");
     warn.mockRestore();
     vi.unstubAllEnvs();
   });

@@ -333,8 +333,9 @@ export async function probeSubgraph(chainId: number, opts: ProbeOptions = {}): P
       // five days it said `TimeoutError` while the pool page, a second later, got the real reason.
       // The page's loader remembers that reason for a minute (task_116); when it has one, say it.
       const last = recentPoolFetchError(chainId, now());
-      if (!last) throw e;
       const name = errorName(e);
+      // Only when the loader knows more than the probe does: a loader that also timed out adds nothing.
+      if (!last || last === name) throw e;
       return { ok: false, detail: `${name}; last pool fetch: ${last.length > 120 ? `${last.slice(0, 119)}…` : last}` };
     }
     if (!res.ok) return { ok: false, detail: `gateway HTTP ${res.status}` };

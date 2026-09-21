@@ -73,7 +73,18 @@ function withoutFeeTraps(chainId: number, source: DiscoveryProbe, pools: PoolCan
   const kept = pools.filter((p) => p.fee <= MAX_LP_FEE);
   const dropped = pools.length - kept.length;
   if (dropped > 0) {
-    console.warn(JSON.stringify({ evt: "discovery.fee.rejected", chainId, source, dropped, kept: kept.length, maxFee: MAX_LP_FEE }));
+    console.warn(
+      JSON.stringify({
+        evt: "discovery.fee.rejected",
+        t: Date.now(),
+        chainId,
+        source,
+        dropped,
+        kept: kept.length,
+        maxFee: MAX_LP_FEE,
+        version: process.env.APP_COMMIT || "dev",
+      }),
+    );
   }
   return kept;
 }

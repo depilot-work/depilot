@@ -38,7 +38,13 @@ export const POOL_ERROR_TTL_MS = 60_000;
 const POOL_FAILURE_LOG_INTERVAL_MS = 60_000;
 
 type RecentFailure = { error: Error; at: number; logged: number };
-const recentFailures = new Map<number, RecentFailure>();
+// On `globalThis`, not at module level: Next compiles the API route and the page into separate
+// server chunks, each with its own copy of this module, and a Map here was two Maps — the first
+// deploy of task_116 logged the same chain's failure twice four seconds apart, once per surface,
+// and the page paid its 3 s after the route had just learned the answer.
+const FAILURES_KEY = Symbol.for("unisafe.poolFetchFailures");
+const recentFailures: Map<number, RecentFailure> = ((globalThis as Record<symbol, unknown>)[FAILURES_KEY] ??=
+  new Map<number, RecentFailure>()) as Map<number, RecentFailure>;
 
 /**
  * Последний отказ индекса этой сети, если он моложе `POOL_ERROR_TTL_MS`. Читает проба
@@ -47,8 +53,11 @@ const recentFailures = new Map<number, RecentFailure>();
  */
 export function recentPoolFetchError(chainId: number, now: number = Date.now()): string | undefined {
   const f = recentFailures.get(chainId);
-  return f && now - f.at <= POOL_ERROR_TTL_MS ? f.error.message : undefined;
+  return f && now - f.at <= POOL_ERROR_TTL_MS ? reasonOf(f.error) : undefined;
 }
+
+/** `TimeoutError` by name, anything else by its message — the same word the log line carries. */
+const reasonOf = (error: Error): string => (error.name !== "Error" && error.name ? error.name : compact(error.message));
 
 /** Только для тестов: забыть все отказы. */
 export function resetPoolFetchFailures(): void {
@@ -102,7 +111,7 @@ export function cachedPoolLoader(
                 t: at,
                 chainId,
                 poolId: id,
-                reason: error.name !== "Error" && error.name ? error.name : compact(error.message),
+                reason: reasonOf(error),
                 ms: at - started,
                 version: process.env.APP_COMMIT || "dev",
               }),
