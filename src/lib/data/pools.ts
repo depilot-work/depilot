@@ -3,7 +3,7 @@ import { v4SubgraphUrl } from "@config/subgraphs";
 import { stablecoinsFor } from "@config/stablecoins";
 import { NATIVE_ADDRESS } from "@/lib/types";
 import { poolIdOf } from "@/lib/planner/allocate";
-import { poolIdMatches, resolvePoolKeyParams } from "./poolKey";
+import { verifyPoolKey } from "./poolKey";
 // feeAprPct is re-exported below with the SCALAR signature (feeAprFromDaily) for the discovery
 // modules, so the array form must arrive under a different local name — the audit (2026-08, 1.2)
 // found two copies of this formula precisely because the same name meant two things.
@@ -244,17 +244,12 @@ export async function fetchHooklessPools(
     // with UnknownPool. The poolId is the one field that cannot be wrong, so every row is checked
     // against it and, when it does not reproduce, recovered the same way the gateway rows are.
     // A row that cannot be recovered is dropped: a key the chain will reject is worse than no row.
-    let fee = Number(p.feeTier);
-    let tickSpacing = Number(p.tickSpacing);
-    if (!poolIdMatches(p.id, currency0, currency1, fee, tickSpacing)) {
-      const key = resolvePoolKeyParams(p.id, currency0, currency1, fee);
-      if (!key) {
-        unresolved++;
-        continue;
-      }
-      fee = key.fee;
-      tickSpacing = key.tickSpacing;
+    const key = verifyPoolKey(p.id, currency0, currency1, Number(p.feeTier), Number(p.tickSpacing));
+    if (!key) {
+      unresolved++;
+      continue;
     }
+    const { fee, tickSpacing } = key;
     const tvlUsd = Number(p.totalValueLockedUSD);
     // Newest first (`orderDirection: desc`), so days[0] is today and still filling — see feeAprLast24h.
     const days = (p.poolDayData ?? []).map((d) => ({ feesUsd: Number(d.feesUSD) }));
@@ -302,7 +297,13 @@ export type PoolStats = {
   symbol1: string;
   decimals0: number;
   decimals1: number;
-  fee: number;
+  /**
+   * The PoolKey fee, verified against the poolId — or undefined when the subgraph's `feeTier` does
+   * not reproduce it and no hookless key does either. Base's and Arbitrum's subgraphs report an
+   * effective fee (625 for a 500 pool), and printing it beside the pair is a plausible wrong number
+   * (task_122); the page leaves the field out rather than print one.
+   */
+  fee?: number;
   tickSpacing: number;
   hooks: Address;
   liquidity: bigint;
@@ -347,16 +348,23 @@ export async function fetchPool(chainId: number, poolId: string): Promise<PoolSt
   if (!p) return null;
   if (!isV4PoolId(p.id)) return null; // V4-only: never surface a non-V4 pool's stats
 
+  const currency0 = normalizeCurrency(p.token0.id);
+  const currency1 = normalizeCurrency(p.token1.id);
+  // Same check as the shelf's rows: `feeTier` is an effective fee on some chains, and the poolId is
+  // the one field that cannot be wrong. A row that verifies or recovers gets the real key; one that
+  // does not keeps its reported tickSpacing and no fee — the page prints nothing sooner than 0.0625 %.
+  const key = verifyPoolKey(p.id, currency0, currency1, Number(p.feeTier), Number(p.tickSpacing), p.hooks as Address);
+
   return {
     poolId: p.id as Hex,
-    currency0: normalizeCurrency(p.token0.id),
-    currency1: normalizeCurrency(p.token1.id),
+    currency0,
+    currency1,
     symbol0: p.token0.symbol,
     symbol1: p.token1.symbol,
     decimals0: Number(p.token0.decimals),
     decimals1: Number(p.token1.decimals),
-    fee: Number(p.feeTier),
-    tickSpacing: Number(p.tickSpacing),
+    fee: key?.fee,
+    tickSpacing: key?.tickSpacing ?? Number(p.tickSpacing),
     hooks: p.hooks as Address,
     liquidity: BigInt(p.liquidity),
     tick: Number(p.tick),

@@ -80,7 +80,7 @@ export function resolvePoolKeyParams(
   return null;
 }
 
-/// True when `(currency0, currency1, fee, tickSpacing, hooks=0)` hashes to `poolId` — the one check
+/// True when `(currency0, currency1, fee, tickSpacing, hooks)` hashes to `poolId` — the one check
 /// that separates a PoolKey the chain will accept from a plausible-looking one it will not.
 export function poolIdMatches(
   poolId: string,
@@ -88,9 +88,30 @@ export function poolIdMatches(
   currency1: Address,
   fee: number,
   tickSpacing: number,
+  hooks: Address = ZERO_HOOKS,
 ): boolean {
   return (
-    keccak256(encodeAbiParameters(POOL_KEY_ABI, [currency0, currency1, fee, tickSpacing, ZERO_HOOKS])).toLowerCase() ===
+    keccak256(encodeAbiParameters(POOL_KEY_ABI, [currency0, currency1, fee, tickSpacing, hooks])).toLowerCase() ===
     poolId.toLowerCase()
   );
+}
+
+/// The fee and tickSpacing a subgraph row REALLY has: the reported pair when it reproduces the poolId,
+/// the recovered pair when it does not (an effective-fee row, see above), null when no key does.
+///
+/// One helper for both readers of a subgraph row. `fetchHooklessPools` has checked its rows this way
+/// since task_105; `fetchPool` — the pool page — kept printing `feeTier` as is, so the shelf called
+/// Arbitrum USDC/USDT a 0.05 % pool and the page for the same poolId said 0.0625 % (task_122).
+/// Recovery only searches hookless keys, so a hooked pool is verified as reported or not at all.
+export function verifyPoolKey(
+  poolId: string,
+  currency0: Address,
+  currency1: Address,
+  fee: number,
+  tickSpacing: number,
+  hooks: Address = ZERO_HOOKS,
+): { fee: number; tickSpacing: number } | null {
+  if (poolIdMatches(poolId, currency0, currency1, fee, tickSpacing, hooks)) return { fee, tickSpacing };
+  if (hooks.toLowerCase() !== ZERO_HOOKS) return null;
+  return resolvePoolKeyParams(poolId, currency0, currency1, fee);
 }
