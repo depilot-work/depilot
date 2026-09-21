@@ -1,6 +1,6 @@
 # task_120 — `cache.revalidate.failed` называет опрошенные источники, но не их исход: 18 отказов Base за 13 ч, причина неизвестна
 
-**Статус:** open · **Ветка:** `quality/2026-09-19` · **Заведено:** quality-duty daily 2026-09-19
+**Статус:** done (2026-09-21, в master; п.5 — после недели журнала) · **Ветка:** `task/120-discovery-failure-reason-per-source` · **Заведено:** quality-duty daily 2026-09-19
 **Находка:** `qa-workspace/quality/findings/2026-09-19-base-stable-discovery-fails-every-hour-and-cannot-say-why.md`
 **Severity:** S3 (домен A). **Корень:** `src/lib/data/discover.ts:48-56` (проглоченное исключение), `src/app/api/pools/[chainId]/route.ts:69-80` (событие).
 
@@ -95,3 +95,16 @@ curl -sS https://unisafe.envelop.is/api/pools/8453 | jq -c '{source, tried}'
 # tried по-прежнему ["subgraph"] или ["subgraph","explore","topV4"] — массив имён
 npm run check:pools -- --base=https://unisafe.envelop.is   # зелёный, форма ответа не изменилась
 ```
+
+## Сделано (2026-09-21)
+
+`src/lib/data/discover.ts`: тип `DiscoveryProbeOutcome {source, outcome: ok|empty|error, ms, detail?}`;
+`discoverPools` ведёт `probes` через один хелпер `probe()` на всех трёх ветках (исключение
+записывается и пробрасывается дальше — поведение фолбэка не изменилось). `DiscoveryResult.tried`
+остался массивом имён (`probes.map(p => p.source)`), новое поле `probes` — рядом. `detail`: имя
+`DOMException`/ошибки, когда оно не `Error`, иначе сообщение до 120 символов (`bad indexers: {…`).
+`route.ts`: `cache.revalidate.failed … tried` пишет исходы целиком; в ответ `/api/pools` и в подушку
+`probes` не уходит (`const { probes, ...wire } = r`). Тесты — `discover.test.ts`: таймаут сабграфа →
+`{subgraph, error, TimeoutError}`, `explore`/`topV4` → `empty`; длинный `bad indexers` обрезан.
+
+П.5 (решение по данным — таймаут / `bad indexers` / allowlist) — через неделю журнала, отдельно.

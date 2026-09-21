@@ -24,7 +24,7 @@ import { Cushion } from "@/lib/server/cushion";
 //     and on 2026-09-08 a deploy during a gateway outage emptied it for 35 minutes of blank Base
 //     (task_115). It is now a Cushion: memory over a JSON file in SNAPSHOT_DIR that a new process
 //     reads on its first miss.
-const lastGood = new Cushion<DiscoveryResult & { updatedAt: number }>();
+const lastGood = new Cushion<Omit<DiscoveryResult, "probes"> & { updatedAt: number }>();
 
 class EmptyDiscovery extends Error {
   // Carries the upstreams that were queried, so the "nothing found" answer can name where we looked
@@ -51,7 +51,7 @@ function cachedDiscover(chainId: number, stableOnly: boolean) {
   return unstable_cache(
     async () => {
       const key = `${stableOnly ? "stable-pools" : "all-pools"},${chainId}`;
-      let r;
+      let r: DiscoveryResult;
       try {
         r = await discoverPools(chainId, { stableOnly });
       } catch (e) {
@@ -66,20 +66,25 @@ function cachedDiscover(chainId: number, stableOnly: boolean) {
         );
         throw e;
       }
-      if (r.pools.length === 0) {
+      // `probes` goes to the log and stays off the wire: `tried` is what the client, check:pools and
+      // the duty's checklist read, and its shape does not change. What changes is that a "no pools"
+      // line now says how each source answered — `{source:"subgraph",outcome:"error",ms:5002,
+      // detail:"TimeoutError"}` instead of the bare name (task_120).
+      const { probes, ...wire } = r;
+      if (wire.pools.length === 0) {
         logHealthLine(
           JSON.stringify({
             evt: "cache.revalidate.failed",
             t: Date.now(),
             key,
             reason: "discovery returned no pools",
-            tried: r.tried,
+            tried: probes,
             version: process.env.APP_COMMIT || "dev",
           }),
         );
-        throw new EmptyDiscovery(r.tried); // never cache a blank chain
+        throw new EmptyDiscovery(wire.tried); // never cache a blank chain
       }
-      return { ...r, updatedAt: Date.now() };
+      return { ...wire, updatedAt: Date.now() };
     },
     [stableOnly ? "stable-pools" : "all-pools", String(chainId)],
     { revalidate: POOLS_REVALIDATE_SECONDS, tags: [`pools-${chainId}`] },
