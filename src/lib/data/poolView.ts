@@ -139,3 +139,25 @@ export function feeHistoryUnavailableCopy(indexConfigured: boolean, indexFailed:
   if (!indexConfigured) return `Fee history is unavailable for this chain: it has no V4 analytics index, and ${tail}`;
   return `Fee history is temporarily unavailable: this chain's V4 analytics index is ${indexFailed ? "not answering" : "not available right now"}, and ${tail}`;
 }
+
+/** How old the index may be before the pool page says so (seconds). Two hours: a live index is seconds behind. */
+export const INDEX_AGE_NOTICE_SECONDS = 2 * 3600;
+
+/**
+ * The caption over the day table and the APR when the index behind them is not today's — or
+ * undefined when it is. "data as of Sep 19, 09:49 UTC — the index is behind": the same tone as the
+ * "unavailable" panel (task_080), and the one thing that stops a frozen index's yesterday reading
+ * as "24h" (task_121). Takes `now` so the server render is reproducible in a test.
+ */
+export function indexAgeNotice(indexedAt: number | undefined, nowSeconds: number = Date.now() / 1000): string | undefined {
+  if (indexedAt === undefined || nowSeconds - indexedAt <= INDEX_AGE_NOTICE_SECONDS) return undefined;
+  const when = new Date(indexedAt * 1000).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    timeZone: "UTC",
+  });
+  return `data as of ${when} UTC — the index is behind`;
+}

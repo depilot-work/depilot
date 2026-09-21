@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { positionView } from "@/test/fixtures";
 import type { Address } from "viem";
 import type { PositionView } from "@/lib/types";
-import { avgDailyFees, feeAprFromDaily, feeAprPct, idleUsd, poolSharePct, positionsTvl, unpricedTokens, withPoolSpotPrices } from "@/lib/valuation";
+import { avgDailyFees, feeAprFromDaily, feeAprLast24h, feeAprPct, idleUsd, poolSharePct, positionsTvl, unpricedTokens, withPoolSpotPrices } from "@/lib/valuation";
 
 const A = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Address;
 const B = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as Address;
@@ -174,5 +174,35 @@ describe("poolSharePct — share of the pool's ACTIVE liquidity", () => {
     // The position's L and the pool's are read from the same lens call, but a stale or racing read
     // could put ours ahead. Above 100% is impossible, so clamp rather than render nonsense.
     expect(poolSharePct(150n, 100n, true)).toBe(100);
+  });
+});
+
+describe("feeAprLast24h — the last complete day by the index's clock (task_121)", () => {
+  const D = 1_789_776_000; // 2026-09-19 00:00Z
+  const TVL = 100_000;
+  // Newest first, as the subgraph answers: 19th (partial when the index froze), 18th, 17th.
+  const days = [
+    { date: D, feesUsd: 0.64 },
+    { date: D - 86_400, feesUsd: 1.04 },
+    { date: D - 2 * 86_400, feesUsd: 1.1 },
+  ];
+
+  it("on a frozen index yesterday's row is partial: reaches to the day before", () => {
+    // Index stopped at 09:49 on the 19th; the 19th row covers ten hours.
+    expect(feeAprLast24h(days, TVL, D + 9 * 3600 + 49 * 60)).toBeCloseTo(feeAprFromDaily(1.04, TVL)!, 9);
+  });
+
+  it("on a live index the newest row is today and still filling: the day before is complete", () => {
+    expect(feeAprLast24h(days, TVL, D + 86_400 + 9 * 3600)).toBeCloseTo(feeAprFromDaily(0.64, TVL)!, 9);
+  });
+
+  it("falls back to the only row when no day has completed", () => {
+    expect(feeAprLast24h([{ date: D, feesUsd: 0.64 }], TVL, D + 3600)).toBeCloseTo(feeAprFromDaily(0.64, TVL)!, 9);
+  });
+
+  it("keeps the positional rule for rows without dates", () => {
+    expect(feeAprLast24h([{ feesUsd: 5 }, { feesUsd: 7 }], TVL)).toBeCloseTo(feeAprFromDaily(7, TVL)!, 9);
+    expect(feeAprLast24h([{ feesUsd: 5 }], TVL)).toBeCloseTo(feeAprFromDaily(5, TVL)!, 9);
+    expect(feeAprLast24h([], TVL)).toBeUndefined();
   });
 });

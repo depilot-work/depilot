@@ -172,7 +172,14 @@ type SubgraphPool = {
   totalValueLockedUSD: string;
   token0: { id: string; symbol: string; decimals: string };
   token1: { id: string; symbol: string; decimals: string };
-  poolDayData?: { feesUSD: string }[];
+  poolDayData?: { date: string; feesUSD: string }[];
+};
+
+/** `_meta.block.timestamp` from the same response as the data: when the index last saw the chain. */
+type SubgraphMeta = { block?: { number?: number; timestamp?: number } };
+const indexedAtOf = (meta: SubgraphMeta | undefined): number | undefined => {
+  const t = meta?.block?.timestamp;
+  return typeof t === "number" && t > 0 ? t : undefined;
 };
 
 const MAX_PLAUSIBLE_TVL_USD = 10_000_000_000;
@@ -184,8 +191,21 @@ export async function fetchHooklessPools(
   chainId: number,
   opts: { first?: number; stableOnly?: boolean; minTvlUsd?: number } = {},
 ): Promise<PoolCandidate[]> {
+  return (await fetchHooklessPoolsIndexed(chainId, opts)).pools;
+}
+
+/**
+ * The same list with the age of the index it came from. `indexedAt` is `_meta.block.timestamp`
+ * (unix s) of the response — the time of the DATA, as opposed to `updatedAt` on the route, which is
+ * the time of OUR snapshot. The Base index stood still for a day on 2026-09-19 while every shelf
+ * and pool page kept serving it as current (task_121); this is the field that lets them say so.
+ */
+export async function fetchHooklessPoolsIndexed(
+  chainId: number,
+  opts: { first?: number; stableOnly?: boolean; minTvlUsd?: number } = {},
+): Promise<{ pools: PoolCandidate[]; indexedAt?: number }> {
   const url = v4SubgraphUrl(chainId);
-  if (!url) return [];
+  if (!url) return { pools: [] };
 
   const first = opts.first ?? 100;
   const allowlist = opts.stableOnly ? stablecoinsFor(chainId) : null;
@@ -206,12 +226,13 @@ export async function fetchHooklessPools(
   // in a TVL-ordered list. No V4 pool holds $10B; anything claiming more is a pricing artefact.
   whereParts.push(`totalValueLockedUSD_lt: "${MAX_PLAUSIBLE_TVL_USD}"`);
   const query = `{
+    _meta { block { number timestamp } }
     pools(first: ${first}, orderBy: totalValueLockedUSD, orderDirection: desc,
           where: { ${whereParts.join(", ")} }) {
       id feeTier tickSpacing hooks totalValueLockedUSD
       token0 { id symbol decimals }
       token1 { id symbol decimals }
-      poolDayData(first: 14, orderBy: date, orderDirection: desc) { feesUSD }
+      poolDayData(first: 14, orderBy: date, orderDirection: desc) { date feesUSD }
     }
   }`;
 
@@ -233,6 +254,7 @@ export async function fetchHooklessPools(
   // V4-only: keep pools whose id is a bytes32 poolId. The V4 subgraph returns only V4 pools, but this
   // makes the invariant explicit and hard-fails safely if the URL ever points at a non-V4 deployment.
   const pools: SubgraphPool[] = (json.data?.pools ?? []).filter((p: SubgraphPool) => isV4PoolId(p.id));
+  const indexedAt = indexedAtOf(json.data?._meta);
   const mapped: PoolCandidate[] = [];
   let unresolved = 0;
   for (const p of pools) {
@@ -251,8 +273,9 @@ export async function fetchHooklessPools(
     }
     const { fee, tickSpacing } = key;
     const tvlUsd = Number(p.totalValueLockedUSD);
-    // Newest first (`orderDirection: desc`), so days[0] is today and still filling — see feeAprLast24h.
-    const days = (p.poolDayData ?? []).map((d) => ({ feesUsd: Number(d.feesUSD) }));
+    // Newest first (`orderDirection: desc`); which row is the last COMPLETE day depends on how far
+    // the index got, not on the position — see feeAprLast24h.
+    const days = (p.poolDayData ?? []).map((d) => ({ date: Number(d.date), feesUsd: Number(d.feesUSD) }));
     mapped.push({
       poolId: p.id as Hex,
       currency0,
@@ -265,7 +288,7 @@ export async function fetchHooklessPools(
       decimals0: Number(p.token0.decimals),
       decimals1: Number(p.token1.decimals),
       tvlUsd,
-      aprPct: feeAprLast24h(days, tvlUsd),
+      aprPct: feeAprLast24h(days, tvlUsd, indexedAt),
       aprWindowDays: days.length ? 1 : undefined,
       // The real window, not the 14 we asked for: a pool that has existed for three days returns
       // three points, and that is exactly when the caller most needs to know the figure is thin.
@@ -281,10 +304,9 @@ export async function fetchHooklessPools(
 
   // Allowlist path is already pure stable/stable. Otherwise fall back to the symbol regex
   // (subgraph chains without an allowlist), or pass through for the advanced (non-stable) path.
-  if (allowlist) return mapped;
-  return opts.stableOnly
-    ? mapped.filter((p) => looksStable(p.symbol0) && looksStable(p.symbol1))
-    : mapped;
+  const kept =
+    allowlist || !opts.stableOnly ? mapped : mapped.filter((p) => looksStable(p.symbol0) && looksStable(p.symbol1));
+  return { pools: kept, indexedAt };
 }
 
 // Rich single-pool stats for the pool card (revert.finance-style), straight from the V4 subgraph.
@@ -318,6 +340,8 @@ export type PoolStats = {
   txCount: number;
   createdAt: number; // unix seconds
   days: PoolDay[]; // most-recent first
+  /** When the index last saw the chain (unix seconds) — the age of everything above (task_121). */
+  indexedAt?: number;
 };
 
 // Fetch one pool's full stats by poolId. Returns null when no subgraph is configured for the chain.
@@ -326,6 +350,7 @@ export async function fetchPool(chainId: number, poolId: string): Promise<PoolSt
   if (!url) return null;
 
   const query = `{
+    _meta { block { number timestamp } }
     pool(id: "${poolId.toLowerCase()}") {
       id feeTier tickSpacing hooks liquidity tick token0Price token1Price
       volumeUSD feesUSD txCount totalValueLockedUSD totalValueLockedToken0 totalValueLockedToken1
@@ -383,6 +408,7 @@ export async function fetchPool(chainId: number, poolId: string): Promise<PoolSt
       feesUsd: Number(d.feesUSD),
       tvlUsd: Number(d.tvlUSD),
     })),
+    indexedAt: indexedAtOf(json.data?._meta),
   };
 }
 

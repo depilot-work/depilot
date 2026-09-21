@@ -8,6 +8,7 @@ import {
   probeChain,
   probeDiscovery,
   probeSubgraph,
+  SUBGRAPH_MAX_LAG_SECONDS,
   pricesChainIds,
   probedChainIds,
   subgraphChainIds,
@@ -584,5 +585,64 @@ describe("checkerKeyMatches", () => {
   it("не пускает без заголовка, даже когда секрет задан", () => {
     expect(checkerKeyMatches(null, "s3cret")).toBe(false);
     expect(checkerKeyMatches("", "s3cret")).toBe(false);
+  });
+});
+
+describe("probeSubgraph — возраст индекса (task_121)", () => {
+  const PROBED = subgraphChainIds()[0];
+  const now = () => 1_789_900_000_000;
+  const at = (ageSeconds: number) =>
+    vi.fn(async () => jsonResponse({ data: { _meta: { block: { number: 51511018, timestamp: now() / 1000 - ageSeconds } }, pools: [] } }));
+
+  it("краснеет, когда индекс отстал от головы больше порога, и говорит на сколько", async () => {
+    // Base 2026-09-19 09:49Z → 09-20 07:35Z: индекс на одном блоке 21 ч 46 мин, проба зелёная,
+    // витрины и страницы Base подают вчерашнее как «24h». ДО task_121 ЭТОТ ТЕСТ ПАДАЕТ.
+    const out = await probeSubgraph(PROBED, {
+      fetchImpl: at(78_615) as unknown as typeof fetch,
+      env: { THEGRAPH_API_KEY: "k" },
+      now,
+    });
+    expect(out).toMatchObject({ ok: false, critical: false, detail: "indexed to block 51511018, ~1310 min behind head" });
+  });
+
+  it("зелёная на свежем индексе и на границе порога", async () => {
+    expect(
+      await probeSubgraph(PROBED, { fetchImpl: at(10) as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" }, now }),
+    ).toMatchObject({ ok: true, detail: "indexed to block 51511018" });
+    expect(
+      await probeSubgraph(PROBED, {
+        fetchImpl: at(SUBGRAPH_MAX_LAG_SECONDS) as unknown as typeof fetch,
+        env: { THEGRAPH_API_KEY: "k" },
+        now,
+      }),
+    ).toMatchObject({ ok: true });
+  });
+
+  it("просит timestamp у гейтвея", async () => {
+    let sent = "";
+    const fetchImpl = vi.fn(async (_u: unknown, init?: RequestInit) => {
+      sent = String(init?.body);
+      return jsonResponse({ data: { _meta: { block: { number: 1 } }, pools: [] } });
+    });
+    await probeSubgraph(PROBED, { fetchImpl: fetchImpl as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" } });
+    expect(sent).toContain("timestamp");
+  });
+});
+
+describe("probeDiscovery — возраст данных под снимком (task_121)", () => {
+  const now = () => 1_789_900_000_000;
+  const jsonPools = (over: Record<string, unknown> = {}) =>
+    jsonResponse({ pools: [{ poolId: "0x1" }], source: "subgraph", updatedAt: now() - 35 * 60_000, ...over });
+
+  it("дописывает отставание индекса, оставаясь зелёной", async () => {
+    const fetchImpl = vi.fn(async () => jsonPools({ indexedAt: now() / 1000 - 22 * 3600 }));
+    const out = await probeDiscovery(8453, { fetchImpl: fetchImpl as unknown as typeof fetch, now });
+    expect(out).toMatchObject({ ok: true, detail: "1 pools via subgraph, snapshot 35m old, index 22h behind" });
+  });
+
+  it("молчит про индекс, когда он в пределах порога", async () => {
+    const fetchImpl = vi.fn(async () => jsonPools({ indexedAt: now() / 1000 - 20 }));
+    const out = await probeDiscovery(8453, { fetchImpl: fetchImpl as unknown as typeof fetch, now });
+    expect(out.detail).toBe("1 pools via subgraph, snapshot 35m old");
   });
 });

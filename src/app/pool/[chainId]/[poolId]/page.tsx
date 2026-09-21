@@ -12,7 +12,7 @@ import { feeAprLast24h, feeAprPct } from "@/lib/valuation";
 import { type PoolStats } from "@/lib/data/pools";
 import { discoverPools } from "@/lib/data/discover";
 import { fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
-import { loadPoolView, type PoolFacts, feeHistoryUnavailableCopy } from "@/lib/data/poolView";
+import { loadPoolView, type PoolFacts, feeHistoryUnavailableCopy, indexAgeNotice } from "@/lib/data/poolView";
 import { cachedPoolLoader } from "@/lib/data/poolCache";
 import type { PoolApr } from "@/lib/data/poolApr";
 
@@ -165,11 +165,14 @@ function PoolCard({ chainId, pool }: { chainId: number; pool: PoolStats }) {
   const explorer = SUPPORTED_CHAINS.find((c) => c.id === chainId)?.blockExplorers?.default?.url;
 
   // Headline: the last COMPLETE day, the same figure resolvePoolApr serves the manager screens
-  // (task_083). days[0] is today and still filling, which is why feeAprLast24h reaches past it.
-  const feeApr = feeAprLast24h(pool.days, pool.tvlUsd);
+  // (task_083) — complete by the index's own clock, not by position in the array (task_121).
+  const feeApr = feeAprLast24h(pool.days, pool.tvlUsd, pool.indexedAt);
   // And the fortnight beside it, in the detail grid: one day of fees annualised is a jumpy number,
   // and the fee-bar chart below is exactly the evidence for how jumpy this pool's is.
   const feeAprAvg = feeAprPct(pool.days, pool.tvlUsd);
+  // When the index is not today's, every number on this card is as old as it — say so once, above
+  // the figures, instead of letting a frozen index's yesterday read as "24h".
+  const indexNotice = indexAgeNotice(pool.indexedAt);
 
   return (
     <div className="space-y-4">
@@ -191,6 +194,12 @@ function PoolCard({ chainId, pool }: { chainId: number; pool: PoolStats }) {
           </div>
         </div>
       </div>
+
+      {indexNotice && (
+        <div className="panel p-3 text-sm text-muted" data-testid="index-age-notice">
+          {indexNotice}
+        </div>
+      )}
 
       {/* Key stats */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

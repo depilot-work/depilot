@@ -9,6 +9,7 @@ import {
   recenterAutoRanges,
   feeAprPct,
   fetchHooklessPools,
+  fetchHooklessPoolsIndexed,
   fetchPool,
   isV4PoolId,
 } from "./pools";
@@ -385,6 +386,14 @@ describe("fetchHooklessPools", () => {
     expect(out[0].poolId).toBe(POOL_ID);
   });
 
+  it("returns indexedAt beside the list, and asks each day for its date (task_121)", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const fn = mockFetch({ data: { _meta: { block: { number: 1, timestamp: 1789811383 } }, pools: [] } });
+    const r = await fetchHooklessPoolsIndexed(130, { stableOnly: true });
+    expect(r).toEqual({ pools: [], indexedAt: 1789811383 });
+    expect(lastBody(fn)).toContain("{ date feesUSD }");
+  });
+
   it("throws a clean error on a non-ok response", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     mockFetch({}, false, 502);
@@ -472,6 +481,16 @@ describe("fetchPool", () => {
     const id = poolIdOf({ currency0: USDC, currency1: USDT, fee: 500, tickSpacing: 10, hooks: ZERO });
     mockFetch({ data: { pool: poolRow(id, "625", "10") } });
     expect(await fetchPool(42161, id)).toMatchObject({ fee: 500, tickSpacing: 10 });
+  });
+
+  it("carries the index's own clock as indexedAt, and asks for it (task_121)", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const fn = mockFetch({ data: { _meta: { block: { number: 51511018, timestamp: 1789811383 } }, pool: poolRow(POOL_ID, "100", "1") } });
+    const p = await fetchPool(130, POOL_ID);
+    expect(p?.indexedAt).toBe(1789811383);
+    expect(lastBody(fn)).toContain("_meta { block { number timestamp } }");
+    mockFetch({ data: { pool: poolRow(POOL_ID, "100", "1") } });
+    expect((await fetchPool(130, POOL_ID))?.indexedAt).toBeUndefined();
   });
 
   it("keeps a verified feeTier as is", async () => {

@@ -34,13 +34,13 @@ export type PoolApr = {
 export async function resolvePoolApr(
   chainId: number,
   poolId: string,
-  pool: { tvlUsd: number; days: readonly { feesUsd: number }[] } | null | undefined,
+  pool: { tvlUsd: number; days: readonly { feesUsd: number; date?: number }[]; indexedAt?: number } | null | undefined,
   loadGatewayAprs: (chainId: number) => Promise<Record<string, { aprPct?: number }>>,
 ): Promise<PoolApr | undefined> {
   // Subgraph first where it answered. The headline is one day so that every chain states the same
   // window; the fortnight travels alongside it as `avgPct` for the surfaces that have room for it.
   if (pool?.days.length) {
-    const pct = feeAprLast24h(pool.days, pool.tvlUsd);
+    const pct = feeAprLast24h(pool.days, pool.tvlUsd, pool.indexedAt);
     if (pct !== undefined) {
       return {
         pct,

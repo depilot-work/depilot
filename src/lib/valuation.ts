@@ -143,9 +143,25 @@ export function feeAprPct(days: readonly { feesUsd: number }[] | undefined, tvlU
  * every day and resets at midnight. `days[1]` is the last complete day and is unbiased; a pool with
  * only one data point has nothing else to offer, so it falls back to `days[0]` rather than to "—".
  */
-export function feeAprLast24h(days: readonly { feesUsd: number }[] | undefined, tvlUsd: number): number | undefined {
-  const day = days?.[1] ?? days?.[0];
-  return day === undefined ? undefined : feeAprFromDaily(day.feesUsd, tvlUsd);
+export function feeAprLast24h(
+  days: readonly { feesUsd: number; date?: number }[] | undefined,
+  tvlUsd: number,
+  /**
+   * When the data was indexed (unix seconds; defaults to now). "The last complete day" is a
+   * statement about the INDEX, not about the array: on a frozen index `days[0]` is yesterday and
+   * `days[1]` is the day before — 40 hours old under a "24h" label, and unbounded from there
+   * (task_121). The first row whose day ended by `indexedAt` is complete; a row without a `date`
+   * (older fixtures) falls back to the positional rule.
+   */
+  indexedAt: number = Date.now() / 1000,
+): number | undefined {
+  if (!days?.length) return undefined;
+  const dated = (d: { date?: number }) => Number.isFinite(d.date);
+  const complete = days.find((d) => dated(d) && (d.date as number) + 86_400 <= indexedAt);
+  // No complete day by the index's own clock: a one-row pool, or rows without dates — the
+  // positional rule, as before task_121.
+  const day = complete ?? (dated(days[0]) ? days[0] : (days[1] ?? days[0]));
+  return feeAprFromDaily(day.feesUsd, tvlUsd);
 }
 
 // Scale the numerator before dividing: liquidity routinely exceeds 2^53, so Number(a)/Number(b) would
