@@ -64,6 +64,8 @@ export function VolatileAllocate({
   const [rows, setRows] = useState<Record<string, VolatileRowState>>({});
   const [ranges, setRanges] = useState<Record<string, { lower?: number; upper?: number }>>({}); // keyed by poolId
   const [optimizeRun, setOptimizeRun] = useState(0);
+  // Per pool: the value share of currency0 its open-new row's range asks for (reported by the tile).
+  const [openShares, setOpenShares] = useState<Record<string, number | undefined>>({});
   const [slippage, setSlippage] = useState("50");
   const slippageBps = Number(slippage) || 50;
 
@@ -177,6 +179,7 @@ export function VolatileAllocate({
         currency1: pc.key.currency1,
         liquidity: liquidity[id.toLowerCase()] ?? 0n,
         inRange: true, // open-new range is seeded around the live price → always in range
+        share0: openShares[id],
       };
     });
     const result = optimizeVolatileAllocate({ pools: optPools, idleUsd, hasLiquidity });
@@ -263,6 +266,8 @@ export function VolatileAllocate({
               optimizeRun={optimizeRun}
               onAmt={onAmt}
               onRowChange={onRowChange}
+              poolLiquidity={liquidity[id.toLowerCase()]}
+              onOpenShare={(s) => setOpenShares((m) => (m[id] === s ? m : { ...m, [id]: s }))}
             />
           );
         })}

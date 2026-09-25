@@ -1,6 +1,14 @@
 import { encodeAbiParameters, formatUnits, keccak256, type Hex } from "viem";
 import type { PoolKey, PositionView } from "@/lib/types";
-import { poolIdOf, getSqrtRatioAtTick, getLiquidityForAmounts, swapPriceLimit } from "./allocate";
+import {
+  poolIdOf,
+  getSqrtRatioAtTick,
+  getLiquidityForAmounts,
+  getAmountsForLiquidity,
+  rangeShare0,
+  sqrtPriceAfterSwap,
+  swapPriceLimit,
+} from "./allocate";
 import { usdToUnits } from "./units";
 
 // VolatileLPManager.allocate leg builder. Unlike Stable's AllocLeg (poolId-keyed, fixed pool range),
@@ -58,6 +66,10 @@ export type VolatileAllocInput = {
   slippageBps?: number; // minLiquidity/minAmountOut floor; default 50 bps
   salt?: Hex; // default saltForRange (top-up semantics); override to open a second same-range position
   preSwap?: { zeroForOne: boolean; swapAmountIn: bigint; minAmountOut?: bigint };
+  // The price the add is expected to see once the pre-swap has moved it. The contract sizes L at the
+  // post-swap price, so amounts aimed there mint less at spot; the floor takes the lower of the two
+  // estimates so a well-aimed leg is not refused for the aim.
+  sqrtPriceAtAdd?: bigint;
 };
 
 // Build one VolatileAllocLeg. `minLiquidity` = estimated L at the live price × (1 − slippage). When a
@@ -68,7 +80,10 @@ export function planVolatileAllocLeg(p: VolatileAllocInput): VolatileAllocLeg {
   const slip = p.slippageBps ?? 50;
   const sqrtA = getSqrtRatioAtTick(p.tickLower);
   const sqrtB = getSqrtRatioAtTick(p.tickUpper);
-  const est = getLiquidityForAmounts(p.sqrtPriceX96, sqrtA, sqrtB, p.amount0Desired, p.amount1Desired);
+  const estAt = (sq: bigint) => getLiquidityForAmounts(sq, sqrtA, sqrtB, p.amount0Desired, p.amount1Desired);
+  const spot = estAt(p.sqrtPriceX96);
+  const atAdd = p.sqrtPriceAtAdd && p.sqrtPriceAtAdd !== p.sqrtPriceX96 ? estAt(p.sqrtPriceAtAdd) : spot;
+  const est = atAdd < spot ? atAdd : spot;
   const minLiquidity = (est * (10_000n - BigInt(slip))) / 10_000n;
 
   let zeroForOne = false;
@@ -99,9 +114,11 @@ export function planVolatileAllocLeg(p: VolatileAllocInput): VolatileAllocLeg {
 }
 
 // ---- Single-USD row sizing (mirrors Stable's buildAllocLeg, but priced) ----
-// Volatile pairs aren't $1-par, so a USD budget is split into HALF-VALUE per side using live USD prices,
-// then, if idle is short on one side, the other side is pre-swapped in-pool to fund it (the stable
-// short-side heuristic, value-corrected). Returns null until a USD amount and both token prices are known.
+// A USD budget is split between the two sides in the proportion the RANGE demands at the pool price
+// (`rangeShare0`), not half/half — the add mints `min(L0, L1)`, so any other split strands the surplus
+// side as idle (task_124). If idle is short on one side, the other side is pre-swapped in-pool to fund
+// it, and since that swap moves the price the add will see, the proportion is re-aimed at the
+// post-swap price. Returns null until a USD amount and both token prices are known.
 
 export type VolatileRowInput = {
   key: PoolKey;
@@ -124,6 +141,9 @@ export type VolatileRowInput = {
   idle1: bigint;
   slippageBps?: number; // default 50
   salt?: Hex;
+  // The pool's active liquidity (StateView.getLiquidity). With it the row predicts where its own
+  // pre-swap leaves the price and aims the deposit there; without it the aim is the spot price.
+  poolLiquidity?: bigint;
 };
 
 export type VolatileRowResult = {
@@ -132,54 +152,100 @@ export type VolatileRowResult = {
   swapShort: string; // symbol the pre-swap produces
   used0: bigint; // total currency0 the leg consumes (LP side + pre-swap input if zeroForOne)
   used1: bigint;
+  // What the position actually receives: the amounts of ONE liquidity figure at the price the add will
+  // see, so L0 = L1 and nothing the planner shows is handed back to idle. Also the leg's amounts.
   lp0: bigint;
   lp1: bigint;
+  lpUsd: number; // USD value of lp0 + lp1 at the feed prices — what the row reports as deployed
+  share0: number; // value share of token0 the range demands at the add price
 };
 
 export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | null {
   if (p.usd <= 0 || !p.price0 || !p.price1) return null;
-  const half = p.usd / 2;
-  const need0 = usdToUnits(half, p.price0, p.dec0);
-  const need1 = usdToUnits(half, p.price1, p.dec1);
-  const lp0 = (need0 * LP_NUM) / LP_DEN; // LP at 97% to leave a settle buffer
-  const lp1 = (need1 * LP_NUM) / LP_DEN;
+  const price0 = p.price0;
+  const price1 = p.price1;
+  const sqrtA = getSqrtRatioAtTick(p.tickLower);
+  const sqrtB = getSqrtRatioAtTick(p.tickUpper);
+  // No live price ⇒ nothing to shape against; half/half is the least-wrong guess (and the leg then
+  // carries no minLiquidity floor either).
+  const shareAt = (sq: bigint) => (sq > 0n ? rangeShare0(sq, sqrtA, sqrtB) : 0.5);
 
-  // Balancing pre-swap. Value each idle side (USD) against the target half. When one side has less than
-  // half and the other has a surplus, swap the surplus side's excess into the short side to rebalance —
-  // NOT only when a side is fully empty. This is what lets MAX (deploy ~all idle value) work for a mixed
-  // idle balance (e.g. mostly USDC with a little ETH), where each side alone is short of the half.
-  const val0 = p.price0 * Number(formatUnits(p.idle0, p.dec0));
-  const val1 = p.price1 * Number(formatUnits(p.idle1, p.dec1));
+  const val0 = price0 * Number(formatUnits(p.idle0, p.dec0));
+  const val1 = price1 * Number(formatUnits(p.idle1, p.dec1));
   const EPS = 1e-9;
-
-  let zeroForOne = false;
-  let swapAmountIn = 0n;
-  let swapUsd = 0;
-  // The swap is capped by what the surplus side actually holds, so a row whose two sides are worth
-  // less than `usd` stays short. Measured against the LP need rather than the full half: the 3%
-  // settle buffer is there to absorb exactly this, and a slice can only ever hit its target to within
-  // one base unit of the token (a microdollar for a 6-decimal one), which is rounding, not a shortfall.
   // The swap arrives net of the pool fee, so the short side is credited with what it will RECEIVE —
   // on a 1% pool, counting the gross input here would clear the check by more than minLiquidity's
   // whole tolerance.
   const swapNet = (usd: number) => usd * (1 - p.key.fee / 1e6);
-  let underfunded = false;
-  let preSwap: VolatileAllocInput["preSwap"];
-  if (val1 + EPS < half && val0 > half + EPS) {
-    // token1 short → swap surplus token0 into token1, covering the deficit (capped by the surplus).
-    zeroForOne = true;
-    swapUsd = Math.min(half - val1, val0 - half);
-    underfunded = val1 + swapNet(swapUsd) + EPS < LP_FACTOR * half;
-    swapAmountIn = usdToUnits(swapUsd, p.price0, p.dec0);
-    preSwap = { zeroForOne, swapAmountIn };
-  } else if (val0 + EPS < half && val1 > half + EPS) {
-    // token0 short → swap surplus token1 into token0.
-    zeroForOne = false;
-    swapUsd = Math.min(half - val0, val1 - half);
-    underfunded = val0 + swapNet(swapUsd) + EPS < LP_FACTOR * half;
-    swapAmountIn = usdToUnits(swapUsd, p.price1, p.dec1);
-    preSwap = { zeroForOne, swapAmountIn };
+
+  // Balancing pre-swap for a given proportion. Value each idle side (USD) against its target. When one
+  // side has less than its target and the other has a surplus, swap the surplus side's excess into the
+  // short side — NOT only when a side is fully empty. This is what lets MAX (deploy ~all idle value)
+  // work for a mixed idle balance (e.g. mostly USDC with a little ETH), where each side alone is short.
+  //
+  // The swap is capped by what the surplus side actually holds, so a row whose two sides are worth
+  // less than `usd` stays short. Measured against the LP need rather than the full target: the 3%
+  // settle buffer is there to absorb exactly this, and a slice can only ever hit its target to within
+  // one base unit of the token (a microdollar for a 6-decimal one), which is rounding, not a shortfall.
+  const balance = (share0: number) => {
+    const t0 = p.usd * share0;
+    const t1 = p.usd - t0;
+    if (val1 + EPS < t1 && val0 > t0 + EPS) {
+      // token1 short → swap surplus token0 into token1, covering the deficit (capped by the surplus).
+      const swapUsd = Math.min(t1 - val1, val0 - t0);
+      return {
+        t0,
+        t1,
+        zeroForOne: true,
+        swapUsd,
+        swapAmountIn: usdToUnits(swapUsd, price0, p.dec0),
+        underfunded: val1 + swapNet(swapUsd) + EPS < LP_FACTOR * t1,
+      };
+    }
+    if (val0 + EPS < t0 && val1 > t1 + EPS) {
+      // token0 short → swap surplus token1 into token0.
+      const swapUsd = Math.min(t0 - val0, val1 - t1);
+      return {
+        t0,
+        t1,
+        zeroForOne: false,
+        swapUsd,
+        swapAmountIn: usdToUnits(swapUsd, price1, p.dec1),
+        underfunded: val0 + swapNet(swapUsd) + EPS < LP_FACTOR * t0,
+      };
+    }
+    return { t0, t1, zeroForOne: false, swapUsd: 0, swapAmountIn: 0n, underfunded: false };
+  };
+
+  // The contract sizes L at the price AFTER the pre-swap, and the swap always pushes toward the side it
+  // buys — which raises that side's share, the wrong way. Re-aim a few times at the predicted post-swap
+  // price; the swap is small against the pool, so this settles in one or two passes.
+  let sqrtAdd = p.sqrtPriceX96;
+  let bal = balance(shareAt(sqrtAdd));
+  const liq = p.poolLiquidity ?? 0n;
+  for (let i = 0; i < 3 && liq > 0n && p.sqrtPriceX96 > 0n; i++) {
+    const net = (bal.swapAmountIn * BigInt(1_000_000 - p.key.fee)) / 1_000_000n;
+    const next = sqrtPriceAfterSwap(p.sqrtPriceX96, liq, bal.zeroForOne, net);
+    if (next === sqrtAdd) break;
+    sqrtAdd = next;
+    bal = balance(shareAt(sqrtAdd));
   }
+  const { zeroForOne, swapAmountIn, swapUsd, underfunded } = bal;
+  const share0 = shareAt(sqrtAdd);
+
+  // LP at 97% of each target to leave a settle buffer, then both sides re-derived from ONE liquidity
+  // figure at the add price. The feed price and the pool price never agree exactly (0.6% on the
+  // transaction behind task_124), so the two targets imply slightly different L; taking the smaller
+  // keeps every side inside its slice, and the amounts the leg carries are the ones the pool takes.
+  const cap0 = (usdToUnits(bal.t0, price0, p.dec0) * LP_NUM) / LP_DEN;
+  const cap1 = (usdToUnits(bal.t1, price1, p.dec1) * LP_NUM) / LP_DEN;
+  let lp0 = cap0;
+  let lp1 = cap1;
+  if (sqrtAdd > 0n) {
+    const L = getLiquidityForAmounts(sqrtAdd, sqrtA, sqrtB, cap0, cap1);
+    ({ amount0: lp0, amount1: lp1 } = getAmountsForLiquidity(sqrtAdd, sqrtA, sqrtB, L));
+  }
+  const preSwap: VolatileAllocInput["preSwap"] = swapAmountIn > 0n ? { zeroForOne, swapAmountIn } : undefined;
 
   const leg = planVolatileAllocLeg({
     key: p.key,
@@ -191,8 +257,9 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
     slippageBps: p.slippageBps,
     salt: p.salt,
     preSwap,
+    sqrtPriceAtAdd: sqrtAdd,
   });
-  // Idle consumed per side. No swap: each side pays its own LP (both sides had ≥ half). With a
+  // Idle consumed per side. No swap: each side pays its own LP (both sides held their target). With a
   // rebalancing swap, the SURPLUS side pays its LP plus the swap input, and the DEFICIT side contributes
   // all of its idle (the swap output tops it up to the LP need).
   //
@@ -211,7 +278,18 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
     used1 = swapAmountIn + lp1;
     used0 = underfunded ? lp0 : p.idle0;
   }
-  return { leg, swapUsd, swapShort: swapUsd > 0 ? (zeroForOne ? p.sym1 : p.sym0) : "", used0, used1, lp0, lp1 };
+  const lpUsd = price0 * Number(formatUnits(lp0, p.dec0)) + price1 * Number(formatUnits(lp1, p.dec1));
+  return {
+    leg,
+    swapUsd,
+    swapShort: swapUsd > 0 ? (zeroForOne ? p.sym1 : p.sym0) : "",
+    used0,
+    used1,
+    lp0,
+    lp1,
+    lpUsd,
+    share0,
+  };
 }
 
 // Client-side pre-check of VolatileLPManager's RangeMismatch rule: topping up an existing salt must

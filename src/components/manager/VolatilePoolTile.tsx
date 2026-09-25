@@ -9,6 +9,7 @@ import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { rangeAroundTick } from "@/lib/data/pools";
 import { fmtAprWindow, fmtPrice, priceAtTick, shortAddr } from "@/lib/format";
 import { freeSaltForRange, positionOnRange } from "@/lib/planner/volatileAllocate";
+import { getSqrtRatioAtTick, rangeShare0 } from "@/lib/planner/allocate";
 import type { PoolApr } from "@/lib/data/poolApr";
 import type { RowIdleBudget } from "@/lib/planner/idleBudget";
 import type { VolatileRowState } from "@/lib/planner/volatileAllocPlan";
@@ -35,6 +36,8 @@ export function VolatilePoolTile({
   optimizeRun,
   onAmt,
   onRowChange,
+  poolLiquidity,
+  onOpenShare,
 }: {
   pc: ManagerPool;
   poolId: Hex;
@@ -56,6 +59,13 @@ export function VolatilePoolTile({
   optimizeRun: number;
   onAmt: (rowId: string, v: string) => void;
   onRowChange: (rowId: string, state: VolatileRowState | null) => void;
+  /** Active pool liquidity (StateView.getLiquidity) — lets a row aim at its own post-swap price. */
+  poolLiquidity?: bigint;
+  /**
+   * The value share of currency0 the open-new row's range asks for at the live price, reported up so
+   * Optimize draws each bucket at the rate the row will (task_124). Undefined until price and range load.
+   */
+  onOpenShare?: (share0: number | undefined) => void;
 }) {
   const { sqrtPriceX96, tick } = usePoolSlot0(poolId, chainId);
   const sqrt = sqrtPriceX96 ?? 0n;
@@ -115,6 +125,13 @@ export function VolatilePoolTile({
   // batch, and `deriveVolatileAllocationPlan.dupSalts` would (rightly) block it.
   const topUps = positions.filter((p) => p.salt !== matched?.salt);
 
+  const openShare =
+    sqrt > 0n && rowLower !== undefined && rowUpper !== undefined && rowLower < rowUpper
+      ? rangeShare0(sqrt, getSqrtRatioAtTick(rowLower), getSqrtRatioAtTick(rowUpper))
+      : undefined;
+  // Keyed on the number: the callback is a fresh closure on every parent render.
+  useEffect(() => onOpenShare?.(openShare), [openShare]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Adoption takes over a position's Top-up row, so move any figure typed there onto the row that now
   // owns it. This has to be a real state write, not a value the adopting row merely displays: the
   // batch keys everything by rowId, so a displayed-only figure builds a leg that the idle split has
@@ -158,6 +175,7 @@ export function VolatilePoolTile({
     slippageBps,
     priceAt,
     optimizeRun,
+    poolLiquidity,
   };
   // A row with no budget entry yet (state not settled) sizes against nothing rather than against the
   // whole balance — under-filling a row is a correctable input, overspending is a blocked batch.

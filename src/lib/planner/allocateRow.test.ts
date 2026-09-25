@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { buildAllocLeg, type AllocRowInput } from "./allocateRow";
+import { getSqrtRatioAtTick, getLiquidityForAmounts } from "./allocate";
 import type { PoolKey } from "@/lib/types";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as const;
@@ -181,5 +182,32 @@ describe("buildAllocLeg", () => {
       )!;
       expect(r.leg.zeroForOne).toBe(false); // override direction, not forceSwapFrom's
     });
+  });
+});
+
+// task_124: a stable band is fixed at `initialize` while the price drifts, so half/half is only right
+// while the price sits at the band's middle. Drifted to the upper third, the band wants mostly token1.
+describe("buildAllocLeg splits by the range", () => {
+  it("a drifted price asks for less token0, and both sides then bind together", () => {
+    const sqrtP = getSqrtRatioAtTick(50); // 0.5% above parity in a ±1% band
+    const r = buildAllocLeg(base({ sqrtPriceX96: sqrtP }))!;
+    expect(r.lp0).toBeLessThan(r.lp1);
+    const sqrtA = getSqrtRatioAtTick(-100);
+    const sqrtB = getSqrtRatioAtTick(100);
+    const l0 = getLiquidityForAmounts(sqrtP, sqrtA, sqrtB, r.lp0, 10n ** 30n);
+    const l1 = getLiquidityForAmounts(sqrtP, sqrtA, sqrtB, 10n ** 30n, r.lp1);
+    // Within the $1-par assumption the module runs on: the pool prices token0 at 1.005 here.
+    expect(Math.abs(Number(l0) / Number(l1) - 1)).toBeLessThan(0.01);
+  });
+
+  it("an unknown range keeps half/half", () => {
+    const r = buildAllocLeg(base({ tickLower: undefined, tickUpper: undefined, sqrtPriceX96: getSqrtRatioAtTick(50) }))!;
+    expect(r.lp0).toBe(r.lp1);
+  });
+
+  it("single-source swaps exactly the other side's share", () => {
+    const r = buildAllocLeg(base({ sqrtPriceX96: getSqrtRatioAtTick(50), forceSwapFrom: 0 }))!;
+    expect(r.leg.zeroForOne).toBe(true);
+    expect(r.leg.swapAmountIn * 97n / 100n).toBe(r.lp1);
   });
 });

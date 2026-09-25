@@ -21,7 +21,7 @@ import { AllocResult } from "@/components/manager/AllocResult";
 import { AllocPreview } from "@/components/manager/AllocPreview";
 import { OptimizeChip } from "@/components/ai/OptimizeChip";
 import { Notice } from "@/components/ui/Notice";
-import { poolIdOf } from "@/lib/planner/allocate";
+import { getSqrtRatioAtTick, poolIdOf, rangeShare0 } from "@/lib/planner/allocate";
 import { deriveAllocationPlan, type RowState } from "@/lib/planner/allocatePlan";
 import { isTickOutsideRange, positionRanges } from "@/lib/planner/rangeGuard";
 import { optimizeAllocate } from "@/lib/planner/optimizeAllocate";
@@ -127,13 +127,25 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
     if (!info) return;
     const idleUsd: Record<string, number> = {};
     stables.forEach((a, i) => (idleUsd[a.toLowerCase()] = stableToUsd(info.idleBalances[i] ?? 0n, get(a).decimals)));
-    const optPools = pools.map((pc) => ({
-      poolId: poolIdOf(pc.key),
-      currency0: pc.key.currency0,
-      currency1: pc.key.currency1,
-      liquidity: poolState[poolIdOf(pc.key).toLowerCase()]?.liquidity ?? 0n,
-      inRange: !outOfRange.has(poolIdOf(pc.key)),
-    }));
+    const optPools = pools.map((pc) => {
+      const id = poolIdOf(pc.key).toLowerCase();
+      // The row splits by the pool's range at the live price (task_124) — the same range and price
+      // AllocRow sizes from — so draw the buckets at that rate. Unknown range or price ⇒ undefined ⇒
+      // half/half, which is what the row does then too.
+      const sqrtP = sqrtPrices[id] ?? pc.sqrtPriceX96;
+      const share0 =
+        pc.tickLower !== undefined && pc.tickUpper !== undefined && sqrtP
+          ? rangeShare0(sqrtP, getSqrtRatioAtTick(pc.tickLower), getSqrtRatioAtTick(pc.tickUpper))
+          : undefined;
+      return {
+        poolId: poolIdOf(pc.key),
+        currency0: pc.key.currency0,
+        currency1: pc.key.currency1,
+        liquidity: poolState[id]?.liquidity ?? 0n,
+        inRange: !outOfRange.has(poolIdOf(pc.key)),
+        share0,
+      };
+    });
     const result = optimizeAllocate({ pools: optPools, idleUsd, source, hasLiquidity });
     setAmounts(result);
     setOptimizeRun((n) => n + 1); // flash the filled cards

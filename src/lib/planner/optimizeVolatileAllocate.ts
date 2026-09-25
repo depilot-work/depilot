@@ -5,8 +5,9 @@ import { EPS, fillBalanced, floor2, MIN_USD, tokensOf, weightsFor } from "./wate
 // aren't $1-par, buckets are measured in live USD VALUE, not token-par. It fills the "open new" row of
 // each pool (rowId) with a USD figure, weighting deeper pools higher, without overshooting any single
 // token's idle VALUE. Two phases:
-//   A) balanced fill — each active pool draws usd/2 value from each of its two token buckets (the no-swap
-//      half/half case), water-filled until a bucket is exhausted; freeze pools touching it; repeat.
+//   A) balanced fill — each active pool draws value from its two token buckets in the proportion its
+//      range asks for (`share0`, half/half when omitted — the no-swap case), water-filled until a bucket
+//      is exhausted; freeze pools touching it; repeat.
 //   B) single-sided top-off — models the in-pool balancing pre-swap: a pool whose partner bucket is
 //      exhausted can still deploy funded 1:1 from its remaining side (buildVolatileAllocRow swaps that
 //      side to fund the short one). Distribute each token's residual value across the pools that can use
@@ -21,6 +22,7 @@ export type OptimizeVolatilePool = {
   currency1: Address;
   liquidity: bigint; // StateView.getLiquidity; 0n when unknown
   inRange?: boolean; // false ⇒ skipped (no two-sided deposit possible); default true
+  share0?: number; // value share of currency0 the open-new row's range asks for; default ½
 };
 
 export type OptimizeVolatileInput = {
@@ -35,7 +37,7 @@ const toks = tokensOf;
 
 // Phase B: distribute each token's leftover VALUE to pools that can deploy it single-sided (partner
 // bucket exhausted). Funds 1:1 in value — a single-sided open of $v consumes ~$v of the funded side
-// (swap half, keep half). One bounded pass over tokens.
+// (keep its range share, swap the rest), whatever the proportion. One bounded pass over tokens.
 function fillSingleSided(pools: readonly OptimizeVolatilePool[], weights: number[], left: Record<string, number>, x: number[]): void {
   const tokens = new Set<string>();
   pools.forEach((p) => toks(p).forEach((t) => tokens.add(t)));

@@ -102,6 +102,67 @@ export function getLiquidityForAmounts(
   return getLiquidityForAmount1(sqrtA, sqrtB, amount1);
 }
 
+// LiquidityAmounts.getAmountsForLiquidity — what a position of liquidity `L` at [sqrtA, sqrtB] holds
+// at price sqrtP. Rounds down, like the library: this is what the leg deploys, never more.
+export function getAmountsForLiquidity(
+  sqrtP: bigint,
+  sqrtA: bigint,
+  sqrtB: bigint,
+  L: bigint,
+): { amount0: bigint; amount1: bigint } {
+  if (sqrtA > sqrtB) [sqrtA, sqrtB] = [sqrtB, sqrtA];
+  const amount0For = (lo: bigint, hi: bigint) => (lo >= hi ? 0n : (L * Q96 * (hi - lo)) / hi / lo);
+  const amount1For = (lo: bigint, hi: bigint) => (lo >= hi ? 0n : (L * (hi - lo)) / Q96);
+  if (sqrtP <= sqrtA) return { amount0: amount0For(sqrtA, sqrtB), amount1: 0n };
+  if (sqrtP < sqrtB) return { amount0: amount0For(sqrtP, sqrtB), amount1: amount1For(sqrtA, sqrtP) };
+  return { amount0: 0n, amount1: amount1For(sqrtA, sqrtB) };
+}
+
+/**
+ * The share of a deposit's VALUE that has to be token0 for the range [sqrtA, sqrtB] at price sqrtP,
+ * measured at that same pool price. 1 below the range (all token0), 0 above it (all token1).
+ *
+ * A two-sided add takes `min(L0, L1)`, so a deposit split in any other proportion mints on the scarce
+ * side and hands the surplus of the other back to idle. Half/half is right at exactly one point — the
+ * range's geometric middle; at $1872 in a $1550–$2006 band it is 27/73, and a 50/50 split put a third
+ * of the budget into LP and left the rest as an unasked-for spot position (task_124).
+ *
+ * Per unit of liquidity: amount0 = (b − p)/(p·b), amount1 = p − a (sqrt prices), and token0 is worth
+ * p² token1, so value0 : value1 = (b − p)·p/b : (p − a). Floats are plenty — this is a ratio that
+ * sizes USD figures, and the leg's amounts are re-derived in bigint from one L afterwards.
+ */
+export function rangeShare0(sqrtP: bigint, sqrtA: bigint, sqrtB: bigint): number {
+  if (sqrtA > sqrtB) [sqrtA, sqrtB] = [sqrtB, sqrtA];
+  if (sqrtP <= sqrtA) return 1;
+  if (sqrtP >= sqrtB) return 0;
+  const p = Number(sqrtP) / 2 ** 96;
+  const a = Number(sqrtA) / 2 ** 96;
+  const b = Number(sqrtB) / 2 ** 96;
+  const v0 = ((b - p) * p) / b;
+  const v1 = p - a;
+  // Rounded to 1e-9: float noise leaves the middle of a symmetric band at 0.4999999999998, and the
+  // floor in `usdToUnits` then shaves a base unit off a figure that is exactly half.
+  return Math.round((v0 / (v0 + v1)) * 1e9) / 1e9;
+}
+
+/**
+ * Where an exact-in swap of `amountInNet` (already net of the pool fee) leaves the price, assuming
+ * the whole swap fills inside the active tick at liquidity `L`. Tick crossings are ignored, so this
+ * is an estimate — good for the pre-swaps a row plans, which are small against the pool, and used
+ * only to aim the deposit's proportion at the price the add will actually see. Mirrors SqrtPriceMath's
+ * getNextSqrtPriceFromInput.
+ */
+export function sqrtPriceAfterSwap(sqrtP: bigint, L: bigint, zeroForOne: boolean, amountInNet: bigint): bigint {
+  if (L <= 0n || amountInNet <= 0n || sqrtP <= 0n) return sqrtP;
+  if (zeroForOne) {
+    // token0 in, price down: √P' = L·√P / (L + Δx·√P/Q96)
+    const num = L * Q96 * sqrtP;
+    return num / (L * Q96 + amountInNet * sqrtP);
+  }
+  // token1 in, price up: √P' = √P + Δy·Q96/L
+  return sqrtP + (amountInNet * Q96) / L;
+}
+
 export type AllocLeg = {
   poolId: Hex;
   zeroForOne: boolean;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Address, Hex } from "viem";
 import { optimizeVolatileAllocate, type OptimizeVolatilePool } from "@/lib/planner/optimizeVolatileAllocate";
+import { fillBalanced } from "@/lib/planner/waterfill";
 
 const A = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Address; // USDC-like
 const W = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as Address; // WETH-like
@@ -83,5 +84,23 @@ describe("optimizeVolatileAllocate", () => {
   it("returns empty when there are no in-range pools", () => {
     const p1 = pool("1", A, W, 1n, false);
     expect(optimizeVolatileAllocate({ pools: [p1], idleUsd: { [lc(W)]: 100 }, hasLiquidity: true })).toEqual({});
+  });
+
+  // task_124: the row builder splits by the range, so the balanced phase must draw at the same rate.
+  // Half/half here exhausts the 27% side at $540 and calls the rest "single-sided" — a figure the row
+  // then funds with a pre-swap it did not need.
+  it("balanced phase draws each bucket in the range's proportion", () => {
+    const p1 = { ...pool("1", A, W, 1n), share0: 0.27 };
+    const left = { [lc(A)]: 270, [lc(W)]: 730 };
+    const x = [0];
+    fillBalanced([p1], [1], left, x);
+    expect(x[0]).toBeCloseTo(1000, 6);
+    expect(left[lc(A)]).toBeCloseTo(0, 6);
+    expect(left[lc(W)]).toBeCloseTo(0, 6);
+
+    const half = { [lc(A)]: 270, [lc(W)]: 730 };
+    const y = [0];
+    fillBalanced([pool("1", A, W, 1n)], [1], half, y);
+    expect(y[0]).toBeCloseTo(540, 6); // the pre-task_124 answer
   });
 });

@@ -1,10 +1,11 @@
 import type { PoolKey } from "@/lib/types";
-import { planAllocLeg, swapPriceLimit, type AllocLeg } from "./allocate";
+import { getSqrtRatioAtTick, planAllocLeg, rangeShare0, swapPriceLimit, type AllocLeg } from "./allocate";
 import { usdToUnits } from "./units";
 
 // Pure leg-sizing for a single Allocate row (extracted from the component for testability).
-// $1-par, half/half split; LP at 97% to leave a settle buffer; if one side's idle balance is
-// short, pre-swap that side in-pool from the abundant one. Returns null for usd <= 0.
+// $1-par; split in the proportion the range asks for at the live price (half/half when the range or
+// the price is unknown — task_124); LP at 97% to leave a settle buffer; if one side's idle balance
+// is short, pre-swap that side in-pool from the abundant one. Returns null for usd <= 0.
 
 // Advanced-mode manual pre-swap: bypasses the automatic short-side / forceSwapFrom decision and
 // pins the swap explicitly. When set, minLiquidity is dropped to 0 (final split is unknown pre-swap).
@@ -57,13 +58,25 @@ function atDecimals(amount: bigint, from: number, to: number): bigint {
 export function buildAllocLeg(p: AllocRowInput): AllocRowResult | null {
   if (p.usd <= 0) return null;
   const bps = p.slippageBps ?? 50;
-  // $1-par: the USD half IS the token amount. `usdToUnits` rather than a decimal string — the string
+  // The add mints min(L0, L1), so the split follows the range: at the geometric middle of a band
+  // that is half/half, anywhere else it is not, and a stable band is fixed at `initialize` while the
+  // price drifts. Without a range or a price there is nothing to shape against — half/half.
+  const known = p.tickLower !== undefined && p.tickUpper !== undefined && p.sqrtPriceX96 > 0n;
+  const share0 = known
+    ? rangeShare0(p.sqrtPriceX96, getSqrtRatioAtTick(p.tickLower!), getSqrtRatioAtTick(p.tickUpper!))
+    : 0.5;
+  const usd0 = p.usd * share0;
+  const usd1 = p.usd - usd0;
+  // $1-par: the USD share IS the token amount. `usdToUnits` rather than a decimal string — the string
   // route silently truncated anything past 6 fractional digits and broke outright on the exponential
   // notation `Number.toString` produces below 1e-6 (see lib/planner/units.ts).
-  const need0 = usdToUnits(p.usd / 2, 1, p.dec0);
-  const need1 = usdToUnits(p.usd / 2, 1, p.dec1);
+  const need0 = usdToUnits(usd0, 1, p.dec0);
+  const need1 = usdToUnits(usd1, 1, p.dec1);
   const lp0 = (need0 * 97n) / 100n;
   const lp1 = (need1 * 97n) / 100n;
+  // The pre-swap that produces one side's whole need, in the paying side's units.
+  const swap0for1 = atDecimals(need1, p.dec1, p.dec0);
+  const swap1for0 = atDecimals(need0, p.dec0, p.dec1);
 
   let zeroForOne = false;
   let swapAmountIn = 0n;
@@ -75,28 +88,28 @@ export function buildAllocLeg(p: AllocRowInput): AllocRowResult | null {
     // USD estimate of the swapped leg ($1-par): the FROM-side token amount at its decimals.
     swapUsd = Number(swapAmountIn) / 10 ** (zeroForOne ? p.dec0 : p.dec1);
   } else if (p.forceSwapFrom === 0) {
-    // single-source from currency0: swap token0 → token1 for the other half
+    // single-source from currency0: swap token0 → token1 for the token1 share
     zeroForOne = true;
-    swapAmountIn = need0;
-    swapUsd = p.usd / 2;
+    swapAmountIn = swap0for1;
+    swapUsd = usd1;
   } else if (p.forceSwapFrom === 1) {
-    // single-source from currency1: swap token1 → token0 for the other half
+    // single-source from currency1: swap token1 → token0 for the token0 share
     zeroForOne = false;
-    swapAmountIn = need1;
-    swapUsd = p.usd / 2;
-  } else if (p.idle1 < need1 && p.idle0 >= lp0 + need0) {
+    swapAmountIn = swap1for0;
+    swapUsd = usd0;
+  } else if (p.idle1 < need1 && p.idle0 >= lp0 + swap0for1) {
     // short token1 → swap token0 → token1. The abundant side has to cover its own LP amount plus
     // the swap input, both in ITS units — the previous `need0 + need1` added two different
     // decimals, so on a cross-decimal pair (DAI 18dp / USDC 6dp) the bound was ~1e12 times too
     // high and this branch could never be taken.
     zeroForOne = true;
-    swapAmountIn = need0;
-    swapUsd = p.usd / 2;
-  } else if (p.idle0 < need0 && p.idle1 >= lp1 + need1) {
+    swapAmountIn = swap0for1;
+    swapUsd = usd1;
+  } else if (p.idle0 < need0 && p.idle1 >= lp1 + swap1for0) {
     // short token0 → swap token1 → token0
     zeroForOne = false;
-    swapAmountIn = need1;
-    swapUsd = p.usd / 2;
+    swapAmountIn = swap1for0;
+    swapUsd = usd0;
   }
 
   let leg = planAllocLeg({
@@ -115,8 +128,8 @@ export function buildAllocLeg(p: AllocRowInput): AllocRowResult | null {
   }
   // What the leg draws from idle — not what it deposits. The pre-swap mints the other side inside
   // the same transaction, so that side is funded by the swap output and only its shortfall (if any)
-  // comes from the manager's balance. Auto/single-source sizing swaps a whole half while LPing 97%
-  // of it, so there the shortfall is zero; an Advanced manual swap can be smaller, and then the
+  // comes from the manager's balance. Auto/single-source sizing swaps a side's whole share while
+  // LPing 97% of it, so there the shortfall is zero; an Advanced manual swap can be smaller, and then the
   // remainder genuinely does come from idle.
   //
   // Counting the swap-produced side against idle regardless is what made "All idle" unusable for a
