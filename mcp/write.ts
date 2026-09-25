@@ -132,8 +132,16 @@ export class Writer {
     return (type === "stable" ? StableLPManagerAbi : VolatileLPManagerAbi) as Abi;
   }
 
+  // The server refuses propose/execute before reaching here without a wallet (requireWallet); this is the
+  // backstop, so a future tool that forgets cannot simulate "from" an undefined account.
+  private signer() {
+    const client = this.clients.walletClient;
+    if (!client?.account) throw new PolicyError("no_wallet", "No operator wallet. Call generate_wallet (or import_wallet) first.");
+    return client;
+  }
+
   private get account() {
-    return this.clients.walletClient.account!;
+    return this.signer().account!;
   }
 
   /**
@@ -512,6 +520,10 @@ export class Writer {
   private async executeSerialized(intentId: string, expectedOp?: string) {
     const intent = this.store.get(intentId);
     if (!intent) throw new PolicyError("intent_not_found", `No proposed intent ${intentId}. Propose again.`);
+    // First, before anything is counted or marked: further down the op is recorded against the rate limit
+    // and the intent is marked broadcast ahead of the send, and a missing signer discovered there would
+    // leave an id "spent" that no transaction ever carried.
+    const signer = this.signer();
     if (expectedOp && intent.op !== expectedOp) {
       throw new PolicyError("intent_op_mismatch", `Intent ${intentId} is a "${intent.op}" plan, not "${expectedOp}".`);
     }
@@ -550,7 +562,7 @@ export class Writer {
     this.policy.recordOp(Date.now());
     intent.broadcast = { at: Date.now() };
 
-    const hash = await this.clients.walletClient.writeContract({
+    const hash = await signer.writeContract({
       address: intent.manager,
       abi: intent.abi,
       functionName: intent.functionName,
@@ -658,13 +670,15 @@ export class Writer {
 
   // Simulate (eth_call) + gas estimate. Throws SimulateError with the decoded custom-error name on revert.
   private async simulate(manager: Address, abi: Abi, functionName: string, args: readonly unknown[]) {
+    // Outside the try: a missing wallet is a policy answer, not a revert to decode into "Something went wrong".
+    const account = this.account;
     try {
       await this.clients.publicClient.simulateContract({
         address: manager,
         abi,
         functionName,
         args: args as unknown[],
-        account: this.account,
+        account,
       });
     } catch (err) {
       const { errorName, friendly } = decodeRevert(err);
@@ -677,7 +691,7 @@ export class Writer {
         abi,
         functionName,
         args: args as unknown[],
-        account: this.account,
+        account,
       });
     } catch {
       gas = undefined;

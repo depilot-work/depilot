@@ -291,47 +291,45 @@ async function main() {
   // CONFIGURED MODE
   // ---------------------------------------------------------------------------------------------
   const config = cfg;
-  let runtime: Runtime | null = null;
   let walletError: string | undefined;
+  let initial: { account: Account; source: WalletSource } | null = null;
   try {
     const { account, source, warnings } = resolveOperatorAccount(config);
     for (const w of warnings) log(`WARNING: ${w}`);
-    runtime = new Runtime(config, account, source);
+    initial = { account, source };
   } catch (e) {
-    // No wallet yet: keep serving so the agent can create one (generate_wallet) instead of crash-looping.
+    // No wallet yet: keep serving — reads work without one, and the agent can create it (generate_wallet).
     walletError = redactUrls((e as Error).message);
     log(`WARNING: ${walletError}`);
   }
+  // Always present: reads need only the public client, so a fresh install can read before it has a key
+  // (task_129). The wallet is what is optional, and only the signing tools ask for it.
+  const runtime = new Runtime(config, initial?.account ?? null, initial?.source ?? null);
 
-  const requireRuntime = (): Runtime => {
-    if (!runtime) {
+  type SigningRuntime = Runtime & { account: Account; source: WalletSource };
+  const requireWallet = (): SigningRuntime => {
+    if (!runtime.account || !runtime.source) {
       throw new PolicyError(
         "no_wallet",
         `${walletError ?? "No operator wallet."} Call generate_wallet (or import_wallet) to create one — it stays encrypted in ${walletDir(config)}.`,
       );
     }
-    return runtime;
+    return runtime as SigningRuntime;
   };
 
   const activate = async (account: Account, source: WalletSource) => {
-    if (!runtime) {
-      runtime = new Runtime(config, account, source);
-      walletError = undefined;
-      return {
-        previous: null,
-        active: { address: account.address, source: describeSource(source) },
-        intentsCleared: 0,
-        chains: [],
-      };
-    }
+    walletError = undefined;
     return runtime.switchTo(account, source);
   };
 
-  const chainOf = async (chainId: number) => requireRuntime().get(chainId);
+  // Reads: any configured chain, wallet or not.
+  const chainOf = async (chainId: number) => runtime.get(chainId);
+  // Proposals simulate FROM the operator, so they need the wallet before they need the chain.
+  const signingChainOf = async (chainId: number) => requireWallet().get(chainId);
 
   log(
-    `chains=${Object.keys(config.chains).join(",")} operator=${runtime?.account.address ?? "(none)"} ` +
-      `source=${runtime ? describeSource(runtime.source) : "(none)"} config=${config.configPath}`,
+    `chains=${Object.keys(config.chains).join(",")} operator=${runtime.account?.address ?? "(none)"} ` +
+      `source=${runtime.source ? describeSource(runtime.source) : "(none)"} config=${config.configPath}`,
   );
 
   // ---------------- STATUS ----------------
@@ -347,14 +345,14 @@ async function main() {
       configured: true,
       version: VERSION,
       configPath: config.configPath,
-      operator: runtime?.account.address ?? null,
-      walletSource: runtime ? describeSource(runtime.source) : null,
+      operator: runtime.account?.address ?? null,
+      walletSource: runtime.source ? describeSource(runtime.source) : null,
       walletDir: walletDir(config),
       ...(walletError ? { walletError } : {}),
       policy: config.policy,
       intentTtlBlocks: config.intentTtlBlocks,
       frontend: config.frontend ?? null,
-      chains: runtime ? await runtime.status() : Object.keys(config.chains).map(Number),
+      chains: await runtime.status(),
     })),
   );
 
@@ -482,7 +480,7 @@ async function main() {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     handle(async ({ chainId, manager, legs, from }) => {
-      const rt = await chainOf(chainId);
+      const rt = await signingChainOf(chainId);
       return { chainId, ...(await rt.writer.proposeAllocate({ manager, legs: legs as AllocLegInput[], from })) };
     }),
   );
@@ -505,7 +503,7 @@ async function main() {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     handle(async ({ chainId, ...a }) => {
-      const rt = await chainOf(chainId);
+      const rt = await signingChainOf(chainId);
       return { chainId, ...(await rt.writer.proposeRecenter(a)) };
     }),
   );
@@ -532,7 +530,7 @@ async function main() {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     handle(async ({ chainId, ...a }) => {
-      const rt = await chainOf(chainId);
+      const rt = await signingChainOf(chainId);
       return { chainId, ...(await rt.writer.proposeMove(a)) };
     }),
   );
@@ -546,7 +544,7 @@ async function main() {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     handle(async ({ chainId, ...a }) => {
-      const rt = await chainOf(chainId);
+      const rt = await signingChainOf(chainId);
       return { chainId, ...(await rt.writer.proposeClaimFees(a)) };
     }),
   );
@@ -560,7 +558,7 @@ async function main() {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     handle(async ({ chainId, ...a }) => {
-      const rt = await chainOf(chainId);
+      const rt = await signingChainOf(chainId);
       return { chainId, ...(await rt.writer.proposeReinvest(a)) };
     }),
   );
@@ -578,7 +576,7 @@ async function main() {
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       },
       handle(async ({ intentId }) => {
-        const rt = requireRuntime();
+        const rt = requireWallet();
         const intent = rt.store.get(intentId);
         if (!intent) throw new Error(`No proposed intent ${intentId}. Propose again.`);
         const chain = await rt.get(intent.chainId);
@@ -601,7 +599,7 @@ async function main() {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     handle(async () => {
-      const rt = requireRuntime();
+      const rt = requireWallet();
       const status = await rt.status();
       return {
         address: rt.account.address,
@@ -627,7 +625,7 @@ async function main() {
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     handle(async () => {
-      const activeFile = runtime?.source.kind === "keystore" ? runtime.source.file : undefined;
+      const activeFile = runtime.source?.kind === "keystore" ? runtime.source.file : undefined;
       return { dir: walletDir(config), active: activeFile ?? null, wallets: listWallets(config, activeFile) };
     }),
   );
@@ -721,7 +719,7 @@ async function main() {
   async function activate_(file: string, password: string) {
     const account = unlockFile(config, file, password);
     const switched = await activate(account, { kind: "keystore", file });
-    const rt = requireRuntime();
+    const rt = runtime;
     const authorized = rt.initialized.some((r) => r.authStatus.some((s) => s.authorized));
     return {
       ...switched,

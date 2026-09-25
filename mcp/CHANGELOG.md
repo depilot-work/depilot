@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 — reads work before the wallet does
+
+A configured server with no operator key refused every tool with `no_wallet`, including the read-only
+ones: a new user who had just pointed it at their manager met an error on the very first question. The
+reads need only a public client, so now they answer — `get_manager_config`, `list_positions`,
+`get_pool_price`, `oracle_status` — and `get_status` reports the chains without a balance. Signing is
+unchanged: `propose_*`, `execute_*` and `get_wallet` still refuse with `no_wallet` until
+`generate_wallet` or `import_wallet` has run, and the signer refuses on its own as a backstop. Skill 4.3.0.
+
 ## 1.2.1 — the skill's frontmatter is valid YAML again
 
 Since 1.0.0 the skill's `description` carried two unquoted `: ` ("operator key: allocate…", "no key:
