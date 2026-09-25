@@ -4,7 +4,9 @@ import { CHAIN_BY_ID } from "@config/chains";
 // Build viem clients bound to a REAL RPC URL. We reuse the frontend's chain objects for id/name/explorer
 // but override rpcUrls — those default to the browser-only "/api/rpc/<id>" proxy, which a headless
 // process cannot use. A chain not in CHAIN_BY_ID falls back to a minimal EVM chain definition.
-export function makeClients(chainId: number, rpcUrl: string, account: Account, nativeSymbol?: string) {
+// `account` null: no operator wallet yet. Reads need only the public client, so they work on a fresh
+// install; `walletClient` stays null until a wallet is activated (Runtime.switchTo fills it in).
+export function makeClients(chainId: number, rpcUrl: string, account: Account | null, nativeSymbol?: string) {
   const known = CHAIN_BY_ID[chainId];
   const chain: Chain = known
     ? {
@@ -21,7 +23,8 @@ export function makeClients(chainId: number, rpcUrl: string, account: Account, n
       });
 
   const publicClient = createPublicClient({ chain, transport: http(rpcUrl, metricsHooks(chainId)) });
-  return { publicClient, walletClient: makeWalletClient(chain, rpcUrl, account), chain };
+  const walletClient: ReturnType<typeof makeWalletClient> | null = account ? makeWalletClient(chain, rpcUrl, account) : null;
+  return { publicClient, walletClient, chain };
 }
 
 // Traffic recorder for task_046, mirroring the one on the frontend's /api/rpc proxy. This server does

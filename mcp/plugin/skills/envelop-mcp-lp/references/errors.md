@@ -25,7 +25,7 @@ invariants nobody can act on. Quote `errorName` to the human, then act on the ta
 | `amount_exceeds_cap` | A token amount is over `policy.maxAmountPerTx` for that token | Report it. Only the owner can raise the cap, in the config |
 | `rate_limited` | `maxOpsPerHour` (default 20) reached on that chain | Wait. The window is rolling and per chain; a wallet switch does **not** reset it |
 | `execute_disabled` | `"execute": false` for that chain | Propose only. Broadcasting needs the human to flip it in the config and reconnect |
-| `no_wallet` | No keystore and no `OPERATOR_PRIVATE_KEY` | See [wallet.md](wallet.md) — `generate_wallet` or `import_wallet` |
+| `no_wallet` | A signing tool (`propose_*`, `execute_*`, `get_wallet`) with no keystore and no `OPERATOR_PRIVATE_KEY`; reads never raise it | See [wallet.md](wallet.md) — `generate_wallet` or `import_wallet` |
 | `no_allocate_from` | `from` passed to a Volatile manager | Volatile draws from idle balances; drop `from` |
 | `recenter_volatile_only` | `recenter` on a Stable manager | Stable positions hold a fixed range — use `allocate` / `reinvest` |
 | `reinvest_stable_only` | `reinvest` on a Volatile manager | Compound via `allocate` instead |

@@ -72,6 +72,21 @@ const reasonOf = async (fn: () => Promise<unknown>): Promise<string> => {
 
 beforeEach(() => vi.clearAllMocks());
 
+// task_129: a configured server with no wallet is now a normal state (reads work without one), so the
+// Writer can be built with `walletClient: null`. The server checks for a wallet before any signing tool;
+// this pins the backstop underneath it — no wallet, no broadcast, a policy reason instead of a TypeError.
+describe("execute — no operator wallet", () => {
+  it("refuses with no_wallet and never broadcasts", async () => {
+    const { writer, intent, clients } = harness();
+    const writeContract = clients.walletClient.writeContract;
+    (clients as { walletClient: unknown }).walletClient = null;
+    expect(await reasonOf(() => writer.execute(intent.id))).toBe("no_wallet");
+    expect(writeContract).not.toHaveBeenCalled();
+    // Nothing was spent: the id is not marked broadcast, so it stays executable once a wallet exists.
+    expect(intent.broadcast).toBeUndefined();
+  });
+});
+
 describe("execute — the happy path", () => {
   it("broadcasts once and consumes the intent", async () => {
     const { writer, store, intent, writeContract } = harness();

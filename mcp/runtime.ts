@@ -14,6 +14,11 @@ import { describeSource, nativeBalance, writeState, type WalletBalance, type Wal
 // LAZILY on first use, so a chain with a broken RPC URL cannot stop the others from working — the error
 // surfaces on the tool call that actually needed it. The signing wallet is shared: it is the same EOA
 // on every chain, and a wallet switch rebuilds the signer inside every already-initialized chain.
+//
+// The wallet is optional (task_129). A fresh install has none, and reading a manager, a position or a
+// pool price needs only a public client — refusing those with "No operator wallet" made a new user's
+// first read an error. Signing tools still require one: the server checks before propose/execute, and
+// the Writer refuses on its own as a backstop.
 export type ChainRuntime = {
   chain: ChainConfig;
   addrs: ChainAddresses;
@@ -28,13 +33,13 @@ export type ChainRuntime = {
 export class Runtime {
   private chains = new Map<number, ChainRuntime>();
   readonly store = new IntentStore();
-  account: Account;
-  source: WalletSource;
+  account: Account | null;
+  source: WalletSource | null;
 
   constructor(
     readonly cfg: McpConfig,
-    account: Account,
-    source: WalletSource,
+    account: Account | null,
+    source: WalletSource | null,
   ) {
     this.account = account;
     this.source = source;
@@ -70,11 +75,12 @@ export class Runtime {
   }
 
   private async refreshAuth(runtime: ChainRuntime): Promise<OperatorStatus[]> {
-    if (runtime.chain.managers.length === 0) return [];
+    if (runtime.chain.managers.length === 0 || !this.account) return [];
     return checkOperatorAuthorized(runtime.clients.publicClient, this.account.address, runtime.chain.managers);
   }
 
-  async balance(chainId: number): Promise<WalletBalance> {
+  async balance(chainId: number): Promise<WalletBalance | undefined> {
+    if (!this.account) return undefined;
     const { clients } = await this.get(chainId);
     return nativeBalance(clients.publicClient, this.account.address, clients.chain.nativeCurrency.symbol);
   }
@@ -87,7 +93,7 @@ export class Runtime {
    * belongs to the server, otherwise switching wallets would be a way around it.
    */
   async switchTo(next: Account, nextSource: WalletSource) {
-    const previous = { address: this.account.address, source: describeSource(this.source) };
+    const previous = this.account && this.source ? { address: this.account.address, source: describeSource(this.source) } : null;
     this.account = next;
     this.source = nextSource;
 

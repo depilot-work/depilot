@@ -156,6 +156,11 @@ Then:
 setup_from_manager_url  →  show the draft  →  setup_write_config  →  human reconnects (/mcp)  →  get_status
 ```
 
+Once configured, the read tools — `get_manager_config`, `list_positions`, `get_pool_price`,
+`oracle_status` — work **before any wallet exists**: show the human their manager first, then create the
+operator key. Only `propose_*`, `execute_*` and `get_wallet` answer `no_wallet` until `generate_wallet` or
+`import_wallet` has run.
+
 `setup_from_manager_url` verifies the manager on-chain and reports owner / name / Stable-vs-Volatile and
 whether an oracle is wired. Without an RPC it still parses the URL but returns `verified: false` and
 `missing: ["rpcUrl"]`. Repeat it for further managers or chains — it merges into the same draft.
