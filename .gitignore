@@ -20,7 +20,10 @@ mcp/keystore/
 # The canonical sources are .claude-plugin/marketplace.json and mcp/plugin/skills/envelop-mcp-lp/; committing a
 # second copy is the drift the generator exists to prevent.
 /public/.claude-plugin/
-/public/skills/
+# `/*`, not `/`: git never looks inside an ignored DIRECTORY, so a negation below it is dead. With the
+# directory itself excluded the rule below matched nothing from 3.4.1 on, CI had no record to compare
+# against, and 3.4.2 was rewritten in place twice on 2026-08-24 with the check green (task_128).
+/public/skills/*
 /public/.well-known/agent-skills/
 # ...except the digests. A .sha256 is not a second copy of the skill, it is the RECORD of what was
 # published under a version number, and mcp/skill.check.ts compares against it to enforce the rule that

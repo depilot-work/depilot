@@ -53,7 +53,7 @@ yaml.scanner.ScannerError: mapping values are not allowed here
   `/plugin update unisafe@envelop` (и перезапуск), для claude.ai — повторная загрузка zip.
 - Проверено `skills@1.7.0` против локальной раздачи `public/`: `add` ставит 6 файлов, `update` проходит.
 
-## Не в этой задаче
+## Не в этой задаче (сделано в task_128)
 
 - `.gitignore`: `!/public/skills/*.sha256` не работает внутри игнорируемой `/public/skills/`, поэтому
   записи опубликованных версий после 3.4.0 в git не попали и правило §10 («опубликованная версия
