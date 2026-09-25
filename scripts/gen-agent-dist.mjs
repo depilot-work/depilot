@@ -16,7 +16,14 @@ import { fileURLToPath } from "node:url";
 //
 //   public/skills/envelop-mcp-lp-<version>.zip  the only way to get a skill into claude.ai / Claude
 //       Desktop is a manual upload, which demands a zip whose SINGLE top-level entry is a directory named
-//       exactly like the frontmatter `name`. `npx skills add <url>` eats the same file.
+//       exactly like the frontmatter `name`.
+//
+//   public/.well-known/agent-skills/  what `npx skills add https://unisafe.envelop.is` (and `skills
+//       update`) reads: an Agent Skills Discovery 0.2.0 index pointing at an archive with SKILL.md at its
+//       ROOT — the opposite layout from the claude.ai zip, hence a second archive of the same files. The
+//       `skills` CLI stopped taking a bare zip URL (1.5 answers "No skills found at this URL" for our old
+//       command; task_127). The archive is named by version and the index names it: a stale index cached
+//       beside a newer archive would fail the digest check, which the CLI reports as "no skills" too.
 //
 // STORE-only (no DEFLATE) and a fixed 1980-01-01 timestamp: it is 40 KB of markdown, so compression buys
 // nothing, while zlib-version-dependent bytes would make the published sha256 and the `-latest` alias
@@ -50,11 +57,15 @@ const die = (msg) => {
 // asserts the frontmatter still has this exact shape, so a reformat cannot silently produce an
 // unversioned zip.
 const skillMd = readFileSync(join(src, "SKILL.md"), "utf8");
+// The index repeats `description`; skill.check.ts holds it to a single-line plain scalar, which is the
+// only shape this reads.
 const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(skillMd)?.[1] ?? "";
 const version = /^metadata:\r?\n(?:[ \t]+.*\r?\n)*?[ \t]+version:[ \t]*"?(\d+\.\d+\.\d+)"?/m.exec(
   frontmatter + "\n",
 )?.[1];
 if (!version) die(`no metadata.version in ${SKILL}/SKILL.md frontmatter`);
+const description = /^description:[ \t]*(.+?)[ \t]*$/m.exec(frontmatter)?.[1];
+if (!description) die(`no description in ${SKILL}/SKILL.md frontmatter`);
 if (!new RegExp(`^name:[ \\t]*${SKILL}[ \\t]*$`, "m").test(frontmatter)) {
   die(`frontmatter name is not ${SKILL} — the zip's top-level directory must match it`);
 }
@@ -159,11 +170,30 @@ writeFileSync(join(out, "skills", `${SKILL}-${version}.zip.sha256`), `${sha256} 
 mkdirSync(join(out, ".claude-plugin"), { recursive: true });
 copyFileSync(join(root, ".claude-plugin", "marketplace.json"), join(out, ".claude-plugin", "marketplace.json"));
 
-// A `/.well-known/agent-skills/index.json` (Cloudflare's Agent Skills Discovery RFC) would go here — the
-// data is already computed above (name, version, url, `sha256:` digest). Left out on purpose: draft 0.2.0
-// has no client support yet, so today it would be a third artifact to keep honest for nobody's benefit.
+// Discovery: same files, SKILL.md at the archive root, and an index that names this exact archive.
+const discoveryArchive = zip([
+  { name: "references/", data: Buffer.alloc(0), dir: true },
+  ...FILES.map((rel) => ({ name: rel, data: readFileSync(join(src, rel)) })),
+]);
+const discoveryName = `${SKILL}-${version}.zip`;
+const wellKnown = join(out, ".well-known", "agent-skills");
+mkdirSync(wellKnown, { recursive: true });
+writeFileSync(join(wellKnown, discoveryName), discoveryArchive);
+const index = {
+  $schema: "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  skills: [
+    {
+      name: SKILL,
+      type: "archive",
+      description,
+      url: discoveryName, // relative to the index
+      digest: `sha256:${createHash("sha256").update(discoveryArchive).digest("hex")}`,
+    },
+  ],
+};
+writeFileSync(join(wellKnown, "index.json"), JSON.stringify(index, null, 2) + "\n");
 
 console.log(
   `gen-agent-dist: ${SKILL} ${version} → ${out} (${entries.length} zip entries, ${archive.length} B, ` +
-    `sha256 ${sha256.slice(0, 12)}…) + .claude-plugin/marketplace.json`,
+    `sha256 ${sha256.slice(0, 12)}…) + .claude-plugin/marketplace.json + .well-known/agent-skills`,
 );

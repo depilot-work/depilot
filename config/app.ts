@@ -23,10 +23,17 @@ export const BASE_APP_ID = "6a7acf6d547e633806294085";
 // Agent-skill distribution, generated into public/ by scripts/gen-agent-dist.mjs (npm run prebuild).
 // The marketplace catalog is a copy of the repo-root .claude-plugin/marketplace.json, so a branded
 // `/plugin marketplace add <this url>` resolves to the same git-subdir source as adding the repo itself.
-// The zip is for the clients that can only take a manual upload (claude.ai) and for `npx skills add`.
-// mcp/skill.check.ts asserts both paths against what the generator actually writes.
+// The zip is for the clients that can only take a manual upload (claude.ai). `npx skills add` takes the
+// bare site URL and finds the skill through /.well-known/agent-skills/index.json — current `skills`
+// versions refuse a direct zip URL (task_127). mcp/skill.check.ts asserts these against what the
+// generator actually writes.
 export const PLUGIN_MARKETPLACE_URL = `${SITE_URL}/.claude-plugin/marketplace.json`;
 export const SKILL_ZIP_URL = `${SITE_URL}/skills/envelop-mcp-lp-latest.zip`;
+export const SKILL_INSTALL = `npx skills add ${SITE_URL}`;
+export const SKILL_UPDATE = "npx skills update envelop-mcp-lp";
+// Claude Code: refresh the catalog, then the plugin. Without the first step `update` compares against
+// the catalog it cached at install time and reports nothing new.
+export const PLUGIN_UPDATE = "/plugin marketplace update envelop\n/plugin update unisafe@envelop";
 
 // The hosted read/strategy MCP server. Deliberately NOT rendered as a link anywhere: it speaks
 // JSON-RPC over POST and answers a browser GET with 406, so a click would show a person an error.

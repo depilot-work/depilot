@@ -31,7 +31,7 @@ The split is deliberate: the half that reasons has no key, and the half that has
 
 - Any MCP client, hosted read server: `claude mcp add --transport http envelop-lp-insight https://unisafe.envelop.is/mcp`
 - Claude Code, skill and local server in one: `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop`
-- Codex, Cursor and others: `npx skills add https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip`
+- Codex, Cursor and others: `npx skills add https://unisafe.envelop.is`
 
 ## Links
 - [unisafe app](https://unisafe.envelop.is/): landing page and app.

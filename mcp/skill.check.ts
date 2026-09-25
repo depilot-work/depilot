@@ -148,6 +148,32 @@ check(
   "SKILL.md has a top-level `version:` — not an Agent Skills spec field; put it under `metadata:`",
 );
 
+// Every field above is read by regex, which is exactly why this shipped broken from 1.0.0 to 1.2.0: a
+// `description` with "operator key: allocate" in it reads fine to a regex and is invalid YAML to every
+// real parser — `npx skills` drops the skill and Codex reports the file as broken. So hold each unquoted
+// value to YAML's plain-scalar rules: no ": " or " #" inside, no trailing ":", no leading indicator.
+// Quoted values are left alone — they have their own escaping and the regexes above do not read them.
+for (const [i, line] of frontmatter.split(/\r?\n/).entries()) {
+  const m = /^([ \t]*)([A-Za-z0-9_-]+):[ \t]+(.+?)[ \t]*$/.exec(line);
+  if (!m) continue;
+  const value = m[3];
+  if (/^["']/.test(value)) continue;
+  const bad = /: /.test(value)
+    ? `": " inside`
+    : / #/.test(value)
+      ? `" #" inside (starts a comment)`
+      : /:$/.test(value)
+        ? "a trailing colon"
+        : /^[-?:,[\]{}#&*!|>%@`]/.test(value)
+          ? `a leading "${value[0]}"`
+          : undefined;
+  check(
+    !bad,
+    `SKILL.md frontmatter line ${i + 2} (${m[2]}) is not valid YAML: an unquoted value with ${bad} — ` +
+      `rephrase it or quote the value`,
+  );
+}
+
 const description = /^description:[ \t]*(.+)$/m.exec(frontmatter)?.[1] ?? "";
 check(description.length > 0, "SKILL.md frontmatter has no description");
 check(description.length <= 1024, `SKILL.md description is ${description.length} chars (limit 1024)`);
@@ -349,6 +375,49 @@ try {
   check(
     advertised?.endsWith(marketplaceUrlPath ?? " ") ?? false,
     `SKILL.md metadata.marketplace (${advertised ?? "missing"}) does not end in ${marketplaceUrlPath}`,
+  );
+
+  // The discovery index `npx skills add https://unisafe.envelop.is` reads (task_127). What the `skills`
+  // CLI demands, each of which it reports only as "No skills found": the 0.2.0 $schema, an `archive`
+  // entry whose digest matches the bytes, and SKILL.md at the archive ROOT — not under a directory, the
+  // way the claude.ai zip has it.
+  const indexPath = generated(".well-known/agent-skills/index.json");
+  const index = existsSync(indexPath) ? JSON.parse(readFileSync(indexPath, "utf8")) : undefined;
+  const entry = index?.skills?.[0];
+  check(
+    index?.$schema === "https://schemas.agentskills.io/discovery/0.2.0/schema.json" && index.skills.length === 1,
+    "the generator did not produce a 0.2.0 discovery index with one skill at public/.well-known/agent-skills/index.json",
+  );
+  if (entry) {
+    const archivePath = generated(`.well-known/agent-skills/${entry.url}`);
+    check(
+      entry.name === skillName && entry.type === "archive" && entry.url === `${skillName}-${skillVersion}.zip`,
+      `discovery index entry is ${entry.name}/${entry.type}/${entry.url}, expected ${skillName}/archive/` +
+        `${skillName}-${skillVersion}.zip — a version-named archive, so a stale index never meets new bytes`,
+    );
+    check(entry.description === description, "discovery index description differs from SKILL.md's");
+    if (existsSync(archivePath)) {
+      const bytes = readFileSync(archivePath);
+      check(
+        entry.digest === `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
+        "discovery index digest does not match its archive — the CLI would silently find no skills",
+      );
+      // Central-directory file names of the STORE zip the generator writes.
+      const names: string[] = [];
+      for (let o = bytes.indexOf(0x02014b50 & 0xff); o >= 0 && o < bytes.length - 46; o++) {
+        if (bytes.readUInt32LE(o) !== 0x02014b50) continue;
+        const len = bytes.readUInt16LE(o + 28);
+        names.push(bytes.subarray(o + 46, o + 46 + len).toString("utf8"));
+      }
+      check(names.includes("SKILL.md"), `discovery archive has no root SKILL.md (entries: ${names.join(", ")})`);
+    } else {
+      check(false, `discovery index names ${entry.url}, which the generator did not write`);
+    }
+  }
+  check(
+    /export const SKILL_INSTALL = `npx skills add \$\{SITE_URL\}`;/.test(appConfig),
+    "config/app.ts SKILL_INSTALL is not `npx skills add ${SITE_URL}` — the CLI discovers the skill from the " +
+      "bare host and refuses a URL with a path",
   );
 
   // 10. A published version's bytes are immutable.

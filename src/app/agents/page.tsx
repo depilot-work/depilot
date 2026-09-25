@@ -7,6 +7,9 @@ import {
   MCP_DOCS_URL,
   MCP_HTTP_URL,
   PLUGIN_MARKETPLACE_URL,
+  PLUGIN_UPDATE,
+  SKILL_INSTALL,
+  SKILL_UPDATE,
   SKILL_ZIP_URL,
 } from "@config/app";
 
@@ -33,7 +36,6 @@ export const metadata: Metadata = {
 
 const CLAUDE_HTTP = `claude mcp add --transport http envelop-lp-insight ${MCP_HTTP_URL}`;
 const CODEX_TOML = `[mcp_servers.envelop-lp-insight]\nurl = "${MCP_HTTP_URL}"`;
-const SKILL_INSTALL = `npx skills add ${SKILL_ZIP_URL}`;
 const PLUGIN_INSTALL = `/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}\n/plugin install unisafe@envelop`;
 
 const TOOLS = [
@@ -132,6 +134,11 @@ export default function AgentsPage() {
             </a>{" "}
             and upload it under Skills.
           </div>
+          <CommandCard label="Update the skill later (Codex, Cursor and other agents)" value={SKILL_UPDATE} />
+          <div className="rounded-[13px] border border-line bg-s1 px-4 py-3.5 text-[12.5px] leading-relaxed text-tx2">
+            On claude.ai and Claude Desktop an update is the same download and upload again — the uploaded copy
+            does not refresh itself.
+          </div>
         </div>
       </section>
 
@@ -153,7 +160,8 @@ export default function AgentsPage() {
         </p>
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <CommandCard label="Claude Code — the skill and this server in one plugin" value={PLUGIN_INSTALL} />
-          <div className="rounded-[13px] border border-line bg-s1 px-4 py-3.5 text-[12.5px] leading-relaxed text-tx2">
+          <CommandCard label="Claude Code — update the plugin, then restart" value={PLUGIN_UPDATE} />
+          <div className="rounded-[13px] border border-line bg-s1 px-4 py-3.5 text-[12.5px] leading-relaxed text-tx2 sm:col-span-2">
             Needs Node 20 or newer on the machine where your key lives.{" "}
             <a
               href={MCP_DOCS_URL}

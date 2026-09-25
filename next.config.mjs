@@ -36,6 +36,23 @@ const nextConfig = {
         ],
       },
       {
+        // The discovery index must never outlive the archive it names: only the current version is
+        // hosted, so an index cached past a deploy points at a zip that is gone. Revalidate every time;
+        // the archive itself is named by version and never changes under that name.
+        source: "/.well-known/agent-skills/index.json",
+        headers: [
+          { key: "Cache-Control", value: "no-cache" },
+          { key: "Access-Control-Allow-Origin", value: "*" },
+        ],
+      },
+      {
+        source: "/.well-known/agent-skills/:file(.+\\.zip)",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+          { key: "Access-Control-Allow-Origin", value: "*" },
+        ],
+      },
+      {
         source: "/skills/:file*",
         headers: [
           { key: "Cache-Control", value: "public, max-age=300" },
