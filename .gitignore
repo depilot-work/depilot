@@ -21,6 +21,7 @@ mcp/keystore/
 # second copy is the drift the generator exists to prevent.
 /public/.claude-plugin/
 /public/skills/
+/public/.well-known/agent-skills/
 # ...except the digests. A .sha256 is not a second copy of the skill, it is the RECORD of what was
 # published under a version number, and mcp/skill.check.ts compares against it to enforce the rule that
 # a published version's bytes never change. Untracked, that check only ever ran on the machine that

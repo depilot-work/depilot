@@ -9,7 +9,7 @@
   "plugins": [
     {
       "name": "unisafe",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "description": "Operate Envelop unisafe Uniswap v4 LP managers from your agent: the envelop-mcp-lp skill, the hosted read server (history, operators, pool ranking, move suggestions — no keys) and the local MCP operator server that signs (allocate, recenter, move liquidity, claim fees, reinvest).",
       "author": {
         "name": "Envelop",

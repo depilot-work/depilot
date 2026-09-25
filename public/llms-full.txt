@@ -50,7 +50,7 @@ How to install, by client:
 
 - Any MCP client, hosted read server only — `claude mcp add --transport http envelop-lp-insight https://unisafe.envelop.is/mcp`, or just hand the agent that URL. Nothing to install, nothing that can move money.
 - Claude Code — one plugin brings the skill and the local server, and updates arrive on their own: `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop`.
-- Codex, Cursor and other agents — the skill: `npx skills add https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip`; register the server separately if you want it to act.
+- Codex, Cursor and other agents — the skill: `npx skills add https://unisafe.envelop.is`; register the server separately if you want it to act.
 - claude.ai and Claude Desktop — download https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip and upload it under Skills. The server cannot run there.
 
 ## FAQ
@@ -111,5 +111,5 @@ A: Each Manager is a singleton NFT. Transferring the NFT transfers control of al
 - Envelop (team): https://envelop.is
 - Claude Code plugin marketplace: https://unisafe.envelop.is/.claude-plugin/marketplace.json
 - Hosted MCP server (read and strategy, no install, no keys): https://unisafe.envelop.is/mcp
-- Agent skill zip (claude.ai upload, npx skills add): https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip
+- Agent skill zip (claude.ai / Claude Desktop upload): https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip
 - Skill and MCP server docs: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp

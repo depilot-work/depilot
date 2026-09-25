@@ -26,7 +26,7 @@ it. On Claude Code one plugin brings the skill *and* this server, and keeps them
 Any other agent takes the skill from the hosted zip:
 
 ```bash
-npx skills add https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip
+npx skills add https://unisafe.envelop.is
 ```
 
 Every route, including the ones that do not need npm at all, is in
@@ -276,7 +276,7 @@ version in `SKILL.md`'s `metadata.version` moves.
 |---|---|
 | **Claude Code** (recommended: skill **and** server, auto-updating) | `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop` |
 | Claude Code, straight from git (same plugin, no site involved) | `/plugin marketplace add https://gitlab.com/envelop/protocol-v2/stablelp-ui.git` then `/plugin install unisafe@envelop` |
-| Codex, Cursor, Copilot, Gemini CLI, … | `npx skills add https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip` (add `--agent codex`, `-g` for user scope) |
+| Codex, Cursor, Copilot, Gemini CLI, … | `npx skills add https://unisafe.envelop.is` (add `--agent codex`, `-g` for user scope) |
 | claude.ai / Claude Desktop | download [the zip](https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip), then Skills → Upload. The server cannot run there; the skill still explains the product. |
 | You already install the npm package | `cp -r "$(npm root -g)/@envelop/mcp-lp/plugin/skills/envelop-mcp-lp" ~/.claude/skills/` |
 | From a clone (edits on master picked up live) | `ln -sfn "$PWD/mcp/plugin/skills/envelop-mcp-lp" ~/.claude/skills/envelop-mcp-lp` |
@@ -333,7 +333,8 @@ immutable**: to fix anything in the skill you bump the number, never rewrite a v
 | You installed via | You get a new skill when | You get a new server when |
 |---|---|---|
 | the plugin | the plugin version moves — i.e. on a package release | same moment (the `npx` command refetches) |
-| `npx skills add <zip>` / claude.ai upload | you re-run it after the site deploys | never; the server is a separate install |
+| `npx skills add https://unisafe.envelop.is` | you run `npx skills update envelop-mcp-lp` after the site deploys | never; the server is a separate install |
+| claude.ai / Claude Desktop zip upload | you download and upload the zip again | never; the server is a separate install |
 | `cp -r` from the npm package | you reinstall the package | you reinstall the package |
 | MCP resources (nothing installed) | immediately, always: they are the copy that shipped inside the running server | — |
 

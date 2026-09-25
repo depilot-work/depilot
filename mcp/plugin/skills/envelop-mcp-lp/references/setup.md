@@ -105,10 +105,15 @@ required, nothing is cloned or compiled.
 If the human wants this skill in another agent (Codex, Cursor, Copilot, Gemini CLI):
 
 ```bash
-npx skills add https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip   # add --agent codex, -g for user scope
+npx skills add https://unisafe.envelop.is   # add --agent codex, -g for user scope
 ```
 
-On claude.ai or Claude Desktop it is a manual upload: download that same zip and add it under Skills. The
+To update it later: `npx skills update envelop-mcp-lp`. The command takes the bare site URL — the CLI finds
+the skill through the site's `/.well-known/agent-skills/index.json`; a direct zip URL is refused by current
+`skills` versions.
+
+On claude.ai or Claude Desktop it is a manual upload: download https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip
+and add it under Skills. The
 folder inside is named `envelop-mcp-lp` because the uploader requires the directory name to match — don't
 suggest renaming it. Only the current version is hosted; the archive is the `mcp-v*` git tag and the npm
 tarball. Claude Code users should take the plugin instead (above) — it is the only route that updates itself.

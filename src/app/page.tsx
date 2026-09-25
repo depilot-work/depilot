@@ -7,7 +7,7 @@ import { ManagerTypes } from "@/components/ManagerTypes";
 import { TreasurySection } from "@/components/TreasurySection";
 import { JsonLd, faqSchema, softwareAppSchema } from "@/components/seo/JsonLd";
 import { FAQ_ITEMS } from "@/content/landing";
-import { MCP_DOCS_URL, MCP_HTTP_URL, PLUGIN_MARKETPLACE_URL, SKILL_ZIP_URL } from "@config/app";
+import { MCP_DOCS_URL, MCP_HTTP_URL, PLUGIN_MARKETPLACE_URL, SKILL_INSTALL, SKILL_ZIP_URL } from "@config/app";
 
 // Server-rendered landing: real marketing HTML for crawlers/AI (hero, how-it-works, chains, fees, FAQ,
 // treasury). The wallet-gated app lives on its own route (/app). No "use client" here.
@@ -32,7 +32,6 @@ const HERO_PRODUCTS = [
 // so the two can never drift apart.
 const CLAUDE_CODE_INSTALL = `/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}
 /plugin install unisafe@envelop`;
-const SKILL_INSTALL = `npx skills add ${SKILL_ZIP_URL}`;
 const HOSTED_INSTALL = `claude mcp add --transport http envelop-lp-insight ${MCP_HTTP_URL}`;
 
 export default function HomePage() {

@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.1 — the skill's frontmatter is valid YAML again
+
+Since 1.0.0 the skill's `description` carried two unquoted `: ` ("operator key: allocate…", "no key:
+position…"), which a regex reads happily and every YAML parser rejects. Clients that parse the frontmatter
+properly reported the file as broken or silently dropped the skill — `npx skills` among them. The wording
+is unchanged apart from two semicolons; skill 4.2.1.
+
+- `npm run check:skill` now holds every unquoted frontmatter value to YAML's plain-scalar rules, so this
+  cannot ship again unnoticed.
+- The site publishes an Agent Skills Discovery index at `/.well-known/agent-skills/index.json`. Install the
+  skill with `npx skills add https://unisafe.envelop.is` and update it with `npx skills update
+  envelop-mcp-lp`; the old `npx skills add <zip URL>` is refused by current `skills` versions.
+- No server code changed.
+
 ## 1.2.0 — an operator's range is built on the oracle reference
 
 Since task_054 the manager measures an operator's range midpoint against the oracle reference and
