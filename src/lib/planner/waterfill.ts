@@ -24,6 +24,11 @@ export type WeightedPool = {
   currency0: Address;
   currency1: Address;
   liquidity: bigint; // StateView.getLiquidity; 0n when zero-liquidity or unknown
+  // Value share of currency0 the pool's deposit range asks for at the live price (`rangeShare0`).
+  // Omitted ⇒ ½, the geometric middle of the range. The row builders split by the range, so the fill
+  // must draw each bucket at the same rate or Optimize over-fills the side the range needs less of
+  // and the row blocks on its own plan (task_124).
+  share0?: number;
 };
 
 export const tokensOf = (p: WeightedPool): [string, string] => [
@@ -47,8 +52,8 @@ export function weightsFor(pools: readonly WeightedPool[], hasLiquidity: boolean
 }
 
 /**
- * Balanced max-min water-fill. Each active pool consumes usd/2 of each of its two tokens (the no-swap
- * half/half case the row builders produce when both sides are funded). Mutates `left` (remaining USD
+ * Balanced max-min water-fill. Each active pool consumes `usd·share0` of currency0 and the rest of
+ * currency1 (the no-swap case the row builders produce when both sides are funded). Mutates `left` (remaining USD
  * per lowercased token) and adds into `x` (USD per pool, index-aligned with `pools`).
  */
 export function fillBalanced(
@@ -65,13 +70,14 @@ export function fillBalanced(
     if (idx.length === 0 || W <= 0) break;
 
     // Per-token consumption rate per unit scalar S: sum of (w_p/W) over active pools touching the
-    // token, halved (each pool takes half its USD from each side).
+    // token, times the share of the pool's USD that side supplies.
     const rate: Record<string, number> = {};
     for (const i of idx) {
       const [a, b] = tokensOf(pools[i]);
-      const r = weights[i] / W / 2;
-      rate[a] = (rate[a] ?? 0) + r;
-      rate[b] = (rate[b] ?? 0) + r;
+      const r = weights[i] / W;
+      const s0 = pools[i].share0 ?? 0.5;
+      rate[a] = (rate[a] ?? 0) + r * s0;
+      rate[b] = (rate[b] ?? 0) + r * (1 - s0);
     }
 
     // Largest scalar that keeps every bucket non-negative.

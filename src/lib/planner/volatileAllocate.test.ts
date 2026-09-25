@@ -10,7 +10,7 @@ import {
   freeSaltForRange,
   buildVolatileAllocRow,
 } from "./volatileAllocate";
-import { poolIdOf } from "./allocate";
+import { getSqrtRatioAtTick, poolIdOf } from "./allocate";
 import type { PoolKey, PositionView } from "@/lib/types";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as const;
@@ -80,13 +80,16 @@ describe("planVolatileAllocLeg", () => {
 });
 
 describe("buildVolatileAllocRow (single-USD sizing + balancing pre-swap)", () => {
-  // ETH(18, $2500) / USDC(6, $1) pool.
+  // ETH(18, $2500) / USDC(6, $1) pool. The pool's own price has to agree with the feed: the row
+  // takes its proportion and its amounts from the pool price (task_124), so a fixture pool at raw
+  // price 1 — 10^12 USDC per ETH — would size the ETH side at nothing. Tick −198080 is $2500.05, and
+  // a band centred on it asks for half/half.
   const ethUsdc: PoolKey = { currency0: A, currency1: B, fee: 500, tickSpacing: 10, hooks: ZERO };
   const rowBase = {
     key: ethUsdc,
-    tickLower: -100,
-    tickUpper: 100,
-    sqrtPriceX96: Q96,
+    tickLower: -199080,
+    tickUpper: -197080,
+    sqrtPriceX96: getSqrtRatioAtTick(-198080),
     usd: 1000,
     dec0: 18,
     dec1: 6,
@@ -114,7 +117,8 @@ describe("buildVolatileAllocRow (single-USD sizing + balancing pre-swap)", () =>
     expect(r).not.toBeNull();
     expect(r!.leg.zeroForOne).toBe(true);
     expect(r!.swapShort).toBe("USDC");
-    expect(r!.leg.swapAmountIn).toBe(200_000_000_000_000_000n); // 0.2 ETH
+    // 0.2 ETH, to the rounding of a band centred a fraction of a tick off the price.
+    expect(Number(r!.leg.swapAmountIn) / 2e17).toBeCloseTo(1, 6);
     expect(r!.used1).toBe(0n); // token1 LP side is funded by the swap output, not idle
     expect(r!.used0).toBe(r!.leg.swapAmountIn + r!.lp0); // token0 pays the swap + its LP side
   });
@@ -125,7 +129,7 @@ describe("buildVolatileAllocRow (single-USD sizing + balancing pre-swap)", () =>
     expect(r).not.toBeNull();
     expect(r!.leg.zeroForOne).toBe(false);
     expect(r!.swapShort).toBe("ETH");
-    expect(r!.leg.swapAmountIn).toBe(500_000_000n); // 500 USDC
+    expect(Number(r!.leg.swapAmountIn) / 5e8).toBeCloseTo(1, 6); // 500 USDC, as above
     expect(r!.leg.minAmountOut).toBeGreaterThan(0n); // swap is protected
   });
 

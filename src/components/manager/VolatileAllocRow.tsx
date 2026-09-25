@@ -9,6 +9,10 @@ import { valueUsd } from "@/lib/pricing/usd";
 import type { VolatileRowState } from "@/lib/planner/volatileAllocPlan";
 import type { PoolKey } from "@/lib/types";
 
+// Below this share of the typed figure reaching the position, the row says so out loud. The planner
+// keeps 3% back as a settle buffer, so a healthy row reads 96–97%.
+const DEPLOY_WARN = 0.95;
+
 // One VolatileLPManager leg row (volatile analogue of AllocRow). Sizing lives in buildVolatileAllocRow;
 // this row owns only the USD input + fill-flash and reports a VolatileRowState up. A top-up row is pinned
 // to an existing position's range + salt (RangeMismatch-safe); an open-new row takes the tile's editable
@@ -38,6 +42,7 @@ export function VolatileAllocRow({
   optimizeRun = 0,
   onAmt,
   onChange,
+  poolLiquidity,
 }: {
   poolKey: PoolKey;
   sqrtPriceX96: bigint;
@@ -66,6 +71,7 @@ export function VolatileAllocRow({
   optimizeRun?: number;
   onAmt: (v: string) => void;
   onChange: (state: VolatileRowState | null) => void;
+  poolLiquidity?: bigint;
 }) {
   // A two-sided deposit only balances when the live price is inside the row's range.
   const inRange = tick === undefined ? true : tick >= tickLower && tick < tickUpper;
@@ -91,8 +97,9 @@ export function VolatileAllocRow({
       idle1,
       slippageBps,
       salt,
+      poolLiquidity,
     });
-  }, [usd, inRange, poolKey, tickLower, tickUpper, sqrtPriceX96, price0, price1, idle0, idle1, slippageBps, salt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [usd, inRange, poolKey, tickLower, tickUpper, sqrtPriceX96, price0, price1, idle0, idle1, slippageBps, salt, poolLiquidity]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     onChange(
@@ -175,15 +182,25 @@ export function VolatileAllocRow({
 
       {row && (
         <div className="mt-2 flex flex-wrap items-center gap-2 text-[11.5px] text-tx3">
-          <span>You deploy</span>
-          <span className="num text-tx2">
+          <span>Into the position</span>
+          {/* lp0/lp1 are the amounts of one liquidity figure at the add price — what the pool takes,
+              not a wish the contract trims and hands back to idle (task_124). */}
+          <span className="num text-tx2" title={`${Math.round(row.share0 * 100)}% ${sym0} / ${Math.round((1 - row.share0) * 100)}% ${sym1} by value — the proportion this range needs at the current price`}>
             {fmtAmount(row.lp0, dec0, 2)} {sym0} + {fmtAmount(row.lp1, dec1, 2)} {sym1}
+          </span>
+          <span className="num">
+            ≈ {fmtUsd(row.lpUsd)} · ~{fmtUsd(Math.max(0, usd - row.lpUsd))} stays idle
           </span>
           {row.swapUsd > 0 && (
             <span className="ml-auto inline-flex items-center gap-1.5 rounded-[8px] border border-accent-line bg-accent-soft px-2 py-1 text-[11px] text-accent">
               ⇄ Swap ~{fmtUsd(row.swapUsd)} → {row.swapShort}
             </span>
           )}
+        </div>
+      )}
+      {row && row.lpUsd < DEPLOY_WARN * usd && (
+        <div className="mt-1.5 text-[11px] font-semibold text-warn">
+          ⚠ Only {Math.floor((row.lpUsd / usd) * 100)}% of this amount reaches the position — the rest stays on the manager as idle.
         </div>
       )}
     </div>
