@@ -31,9 +31,12 @@ export const PLUGIN_MARKETPLACE_URL = `${SITE_URL}/.claude-plugin/marketplace.js
 export const SKILL_ZIP_URL = `${SITE_URL}/skills/envelop-mcp-lp-latest.zip`;
 export const SKILL_INSTALL = `npx skills add ${SITE_URL}`;
 export const SKILL_UPDATE = "npx skills update envelop-mcp-lp";
-// Claude Code: refresh the catalog, then the plugin. Without the first step `update` compares against
-// the catalog it cached at install time and reports nothing new.
-export const PLUGIN_UPDATE = "/plugin marketplace update envelop\n/plugin update unisafe@envelop";
+// Claude Code, from the shell: refresh the catalog, then the plugin (there is no in-session `/plugin update
+// <name>` — in a session it is "Update now" in the /plugin panel). Without the first step `update` compares
+// against the catalog cached at install time and reports nothing new. An open session then needs
+// /reload-plugins. Claude Code never auto-updates a third-party marketplace unless the user enables it
+// (task_130).
+export const PLUGIN_UPDATE = "claude plugin marketplace update envelop\nclaude plugin update unisafe@envelop";
 
 // The hosted read/strategy MCP server. Deliberately NOT rendered as a link anywhere: it speaks
 // JSON-RPC over POST and answers a browser GET with 406, so a click would show a person an error.
