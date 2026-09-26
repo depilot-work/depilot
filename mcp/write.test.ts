@@ -455,6 +455,19 @@ describe("proposeMove centres an operator's range on the oracle reference", () =
     expect(mid).toBe(REF_TICK);
   });
 
+  // task_130. A reference between two multiples of the spacing used to be unreachable: the builder
+  // only produced even spacing counts, whose midpoints sit a whole spacing apart, so the default range
+  // was refused by the very bound it exists to satisfy. `REF_TICK + 5` on spacing 10 is that case.
+  it("reaches a reference sitting between two multiples of the spacing", async () => {
+    const offGrid = REF_TICK + 5;
+    const w = writerFor({ owner: OTHER_OWNER, ref: { tick: offGrid, maxMidOffsetBps: 10 } });
+    const res = (await move(w)) as unknown as { plan: { to: { tickLower: number; tickUpper: number } } };
+    const { tickLower, tickUpper } = res.plan.to;
+    expect((tickLower + tickUpper) / 2).toBe(offGrid);
+    expect(tickLower % 10).toBe(0);
+    expect(tickUpper % 10).toBe(0);
+  });
+
   // The owner is not measured against the oracle, so moving their range off the price they are about
   // to trade at would cost them for nothing.
   it("leaves the owner's range on the pool price", async () => {

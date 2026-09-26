@@ -21,11 +21,33 @@ export type RecenterParams = {
 
 export type RecenterInput = Pick<PositionView, "salt" | "key" | "amount0" | "amount1" | "sqrtPriceX96">;
 
-// Snap a tick to the pool's spacing.
-const snap = (tick: number, spacing: number) => Math.round(tick / spacing) * spacing;
+/**
+ * The range of exactly `n` spacings whose midpoint sits closest to `target`.
+ *
+ * Both bounds are multiples of the spacing, so the midpoint is a multiple of HALF of it: an even `n`
+ * lands it on a multiple of the spacing, an odd `n` on the half-offset between two of them. That is
+ * the whole lever this module has for hitting a target midpoint more finely than the grid — see
+ * `defaultRecenterRange`.
+ *
+ * Worked in doubled ticks throughout, so an odd spacing (which puts the midpoint on a half-integer)
+ * stays exact instead of picking up a float. The returned bounds are always integers: for even `n`
+ * the halving is exact, and for odd `n` the doubled span is odd*spacing, which cancels the half.
+ */
+function rangeOfSpacings(
+  n: number,
+  target: number,
+  spacing: number,
+): { lower: number; upper: number; offset: number } {
+  const span = n * spacing;
+  const period = 2 * spacing;
+  const mid2 = Math.round((2 * target - span) / period) * period + span;
+  const lower = (mid2 - span) / 2;
+  return { lower, upper: lower + span, offset: Math.abs(mid2 / 2 - target) };
+}
 
-// Default new range for a recenter: symmetric around the price, keeping the position's current width
-// (snapped to spacing). This re-centers a drifted position without changing how wide it is.
+// Default new range for a recenter: centred on the price, keeping the position's current width
+// (rounded to a whole number of spacings). This re-centers a drifted position without changing how
+// wide it is.
 //
 // `referenceTick` is what an OPERATOR must centre on. Since task_054 the manager compares the midpoint
 // of an operator's range against the oracle reference and rejects anything further than
@@ -40,9 +62,31 @@ export function defaultRecenterRange(
   referenceTick?: number,
 ): { lower: number; upper: number } {
   const width = Math.max(tickSpacing, tickUpper - tickLower);
-  const half = Math.max(tickSpacing, snap(width / 2, tickSpacing));
-  const center = snap(referenceTick ?? curTick, tickSpacing);
-  return { lower: center - half, upper: center + half };
+  const spacings = width / tickSpacing;
+  // The width the caller asked for, in spacings, rounded to an even count — the only count a
+  // symmetric half-width can produce, and what this builder has always returned.
+  const even = Math.max(2, 2 * Math.round(spacings / 2));
+
+  // The owner is measured against nothing, so keep the requested width exactly and centre on the pool
+  // tick. The half-grid below buys precision the owner has no use for, and pays a spacing of width for
+  // it.
+  if (referenceTick === undefined) {
+    const { lower, upper } = rangeOfSpacings(even, curTick, tickSpacing);
+    return { lower, upper };
+  }
+
+  // An operator's midpoint has to land within `maxMidOffsetBps` of the reference. With even counts
+  // alone the reachable midpoints sit a full spacing apart, so the reference can fall half a spacing
+  // from the nearest one — 30 ticks at spacing 60, three times the 10 bps bound — and every range this
+  // builder can produce is refused, though a legal one exists. An odd count offsets the grid by half a
+  // spacing and halves that worst case; it costs one spacing of width, which is the cheaper of the two
+  // (task_130).
+  const odd = Math.max(1, 2 * Math.round((spacings - 1) / 2) + 1);
+  const evenRange = rangeOfSpacings(even, referenceTick, tickSpacing);
+  const oddRange = rangeOfSpacings(odd, referenceTick, tickSpacing);
+  // Ties keep the even count: same distance to the reference, and it is the width already asked for.
+  const { lower, upper } = oddRange.offset < evenRange.offset ? oddRange : evenRange;
+  return { lower, upper };
 }
 
 // Balancing pre-swap for a recenter: after the old position is removed the manager holds its freed
