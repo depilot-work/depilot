@@ -111,15 +111,57 @@ describe("planRecenter", () => {
 describe("defaultRecenterRange — centred on the reference for an operator", () => {
   // A pool that has drifted from the feeds is the case that matters: centring on its tick is what
   // produces a midpoint the manager rejects, and it is also exactly when someone wants to recenter.
-  it("centres on the reference tick when one is given, keeping the width", () => {
+  it("centres on the reference tick when one is given, within a spacing of the width", () => {
     const onPool = defaultRecenterRange(1000, 900, 1100, 60);
     const onRef = defaultRecenterRange(1000, 900, 1100, 60, 400);
-    expect(onRef.upper - onRef.lower).toBe(onPool.upper - onPool.lower);
-    expect((onRef.lower + onRef.upper) / 2).toBe(420); // 400 snapped to spacing 60
+    // The width may give by one spacing to reach the reference — see the coarse-spacing block below.
+    expect(Math.abs(onRef.upper - onRef.lower - (onPool.upper - onPool.lower))).toBeLessThanOrEqual(60);
+    expect((onRef.lower + onRef.upper) / 2).toBe(390); // 400 → the nearest reachable midpoint
     expect((onPool.lower + onPool.upper) / 2).toBe(1020);
   });
 
   it("falls back to the pool tick when there is no reference — the owner's case", () => {
     expect(defaultRecenterRange(1000, 900, 1100, 60, undefined)).toEqual(defaultRecenterRange(1000, 900, 1100, 60));
+  });
+});
+
+// task_130. With even spacing counts alone the reachable midpoints are a whole spacing apart, so on a
+// coarse pool the reference can sit half a spacing from the nearest one and every range the builder
+// produced was refused by `maxMidOffsetBps` — though a legal one existed. An odd count shifts the grid
+// by half a spacing.
+describe("defaultRecenterRange — reaching the reference on a coarse spacing", () => {
+  const midpoint = (r: { lower: number; upper: number }) => (r.lower + r.upper) / 2;
+
+  // The case that produced the finding, taken off Arbitrum: reference 67353, spacing 60, width 2000.
+  // The even-only builder chose [66360, 68400), midpoint 67380 — 27 bps out, against a 10 bps bound.
+  it("reaches a reference that sits between two multiples of the spacing", () => {
+    const r = defaultRecenterRange(67351, 66310, 68310, 60, 67353);
+    expect(r).toEqual({ lower: 66360, upper: 68340 });
+    expect(midpoint(r)).toBe(67350);
+    expect(Math.abs(midpoint(r) - 67353)).toBeLessThanOrEqual(10); // inside maxMidOffsetBps
+  });
+
+  it("never leaves the midpoint further than half a spacing from the reference", () => {
+    for (const spacing of [10, 60, 200]) {
+      for (let ref = 0; ref < 2 * spacing; ref++) {
+        const r = defaultRecenterRange(ref, 0, 2000, spacing, ref);
+        expect(Math.abs(midpoint(r) - ref)).toBeLessThanOrEqual(spacing / 2);
+        expect(r.lower % spacing === 0).toBe(true);
+        expect(r.upper % spacing === 0).toBe(true);
+      }
+    }
+  });
+
+  it("keeps the even count when it is already the closest — the width the caller asked for", () => {
+    // Reference exactly on the grid: the even range is a perfect hit, so nothing is traded away.
+    const r = defaultRecenterRange(67380, 66310, 68310, 60, 67380);
+    expect(midpoint(r)).toBe(67380);
+    expect(r.upper - r.lower).toBe(2040); // 2000 rounded to an even number of spacings
+  });
+
+  it("does not spend width on the half-grid for the owner", () => {
+    const owner = defaultRecenterRange(67353, 66310, 68310, 60);
+    expect(owner.upper - owner.lower).toBe(2040);
+    expect(midpoint(owner) % 60).toBe(0); // owner stays on the spacing grid
   });
 });

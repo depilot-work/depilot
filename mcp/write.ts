@@ -189,7 +189,7 @@ export class Writer {
           `The range ${range.lower}…${range.upper} has its midpoint ${off.toFixed(1)} bps from the oracle reference (tick ${ref.tick}); an operator's range may sit at most ${ref.maxMidOffsetBps} bps from it. ${
             explicit
               ? "Omit tickLower/tickUpper to have the range centred on the reference."
-              : `The pool's tick spacing is ${tickSpacing}, so the midpoint can only land on a multiple of it — no range this operator can build is inside the bound while the reference sits where it does. The owner is not measured against it.`
+              : `The pool's tick spacing is ${tickSpacing}, so a range's midpoint can only land on a multiple of half of it; this is the closest one to the reference and it is still outside the bound. Nothing this operator can build in this pool passes while the reference sits where it does — the owner is not measured against it.`
           }`,
         );
       }
