@@ -160,7 +160,13 @@ export default function AgentsPage() {
         </p>
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <CommandCard label="Claude Code — the skill and this server in one plugin" value={PLUGIN_INSTALL} />
-          <CommandCard label="Claude Code — update the plugin, then restart" value={PLUGIN_UPDATE} />
+          <CommandCard label="Claude Code — update the plugin by hand (in your shell; then /reload-plugins in an open session)" value={PLUGIN_UPDATE} />
+          <div className="rounded-[13px] border border-line bg-s1 px-4 py-3.5 text-[12.5px] leading-relaxed text-tx2 sm:col-span-2">
+            Claude Code does not auto-update third-party marketplaces by default. To get new releases
+            automatically, open <span className="num">/plugin</span> → Marketplaces → envelop → Enable
+            auto-update. The local server itself is fetched fresh by <span className="num">npx</span> on every
+            start.
+          </div>
           <div className="rounded-[13px] border border-line bg-s1 px-4 py-3.5 text-[12.5px] leading-relaxed text-tx2 sm:col-span-2">
             Needs Node 20 or newer on the machine where your key lives.{" "}
             <a

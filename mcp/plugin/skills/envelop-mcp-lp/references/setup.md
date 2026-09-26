@@ -43,12 +43,26 @@ a tool call. Hand them the shortest route for their client, and stay useful mean
 [product.md](product.md) works with no tools at all, and on claude.ai or a phone the server *cannot* be
 installed, so the product half is the whole job (see the constraints above).
 
-**Claude Code — one plugin, skill and both servers together, and it updates itself:**
+**Claude Code — one plugin, skill and both servers together:**
 
 ```
 /plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json
 /plugin install unisafe@envelop
 ```
+
+Claude Code does **not** auto-update a third-party marketplace by default — only Anthropic's own. Turn it
+on once: `/plugin` → **Marketplaces** → `envelop` → **Enable auto-update**. Without that, update by hand —
+in your shell `claude plugin marketplace update envelop` then `claude plugin update unisafe@envelop`, or in
+a session `/plugin marketplace update envelop` then **Update now** on the plugin in `/plugin` → Installed —
+and finish with `/reload-plugins` (no restart needed). Either way a new plugin arrives only when its
+`version` moves, i.e. on a package release.
+
+The local server inside the plugin is different: it is started as `npx -y @envelop/mcp-lp` with no version,
+and `npx` checks the registry on **every start** and fetches a newer release when there is one — so the
+server is current after each reconnect even when the plugin is not. The cost of that check: if the GitLab
+registry is unreachable, the local server does not start at all, even with the package in the npx cache
+(`npm error code ECONNREFUSED` / `ENOTFOUND` in the client's MCP log). That is an outage upstream, not a
+broken install — say so, and suggest retrying later.
 
 (`https://gitlab.com/envelop/protocol-v2/stablelp-ui.git` works as the marketplace too — same catalog, same
 plugin.) It carries the local server's command and the hosted server's URL, so nothing else is needed; if
@@ -116,7 +130,8 @@ On claude.ai or Claude Desktop it is a manual upload: download https://unisafe.e
 and add it under Skills. The
 folder inside is named `envelop-mcp-lp` because the uploader requires the directory name to match — don't
 suggest renaming it. Only the current version is hosted; the archive is the `mcp-v*` git tag and the npm
-tarball. Claude Code users should take the plugin instead (above) — it is the only route that updates itself.
+tarball. Claude Code users should take the plugin instead (above) — with auto-update enabled for the
+`envelop` marketplace it is the only route that keeps the skill current without anyone re-running a command.
 
 If you have a server but no installed copy of this skill, it is also served **as MCP resources** by both
 servers — the same files under two schemes:

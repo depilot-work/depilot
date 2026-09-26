@@ -269,19 +269,20 @@ the deep links for everything only the owner can do in the browser — so the sk
 someone meeting unisafe for the first time, or on a client where the server cannot run). Always install the
 **whole directory** — a lone SKILL.md loses the references.
 
-Pick the row for your client. Only the first one auto-updates; the rest are copies, so re-run them when the
-version in `SKILL.md`'s `metadata.version` moves.
+Pick the row for your client. Only the plugin can update itself, and only once auto-update is switched on
+for its marketplace (below); the rest are copies, so re-run them when the version in `SKILL.md`'s
+`metadata.version` moves.
 
 | Client | Command |
 |---|---|
-| **Claude Code** (recommended: skill **and** server, auto-updating) | `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop` |
+| **Claude Code** (recommended: skill **and** server; enable auto-update, see below) | `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop` |
 | Claude Code, straight from git (same plugin, no site involved) | `/plugin marketplace add https://gitlab.com/envelop/protocol-v2/stablelp-ui.git` then `/plugin install unisafe@envelop` |
 | Codex, Cursor, Copilot, Gemini CLI, … | `npx skills add https://unisafe.envelop.is` (add `--agent codex`, `-g` for user scope) |
 | claude.ai / Claude Desktop | download [the zip](https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip), then Skills → Upload. The server cannot run there; the skill still explains the product. |
 | You already install the npm package | `cp -r "$(npm root -g)/@envelop/mcp-lp/plugin/skills/envelop-mcp-lp" ~/.claude/skills/` |
 | From a clone (edits on master picked up live) | `ln -sfn "$PWD/mcp/plugin/skills/envelop-mcp-lp" ~/.claude/skills/envelop-mcp-lp` |
 
-The plugin route is the one to prefer where it exists: it is the only channel Claude Code updates by
+The plugin route is the one to prefer where it exists: it is the only channel Claude Code can update by
 itself, and it carries `.mcp.json`, so the server is registered in the same step (`npx` resolves
 `@envelop/mcp-lp` through the `@envelop:`-scoped registry flag — no global npm config needed). If you had
 already run `claude mcp add envelop-mcp-lp` by hand, remove one of the two or the tools arrive twice.
@@ -330,9 +331,17 @@ immutable**: to fix anything in the skill you bump the number, never rewrite a v
 
 ### What that means for each install route
 
+Claude Code does **not** auto-update a third-party marketplace by default — only Anthropic's own. Turn it
+on once: `/plugin` → **Marketplaces** → `envelop` → **Enable auto-update**. Without that, update by hand —
+in your shell `claude plugin marketplace update envelop` then `claude plugin update unisafe@envelop`, or in
+a session `/plugin marketplace update envelop` then **Update now** on the plugin in `/plugin` → Installed —
+and finish with `/reload-plugins` (no restart needed). Either way a new plugin arrives only when its
+`version` moves, i.e. on a package release.
+
 | You installed via | You get a new skill when | You get a new server when |
 |---|---|---|
-| the plugin | the plugin version moves — i.e. on a package release | same moment (the `npx` command refetches) |
+| the plugin, auto-update on | the plugin version moves — i.e. on a package release; `/reload-plugins` or the next session applies it | on every server start: `npx -y @envelop/mcp-lp` has no version, so it checks the registry and fetches a newer release |
+| the plugin, auto-update off (Claude Code's default for this marketplace) | you run `claude plugin marketplace update envelop` + `claude plugin update unisafe@envelop` (or **Update now** in `/plugin`), then `/reload-plugins` | same as above — the server does not depend on the plugin version |
 | `npx skills add https://unisafe.envelop.is` | you run `npx skills update envelop-mcp-lp` after the site deploys | never; the server is a separate install |
 | claude.ai / Claude Desktop zip upload | you download and upload the zip again | never; the server is a separate install |
 | `cp -r` from the npm package | you reinstall the package | you reinstall the package |

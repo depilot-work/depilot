@@ -57,8 +57,10 @@ const nextConfig = {
         headers: [
           { key: "Cache-Control", value: "public, max-age=300" },
           // Same reasoning as the catalog: a published skill archive is public by definition, and without
-          // this a browser-side `fetch()` of it fails for no reason anyone can see. (Cloudflare currently
-          // re-writes the max-age here to 14400 via a Cache Rule — origin says 300.)
+          // this a browser-side `fetch()` of it fails for no reason anyone can see. At the edge a Cloudflare
+          // Cache Rule ("agent-skill artifacts…") respects these headers for 2xx and never stores 4xx/5xx —
+          // a deploy's restart window once got a traefik 404 cached here (task_130). The zone's 14400 is the
+          // browser-TTL default, which that rule overrides.
           { key: "Access-Control-Allow-Origin", value: "*" },
         ],
       },

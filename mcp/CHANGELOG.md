@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.1 — the docs stop promising an update that does not happen
+
+The skill and the README said the Claude Code plugin "updates itself". Claude Code auto-updates only
+Anthropic's own marketplaces; for `envelop` it is off until the user enables it (`/plugin` → Marketplaces
+→ envelop → Enable auto-update), and a marketplace cannot turn it on for them. The manual route now ends
+in `/reload-plugins` instead of a restart. Also written down: the local server is fetched fresh by `npx`
+on every start regardless of the plugin, and does not start at all while the GitLab registry is
+unreachable. No server code changed. Skill 4.3.1.
+
 ## 1.3.0 — reads work before the wallet does
 
 A configured server with no operator key refused every tool with `no_wallet`, including the read-only
