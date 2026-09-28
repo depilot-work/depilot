@@ -1,4 +1,4 @@
-import { fetchPool, type PoolStats } from "./pools";
+import { fetchPool, PoolStatsRejected, type PoolStats } from "./pools";
 import { logHealthLine } from "@/lib/server/healthLog";
 
 // Кэширование одной записи пула — в одном месте, потому что мест вызова два.
@@ -87,7 +87,7 @@ export function cachedPoolLoader(
   const log = opts.log ?? logHealthLine;
   return async (chainId, poolId) => {
     const id = poolId.toLowerCase();
-    const wire = await cache<WirePoolStats | null>(
+    const wire = await cache<WirePoolStats | RejectedWire | null>(
       async () => {
         // Отрицательный кэш на сеть, не на пул: отказ индекса общий для всех пулов сети, и страница
         // соседнего пула не должна платить свои 3 с за то, что уже известно.
@@ -98,6 +98,24 @@ export function cachedPoolLoader(
           const p = await fetchImpl(chainId, id);
           return p ? toWirePool(p) : null;
         } catch (e) {
+          // An impossible balance is an ANSWER, not an outage (task_125): the index is up, and its
+          // other pools are fine. So it stays out of the per-chain memory above and is returned —
+          // cached for the full `revalidate` like any answer, which is also what keeps the log line
+          // to one per cache fill — and turned back into the throw `loadPoolView` expects below.
+          if (e instanceof PoolStatsRejected) {
+            log(
+              JSON.stringify({
+                evt: "pool.stats.rejected",
+                t: now(),
+                chainId,
+                poolId: id,
+                reason: e.reason,
+                detail: e.detail,
+                version: process.env.APP_COMMIT || "dev",
+              }),
+            );
+            return { rejected: e.reason, detail: e.detail };
+          }
           const error = asError(e);
           const at = now();
           const logged = recent && at - recent.logged < POOL_FAILURE_LOG_INTERVAL_MS ? recent.logged : at;
@@ -123,9 +141,13 @@ export function cachedPoolLoader(
       [opts.keyPrefix, String(chainId), id],
       { revalidate: opts.revalidate, tags: [`pool-${chainId}-${id}`] },
     )();
+    if (wire && "rejected" in wire) throw new PoolStatsRejected(wire.rejected, wire.detail);
     return wire ? fromWirePool(wire) : null;
   };
 }
+
+/** A rejected record as the cache holds it: plain data, because a thrown error is never cached. */
+type RejectedWire = { rejected: PoolStatsRejected["reason"]; detail: string };
 
 /**
  * The thrown thing as an Error that keeps its name. Not `instanceof Error`: an aborted fetch throws a

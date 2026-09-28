@@ -1,6 +1,6 @@
 # task_125 — Страница пула печатает отрицательный TVL сабграфа как есть: «TVL $-51535231691181.54»
 
-**Статус:** open · **Приоритет:** S3 (контур качества, `quality/findings/2026-09-22-pool-page-prints-a-negative-trillion-tvl.md`) · **Ветка:** `task/125-pool-page-negative-tvl-guard`
+**Статус:** in review (2026-09-28, MR в master) · **Приоритет:** S3 (контур качества, `quality/findings/2026-09-22-pool-page-prints-a-negative-trillion-tvl.md`) · **Ветка:** `task/125-pool-page-negative-tvl-guard`
 **Связано:** task_126 (та же цифра прячет пулы с витрины — фикс там на стороне discovery), task_066/116 (фолбэк страницы на карточку шлюза и память отказа), task_122 (страница уже умеет не печатать поле, которому не верит — комиссию), task_121 (`indexedAt`).
 
 ## Симптом
@@ -52,3 +52,28 @@ $ curl -sS -o page.html -w "%{http_code} %{time_total}s\n" https://unisafe.envel
 4. `docker logs`/`health.ndjson` — `pool.stats.rejected` с `poolId 0x3b1b…` после первого запроса.
 5. `/pool/130/0x3258f413…` (ETH/USDC Unichain, здоровый индекс) — без изменений: TVL из сабграфа, история 14 дней.
 6. `npm run lint && npm run typecheck && npm run coverage && npm run build` зелёные.
+
+## Решение
+
+- `pools.ts`: `impossibleBalance()` — отрицательный `tvlUsd`/`tvlToken0`/`tvlToken1`; `fetchPool` на
+  нём бросает `PoolStatsRejected` (`reason: "impossible-balance"`, `detail` — какие поля и чем).
+  Бросает, а не `null`: `null` — это «пула нет».
+- `poolCache.ts`: отказ правдоподобия — ответ, а не авария индекса. В память отказа сети (task_116)
+  не попадает — соседние пулы той же сети идут в сабграф как обычно; кэшируется на `revalidate`
+  как обычный ответ (данные, не исключение) и пишет `pool.stats.rejected` {t, chainId, poolId,
+  reason, detail, version} в тот же сток, что `pool.fetch.failed`.
+- `poolView.ts`: `PoolView.reason` рядом с `poolError`; третья ветка `feeHistoryUnavailableCopy`
+  («The index reports an impossible balance for this pool …») и `poolUnavailableCopy`;
+  `fmtDayTvl` — «—» для отрицательного дня в таблице. Роут отдаёт `reason`.
+- `format.ts`: `fmtUsd` — `−$…` для отрицательных, `$…B` и `$…T` (`$9280.24M` → `$9.28B`).
+- APR на странице делит только на TVL, который страница готова печатать: отрицательная запись до
+  `PoolCard` не доходит, дневной TVL знаменателем не служит.
+
+Живая проверка (сабграф Ethereum, 2026-09-28, read-only): `0x3b1b…d5b9` → `PoolStatsRejected`
+(`tvlUsd -51535231596431.22, tvlToken0 -51535288451763.91`), view: `pool: null`,
+`reason: "impossible-balance"`, facts из шлюза `tvlUsd 50211041.6`, `apr.source: "gateway"`;
+`0x21c67e77…` → то же по `tvlToken0 -5524.89` при положительном USD; Unichain `0x3258f413…` —
+без изменений (TVL $20.07M из сабграфа, 14 дней, `apr.source: "subgraph"`).
+
+Не сделано здесь: snapshot-тест страницы (для серверного компонента нет обвязки — покрыто юнитами
+копий и `fmtDayTvl`); витрина/discovery — task_126.

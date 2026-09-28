@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { feeHistoryUnavailableCopy, indexAgeNotice, loadPoolView, poolUnavailableCopy } from "@/lib/data/poolView";
-import type { PoolCandidate, PoolStats } from "@/lib/data/pools";
+import { feeHistoryUnavailableCopy, fmtDayTvl, indexAgeNotice, loadPoolView, poolUnavailableCopy } from "@/lib/data/poolView";
+import { PoolStatsRejected, type PoolCandidate, type PoolStats } from "@/lib/data/pools";
 
 // Этот файл существует ради одного класса ошибки: «источник не ответил» не должно превращаться в
 // «страница сломалась». Поэтому тесты проверяют не счастливый путь, а ступени вниз — и то, что
@@ -80,6 +80,33 @@ describe("loadPoolView", () => {
     expect(view.poolError).toMatch(/bad indexers/);
     expect(view.facts?.symbol0).toBe("USDC");
     expect(view.apr).toMatchObject({ pct: 3.5, windowDays: 1, source: "gateway" });
+  });
+
+  // task_125: the index answered USDT/USDS with −51.5T USDT. The card takes the same step down as for
+  // an outage — gateway facts and APR — but names the refusal, so the copy does not say "not answering".
+  it("на невозможном балансе идёт той же дорогой, что отказ, но с причиной, и APR шлюза остаётся", async () => {
+    const view = await loadPoolView(1, POOL_ID, {
+      loadPool: async () => {
+        throw new PoolStatsRejected("impossible-balance", "tvlUsd -51535231691181.54, tvlToken0 -51535292681436.4");
+      },
+      loadGatewayAprs: async () => ({ [POOL_ID.toLowerCase()]: { aprPct: 0.7086, tvlUsd: 50_200_000, symbol0: "USDT", symbol1: "USDS" } }),
+    });
+
+    expect(view.pool).toBeNull();
+    expect(view.reason).toBe("impossible-balance");
+    expect(view.poolError).toMatch(/^impossible-balance: /);
+    expect(view.facts).toMatchObject({ symbol0: "USDT", tvlUsd: 50_200_000 });
+    expect(view.apr).toMatchObject({ pct: 0.7086, source: "gateway" });
+  });
+
+  it("у обычного отказа причины нет — её отсутствие и значит «индекс не ответил»", async () => {
+    const view = await loadPoolView(130, POOL_ID, {
+      loadPool: async () => {
+        throw new Error("bad indexers");
+      },
+      loadGatewayAprs: noAprs,
+    });
+    expect(view.reason).toBeUndefined();
   });
 
   it("работает на сети без сабграфа вовсе: записи нет, ошибки тоже нет", async () => {
@@ -190,6 +217,22 @@ describe("feeHistoryUnavailableCopy", () => {
     expect(feeHistoryUnavailableCopy(true, false)).toMatch(/temporarily unavailable.*not available right now/);
     expect(feeHistoryUnavailableCopy(true, true)).not.toMatch(/has no/);
   });
+
+  it("names an impossible balance instead of an outage (task_125)", () => {
+    const copy = feeHistoryUnavailableCopy(true, true, "impossible-balance");
+    expect(copy).toMatch(/index reports an impossible balance for this pool/);
+    expect(copy).toMatch(/from the explore gateway/);
+    expect(copy).not.toMatch(/not answering/);
+  });
+});
+
+describe("fmtDayTvl (task_125)", () => {
+  it("prints a dash for a negative or non-finite day, the usual figure otherwise", () => {
+    expect(fmtDayTvl(-51535231691042.83)).toBe("—");
+    expect(fmtDayTvl(Number.NaN)).toBe("—");
+    expect(fmtDayTvl(0)).toBe("$0.00");
+    expect(fmtDayTvl(50_200_000)).toBe("$50.20M");
+  });
 });
 
 describe("indexAgeNotice (task_121)", () => {
@@ -209,5 +252,10 @@ describe("poolUnavailableCopy (task_116)", () => {
     expect(poolUnavailableCopy(true)).toContain("index is not answering");
     expect(poolUnavailableCopy(false)).toContain("no V4 analytics index");
     expect(poolUnavailableCopy(true)).not.toContain("Failed");
+  });
+
+  it("says the index answered wrong, not that it is down, on an impossible balance (task_125)", () => {
+    expect(poolUnavailableCopy(true, "impossible-balance")).toContain("impossible balance");
+    expect(poolUnavailableCopy(true, "impossible-balance")).not.toContain("not answering");
   });
 });

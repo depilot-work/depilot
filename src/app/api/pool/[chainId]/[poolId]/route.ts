@@ -27,6 +27,9 @@ import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 //               substitutes its own `error code: 502`), so the code carried nothing the client could
 //               act on, and a real pool below the gateway's cutoff looked exactly like a broken
 //               route. A 502 is now reserved for the route itself failing.
+//   reason    — beside `poolError` when the index answered and its record was refused rather than
+//               failing: "impossible-balance" for a negative TVL or token amount (task_125). Absent
+//               for an outage, so a client can tell "wait a minute" from "this index is wrong".
 //   indexedAt — when the subgraph index last saw the chain (unix s), beside `pool` so a client can
 //               judge the age of the data without digging (task_121).
 
@@ -81,10 +84,10 @@ export async function GET(
 
   // `liquidity` is a bigint in PoolStats and not JSON-serialisable, so it crosses as a string.
   const pool: WirePool = view.pool ? toWirePool(view.pool) : null;
-  const { apr, poolError } = view;
+  const { apr, poolError, reason } = view;
 
   return NextResponse.json(
-    { pool, apr, poolError, indexedAt: view.pool?.indexedAt },
+    { pool, apr, poolError, reason, indexedAt: view.pool?.indexedAt },
     // A failed index is cached for the minute the negative cache holds it, not for the 5 min a
     // good answer gets: the next request after that should find out whether it recovered.
     { headers: { "cache-control": poolError !== undefined ? "public, max-age=60" : "public, max-age=60, stale-while-revalidate=300" } },

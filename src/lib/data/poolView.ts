@@ -1,6 +1,7 @@
 import { resolvePoolApr, type PoolApr } from "@/lib/data/poolApr";
 import type { GatewayPoolFacts } from "@/lib/data/exploreGateway";
-import type { PoolCandidate, PoolStats } from "@/lib/data/pools";
+import { PoolStatsRejected, type PoolCandidate, type PoolStats } from "@/lib/data/pools";
+import { fmtUsd } from "@/lib/format";
 
 // Что вообще известно про один пул — собранное из всех источников, которые могут ответить.
 //
@@ -40,6 +41,11 @@ export type PoolView = {
   apr?: PoolApr;
   /** Сабграф упал, но что-то другое ответило. Не фатально — едет рядом с данными. */
   poolError?: string;
+  /**
+   * Set beside `poolError` when the index DID answer and its record was refused (task_125): the
+   * page must not tell the reader the index is "not answering" when it answered a negative balance.
+   */
+  reason?: PoolStatsRejected["reason"];
 };
 
 export type PoolViewDeps = {
@@ -61,10 +67,12 @@ export async function loadPoolView(
 ): Promise<PoolView> {
   let pool: PoolStats | null = null;
   let poolError: string | undefined;
+  let reason: PoolView["reason"];
   try {
     pool = await deps.loadPool(chainId, poolId);
   } catch (e) {
     poolError = e instanceof Error ? e.message : "pool fetch failed";
+    if (e instanceof PoolStatsRejected) reason = e.reason;
   }
 
   const apr = await resolvePoolApr(chainId, poolId, pool, deps.loadGatewayAprs);
@@ -125,7 +133,7 @@ export async function loadPoolView(
     }
   }
 
-  return { pool, facts, apr, poolError };
+  return reason ? { pool, facts, apr, poolError, reason } : { pool, facts, apr, poolError };
 }
 
 /**
@@ -134,8 +142,12 @@ export async function loadPoolView(
  * not answering. The first is permanent, the second is a source outage, and the card used one
  * wording for both — blaming the chain for a broken index.
  */
-export function feeHistoryUnavailableCopy(indexConfigured: boolean, indexFailed: boolean): string {
+export function feeHistoryUnavailableCopy(indexConfigured: boolean, indexFailed: boolean, reason?: PoolView["reason"]): string {
   const tail = "the fallback source reports only the last 24 hours. TVL and APR above come from that source.";
+  // The third truth (task_125): the index is up and answered, with a balance no pool can have.
+  // "Not answering" would send the reader to wait for a recovery that is not coming.
+  if (reason === "impossible-balance")
+    return "The index reports an impossible balance for this pool (a negative token amount), so its figures and fee history are not shown. TVL and APR above are from the explore gateway, which reports only the last 24 hours.";
   if (!indexConfigured) return `Fee history is unavailable for this chain: it has no V4 analytics index, and ${tail}`;
   return `Fee history is temporarily unavailable: this chain's V4 analytics index is ${indexFailed ? "not answering" : "not available right now"}, and ${tail}`;
 }
@@ -146,10 +158,22 @@ export function feeHistoryUnavailableCopy(indexConfigured: boolean, indexFailed:
  * well exist: on Ethereum the gateway lists the top hundred, and the manager's own pool sat just
  * below that line while the subgraph was red.
  */
-export function poolUnavailableCopy(indexConfigured: boolean): string {
+export function poolUnavailableCopy(indexConfigured: boolean, reason?: PoolView["reason"]): string {
+  if (reason === "impossible-balance")
+    return "This pool cannot be shown: the index reports an impossible balance for it (a negative token amount), and no other source lists it.";
   return indexConfigured
     ? "This pool cannot be shown right now: the chain's V4 analytics index is not answering, and no other source lists it. Try again in a minute."
     : "This pool cannot be shown: the chain has no V4 analytics index, and no other source lists it.";
+}
+
+/**
+ * One day's TVL in the pool page's history table. A negative day is the same accounting error
+ * `fetchPool` refuses at the pool level (task_125), surfacing in a row the pool-level check does not
+ * cover — the current balance can be sane while an older day's is not. "—" is "we do not know", which
+ * is true; "−$51.5T" would be a well-formatted wrong number.
+ */
+export function fmtDayTvl(tvlUsd: number): string {
+  return Number.isFinite(tvlUsd) && tvlUsd >= 0 ? fmtUsd(tvlUsd) : "—";
 }
 
 /** How old the index may be before the pool page says so (seconds). Two hours: a live index is seconds behind. */

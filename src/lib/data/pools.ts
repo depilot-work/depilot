@@ -351,7 +351,42 @@ export type PoolStats = {
   indexedAt?: number;
 };
 
+/**
+ * The index answered, and what it answered cannot be true (task_125). Thrown by `fetchPool` rather
+ * than returned as `null`: `null` means "no such pool", and the page would print "Pool not found."
+ * for a $50M pool. Thrown, it takes the road a failed index already takes into `poolError` — the
+ * gateway card — but `cachedPoolLoader` keeps it out of the per-CHAIN failure memory: one pool's bad
+ * books say nothing about its neighbours, whose figures on the same index are fine.
+ */
+export class PoolStatsRejected extends Error {
+  readonly reason: "impossible-balance";
+  /** Which fields were impossible, with their values — for the log line, not for the reader. */
+  readonly detail: string;
+  constructor(reason: "impossible-balance", detail: string) {
+    super(`${reason}: ${detail}`);
+    this.name = "PoolStatsRejected";
+    this.reason = reason;
+    this.detail = detail;
+  }
+}
+
+/**
+ * Why these stats cannot be printed, or undefined when they can. A pool cannot hold a negative
+ * amount of either token, and TVL is their sum: the official Ethereum V4 subgraph books USDT/USDS
+ * at −51.5 trillion USDT and ETH/USDC at −5,630 ETH (task_125), an accounting error on its side
+ * that the page printed verbatim. The token sides are checked even when the USD sum looks sane —
+ * ETH/USDC's $13.9M is a real-looking number built from a negative leg.
+ *
+ * Not repaired by recomputing from `liquidity`: for a stable pool at spacing 1 without position
+ * ranges that cannot be done, and amount × price does not help when the amount is the broken part.
+ */
+export function impossibleBalance(tvl: { tvlUsd: number; tvlToken0: number; tvlToken1: number }): string | undefined {
+  const bad = (["tvlUsd", "tvlToken0", "tvlToken1"] as const).filter((k) => tvl[k] < 0);
+  return bad.length ? bad.map((k) => `${k} ${tvl[k]}`).join(", ") : undefined;
+}
+
 // Fetch one pool's full stats by poolId. Returns null when no subgraph is configured for the chain.
+// Throws `PoolStatsRejected` when the index's balance for the pool is impossible (see above).
 export async function fetchPool(chainId: number, poolId: string): Promise<PoolStats | null> {
   const url = v4SubgraphUrl(chainId);
   if (!url) return null;
@@ -390,6 +425,14 @@ export async function fetchPool(chainId: number, poolId: string): Promise<PoolSt
   // does not keeps its reported tickSpacing and no fee — the page prints nothing sooner than 0.0625 %.
   const key = verifyPoolKey(p.id, currency0, currency1, Number(p.feeTier), Number(p.tickSpacing), p.hooks as Address);
 
+  const tvl = {
+    tvlUsd: Number(p.totalValueLockedUSD),
+    tvlToken0: Number(p.totalValueLockedToken0),
+    tvlToken1: Number(p.totalValueLockedToken1),
+  };
+  const impossible = impossibleBalance(tvl);
+  if (impossible) throw new PoolStatsRejected("impossible-balance", impossible);
+
   return {
     poolId: p.id as Hex,
     currency0,
@@ -405,9 +448,7 @@ export async function fetchPool(chainId: number, poolId: string): Promise<PoolSt
     tick: Number(p.tick),
     token0Price: Number(p.token0Price),
     token1Price: Number(p.token1Price),
-    tvlUsd: Number(p.totalValueLockedUSD),
-    tvlToken0: Number(p.totalValueLockedToken0),
-    tvlToken1: Number(p.totalValueLockedToken1),
+    ...tvl,
     volumeUsd: Number(p.volumeUSD),
     feesUsd: Number(p.feesUSD),
     txCount: Number(p.txCount),

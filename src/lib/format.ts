@@ -37,7 +37,15 @@ export function stableToUsd(raw: bigint, decimals: number): number {
   return Number(formatUnits(raw, decimals));
 }
 
+// Negatives get a real minus in front of the sign ("−$1.50k"), not "$-1500.00": until task_125 a
+// negative skipped every magnitude branch and printed raw, which is how a broken index's
+// −$51,535,231,691,181 reached the pool page as "$-51535231691181.54". Same U+2212 the callers that
+// negate by hand already use (EarnedBreakdown), so a column reads one way whichever path formed it.
+// B and T exist for the same reason: an all-time volume of $9.28B printed as "$9280.24M".
 export function fmtUsd(n: number): string {
+  if (n < 0) return `−${fmtUsd(-n)}`;
+  if (n >= 1e12) return `$${(n / 1e12).toFixed(1)}T`;
+  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
   if (n >= 1_000_000) return `$${(n / 1_000_000).toFixed(2)}M`;
   if (n >= 1_000) return `$${(n / 1_000).toFixed(2)}k`;
   return `$${n.toFixed(2)}`;
