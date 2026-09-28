@@ -1,7 +1,8 @@
 import { v4SubgraphUrl } from "@config/subgraphs";
 import { GATEWAY_CHAINS } from "@config/discovery";
-import { fetchHooklessPoolsIndexed, type PoolCandidate } from "./pools";
-import { fetchGatewayPools, fetchTopV4Pools } from "./exploreGateway";
+import { tokenPricesUsd } from "@/lib/server/tokenPrices";
+import { fetchHooklessPoolsIndexed, fetchNegativeTvlPoolIds, isV4PoolId, MAX_LP_FEE, type PoolCandidate, type TvlRejection } from "./pools";
+import { fetchGatewayPools, fetchGatewayPoolStats, fetchTopV4Pools, gatewayCandidates, type GatewayPoolStat } from "./exploreGateway";
 
 // Single server-side entry point for hookless V4 pool discovery. Prefers the V4 subgraph (full data,
 // incl. tickSpacing/decimals) and falls back to the Uniswap explore gateway (no API key; covers the
@@ -54,19 +55,8 @@ export type DiscoveryResult = {
 const DEFAULT_FIRST = 50;
 const DEFAULT_MIN_TVL_USD = 1_000;
 
-/**
- * The highest LP fee a listed pool may charge, in PoolKey units (hundredths of a bip; 1 000 000 is
- * 100 %). V4 lets anyone open a pool at any fee up to `LPFeeLibrary.MAX_LP_FEE`, and people do:
- * ETH/CMETH on Ethereum at 999870 (99.987 %) with $67M TVL led the volatile shelf, four USDe/USDC
- * pools on Base at 750000–879900 sat on the STABLE shelf, one of them with a 748 % 24h APR — a
- * single ~$70 swap of which the pool kept $59, annualised over $2.9k of TVL (task_119). Discovery
- * had a floor and a ceiling on TVL and nothing on the fee.
- *
- * 10 % cuts all eleven observed traps (≥ 200000) with no real tier anywhere near it: genuine tiers
- * are ≤ 10000 (1 %), the Base meme pools sit at 20000–30000 (2–3 %). Dynamic-fee pools are hooked
- * and never reach the hookless shelf, so the flag bit is not a concern here.
- */
-export const MAX_LP_FEE = 100_000;
+// MAX_LP_FEE lives in pools.ts since task_126 — the subgraph query filters on it too.
+export { MAX_LP_FEE };
 
 /** Drop the fee traps, and count them where the duty reads `discovery.poolkey.unresolved`. */
 function withoutFeeTraps(chainId: number, source: DiscoveryProbe, pools: PoolCandidate[]): PoolCandidate[] {
@@ -127,9 +117,19 @@ export async function discoverPools(
     try {
       let indexedAt: number | undefined;
       const pools = await probe("subgraph", async () => {
-        const r = await fetchHooklessPoolsIndexed(chainId, { stableOnly, first, minTvlUsd });
+        // Started together: the price map is needed once the rows are in, the gateway list only for
+        // the backfill. The empty catches only mark them handled for the case where the subgraph
+        // throws first; both are awaited below and their failures handled there.
+        const prices = tokenPricesUsd(chainId);
+        prices.catch(() => {});
+        const gateway = gatewayAvailable ? fetchGatewayPoolStats(chainId) : undefined;
+        gateway?.catch(() => {});
+        const r = await fetchHooklessPoolsIndexed(chainId, { stableOnly, first, minTvlUsd, prices });
         indexedAt = r.indexedAt;
-        return r.pools;
+        const backfill = await negativeTvlBackfill(chainId, r.pools, r.rejected, gateway, { minTvlUsd, stableOnly });
+        const pools = [...r.pools, ...backfill].sort((a, b) => (b.tvlUsd ?? 0) - (a.tvlUsd ?? 0)).slice(0, first);
+        logTvlRejected(chainId, r.rejected, backfill, pools.length);
+        return pools;
       });
       if (pools.length > 0 || !gatewayAvailable) return result("subgraph", pools, indexedAt);
     } catch (e) {
@@ -144,6 +144,95 @@ export async function discoverPools(
     return result("gateway", await probe("topV4", () => fetchTopV4Pools(chainId, { first, minTvlUsd, stableOnly })));
   }
   return result("none", []);
+}
+
+/**
+ * How long the shelf waits for the gateway list once its own rows are in. The list was requested
+ * together with the subgraph's, so this is on top of that: ExploreStats is a 7.7 MB answer on
+ * Ethereum, ~1 s on a good hour and ten on a bad one, and the backfill must not turn a healthy
+ * subgraph shelf into a TimeoutError. Past the budget the shelf goes without the backfill, and says so.
+ */
+const BACKFILL_WAIT_MS = 3_000;
+
+function withinBudget<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new DOMException(`no answer in ${ms} ms`, "TimeoutError")), ms);
+  });
+  return Promise.race([p, expired]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * The pools the subgraph holds with a negative token balance, from the gateway (task_126). On
+ * Ethereum these are the largest stable pools of the chain — USDT/USDS $50M, USDC/USDT 10 and 8,
+ * DAI/USDT 68 — and the ETH/USDC 500 pool, whose ETH balance is −5630 in the index. Our valuation
+ * rejects them, and the negative ones below the window are never even read (the index orders them
+ * last), so they are asked about by id: every gateway pool missing from the shelf. The gateway row
+ * carries its own TVL and a key verified against the poolId (task_105) — the same row the fallback
+ * would show. On any failure the shelf goes without them; `discovery.tvl.rejected` still names them.
+ */
+async function negativeTvlBackfill(
+  chainId: number,
+  shelf: PoolCandidate[],
+  rejected: TvlRejection[],
+  gateway: Promise<GatewayPoolStat[]> | undefined,
+  opts: { minTvlUsd: number; stableOnly: boolean },
+): Promise<PoolCandidate[]> {
+  if (!gateway) return [];
+  const lc = (id: string | undefined) => (id ?? "").toLowerCase();
+  const onShelf = new Set(shelf.map((p) => lc(p.poolId)));
+  const judged = new Map(rejected.map((r) => [lc(r.poolId), r.reason]));
+  try {
+    const stats = await withinBudget(gateway, BACKFILL_WAIT_MS);
+    // Ids first, keys later: recovering a key costs ~180 keccaks, and only the backfilled few need one.
+    const ids = stats
+      .filter((p) => p.protocolVersion === "V4" && isV4PoolId(p.id) && !p.hook?.address && !onShelf.has(lc(p.id)))
+      .map((p) => lc(p.id));
+    const negative = await fetchNegativeTvlPoolIds(chainId, ids.filter((id) => !judged.has(id)));
+    const wanted = new Set(ids.filter((id) => judged.get(id) === "negative" || negative.has(id)));
+    if (wanted.size === 0) return [];
+    return gatewayCandidates(chainId, stats, { ...opts, onlyIds: wanted });
+  } catch (e) {
+    console.warn(
+      JSON.stringify({
+        evt: "discovery.tvl.backfill.failed",
+        t: Date.now(),
+        chainId,
+        reason: probeErrorDetail(e),
+        version: process.env.APP_COMMIT || "dev",
+      }),
+    );
+    return [];
+  }
+}
+
+/**
+ * One `discovery.tvl.rejected` line per reason, shaped like `discovery.fee.rejected`: what the shelf
+ * did not show and why. `pools` names the first few, highest in the index's own order, so the duty
+ * can tell "a thin meme pool" from "USDT/USDS". For `negative`, `backfilled` counts the ones the
+ * gateway put back — outside the window too, which is why it can exceed `dropped`.
+ */
+const REJECTED_NAMED = 10;
+function logTvlRejected(chainId: number, rejected: TvlRejection[], backfill: PoolCandidate[], kept: number) {
+  for (const reason of ["unpriced", "negative"] as const) {
+    const rows = rejected.filter((r) => r.reason === reason);
+    const backfilled = reason === "negative" ? backfill.length : 0;
+    if (rows.length === 0 && backfilled === 0) continue;
+    console.warn(
+      JSON.stringify({
+        evt: "discovery.tvl.rejected",
+        t: Date.now(),
+        chainId,
+        source: "subgraph",
+        reason,
+        dropped: rows.length,
+        kept,
+        ...(reason === "negative" ? { backfilled, backfilledPools: backfill.map((p) => `${p.symbol0}/${p.symbol1} ${p.poolId}`) } : {}),
+        pools: rows.slice(0, REJECTED_NAMED).map((r) => `${r.symbol0}/${r.symbol1} ${r.poolId}`),
+        version: process.env.APP_COMMIT || "dev",
+      }),
+    );
+  }
 }
 
 /** `TimeoutError` / `subgraph 502` / the first 120 characters of `bad indexers: {…}`. */

@@ -50,6 +50,9 @@ function mockSubgraph() {
               tickSpacing: "1",
               hooks: "0x0000000000000000000000000000000000000000",
               totalValueLockedUSD: String(TVL),
+              // Since task_126 the shelf values the amounts itself: $1 each, half the TVL per side.
+              totalValueLockedToken0: String(TVL / 2),
+              totalValueLockedToken1: String(TVL / 2),
               token0: { id: USDC, symbol: "USDC", decimals: "6" },
               token1: { id: USDT, symbol: "USDT", decimals: "6" },
               poolDayData: DAYS_USD.map((feesUSD) => ({ feesUSD: String(feesUSD) })),
@@ -69,7 +72,7 @@ afterEach(() => {
 describe("fee APR window, across surfaces", () => {
   it("the wizard and the position card answer the same for one pool", async () => {
     mockSubgraph();
-    const [candidate] = await fetchHooklessPools(UNICHAIN, { stableOnly: true });
+    const [candidate] = await fetchHooklessPools(UNICHAIN, { stableOnly: true, prices: { [USDC]: 1, [USDT]: 1 } });
     const apr = await resolvePoolApr(UNICHAIN, POOL_ID, { tvlUsd: TVL, days: DAYS_USD.map((feesUsd) => ({ feesUsd })) }, async () => ({}));
 
     expect(candidate.aprPct).toBeCloseTo(apr!.pct, 9);
@@ -80,7 +83,7 @@ describe("fee APR window, across surfaces", () => {
 
   it("that number is the last complete day, not today and not the mean", async () => {
     mockSubgraph();
-    const [candidate] = await fetchHooklessPools(UNICHAIN, { stableOnly: true });
+    const [candidate] = await fetchHooklessPools(UNICHAIN, { stableOnly: true, prices: { [USDC]: 1, [USDT]: 1 } });
 
     const dayOnly = (100 / TVL) * 365 * 100;
     const mean = (DAYS_USD.reduce((s, v) => s + v, 0) / DAYS_USD.length / TVL) * 365 * 100;

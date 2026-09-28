@@ -47,14 +47,30 @@ export async function fetchGatewayPools(
   chainId: number,
   opts: { first?: number; minTvlUsd?: number; stableOnly?: boolean } = {},
 ): Promise<PoolCandidate[]> {
+  if (!exploreStatsUrl(chainId)) return [];
+  return gatewayCandidates(chainId, await fetchGatewayPoolStats(chainId), opts);
+}
+
+/** ExploreStats as it comes: every pool of every version, keys unresolved. [] on a non-gateway chain. */
+export type GatewayPoolStat = GwPool;
+export async function fetchGatewayPoolStats(chainId: number): Promise<GatewayPoolStat[]> {
   const url = exploreStatsUrl(chainId);
   if (!url) return [];
-
   const res = await fetch(url, { headers: EXPLORE_HEADERS });
   if (!res.ok) throw new Error(`explore gateway ${res.status}`);
   const json = (await res.json()) as { stats?: { poolStats?: GwPool[] } };
-  const pools = json.stats?.poolStats ?? [];
+  return json.stats?.poolStats ?? [];
+}
 
+/// The hookless V4 pools of an ExploreStats answer as PoolCandidates — the body of
+/// {@link fetchGatewayPools}. `onlyIds` (lowercase poolIds) limits the work to those pools: key
+/// recovery is ~180 keccaks a pool and blocks the event loop for seconds on a whole chain, which the
+/// subgraph shelf's negative-TVL backfill (task_126), needing a handful of rows, must not pay.
+export function gatewayCandidates(
+  chainId: number,
+  pools: GatewayPoolStat[],
+  opts: { first?: number; minTvlUsd?: number; stableOnly?: boolean; onlyIds?: ReadonlySet<string> } = {},
+): PoolCandidate[] {
   const allow = stablecoinsFor(chainId);
   const allowSet = allow ? new Set(allow.map((a) => a.toLowerCase())) : null;
   const minTvl = opts.minTvlUsd ?? 0;
@@ -74,6 +90,7 @@ export async function fetchGatewayPools(
     if (p.protocolVersion !== "V4") continue; // V4-only by protocol tag …
     if (!isV4PoolId(p.id)) continue; // … and by the definitive marker: a V4 poolId is bytes32 (V2/V3 = 20-byte addr)
     if (p.hook?.address) continue; // hookless only ("" / absent)
+    if (opts.onlyIds && !opts.onlyIds.has(p.id.toLowerCase())) continue;
     if (stableOnly && (!isStable(p.token0) || !isStable(p.token1))) continue;
     if ((p.totalLiquidity?.value ?? 0) < minTvl) continue;
 
