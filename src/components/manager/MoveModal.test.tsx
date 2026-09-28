@@ -27,7 +27,7 @@ const dest = (sqrtPriceX96: bigint): ManagerPool => ({
   key: { currency0: DAI, currency1: USDC, fee: 500, tickSpacing: 10, hooks: ZERO },
   sqrtPriceX96,
 });
-const position = positionView({ key: source, tickLower: -100, tickUpper: 100, sqrtPriceX96: Q96 });
+const position = positionView({ key: source, tickLower: -100, tickUpper: 100, sqrtPriceX96: Q96, amount0: 1_000_000n, amount1: 1_000_000n });
 const get = (a: Address) => ({ symbol: a === DAI ? "DAI" : a === USDC ? "USDC" : "USDT", decimals: a === DAI ? 18 : 6 });
 
 function renderModal(pools: ManagerPool[]) {
@@ -64,5 +64,20 @@ describe("MoveModal range seed (task_108)", () => {
     const before = Number(sliders()[0].value);
     fireEvent.change(screen.getByRole("combobox"), { target: { value: (screen.getByRole("combobox") as HTMLSelectElement).options[1].value } });
     expect(Number(sliders()[0].value)).not.toBe(before);
+  });
+});
+
+describe("MoveModal out-of-range source (task_132)", () => {
+  // USDC/USDT out of range downwards: all USDT, no USDC. The only other pool is DAI/USDC — it trades
+  // USDC, which the position holds none of, so a move there would re-deploy nothing and revert.
+  const allUsdt = positionView({ key: source, tickLower: -100, tickUpper: 100, sqrtPriceX96: Q96, amount0: 0n, amount1: 1_000_000n });
+
+  it("offers no destination, says why, and points at recenter", () => {
+    const props = { open: true, onClose: () => {}, position: allUsdt, manager: USDC, chainId: 42161, get, isOwner: true, onMoved: () => {} };
+    render(<MoveModal {...props} pools={[dest(Q96)]} />);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getByText(/holds only USDT/)).toBeTruthy();
+    expect(screen.getByText(/Recenter it inside/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Move liquidity/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

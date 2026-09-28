@@ -9,7 +9,7 @@ import { useMove } from "@/hooks/useMove";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useOracleReference } from "@/hooks/useOracleReference";
 import { midOffsetBps } from "@/lib/oracleReference";
-import { moveDestinations, planMove } from "@/lib/planner/move";
+import { MoveRefused, moveDestinations, planMove, type MoveRefusal } from "@/lib/planner/move";
 import { defaultRecenterRange } from "@/lib/planner/recenter";
 import { fmtAmount, fmtPrice, priceAtTick, tickFromSqrtPriceX96 } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
@@ -54,8 +54,15 @@ export function MoveModal({
   const [upper, setUpper] = useState(0);
   const [slippage, setSlippage] = useState("50");
 
-  const destinations = useMemo(
+  // Pools that share a currency with the position, and of those the ones it would carry something into
+  // right now. They differ when the position is out of range: all of it sits in one currency, and a pool
+  // that trades only the other one would be entered with nothing — a `ZeroLiquidity` revert (task_132).
+  const sharing = useMemo(
     () => (position ? moveDestinations(pools, position.key, poolIdOf) : []),
+    [pools, position],
+  );
+  const destinations = useMemo(
+    () => (position ? moveDestinations(pools, position.key, poolIdOf, position) : []),
     [pools, position],
   );
   const destination = destinations.find((p) => poolIdOf(p.key).toLowerCase() === toPoolId);
@@ -105,10 +112,10 @@ export function MoveModal({
     onClose();
   });
 
-  const plan = useMemo(() => {
-    if (!position || !destination?.sqrtPriceX96 || lower >= upper) return undefined;
+  const planned = useMemo((): { plan?: ReturnType<typeof planMove>; refusal?: MoveRefusal } => {
+    if (!position || !destination?.sqrtPriceX96 || lower >= upper) return {};
     try {
-      return planMove(
+      const plan = planMove(
         position,
         {
           key: destination.key,
@@ -122,13 +129,16 @@ export function MoveModal({
         },
         { slippageBps: Number(slippage) || 50, autoBalance: true },
       );
-    } catch {
-      // The planner refuses impossible moves (nothing to move, a destination that trades neither of the
-      // position's currencies, a balancing swap larger than the position frees). That is a disabled
-      // button with the reason below, not a thrown render.
-      return undefined;
+      return { plan };
+    } catch (e) {
+      // The planner refuses impossible moves (nothing to move, nothing carried into this pool, a
+      // balancing swap larger than the position frees, a range the carried side cannot fill). That is a
+      // disabled button with the reason below, not a thrown render.
+      return { refusal: e instanceof MoveRefused ? e.reason : "zero-liquidity" };
     }
   }, [position, destination, lower, upper, slippage, pools, isOwner, ref.maxSpotDeviationBps]);
+
+  const { plan, refusal } = planned;
 
   if (!position) return null;
 
@@ -165,6 +175,21 @@ export function MoveModal({
         ? { amount: plan.idle1, token: from1 }
         : undefined;
 
+  // Out of range and nothing to carry anywhere: say which currency the position is in, and what to do.
+  const heldOnly =
+    position.amount0 > 0n && position.amount1 === 0n
+      ? from0
+      : position.amount1 > 0n && position.amount0 === 0n
+        ? from1
+        : undefined;
+  const refusalText: Record<MoveRefusal, string> = {
+    "nothing-to-move": "This position has no liquidity to move.",
+    "no-shared-currency": "The destination pool trades neither of this position's currencies.",
+    "nothing-carried": `The position is entirely in ${heldOnly?.symbol ?? "one currency"} right now, and this pool does not trade it — the move would re-deploy nothing and revert.`,
+    "swap-exceeds": "The balancing swap would be larger than what the position frees on that side. Pick a range closer to the pool price.",
+    "zero-liquidity": "What this move carries can't be added to the chosen range — it would mint zero liquidity and revert. Widen the range or centre it on the pool price.",
+  };
+
   return (
     <Modal open={open} onClose={onClose}>
       <div className="flex items-center justify-between border-b border-line px-6 py-4">
@@ -180,7 +205,13 @@ export function MoveModal({
       </div>
 
       <div className="space-y-5 p-6">
-        {destinations.length === 0 ? (
+        {destinations.length === 0 && sharing.length > 0 ? (
+          <Notice>
+            This position is out of range and holds only {heldOnly?.symbol ?? "one of its currencies"}, and none
+            of this manager&apos;s other pools trades it — a move would re-deploy nothing. Recenter it inside
+            its own pool instead: that swaps into the pair and re-opens the range around the price.
+          </Notice>
+        ) : destinations.length === 0 ? (
           <Notice>
             This manager has no other pool that trades {from0.symbol} or {from1.symbol} and has a
             readable price. A move re-deploys what this position frees, so the destination has to share a
@@ -310,6 +341,8 @@ export function MoveModal({
             which is what an operator&apos;s range is measured against.
           </p>
         )}
+
+        {refusal && rangeValid && <Notice tone="danger">{refusalText[refusal]}</Notice>}
 
         {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
 

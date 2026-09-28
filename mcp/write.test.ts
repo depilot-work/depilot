@@ -471,9 +471,19 @@ describe("proposeMove centres an operator's range on the oracle reference", () =
   // The owner is not measured against the oracle, so moving their range off the price they are about
   // to trade at would cost them for nothing.
   it("leaves the owner's range on the pool price", async () => {
-    const res = (await move(writerFor({ owner: SIGNER, ref: { tick: REF_TICK } }))) as unknown as { plan: { to: { tickLower: number; tickUpper: number } } };
+    // Around the price the range wants both sides and the move carries only USDT, so it needs the
+    // balancing swap — without it the add would mint nothing (task_132, next test).
+    const w = writerFor({ owner: SIGNER, ref: { tick: REF_TICK } });
+    const res = (await w.proposeMove({ manager: MANAGER, salt: SALT, toPoolId: poolIdOf(DEST) as Hex, autoBalance: true })) as unknown as { plan: { to: { tickLower: number; tickUpper: number } } };
     const mid = (res.plan.to.tickLower + res.plan.to.tickUpper) / 2;
     expect(mid).toBe(0);
+  });
+
+  // task_132. One side carried, a range straddling the price, no swap: the contract would size zero
+  // liquidity and revert `ZeroLiquidity`. The agent gets a policy answer that says how to fix it.
+  it("refuses a move that would mint zero liquidity, and points at autoBalance", async () => {
+    const w = writerFor({ owner: SIGNER, ref: { tick: REF_TICK } });
+    expect(await reason(() => move(w))).toBe("move_zero_liquidity");
   });
 
   it("refuses an operator's move into a pool the oracle has no feed for", async () => {
