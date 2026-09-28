@@ -16,7 +16,7 @@ import {
   type AllocLeg,
 } from "@/lib/planner/allocate";
 import { freeSaltForRange, planVolatileAllocLeg, positionOnRange, type VolatileAllocLeg } from "@/lib/planner/volatileAllocate";
-import { planMove } from "@/lib/planner/move";
+import { MoveRefused, planMove } from "@/lib/planner/move";
 import { sharesCurrency } from "@/lib/planner/currency";
 import { midOffsetBps } from "@/lib/oracleReference";
 import {
@@ -422,23 +422,38 @@ export class Writer {
           : undefined,
     });
 
-    const params = planMove(
-      pos,
-      {
-        key: target.key,
-        tickLower: range.lower,
-        tickUpper: range.upper,
-        sqrtPriceX96: price.sqrtPriceX96,
-        salt: input.toSalt,
-        liquidity: price.liquidity,
-      },
-      {
-        liquidity: input.liquidity,
-        slippageBps: input.slippageBps ?? this.cfg.policy.defaultSlippageBps,
-        autoBalance: input.autoBalance,
-        preSwap: input.preSwap,
-      },
-    );
+    // The planner refuses moves the contract would revert — above all one that carries nothing the
+    // destination trades (task_132: an out-of-range position, all in the other currency, reverted
+    // `ZeroLiquidity` on chain). Answer that as policy, with the reason, not as an internal error.
+    let params: ReturnType<typeof planMove>;
+    try {
+      params = planMove(
+        pos,
+        {
+          key: target.key,
+          tickLower: range.lower,
+          tickUpper: range.upper,
+          sqrtPriceX96: price.sqrtPriceX96,
+          salt: input.toSalt,
+          liquidity: price.liquidity,
+        },
+        {
+          liquidity: input.liquidity,
+          slippageBps: input.slippageBps ?? this.cfg.policy.defaultSlippageBps,
+          autoBalance: input.autoBalance,
+          preSwap: input.preSwap,
+        },
+      );
+    } catch (e) {
+      if (e instanceof MoveRefused) {
+        const hint =
+          e.reason === "zero-liquidity" && !input.autoBalance
+            ? " Pass autoBalance: true to have the carried side swapped into what the range needs."
+            : "";
+        throw new PolicyError(`move_${e.reason.replace(/-/g, "_")}`, `${e.message}${hint}`);
+      }
+      throw e;
+    }
 
     const spend = sumSpendByToken([
       {

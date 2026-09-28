@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Address, Hex } from "viem";
 import type { PoolKey } from "@/lib/types";
-import { freedForDestination, moveDestinations, planMove, type MoveSource } from "./move";
+import { MoveRefused, carriesInto, freedForDestination, moveDestinations, planMove, type MoveSource } from "./move";
 import { getSqrtRatioAtTick } from "./allocate";
 import { estimateSwapOut } from "./volatileAllocate";
 
@@ -182,7 +182,8 @@ describe("planMove", () => {
   });
 
   it("declares only the shared side, and reports the rest as idle", () => {
-    const p = planMove(source(), { key: SLOT_SHIFTED, tickLower: -60, tickUpper: 60, sqrtPriceX96: AT_PARITY });
+    // A range above the price takes token0 only, so the carried FRAX alone can fill it.
+    const p = planMove(source(), { key: SLOT_SHIFTED, tickLower: 60, tickUpper: 120, sqrtPriceX96: AT_PARITY });
     // FRAX (the source's currency1) is the destination's currency0; USDC does not travel.
     expect(p.add.amount0Desired).toBeGreaterThan(990_000n);
     expect(p.add.amount0Desired).toBeLessThan(1_000_000n);
@@ -202,6 +203,59 @@ describe("planMove", () => {
     );
     expect(p.add.swapAmountIn).toBeGreaterThan(0n);
     expect(p.add.zeroForOne).toBe(true);
+  });
+});
+
+// task_132. The move that reached the chain: an ARB/USDC position gone out of range downwards held only
+// ARB, the destination WBTC/USDC trades only USDC of the two, the add was declared 0/0 and the contract
+// reverted ZeroLiquidity.
+describe("planMove refusals that would otherwise revert on chain (task_132)", () => {
+  const refusal = (fn: () => unknown) => {
+    try {
+      fn();
+      return "planned";
+    } catch (e) {
+      return e instanceof MoveRefused ? e.reason : `other: ${String(e)}`;
+    }
+  };
+
+  it("refuses a destination that trades only the currency the position holds none of", () => {
+    // All USDC (the source's currency0), none of FRAX — and SLOT_SHIFTED trades FRAX, not USDC.
+    const outOfRange = source({ amount0: 1_000_000n, amount1: 0n });
+    expect(
+      refusal(() =>
+        planMove(outOfRange, { key: SLOT_SHIFTED, tickLower: -60, tickUpper: 60, sqrtPriceX96: AT_PARITY }, { autoBalance: true }),
+      ),
+    ).toBe("nothing-carried");
+  });
+
+  it("still plans when the position holds the shared currency", () => {
+    const heldShared = source({ amount0: 0n, amount1: 1_000_000n });
+    const p = planMove(heldShared, { key: SLOT_SHIFTED, tickLower: -60, tickUpper: 60, sqrtPriceX96: AT_PARITY }, { autoBalance: true });
+    expect(p.add.minLiquidity).toBeGreaterThan(0n);
+  });
+
+  it("refuses one carried side into a range around the price without a balancing swap", () => {
+    // The contract mints min(L0, L1); with one side at zero that is zero.
+    expect(
+      refusal(() => planMove(source(), { key: SLOT_SHIFTED, tickLower: -60, tickUpper: 60, sqrtPriceX96: AT_PARITY })),
+    ).toBe("zero-liquidity");
+  });
+
+  it("refuses a carried side the range cannot use at all", () => {
+    // Only FRAX (destination token0) is carried, but a range below the price wants token1 only.
+    expect(
+      refusal(() => planMove(source(), { key: SLOT_SHIFTED, tickLower: -120, tickUpper: -60, sqrtPriceX96: AT_PARITY })),
+    ).toBe("zero-liquidity");
+  });
+});
+
+describe("carriesInto", () => {
+  it("is false when the position holds only the currency the destination does not trade", () => {
+    expect(carriesInto(KEY, { amount0: 5n, amount1: 0n }, SLOT_SHIFTED)).toBe(false);
+  });
+  it("is true once it holds any of the shared one", () => {
+    expect(carriesInto(KEY, { amount0: 5n, amount1: 1n }, SLOT_SHIFTED)).toBe(true);
   });
 });
 
@@ -262,6 +316,14 @@ describe("moveDestinations", () => {
 
   it("is empty when the manager has only the pool the position sits in", () => {
     expect(moveDestinations([pools[0]], key(500), id)).toEqual([]);
+  });
+
+  it("drops a pool the position would carry nothing into, given its current amounts (task_132)", () => {
+    // Holding only currency0 (0x1111…); `shifted` trades currency1 and 0x3333…, so it carries nothing.
+    const held = { amount0: 10n, amount1: 0n };
+    expect(moveDestinations(pools, key(500), id, held).map((p) => p.key.fee)).toEqual([3000]);
+    // Holding some of currency1 keeps it.
+    expect(moveDestinations(pools, key(500), id, { amount0: 10n, amount1: 1n }).map((p) => p.key.fee)).toEqual([3000, 100]);
   });
 
   it("treats an absent pool list as no destinations rather than throwing", () => {

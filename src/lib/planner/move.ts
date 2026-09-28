@@ -1,6 +1,7 @@
 import type { Hex } from "viem";
 import type { ManagerPool, PoolKey, PositionView } from "@/lib/types";
 import { estimateSwapOut, planVolatileAllocLeg, type VolatileAllocLeg } from "./volatileAllocate";
+import { getLiquidityForAmounts, getSqrtRatioAtTick } from "./allocate";
 import { recenterPreSwap } from "./recenter";
 import { sharesCurrency, slotOf } from "./currency";
 
@@ -94,6 +95,37 @@ const FREED_MARGIN_BPS = 50n;
 const shade = (v: bigint) => (v * (10_000n - FREED_MARGIN_BPS)) / 10_000n;
 
 /**
+ * Why `planMove` refused. The UI and the MCP server word it differently — one knows the symbols, the
+ * other talks to an agent — so the reason travels as a code, with a plain message as the fallback.
+ *
+ * `nothing-carried` is the one that reached the chain (task_132): a position gone out of range sits
+ * entirely in one currency, and a destination that does not trade it would be entered with nothing.
+ * The contract sizes the add from the declared amounts, gets zero liquidity, and reverts
+ * `ZeroLiquidity` — the whole unlock with it, gas spent.
+ */
+export type MoveRefusal = "nothing-to-move" | "no-shared-currency" | "nothing-carried" | "swap-exceeds" | "zero-liquidity";
+
+export class MoveRefused extends Error {
+  constructor(
+    readonly reason: MoveRefusal,
+    message: string,
+  ) {
+    super(message);
+    this.name = "MoveRefused";
+  }
+}
+
+/**
+ * Whether moving `held` (the position's current amounts, in the source's slots) into `dest` would
+ * carry anything at all. False is the out-of-range case: all of the position is in the one currency the
+ * destination does not trade.
+ */
+export function carriesInto(source: PoolKey, held: { amount0: bigint; amount1: bigint }, dest: PoolKey): boolean {
+  const c = freedForDestination(source, held.amount0, held.amount1, dest);
+  return c.amount0 > 0n || c.amount1 > 0n;
+}
+
+/**
  * Plan a move of `position` into `destination`.
  *
  * `liquidity` defaults to the whole position: a partial move is legitimate — the contract keeps the
@@ -112,13 +144,16 @@ export function planMove(
   } = {},
 ): MoveParams {
   const liquidity = opts.liquidity ?? position.liquidity;
-  if (liquidity <= 0n) throw new Error("Nothing to move: liquidity must be positive.");
+  if (liquidity <= 0n) throw new MoveRefused("nothing-to-move", "Nothing to move: liquidity must be positive.");
   if (liquidity > position.liquidity) {
-    throw new Error(`Position ${position.salt} holds ${position.liquidity}, cannot move ${liquidity}.`);
+    throw new MoveRefused(
+      "nothing-to-move",
+      `Position ${position.salt} holds ${position.liquidity}, cannot move ${liquidity}.`,
+    );
   }
 
   if (!sharesCurrency(position.key, destination.key)) {
-    throw new Error("The destination pool trades neither of this position's currencies.");
+    throw new MoveRefused("no-shared-currency", "The destination pool trades neither of this position's currencies.");
   }
 
   // A partial move frees that fraction of each side. Integer maths, floor — consistent with shading
@@ -130,6 +165,12 @@ export function planMove(
   // balancing swap is chosen: that swap answers "what does the destination range want", and asking it
   // with the source pool's amounts balances against a pair that is not being entered.
   const carried = freedForDestination(position.key, freed0, freed1, destination.key);
+  if (carried.amount0 === 0n && carried.amount1 === 0n) {
+    throw new MoveRefused(
+      "nothing-carried",
+      "The position currently holds only the currency the destination pool does not trade, so the move would re-deploy nothing.",
+    );
+  }
 
   let preSwap = opts.preSwap;
   if (!preSwap && opts.autoBalance) {
@@ -170,8 +211,27 @@ export function planMove(
       desired0 += out;
     }
     if (desired0 < 0n || desired1 < 0n) {
-      throw new Error("The balancing swap is larger than the position frees on that side.");
+      throw new MoveRefused("swap-exceeds", "The balancing swap is larger than the position frees on that side.");
     }
+  }
+
+  // The contract sizes L from these amounts at the live price and reverts `ZeroLiquidity` on zero. Besides
+  // the nothing-carried case above, that is a carried side the chosen range cannot use — one-sided
+  // range, the other side's currency, no balancing swap to convert it. Same answer: refuse here.
+  const amount0Desired = shade(desired0);
+  const amount1Desired = shade(desired1);
+  const mintable = getLiquidityForAmounts(
+    destination.sqrtPriceX96,
+    getSqrtRatioAtTick(destination.tickLower),
+    getSqrtRatioAtTick(destination.tickUpper),
+    amount0Desired,
+    amount1Desired,
+  );
+  if (mintable === 0n) {
+    throw new MoveRefused(
+      "zero-liquidity",
+      "What this move carries cannot be added to the chosen range — it would mint zero liquidity. Widen or re-centre the range.",
+    );
   }
 
   const add = planVolatileAllocLeg({
@@ -179,8 +239,8 @@ export function planMove(
     tickLower: destination.tickLower,
     tickUpper: destination.tickUpper,
     sqrtPriceX96: destination.sqrtPriceX96,
-    amount0Desired: shade(desired0),
-    amount1Desired: shade(desired1),
+    amount0Desired,
+    amount1Desired,
     slippageBps: opts.slippageBps,
     salt: destination.salt,
     preSwap,
@@ -204,9 +264,15 @@ export function moveDestinations(
   pools: readonly ManagerPool[] | undefined,
   source: PoolKey,
   poolId: (k: PoolKey) => string,
+  /** The position's current amounts. Given, a pool it would carry nothing into is dropped too (task_132). */
+  held?: { amount0: bigint; amount1: bigint },
 ): ManagerPool[] {
   const from = poolId(source).toLowerCase();
   return (pools ?? []).filter(
-    (p) => poolId(p.key).toLowerCase() !== from && !!p.sqrtPriceX96 && sharesCurrency(source, p.key),
+    (p) =>
+      poolId(p.key).toLowerCase() !== from &&
+      !!p.sqrtPriceX96 &&
+      sharesCurrency(source, p.key) &&
+      (!held || carriesInto(source, held, p.key)),
   );
 }
