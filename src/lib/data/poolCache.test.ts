@@ -8,7 +8,7 @@ import {
   toWirePool,
   type CacheWrapper,
 } from "@/lib/data/poolCache";
-import type { PoolStats } from "@/lib/data/pools";
+import { PoolStatsRejected, type PoolStats } from "@/lib/data/pools";
 
 // Смысл этого файла — один тест, «значение, уходящее в кэш, переживает JSON.stringify». Остальные
 // вокруг него. Дефект task_074 состоял ровно в том, что в `unstable_cache` уезжал объект с `bigint`
@@ -174,5 +174,54 @@ describe("cachedPoolLoader — отрицательный кэш отказа и
     );
     await expect(load(1, POOL_ID)).rejects.toThrow();
     expect(JSON.parse(String(log.mock.calls[0][0]))).toMatchObject({ reason: "TimeoutError" });
+  });
+});
+
+// task_125: the index is up and answered a negative balance for ONE pool. That is an answer about
+// that pool, not an outage of the chain's index — the neighbours must keep their subgraph figures.
+describe("cachedPoolLoader — невозможный баланс (task_125)", () => {
+  beforeEach(() => resetPoolFetchFailures());
+
+  it("бросает PoolStatsRejected, пишет pool.stats.rejected и не трогает память отказа сети", async () => {
+    const log = vi.fn();
+    const { cache, cachedValue } = fakeCache();
+    const impl = vi.fn(async () => {
+      throw new PoolStatsRejected("impossible-balance", "tvlToken0 -51535292681436.4");
+    });
+    const load = cachedPoolLoader(cache, { keyPrefix: "pool", revalidate: 300, now: () => 42, log }, impl);
+
+    const err = await load(1, POOL_ID).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PoolStatsRejected);
+    expect((err as PoolStatsRejected).reason).toBe("impossible-balance");
+    expect(recentPoolFetchError(1)).toBeUndefined();
+
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(log.mock.calls[0][0]))).toMatchObject({
+      evt: "pool.stats.rejected",
+      t: 42,
+      chainId: 1,
+      poolId: POOL_ID.toLowerCase(),
+      reason: "impossible-balance",
+      detail: "tvlToken0 -51535292681436.4",
+    });
+    // An answer, so it is cached like one — and must survive the cache's serialisation.
+    expect(JSON.parse(JSON.stringify(cachedValue()))).toEqual({
+      rejected: "impossible-balance",
+      detail: "tvlToken0 -51535292681436.4",
+    });
+  });
+
+  it("соседний пул той же сети идёт наверх и получает свою запись", async () => {
+    const { cache } = fakeCache();
+    const other = "0x" + "ab".repeat(32);
+    const impl = vi.fn(async (_c: number, id: string) => {
+      if (id === POOL_ID.toLowerCase()) throw new PoolStatsRejected("impossible-balance", "tvlUsd -1");
+      return stats({ poolId: id as PoolStats["poolId"] });
+    });
+    const load = cachedPoolLoader(cache, { keyPrefix: "pool", revalidate: 300, log: () => {} }, impl);
+
+    await expect(load(1, POOL_ID)).rejects.toBeInstanceOf(PoolStatsRejected);
+    expect((await load(1, other))?.tvlUsd).toBe(1000);
+    expect(impl).toHaveBeenCalledTimes(2);
   });
 });

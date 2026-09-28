@@ -12,7 +12,7 @@ import { feeAprLast24h, feeAprPct } from "@/lib/valuation";
 import { type PoolStats } from "@/lib/data/pools";
 import { discoverPools } from "@/lib/data/discover";
 import { fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
-import { loadPoolView, type PoolFacts, feeHistoryUnavailableCopy, indexAgeNotice, poolUnavailableCopy } from "@/lib/data/poolView";
+import { loadPoolView, type PoolFacts, type PoolView, feeHistoryUnavailableCopy, fmtDayTvl, indexAgeNotice, poolUnavailableCopy } from "@/lib/data/poolView";
 import { cachedPoolLoader } from "@/lib/data/poolCache";
 import type { PoolApr } from "@/lib/data/poolApr";
 import { e2ePoolView } from "@/lib/server/e2ePoolPage";
@@ -62,13 +62,20 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
       {view.pool ? (
         <PoolCard chainId={chainId} pool={view.pool} />
       ) : view.facts ? (
-        <PartialPoolCard chainId={chainId} poolId={poolId} facts={view.facts} apr={view.apr} indexFailed={!!view.poolError} />
+        <PartialPoolCard
+          chainId={chainId}
+          poolId={poolId}
+          facts={view.facts}
+          apr={view.apr}
+          indexFailed={!!view.poolError}
+          reason={view.reason}
+        />
       ) : view.poolError ? (
         // The index was asked and did not answer, and nothing else knows this pool — a pool below
         // the gateway's cutoff on a chain whose subgraph is red. "Failed to load pool." blamed the
         // page; the page is fine, the source is not (task_116, same fork as task_080).
         <div className="panel p-6 text-muted" data-testid="pool-index-unavailable">
-          {poolUnavailableCopy(chainId in V4_SUBGRAPH_IDS)}
+          {poolUnavailableCopy(chainId in V4_SUBGRAPH_IDS, view.reason)}
         </div>
       ) : (
         <div className="panel p-6 text-muted">Pool not found.</div>
@@ -91,6 +98,7 @@ function PartialPoolCard({
   facts,
   apr,
   indexFailed,
+  reason,
 }: {
   chainId: number;
   poolId: Hex;
@@ -98,6 +106,8 @@ function PartialPoolCard({
   apr?: PoolApr;
   /** The chain's index was asked and did not answer (`poolError`), as opposed to there being none. */
   indexFailed?: boolean;
+  /** …or it answered, and the record was refused (task_125). */
+  reason?: PoolView["reason"];
 }) {
   const explorer = SUPPORTED_CHAINS.find((c) => c.id === chainId)?.blockExplorers?.default?.url;
   // This card was written for chains with no index and became, through task_066, the degraded path
@@ -152,7 +162,7 @@ function PartialPoolCard({
           было», а это другое утверждение: гейтвей отдаёт только сегодняшний объём, дневных точек у
           него нет вовсе. */}
       <div className="panel p-4 text-sm text-muted" data-testid="fee-history-unavailable">
-        {feeHistoryUnavailableCopy(indexConfigured, !!indexFailed)}
+        {feeHistoryUnavailableCopy(indexConfigured, !!indexFailed, reason)}
       </div>
 
       <div className="flex flex-wrap gap-3 text-xs">
@@ -176,6 +186,9 @@ function PoolCard({ chainId, pool }: { chainId: number; pool: PoolStats }) {
 
   // Headline: the last COMPLETE day, the same figure resolvePoolApr serves the manager screens
   // (task_083) — complete by the index's own clock, not by position in the array (task_121).
+  // `pool.tvlUsd` is never negative here: `fetchPool` refuses such a record (task_125), so both APRs
+  // below divide by a TVL the page is willing to print — they used to go "—" on a negative
+  // denominator without saying why, and the day rows' own TVL is not a denominator of either.
   const feeApr = feeAprLast24h(pool.days, pool.tvlUsd, pool.indexedAt);
   // And the fortnight beside it, in the detail grid: one day of fees annualised is a jumpy number,
   // and the fee-bar chart below is exactly the evidence for how jumpy this pool's is.
@@ -254,7 +267,7 @@ function PoolCard({ chainId, pool }: { chainId: number; pool: PoolStats }) {
                   <td className="num p-3">{fmtDate(d.date)}</td>
                   <td className="num p-3 text-right">{fmtUsd(d.volumeUsd)}</td>
                   <td className="num p-3 text-right text-muted">{fmtUsd(d.feesUsd)}</td>
-                  <td className="num p-3 text-right text-muted">{fmtUsd(d.tvlUsd)}</td>
+                  <td className="num p-3 text-right text-muted">{fmtDayTvl(d.tvlUsd)}</td>
                 </tr>
               ))}
             </tbody>

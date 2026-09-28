@@ -11,7 +11,9 @@ import {
   fetchHooklessPools,
   fetchHooklessPoolsIndexed,
   fetchPool,
+  impossibleBalance,
   isV4PoolId,
+  PoolStatsRejected,
 } from "./pools";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { NATIVE_ADDRESS } from "@/lib/types";
@@ -401,6 +403,14 @@ describe("fetchHooklessPools", () => {
   });
 });
 
+describe("impossibleBalance (task_125)", () => {
+  it("accepts zero and positive balances, names every negative field", () => {
+    expect(impossibleBalance({ tvlUsd: 0, tvlToken0: 0, tvlToken1: 0 })).toBeUndefined();
+    expect(impossibleBalance({ tvlUsd: 1, tvlToken0: 1, tvlToken1: 1 })).toBeUndefined();
+    expect(impossibleBalance({ tvlUsd: -1, tvlToken0: 1, tvlToken1: -2 })).toBe("tvlUsd -1, tvlToken1 -2");
+  });
+});
+
 describe("fetchPool", () => {
   it("returns null when no subgraph key is configured", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "");
@@ -474,6 +484,41 @@ describe("fetchPool", () => {
     token0: { id: USDC, symbol: "USDC", decimals: "6" },
     token1: { id: USDT, symbol: "USDT", decimals: "6" },
     poolDayData: [],
+  });
+
+  // task_125: the official Ethereum V4 subgraph, 2026-09-22 — USDT/USDS booked at −51.5T USDT, and
+  // ETH/USDC at −5,630 ETH behind a sane-looking $13.9M.
+  it("refuses a negative token balance as impossible-balance, not as a missing pool", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    mockFetch({
+      data: {
+        pool: {
+          ...poolRow(POOL_ID, "100", "1"),
+          totalValueLockedUSD: "-51535231691181.54",
+          totalValueLockedToken0: "-51535292681436.4",
+          totalValueLockedToken1: "61041151.33",
+        },
+      },
+    });
+    const err = await fetchPool(1, POOL_ID).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PoolStatsRejected);
+    expect((err as PoolStatsRejected).reason).toBe("impossible-balance");
+    expect((err as PoolStatsRejected).detail).toBe("tvlUsd -51535231691181.54, tvlToken0 -51535292681436.4");
+  });
+
+  it("refuses a negative token side even when the USD total looks plausible", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    mockFetch({
+      data: {
+        pool: {
+          ...poolRow(POOL_ID, "100", "1"),
+          totalValueLockedUSD: "13866795.77",
+          totalValueLockedToken0: "-5630.377995902744",
+          totalValueLockedToken1: "29209943.22",
+        },
+      },
+    });
+    await expect(fetchPool(1, POOL_ID)).rejects.toThrow(/^impossible-balance: tvlToken0 -5630/);
   });
 
   it("recovers the PoolKey fee when feeTier is an effective fee (625 → 500/10)", async () => {

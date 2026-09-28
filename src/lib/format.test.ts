@@ -11,7 +11,17 @@ describe("fmtUsd", () => {
     [1_500, "$1.50k"],
     [2_500_000, "$2.50M"],
     [0, "$0.00"],
+    // task_125: the magnitudes a real all-time volume reaches, and the ones only a broken index does.
+    [9_280_240_000, "$9.28B"],
+    [5.15e13, "$51.5T"],
+    [-5.15e13, "−$51.5T"],
+    [-1_500, "−$1.50k"],
+    [-0.5, "−$0.50"],
   ])("%d → %s", (n, out) => expect(fmtUsd(n)).toBe(out));
+
+  it("never prints the sign after the dollar", () => {
+    expect(fmtUsd(-51535231691181.54)).not.toContain("$-");
+  });
 });
 
 describe("fmtAmount — trailing-zero trim + dp clamp", () => {
