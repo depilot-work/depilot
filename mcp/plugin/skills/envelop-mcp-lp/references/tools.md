@@ -88,6 +88,12 @@ history — are exactly the ones that moved to the hosted service, where an inde
 
 All five return: `intentId`, `op`, `manager`, `managerType`, `functionName`, `estimatedGas`,
 `createdBlock`, `ttlBlocks`, `executeEnabled`, a decoded `plan`, `spendByToken`, and a `next` line.
+`warnings` appears when the simulation passed but the gas estimate did not come back (`estimatedGas` is
+then `null`); `execute_*` estimates again before sending and refuses with `send_reverted` if that reverts.
+It also appears, for an operator, when a pre-swap is expected to realize at or past the oracle's
+`maxDeviationBps` below fair value — pool fee, price impact and the pool's offset from the reference
+together (on a 1% pool the fee alone is the whole 100 bps budget). The simulation passed, but one block of
+drift can turn it into `PriceOutOfBounds`; tell the human, and prefer a smaller swap or a deeper pool.
 Show the human the `plan` before executing.
 
 **`propose_allocate`** — `chainId`, `manager`, `legs[]` (1…`maxLegsPerCall`, default max 8),
@@ -100,15 +106,18 @@ Each leg:
 |---|---|---|
 | `currency0`, `currency1`, `fee`, `tickSpacing` | yes | — |
 | `hooks` | no | zero address |
-| `tickLower`, `tickUpper` | no | a band of ±`tickSpacing * 100` around the spacing-snapped live tick |
+| `tickLower`, `tickUpper` | no | **Volatile:** a band of ±`tickSpacing * 100` around the spacing-snapped live tick. For an **operator** the band is centred on the oracle reference instead (the manager measures an operator's range midpoint against it) and may be one spacing wider to reach it. Both or neither, ordered, multiples of `tickSpacing` — else `invalid_range`. **Stable:** omit them. The manager mints at the range fixed for the pool at creation, which the plan's `tickLower`/`tickUpper` show; other ticks are refused with `stable_range_fixed`. When no read could name that range the plan shows `null` and the leg carries no `minLiquidity` floor |
 | `amount0Desired`, `amount1Desired` | yes | — (raw base units, strings) |
-| `slippageBps` | no | `policy.defaultSlippageBps` (50) |
+| `slippageBps` | no | `policy.defaultSlippageBps` (50). **Stable:** bounds the pre-swap only; the no-swap `minLiquidity` floor tolerates at most 5 bps of price (a smaller `slippageBps` tightens it, a larger one does not loosen it) — for the owner that floor is the add's only price guard |
 | `salt` | no | Volatile only — override the deterministic range salt to open a second position at the same range |
-| `preSwap` | no | `{ zeroForOne, swapAmountIn }` — goes through the oracle guard |
+| `preSwap` | no | `{ zeroForOne, swapAmountIn }` — goes through the oracle guard. One the pool cannot absorb within the leg's price limit (or, for an operator, the oracle's spot bound) is refused with `pre_swap_too_large` |
 
 **`propose_recenter`** (Volatile only) — `chainId`, `manager`, `salt`, `newTickLower?`, `newTickUpper?`,
-`slippageBps?`, `autoBalance?`, `preSwap?`. Pass **both** ticks or neither: supplying just one silently
-falls back to auto-centering on the live price at the current width.
+`slippageBps?`, `autoBalance?`, `preSwap?`. Pass **both** ticks or neither: one alone is refused with
+`invalid_range`, as are unordered or off-grid ticks. `autoBalance` sizes the balancing
+swap under the leg's price limit and, for an operator, under the oracle's spot bound; when it had to cut
+the swap the plan says `swapClamped: true` — the new range is only partly rebalanced, and another
+recenter finishes the job. `propose_move` reports the same flag.
 
 **`propose_move`** (Volatile only) — `chainId`, `manager`, `salt`, `toPoolId`, `tickLower?`,
 `tickUpper?`, `liquidity?`, `toSalt?`, `slippageBps?`, `autoBalance?`, `preSwap?`.
@@ -139,7 +148,7 @@ what `recenter` is for.
 
 **`propose_claim_fees`** — `chainId`, `manager`, `salt`. No swap, no oracle needed.
 
-**`propose_reinvest`** (Stable only) — `chainId`, `manager`, `salt`, `slippageBps?`.
+**`propose_reinvest`** (Stable only) — `chainId`, `manager`, `salt`, `slippageBps?` (the floor's price band, capped at 5 bps as on a Stable allocate leg).
 
 `spendByToken` populates for **every** operation, and `policy.maxAmountPerTx` therefore bites on all of
 them. What it measures is **how much moves in one transaction**, not how much leaves the manager — an
@@ -150,15 +159,16 @@ somewhere else.
 | Operation | What is counted |
 |---|---|
 | `allocate` | the deposit per side, plus any pre-swap input |
-| `recenter` | the position's whole principal, plus any rebalancing swap |
-| `move` | what is declared into the destination, plus any pre-swap |
+| `recenter` | the position's whole principal (the rebalancing swap sells part of it, so it is not added again) |
+| `move` | the principal the source position frees — the same measure as recenter, so a full move and a recenter of one position weigh the same |
 | `claim_fees`, `reinvest` | the accrued fees being collected or compounded |
 
 ## Execute
 
 `execute_allocate` / `execute_recenter` / `execute_move` / `execute_claim_fees` / `execute_reinvest` — a single param,
 `intentId`. Re-simulates at the current block, re-checks the manager whitelist, chain, amount caps and
-rate limit, then broadcasts.
+rate limit, then broadcasts. A revert in the send's own gas estimate (the state moved after the
+re-simulation) comes back as `send_reverted`: nothing was sent and the id is dropped, so re-propose.
 
 Returns `{ chainId, op, manager, txHash, status, blockNumber, gasUsed, events }`. `status: "reverted"`
 means it landed and failed; `status: "pending"` means the receipt didn't arrive within 120 s — report the

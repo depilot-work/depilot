@@ -2,24 +2,26 @@ import { describe, expect, it } from "vitest";
 import type { Address, Hex } from "viem";
 import type { PoolKey } from "@/lib/types";
 import { MoveRefused, carriesInto, freedForDestination, moveDestinations, planMove, type MoveSource } from "./move";
-import { getSqrtRatioAtTick } from "./allocate";
+import { getLiquidityForAmounts, getSqrtRatioAtTick, sqrtPriceAfterSwap } from "./allocate";
 import { estimateSwapOut } from "./volatileAllocate";
+import { COMPOSITION_DRIFT_BPS } from "./constants";
+import { ARB_USDC, ARB_USDT, ZERO } from "@/test/fixtures";
 
-const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
-const FRAX = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address;
+// 0xFd08… was named FRAX here and USDT elsewhere; it is Arbitrum's USD₮0 (the audit's M10).
+const USDC = ARB_USDC;
+const USDT = ARB_USDT;
 const OTHER = "0xffffffffffffffffffffffffffffffffffffffff" as Address;
-const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 
 const KEY: PoolKey = {
   currency0: USDC,
-  currency1: FRAX,
+  currency1: USDT,
   fee: 500,
   tickSpacing: 60,
   hooks: ZERO,
 };
 
-// Shares FRAX with KEY, but FRAX is its currency0 — the case a slot-wise copy gets wrong silently.
-const SLOT_SHIFTED: PoolKey = { currency0: FRAX, currency1: OTHER, fee: 500, tickSpacing: 60, hooks: ZERO };
+// Shares USDT with KEY, but USDT is its currency0 — the case a slot-wise copy gets wrong silently.
+const SLOT_SHIFTED: PoolKey = { currency0: USDT, currency1: OTHER, fee: 500, tickSpacing: 60, hooks: ZERO };
 // Shares nothing with KEY.
 const FOREIGN: PoolKey = {
   currency0: "0x1111111111111111111111111111111111111111" as Address,
@@ -54,7 +56,7 @@ describe("freedForDestination", () => {
   });
 
   it("follows the shared currency into the slot it occupies at the destination", () => {
-    // FRAX is the source's currency1 and the destination's currency0.
+    // USDT is the source's currency1 and the destination's currency0.
     expect(freedForDestination(KEY, 10n, 20n, SLOT_SHIFTED)).toEqual({
       amount0: 20n,
       amount1: 0n,
@@ -94,8 +96,9 @@ describe("planMove", () => {
     const p = planMove(source(), { key: KEY, tickLower: -60, tickUpper: 60, sqrtPriceX96: AT_PARITY });
     expect(p.add.amount0Desired).toBeLessThan(1_000_000n);
     expect(p.add.amount1Desired).toBeLessThan(1_000_000n);
-    // Short by basis points, not by a meaningful slice of the position.
-    expect(p.add.amount0Desired).toBeGreaterThan(990_000n);
+    // Short by exactly the composition-drift margin withdraw holds back for the same stale read
+    // (the audit's U8; it was the 50 bps slippage figure) — basis points, not a slice of the position.
+    expect(p.add.amount0Desired).toBe((1_000_000n * BigInt(10_000 - COMPOSITION_DRIFT_BPS)) / 10_000n);
   });
 
   it("frees a proportional slice on a partial move", () => {
@@ -182,18 +185,17 @@ describe("planMove", () => {
   });
 
   it("declares only the shared side, and reports the rest as idle", () => {
-    // A range above the price takes token0 only, so the carried FRAX alone can fill it.
+    // A range above the price takes token0 only, so the carried USDT alone can fill it.
     const p = planMove(source(), { key: SLOT_SHIFTED, tickLower: 60, tickUpper: 120, sqrtPriceX96: AT_PARITY });
-    // FRAX (the source's currency1) is the destination's currency0; USDC does not travel.
-    expect(p.add.amount0Desired).toBeGreaterThan(990_000n);
-    expect(p.add.amount0Desired).toBeLessThan(1_000_000n);
+    // USDT (the source's currency1) is the destination's currency0; USDC does not travel.
+    expect(p.add.amount0Desired).toBe((1_000_000n * BigInt(10_000 - COMPOSITION_DRIFT_BPS)) / 10_000n);
     expect(p.add.amount1Desired).toBe(0n);
     expect(p.idle0).toBe(1_000_000n);
     expect(p.idle1).toBe(0n);
   });
 
   // Guards the ordering: the balancing swap answers "what does the destination range want", so it has
-  // to see the re-labelled amounts. Fed the source's slots instead, an all-FRAX position looks like it
+  // to see the re-labelled amounts. Fed the source's slots instead, an all-USDT position looks like it
   // already holds the token1 this range wants and no swap is planned at all.
   it("auto-balances from the re-labelled amounts, not the source's slots", () => {
     const p = planMove(
@@ -220,7 +222,7 @@ describe("planMove refusals that would otherwise revert on chain (task_132)", ()
   };
 
   it("refuses a destination that trades only the currency the position holds none of", () => {
-    // All USDC (the source's currency0), none of FRAX — and SLOT_SHIFTED trades FRAX, not USDC.
+    // All USDC (the source's currency0), none of USDT — and SLOT_SHIFTED trades USDT, not USDC.
     const outOfRange = source({ amount0: 1_000_000n, amount1: 0n });
     expect(
       refusal(() =>
@@ -243,7 +245,7 @@ describe("planMove refusals that would otherwise revert on chain (task_132)", ()
   });
 
   it("refuses a carried side the range cannot use at all", () => {
-    // Only FRAX (destination token0) is carried, but a range below the price wants token1 only.
+    // Only USDT (destination token0) is carried, but a range below the price wants token1 only.
     expect(
       refusal(() => planMove(source(), { key: SLOT_SHIFTED, tickLower: -120, tickUpper: -60, sqrtPriceX96: AT_PARITY })),
     ).toBe("zero-liquidity");
@@ -328,5 +330,46 @@ describe("moveDestinations", () => {
 
   it("treats an absent pool list as no destinations rather than throwing", () => {
     expect(moveDestinations(undefined, key(500), id)).toEqual([]);
+  });
+});
+
+// The audit's R3. The add is sized by the contract at the price the move's own pre-swap leaves, but
+// the floor used to be measured only around spot — so a move into a thin pool reverted
+// MinLiquidityNotMet on nothing but its own swap. With the destination's liquidity the leg aims the
+// floor at the post-swap price too.
+describe("planMove floors the add at the price its own pre-swap leaves (R3)", () => {
+  const DEST: PoolKey = { ...KEY, fee: 3000 };
+  const [lo, hi] = [-120, 120];
+  const sqrtA = getSqrtRatioAtTick(lo);
+  const sqrtB = getSqrtRatioAtTick(hi);
+  // ~0.2e6 of token0 into 5e7 of liquidity moves the price ~−80 bps: inside the ±100 bps the swap's own
+  // limit allows at 50 bps of √P, and far outside the ±50 bps band the floor used to cover.
+  const thin = 50_000_000n;
+  const preSwap = { zeroForOne: true, swapAmountIn: 200_000n };
+  const pos = source({ amount0: 1_200_000n, amount1: 800_000n });
+  const dest = { key: DEST, tickLower: lo, tickUpper: hi, sqrtPriceX96: AT_PARITY };
+  const afterSwap = sqrtPriceAfterSwap(AT_PARITY, thin, true, (preSwap.swapAmountIn * 997n) / 1000n);
+  const minted = (p: ReturnType<typeof planMove>) =>
+    getLiquidityForAmounts(afterSwap, sqrtA, sqrtB, p.add.amount0Desired, p.add.amount1Desired);
+
+  it("used to demand more than the add mints after the swap", () => {
+    const blind = planMove(pos, dest, { preSwap });
+    expect(minted(blind)).toBeLessThan(blind.add.minLiquidity);
+  });
+
+  it("clears the floor once the destination's liquidity is known", () => {
+    const aimed = planMove(pos, { ...dest, liquidity: thin }, { preSwap });
+    expect(minted(aimed)).toBeGreaterThanOrEqual(aimed.add.minLiquidity);
+    // …and is still a floor, not a waiver.
+    expect(aimed.add.minLiquidity).toBeGreaterThan(0n);
+  });
+
+  it("reports a cut auto-balance instead of sending one the pool cannot absorb", () => {
+    const one = source({ amount0: 2_000_000n, amount1: 0n });
+    const deep = planMove(one, { ...dest, liquidity: 10n ** 15n }, { autoBalance: true });
+    const shallow = planMove(one, { ...dest, liquidity: thin }, { autoBalance: true });
+    expect(deep.swapClamped).toBe(false);
+    expect(shallow.swapClamped).toBe(true);
+    expect(shallow.add.swapAmountIn).toBeLessThan(deep.add.swapAmountIn);
   });
 });

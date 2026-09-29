@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
+import { ContractFunctionRevertedError, encodeErrorResult } from "viem";
 import { friendlyError } from "./errors";
+import { REVERT_ABI } from "./revertAbi";
 import {
   StableLPManagerAbi,
   VolatileLPManagerAbi,
@@ -156,9 +158,10 @@ describe("friendlyError — the mapped custom errors still exist on-chain", () =
     "InsufficientBalance",
   ];
 
-  // Reverts that reach us from outside our own contracts (Uniswap v4's PoolManager, generic auth
-  // modifiers). We still translate them, but there is no ABI of ours to check them against.
-  const EXTERNAL = ["CurrencyNotSettled", "Unauthorized"];
+  // Reverts that reach us from outside our own contracts (Uniswap v4's PoolManager, the PositionMath
+  // library, a generic `Unauthorized()` some modifier may throw). No synced ABI declares them; the
+  // ones a manager call can actually surface are hand-listed in REVERT_ABI (src/lib/revertAbi.ts).
+  const EXTERNAL = ["CurrencyNotSettled", "PriceLimitAlreadyExceeded", "InvalidTickRange", "TickOutOfRange", "TickNotMultipleOfSpacing", "Unauthorized"];
 
   // The ABIs are `as const`, so each entry is its own literal type: narrow by the discriminant and let
   // TS pick the error members itself. A hand-written type predicate does not typecheck against that
@@ -175,5 +178,64 @@ describe("friendlyError — the mapped custom errors still exist on-chain", () =
 
   it.each([...OURS, ...EXTERNAL])("%s resolves to real copy", (name) => {
     expect(friendlyError(new Error(`execution reverted: ${name}()`))).not.toBe("Something went wrong. Please try again.");
+  });
+});
+
+// The other direction (audit 2026-09, U1/M11). The list above proves every name we translate exists;
+// this proves every error a manager write can revert with is either translated or deliberately left on
+// the fallback. The old check merged four ABIs and so could not see that the one decoding actually ran
+// against was missing the oracle's errors.
+describe("friendlyError — every revert in REVERT_ABI is accounted for", () => {
+  // Kept in step with the "Deliberately NOT mapped" comment in errors.ts.
+  const IGNORED = new Set([
+    "ReentrancyGuardReentrantCall",
+    "NotPoolManager",
+    "UnknownOp",
+    "AddressEmptyCode",
+    "FailedCall",
+    "ArrayLengthMismatch",
+    "ERC721InvalidOwner",
+    "ERC721InvalidSender",
+    "RecipientZero",
+    "ZeroOperator",
+    "ZeroTreasury",
+    "InvalidBps",
+    "FeedDecimalsTooLarge",
+    "TokenDecimalsTooLarge",
+    "OwnableInvalidOwner",
+  ]);
+  const errors = REVERT_ABI.flatMap((x) => (x.type === "error" ? [x] : []));
+
+  // The real shape: raw revert data, decoded by viem against the table the app decodes with, then
+  // handed to friendlyError — not a hand-written string with the name already in it.
+  it.each(errors.map((e) => [e.name, e] as const))("%s", (name, item) => {
+    const args = item.inputs.map((i) =>
+      i.type === "address"
+        ? "0x0000000000000000000000000000000000000001"
+        : i.type === "bytes32"
+          ? `0x${"11".repeat(32)}`
+          : i.type === "string"
+            ? "x"
+            : 1n,
+    );
+    const data = encodeErrorResult({ abi: [item], errorName: name, args } as never);
+    const err = new ContractFunctionRevertedError({ abi: REVERT_ABI, data, functionName: "allocate" });
+    expect(err.data?.errorName).toBe(name);
+    const copy = friendlyError(err);
+    if (IGNORED.has(name)) expect(copy).toBe("Something went wrong. Please try again.");
+    else expect(copy).not.toBe("Something went wrong. Please try again.");
+  });
+
+  // Every IGNORED name is still a real error — a rename must not leave a stale entry behind.
+  it.each([...IGNORED])("%s is still in REVERT_ABI", (name) => {
+    expect(errors.map((e) => e.name)).toContain(name);
+  });
+
+  // The oracle's Ownable check used to fall into the manager's auth copy, which tells the user to
+  // connect an operator — a wallet that can never pass an owner-only check.
+  it("does not send an Ownable failure to an operator", () => {
+    const copy = friendlyError(new Error("execution reverted: OwnableUnauthorizedAccount(0x01)"));
+    expect(copy).toMatch(/owner of this contract/);
+    expect(copy).not.toMatch(/operator/);
   });
 });

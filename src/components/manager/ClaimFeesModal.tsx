@@ -3,16 +3,24 @@
 import { useEffect, useState } from "react";
 import type { Address } from "viem";
 import { Modal } from "@/components/ui/Modal";
+import { TxFeedback, type TxFeedbackStatus } from "@/components/ui/TxFeedback";
 import { fmtAmount, fmtUsd, stableToUsd } from "@/lib/format";
 import { valueUsd } from "@/lib/pricing/usd";
 import type { PositionView } from "@/lib/types";
+import { DEFAULT_STABLE_FLOOR_BPS } from "@/lib/planner/constants";
 
 type Mode = "collect" | "reinvest";
 
 // Claim popup: "Collect fees" opens this instead of firing a tx directly. A toggle picks between
 // harvesting fees to the manager balance (claimFees) and compounding them back into the position
-// (reinvest) — no separate reinvest button. The slippage field (reinvest minLiquidity floor) is
-// Advanced-only; retail uses the default 50 bps.
+// (reinvest) — no separate reinvest button. The price-tolerance field (reinvest minLiquidity floor) is
+// Advanced-only; retail uses DEFAULT_STABLE_FLOOR_BPS — tight on purpose, since for the owner that floor
+// is the reinvest's only price guard (constants.ts).
+//
+// The write's outcome is drawn HERE, not on the page: the popup is a full-screen overlay, and the
+// page's error line sat underneath it — a rejection in the wallet or a mined revert was invisible for
+// as long as the popup stayed open, which is exactly while the user is deciding to try again (audit
+// U3). The popup stays open on anything but success, so this is where the answer has to be.
 export function ClaimFeesModal({
   open,
   onClose,
@@ -21,7 +29,9 @@ export function ClaimFeesModal({
   price,
   protocolFeeBps,
   advanced,
-  busy,
+  tx,
+  what,
+  chainId,
   onConfirm,
   canReinvest = true,
 }: {
@@ -32,24 +42,30 @@ export function ClaimFeesModal({
   price?: (a: Address) => number | undefined; // real USD; $1-par fallback
   protocolFeeBps: number;
   advanced: boolean;
-  busy: boolean;
+  /** The fee write's status — pending/confirming for the button, the rest for `TxFeedback`. */
+  tx: TxFeedbackStatus & { isPending: boolean; isConfirming: boolean; isSimulating?: boolean };
+  /** What did not happen if it reverted: "collecting fees" or "the reinvest". */
+  what: string;
+  chainId: number;
   onConfirm: (mode: Mode, slippageBps: number) => void;
   canReinvest?: boolean; // Volatile has no reinvest — hide the toggle, collect only
 }) {
   const [mode, setMode] = useState<Mode>("collect");
-  const [slippage, setSlippage] = useState("50");
+  const [slippage, setSlippage] = useState(String(DEFAULT_STABLE_FLOOR_BPS));
 
   // Reset to defaults each time the popup (re)opens.
   /* eslint-disable react-hooks/set-state-in-effect -- resetting the form when the modal reopens is the effect's purpose */
   useEffect(() => {
     if (open) {
       setMode("collect");
-      setSlippage("50");
+      setSlippage(String(DEFAULT_STABLE_FLOOR_BPS));
     }
   }, [open]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   if (!position) return null;
+
+  const busy = tx.isPending || tx.isConfirming;
 
   const t0 = get(position.key.currency0);
   const t1 = get(position.key.currency1);
@@ -125,25 +141,40 @@ export function ClaimFeesModal({
 
         {mode === "reinvest" && advanced && (
           <div className="space-y-1.5">
-            <label className="text-[12.5px] font-semibold text-tx2">Slippage (bps)</label>
+            <label className="text-[12.5px] font-semibold text-tx2">Price tolerance (bps)</label>
             <input
               inputMode="numeric"
               className="w-full rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[14px] outline-none placeholder:text-tx3"
               value={slippage}
               onChange={(e) => setSlippage(e.target.value)}
-              placeholder="50"
+              placeholder={String(DEFAULT_STABLE_FLOOR_BPS)}
             />
             {!slippageValid && <div className="text-[11.5px] text-danger">Enter 0–10000 bps.</div>}
           </div>
         )}
 
+        <TxFeedback status={tx} what={what} chainId={chainId} />
+
         <div className="flex justify-end pt-1">
           <button
             className="btn-accent"
             disabled={confirmDisabled}
-            onClick={() => onConfirm(mode, slippageValid ? slippageBps : 50)}
+            onClick={() => onConfirm(mode, slippageValid ? slippageBps : DEFAULT_STABLE_FLOOR_BPS)}
           >
-            {busy ? "Confirm in wallet…" : mode === "collect" ? "Collect fees" : "Reinvest"}
+            {/* Different waits: the simulation, the wallet has not signed yet, or the chain has not mined
+                yet. One label for both told a user staring at a confirmed wallet prompt to confirm it
+                again. */}
+            {tx.isSimulating
+              ? "Checking…"
+              : tx.isPending
+                ? "Confirm in wallet…"
+                : tx.isConfirming
+                  ? mode === "collect"
+                    ? "Collecting…"
+                    : "Reinvesting…"
+                  : mode === "collect"
+                    ? "Collect fees"
+                    : "Reinvest"}
           </button>
         </div>
       </div>

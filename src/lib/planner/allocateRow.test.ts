@@ -25,6 +25,14 @@ const base = (over: Partial<AllocRowInput> = {}): AllocRowInput => ({
 });
 
 describe("buildAllocLeg", () => {
+  // Review of task_140: the swap slippage used to size the no-swap floor too, and for the owner that
+  // floor is the add's only price guard. The two figures are separate now.
+  it("sizes the no-swap floor on floorBps, not on the swap slippage", () => {
+    const tight = buildAllocLeg(base({ slippageBps: 50 }))!.leg.minLiquidity;
+    expect(buildAllocLeg(base({ slippageBps: 500 }))!.leg.minLiquidity).toBe(tight);
+    expect(buildAllocLeg(base({ floorBps: 50 }))!.leg.minLiquidity).toBeLessThan(tight);
+  });
+
   it("usd <= 0 → null", () => {
     expect(buildAllocLeg(base({ usd: 0 }))).toBeNull();
     expect(buildAllocLeg(base({ usd: -5 }))).toBeNull();

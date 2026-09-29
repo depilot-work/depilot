@@ -28,7 +28,11 @@ const FRIENDLY: { test: RegExp; msg: string }[] = [
   { test: /insufficient funds|exceeds balance|transfer amount exceeds|InsufficientBalance/i, msg: "Insufficient balance for this transaction." },
   { test: /MinLiquidityNotMet|PoolLiquidityBelowMin/i, msg: "The price moved past your tolerance before the add, so it would mint less liquidity than the floor. Try again, raise the tolerance, or widen the range — a narrow range turns a small price move into a large liquidity drop." },
   { test: /TickNotMultipleOfSpacing/i, msg: "A range bound is not a multiple of the pool's tick spacing. Snap the range to the spacing and try again." },
-  { test: /SwapSlippage|SwapMinOut/i, msg: "The pre-swap hit its price limit. Try a smaller amount or wider slippage." },
+  // The other two PositionMath range checks: lower >= upper, or a bound past the pool's usable ticks.
+  { test: /InvalidTickRange|TickOutOfRange/i, msg: "That range is invalid: the lower bound has to sit below the upper one, and both inside the pool's price range. Adjust the range and try again." },
+  // PriceLimitAlreadyExceeded is v4's own check: the pool had already moved past the swap's price limit
+  // before the swap started — the same "the price ran away" as the manager's slippage guards.
+  { test: /SwapSlippage|SwapMinOut|PriceLimitAlreadyExceeded/i, msg: "The pre-swap hit its price limit. Try a smaller amount or wider slippage." },
   { test: /NotDeposited/i, msg: "Not enough of that stablecoin is on the manager. Deposit first." },
   { test: /CurrencyNotSettled|AmountNotDelivered|UnexpectedStableSpend|ExceedsAmount[01]Max/i, msg: "The amounts didn't balance out. Adjust the inputs and retry." },
   { test: /RangeMismatch/i, msg: "This range doesn't match the existing position. Use its exact range to top up." },
@@ -36,7 +40,11 @@ const FRIENDLY: { test: RegExp; msg: string }[] = [
   { test: /PoolUninitialized|HookNotAllowed/i, msg: "This pool isn't ready for deposits." },
   { test: /AlreadyInitialized|SingletonAlreadyMinted/i, msg: "This manager is already set up." },
   { test: /NoPools|TooManyPools|DuplicatePool|NoLegs/i, msg: "Pool selection is invalid. Review the chosen pools." },
-  { test: /Unauthorized|onlyOwner|NotAuthorized|onlyAuthorized|NotOwnerNFT/i, msg: "You're not authorized for this action — connect the owner or an operator wallet." },
+  // OpenZeppelin's Ownable (the oracle, the factory) is owner-only: naming an operator would send the
+  // user after a wallet that can never pass it. It has to sit above the manager's auth line, which
+  // used to match it through a bare /Unauthorized/.
+  { test: /OwnableUnauthorizedAccount/i, msg: "Only the owner of this contract can do that. Connect the wallet that owns it." },
+  { test: /\bUnauthorized\b|onlyOwner|NotAuthorized|onlyAuthorized|NotOwnerNFT/i, msg: "You're not authorized for this action — connect the owner or an operator wallet." },
   { test: /nonce too low|already known|replacement transaction underpriced/i, msg: "A pending transaction is in the way. Wait a moment and retry." },
   { test: /chain mismatch|does not match the target chain/i, msg: "Wrong network. Switch your wallet to the right chain." },
   { test: /timeout|timed out|network request failed|fetch failed/i, msg: "Network hiccup. Please try again." },
@@ -45,8 +53,14 @@ const FRIENDLY: { test: RegExp; msg: string }[] = [
 // Deliberately NOT mapped — protocol invariants nobody can act on from a form: ReentrancyGuard-
 // ReentrantCall, NotPoolManager, UnknownOp, AddressEmptyCode, FailedCall, ArrayLengthMismatch,
 // StringsInsufficientHexLength. Seeing one means a bug, not a user mistake; the generic fallback is
-// the honest answer here. (The MCP server still hands its agent the decoded `errorName` alongside
-// this copy — see mcp/write.ts:49-58 — so operator triage does not depend on this table.)
+// the honest answer here. The MCP server hands its agent the decoded `errorName` (and the raw
+// `selector` when nothing can name it) alongside this copy — see `decodeRevert` in mcp/write.ts, which
+// decodes against the same REVERT_ABI as the dApp (src/lib/revertAbi.ts) — so operator triage does not
+// depend on this table. The same goes for ERC721InvalidOwner/-Sender, RecipientZero, ZeroOperator,
+// ZeroTreasury and the oracle's config errors (InvalidBps, FeedDecimalsTooLarge, TokenDecimalsTooLarge,
+// OwnableInvalidOwner): no form of this app can send them. errors.test.ts keeps the list complete.
+// OwedExceedsDesired stays mapped although no manager declares it yet: it arrives with hooked pools
+// (task_043) and the copy is ready for that day.
 
 // A custom-error revert surfaces the decoded name (e.g. "NotAuthorized") deep in the error tree —
 // on `cause.data.errorName`, `metaMessages`, or a nested `signature`/`reason` — NOT in the top-level

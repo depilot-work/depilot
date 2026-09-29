@@ -1,5 +1,7 @@
 import { encodeAbiParameters, keccak256, type Hex } from "viem";
 import type { PoolKey, PositionView } from "@/lib/types";
+import { minLiquidityForPriceBand, swapPriceLimit } from "./priceBand";
+import { DEFAULT_STABLE_FLOOR_BPS } from "./constants";
 
 // Client-side liquidity math, ported from Uniswap v4 TickMath + LiquidityAmounts, so the
 // allocate form can size `minLiquidity` (the on-chain slippage floor) from the user's desired
@@ -69,6 +71,23 @@ export function getSqrtRatioAtTick(tick: number): bigint {
   if (tick > 0) ratio = MAX_UINT256 / ratio;
   // sqrtPriceX96 = ratio >> 32, rounding up.
   return (ratio >> 32n) + (ratio % (1n << 32n) === 0n ? 0n : 1n);
+}
+
+const MAX_TICK = 887272;
+
+/**
+ * TickMath.getTickAtSqrtPrice: the greatest tick whose sqrt ratio is ≤ `sqrtPriceX96` — what the pool
+ * itself stores as `slot0.tick`. The float `log₁.₀₀₀₁` alone lands one tick low on about half of the
+ * exact tick boundaries (the audit's M9), so it only seeds the search and the exact bigint
+ * `getSqrtRatioAtTick` settles it; the seed is never more than a tick off, so this is two or three
+ * evaluations, not a bisection. Callers guard `sqrtPriceX96 > 0`.
+ */
+export function getTickAtSqrtRatio(sqrtPriceX96: bigint): number {
+  const seed = Math.floor((2 * Math.log(Number(sqrtPriceX96) / 2 ** 96)) / Math.log(1.0001));
+  let t = Number.isFinite(seed) ? Math.max(-MAX_TICK, Math.min(MAX_TICK, seed)) : 0;
+  while (t > -MAX_TICK && getSqrtRatioAtTick(t) > sqrtPriceX96) t--;
+  while (t < MAX_TICK && getSqrtRatioAtTick(t + 1) <= sqrtPriceX96) t++;
+  return t;
 }
 
 function getLiquidityForAmount0(sqrtA: bigint, sqrtB: bigint, amount0: bigint): bigint {
@@ -175,16 +194,18 @@ export type AllocLeg = {
 
 export type PlanInput = {
   key: PoolKey;
-  // The range the position will be opened at. Optional because a stable manager does not expose the
-  // range it holds its position at (see planner/rangeGuard.ts): with no range there is nothing to
-  // estimate the minted liquidity against, so the floor below is left at zero rather than derived
-  // from a guessed range. Known ranges (a top-up, or reinvest into an existing position) do get one.
+  // The range the position will be opened at. Optional because a caller may not have read the stable
+  // manager's fixed range (`rangeOf` / `UniLens.stableRanges`; the dApp reads it only off an open
+  // position, see planner/rangeGuard.ts): with no range there is nothing to estimate the minted
+  // liquidity against, so the floor below is left at zero rather than derived from a guessed range.
   tickLower?: number;
   tickUpper?: number;
   sqrtPriceX96: bigint; // live pool price (StateView.getSlot0, or the lens's PoolInfo)
   amount0Desired: bigint;
   amount1Desired: bigint;
-  slippageBps?: number; // floor = estimatedL * (1 - slippage); default 50 bps
+  // Price tolerance of the floor: L at the live price ± this many bps of price. Its own figure, not the
+  // swap slippage — see DEFAULT_STABLE_FLOOR_BPS (the default) for why it has to be much tighter.
+  floorBps?: number;
 };
 
 // Estimated liquidity for the desired amounts at the live price. Undefined range ⇒ 0n: the amount of
@@ -198,25 +219,24 @@ export function estimateLiquidity(p: PlanInput): bigint {
   return getLiquidityForAmounts(p.sqrtPriceX96, sqrtA, sqrtB, p.amount0Desired, p.amount1Desired);
 }
 
-// sqrtPriceLimitX96 guard for a pre-swap leg, derived from the live price ± slippage. Selling
-// token0 (zeroForOne) pushes price down, so the limit is a lower bound; buying token0 pushes it
-// up, so the limit is an upper bound. Matches the AllocLeg.swapPriceLimit field the manager passes
-// straight into the V4 swap.
-export function swapPriceLimit(sqrtPriceX96: bigint, zeroForOne: boolean, slippageBps: number): bigint {
-  const bps = BigInt(slippageBps);
-  return zeroForOne
-    ? (sqrtPriceX96 * (10_000n - bps)) / 10_000n
-    : (sqrtPriceX96 * (10_000n + bps)) / 10_000n;
-}
+// The swap limit lives with the other two readings of the slippage figure (priceBand.ts, the audit's M2);
+// re-exported because half the planner already imports it from here.
+export { swapPriceLimit };
 
 // Build a no-pre-swap AllocLeg with minLiquidity sized from slippage. Pre-swap fields are left
 // zero; Advanced mode can set zeroForOne/swapAmountIn/swapPriceLimit on the returned leg.
 // With an unknown range `est` is 0n and so is the floor — the leg then carries no slippage
 // protection at all, which the row states explicitly rather than leaving the user to assume.
+//
+// The floor is what the amounts still mint `slippageBps` of PRICE either side of the live price — the
+// same band the volatile leg has had since task_133. It used to be "L × (1 − slippage)", and a stable
+// band is narrow enough that L is levered ~100× on price: on ±100 ticks one tick of drift cost ~1 % of L,
+// so every top-up and reinvest into a known range reverted MinLiquidityNotMet on routine USDC/USDT
+// noise (the audit's R2). The band is `floorBps`, not the swap slippage: for the owner this floor is
+// the add's only price guard, and 50 bps of price was room for a sandwich (DEFAULT_STABLE_FLOOR_BPS).
 export function planAllocLeg(p: PlanInput): AllocLeg {
-  const est = estimateLiquidity(p);
-  const bps = BigInt(p.slippageBps ?? 50);
-  const minLiquidity = (est * (10_000n - bps)) / 10_000n;
+  const bps = p.floorBps ?? DEFAULT_STABLE_FLOOR_BPS;
+  const minLiquidity = minLiquidityForPriceBand((sq) => estimateLiquidity({ ...p, sqrtPriceX96: sq }), [p.sqrtPriceX96], bps);
   return {
     poolId: poolIdOf(p.key),
     zeroForOne: false,
@@ -235,7 +255,7 @@ export function planAllocLeg(p: PlanInput): AllocLeg {
 export function planReinvestLeg(
   p: Pick<PositionView, "key" | "tickLower" | "tickUpper" | "sqrtPriceX96" | "fees0" | "fees1">,
   protocolFeeBps: number,
-  slippageBps = 50,
+  floorBps = DEFAULT_STABLE_FLOOR_BPS,
 ): AllocLeg {
   const cut = 10_000n - BigInt(protocolFeeBps);
   return planAllocLeg({
@@ -245,6 +265,6 @@ export function planReinvestLeg(
     sqrtPriceX96: p.sqrtPriceX96,
     amount0Desired: (p.fees0 * cut) / 10_000n,
     amount1Desired: (p.fees1 * cut) / 10_000n,
-    slippageBps,
+    floorBps,
   });
 }

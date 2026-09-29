@@ -1,9 +1,10 @@
 import type { Hex } from "viem";
 import type { ManagerPool, PoolKey, PositionView } from "@/lib/types";
-import { estimateSwapOut, planVolatileAllocLeg, type VolatileAllocLeg } from "./volatileAllocate";
+import { estimateSwapOut, planVolatileAllocLeg, type PreSwapRequest, type VolatileAllocLeg } from "./volatileAllocate";
 import { getLiquidityForAmounts, getSqrtRatioAtTick } from "./allocate";
 import { recenterPreSwap } from "./recenter";
 import { sharesCurrency, slotOf } from "./currency";
+import { COMPOSITION_DRIFT_BPS, DEFAULT_SLIPPAGE_BPS } from "./constants";
 
 // VolatileLPManager.moveLiquidity param builder: free a position in one pool and re-deploy it in
 // another, in one transaction.
@@ -25,6 +26,12 @@ export type MoveParams = {
   /** Freed principal the destination pool does not trade, in the SOURCE pool's slots. */
   idle0: bigint;
   idle1: bigint;
+  /**
+   * The auto-balancing swap was cut to what the destination absorbs within the swap's price limit (and,
+   * for an operator, the spot bound), so the new position is only partly rebalanced. Never set for a
+   * caller-supplied `preSwap`, which is taken as given.
+   */
+  swapClamped: boolean;
 };
 
 export type MoveSource = Pick<PositionView, "salt" | "key" | "liquidity" | "amount0" | "amount1">;
@@ -41,6 +48,8 @@ export type MoveDestination = {
   liquidity?: bigint;
   /** Oracle spot tolerance, for an OPERATOR move only. Absent ⇒ the owner's swap, which is not gated. */
   spotToleranceBps?: number;
+  /** The reference that bound is measured from, so the budget counts where the pool already sits (R9). */
+  spotReferenceTick?: number;
 };
 
 /**
@@ -87,12 +96,14 @@ export function freedForDestination(
  * makes the add owe more than it can settle and the whole unlock reverts; declaring less leaves the
  * difference sitting idle on the manager, which the next allocate picks up.
  *
- * Between a revert and a few basis points of idle, idle wins — so the declared amounts are shaded down.
- * 50 bps, the same figure the other planners use for slippage floors.
+ * Between a revert and a few basis points of idle, idle wins — so the declared amounts are shaded down,
+ * by the composition-drift margin withdraw holds back for the same stale read (constants.ts). It used
+ * to be the 50 bps slippage figure, which measures price; what moves under a stale plan is the mix of
+ * the source position, and on a narrow range that moves several times faster (the audit's U8). A
+ * short-shaded side does not revert here, it quietly settles out of idle (H-6) — or reverts when idle
+ * is short.
  */
-const FREED_MARGIN_BPS = 50n;
-
-const shade = (v: bigint) => (v * (10_000n - FREED_MARGIN_BPS)) / 10_000n;
+const shade = (v: bigint) => (v * (10_000n - BigInt(COMPOSITION_DRIFT_BPS))) / 10_000n;
 
 /**
  * Why `planMove` refused. The UI and the MCP server word it differently — one knows the symbols, the
@@ -139,7 +150,7 @@ export function planMove(
     liquidity?: bigint;
     slippageBps?: number;
     /** Omit with `autoBalance` to have the balancing swap computed; pass explicitly to override it. */
-    preSwap?: { zeroForOne: boolean; swapAmountIn: bigint; minAmountOut?: bigint };
+    preSwap?: PreSwapRequest;
     autoBalance?: boolean;
   } = {},
 ): MoveParams {
@@ -172,23 +183,29 @@ export function planMove(
     );
   }
 
-  let preSwap = opts.preSwap;
+  let preSwap: PreSwapRequest | undefined = opts.preSwap;
+  let swapClamped = false;
   if (!preSwap && opts.autoBalance) {
     // Priced against the DESTINATION pool, because that is where the swap runs and what its range
     // wants. Using the source pool's price here would balance for the range being left behind.
-    preSwap = recenterPreSwap(
+    const auto = recenterPreSwap(
       { amount0: carried.amount0, amount1: carried.amount1, sqrtPriceX96: destination.sqrtPriceX96 },
       destination.tickLower,
       destination.tickUpper,
       {
         poolLiquidity: destination.liquidity,
         spotToleranceBps: destination.spotToleranceBps,
+        spotReferenceTick: destination.spotReferenceTick,
         // The swap the leg carries is bounded by `swapPriceLimit`, derived from the same slippage
         // figure; a pre-swap larger than that bound partially fills and the manager answers
         // SwapSlippage. Sizing it here is the difference between a smaller rebalance and a revert.
-        priceLimitBps: opts.slippageBps ?? 50,
+        priceLimitBps: opts.slippageBps ?? DEFAULT_SLIPPAGE_BPS,
       },
     );
+    if (auto) {
+      preSwap = { zeroForOne: auto.zeroForOne, swapAmountIn: auto.swapAmountIn };
+      swapClamped = auto.clamped;
+    }
   }
 
   // The add is sized from what the manager holds AFTER the pre-swap, not before it. The allocate path
@@ -244,9 +261,11 @@ export function planMove(
     slippageBps: opts.slippageBps,
     salt: destination.salt,
     preSwap,
+    // The floor has to cover the price the swap leaves, not only spot — see VolatileAllocInput.
+    poolLiquidity: destination.liquidity,
   });
 
-  return { fromSalt: position.salt, liquidity, add, idle0: carried.idle0, idle1: carried.idle1 };
+  return { fromSalt: position.salt, liquidity, add, idle0: carried.idle0, idle1: carried.idle1, swapClamped };
 }
 
 /**

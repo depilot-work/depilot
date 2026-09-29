@@ -8,14 +8,17 @@ import { RangeSlider } from "@/components/manager/RangeSlider";
 import { useMove } from "@/hooks/useMove";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useOracleReference } from "@/hooks/useOracleReference";
-import { midOffsetBps } from "@/lib/oracleReference";
+import { rangeOffReference, spotOffsetBps, sqrtPriceTick } from "@/lib/oracleReference";
+import { swapOverOracleBudget } from "@/lib/planner/spotGuard";
+import { StaleOracleNotice, SwapDeviationNotice } from "@/components/manager/OracleNotices";
 import { MoveRefused, moveDestinations, planMove, type MoveRefusal } from "@/lib/planner/move";
 import { defaultRecenterRange } from "@/lib/planner/recenter";
 import { fmtAmount, fmtPrice, priceAtTick, tickFromSqrtPriceX96 } from "@/lib/format";
-import { friendlyError } from "@/lib/errors";
+import { TxFeedback } from "@/components/ui/TxFeedback";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { poolLiquidityFor } from "@/lib/managerView";
 import type { ManagerPool, PositionView } from "@/lib/types";
+import { DEFAULT_SLIPPAGE_BPS } from "@/lib/planner/constants";
 
 // Move a position into ANOTHER of the manager's pools, in one transaction: free it here, swap what
 // the destination range needs, add it there — all inside one Uniswap v4 unlock.
@@ -48,11 +51,11 @@ export function MoveModal({
   isOwner: boolean;
   onMoved: () => void;
 }) {
-  const { move, isPending, isConfirming, isConfirmed, error, reset } = useMove(manager, chainId);
+  const { move, isPending, isSimulating, isConfirming, isConfirmed, error, reverted, receiptError, hash, reset } = useMove(manager, chainId);
   const [toPoolId, setToPoolId] = useState<string>("");
   const [lower, setLower] = useState(0);
   const [upper, setUpper] = useState(0);
-  const [slippage, setSlippage] = useState("50");
+  const [slippage, setSlippage] = useState(String(DEFAULT_SLIPPAGE_BPS));
 
   // Pools that share a currency with the position, and of those the ones it would carry something into
   // right now. They differ when the position is out of range: all of it sits in one currency, and a pool
@@ -78,7 +81,7 @@ export function MoveModal({
     if (!open) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot seed when the modal opens
     setToPoolId(destinations[0] ? poolIdOf(destinations[0].key).toLowerCase() : "");
-    setSlippage("50");
+    setSlippage(String(DEFAULT_SLIPPAGE_BPS));
     reset();
   }, [open, position?.salt]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -126,8 +129,10 @@ export function MoveModal({
           // Only an operator is measured against the spot bound; the owner's own swap is not gated, so
           // capping theirs would just leave the new position unbalanced for no reason.
           spotToleranceBps: isOwner ? undefined : ref.maxSpotDeviationBps,
+          // Measured from the reference, so the budget counts where the pool already sits (R9).
+          spotReferenceTick: isOwner ? undefined : ref.tickExact,
         },
-        { slippageBps: Number(slippage) || 50, autoBalance: true },
+        { slippageBps: Number(slippage) || DEFAULT_SLIPPAGE_BPS, autoBalance: true },
       );
       return { plan };
     } catch (e) {
@@ -136,7 +141,7 @@ export function MoveModal({
       // disabled button with the reason below, not a thrown render.
       return { refusal: e instanceof MoveRefused ? e.reason : "zero-liquidity" };
     }
-  }, [position, destination, lower, upper, slippage, pools, isOwner, ref.maxSpotDeviationBps]);
+  }, [position, destination, lower, upper, slippage, pools, isOwner, ref.maxSpotDeviationBps, ref.tickExact]);
 
   const { plan, refusal } = planned;
 
@@ -152,10 +157,36 @@ export function MoveModal({
 
   const busy = isPending || isConfirming;
   const rangeValid = lower < upper;
-  const offsetBps = !isOwner && ref.tick !== undefined && rangeValid ? midOffsetBps(lower, upper, ref.tick) : undefined;
-  const offsetTooFar = offsetBps !== undefined && ref.maxMidOffsetBps !== undefined && offsetBps > ref.maxMidOffsetBps;
+  // Truncated midpoint, unrounded reference, floored bps — the contract's own arithmetic (the audit's M5).
+  const offsetBps = !isOwner && rangeValid ? rangeOffReference(lower, upper, ref) : undefined;
+  const offsetTooFar = offsetBps !== undefined;
   const noOracle = !isOwner && !ref.isLoading && !ref.oracle;
+  // A feed past its heartbeat: the oracle declines to judge and the operator's call fails closed (U6).
+  const stale = !isOwner && !noOracle && ref.stale;
+  // Where the destination pool already sits against the reference: the add there is checked on the
+  // price after the balancing swap, and that swap starts from here (the audit's R9).
+  const destPoolTick = destination?.sqrtPriceX96 !== undefined ? sqrtPriceTick(destination.sqrtPriceX96) : undefined;
+  const spotOff =
+    !isOwner && ref.tickExact !== undefined && destPoolTick !== undefined ? spotOffsetBps(destPoolTick, ref.tickExact) : undefined;
+  const spotBlocked =
+    spotOff !== undefined && ref.maxSpotDeviationBps !== undefined && Math.abs(spotOff) > ref.maxSpotDeviationBps;
+  // Belt and braces next to the move's pre-simulation: an operator's move the modal already knows will
+  // be refused keeps the button disabled, and so does one whose guards are still loading (R8).
+  const operatorBlocked = !isOwner && (ref.isLoading || noOracle || stale || offsetTooFar);
   const swap = plan?.add.swapAmountIn && plan.add.swapAmountIn > 0n ? plan.add : undefined;
+  // The oracle's check on the swap itself — fee included — for an operator. A warning only (U6).
+  const swapOver =
+    isOwner || !destination?.sqrtPriceX96
+      ? undefined
+      : swapOverOracleBudget({
+          feePips: destination.key.fee,
+          sqrtPriceX96: destination.sqrtPriceX96,
+          referenceTick: ref.tickExact,
+          maxDeviationBps: ref.maxDeviationBps,
+          swap,
+          liquidity: poolLiquidityFor(pools, destination.key),
+          slippageBps: Number(slippage) || DEFAULT_SLIPPAGE_BPS,
+        });
   const swapFrom = swap ? (swap.zeroForOne ? to0 : to1) : undefined;
   const swapTo = swap ? (swap.zeroForOne ? to1 : to0) : undefined;
 
@@ -260,7 +291,7 @@ export function MoveModal({
                   inputMode="numeric"
                   className="num w-24 rounded-[9px] border border-line2 bg-bg p-1.5"
                   value={slippage}
-                  placeholder="50"
+                  placeholder={String(DEFAULT_SLIPPAGE_BPS)}
                   onChange={(e) => setSlippage(e.target.value)}
                 />
               </label>
@@ -301,6 +332,14 @@ export function MoveModal({
                 ) : (
                   <Row k="Balancing swap" v="none (already balanced)" />
                 )}
+                {plan.swapClamped && (
+                  <p className="pt-1 text-[11.5px] text-tx3">
+                    Capped: a larger swap would move the destination pool past its own price limit
+                    {isOwner ? "" : " or the price the oracle accepts for the add that follows it"}, and the
+                    whole move would revert. The new position is only partly rebalanced; the unused side stays
+                    on the manager as idle.
+                  </p>
+                )}
                 <p className="pt-1 text-[11.5px] text-tx3">
                   The position is closed and re-opened inside one transaction, so nothing sits idle in
                   between. Fees it has earned are realised on the way out and stay on the manager.
@@ -328,6 +367,7 @@ export function MoveModal({
             closed. The owner connects one under Operators → Price oracle.
           </Notice>
         )}
+        {stale && <StaleOracleNotice action="move liquidity" />}
         {offsetTooFar && (
           <Notice tone="warn">
             This range sits {offsetBps!.toFixed(0)} bps from the oracle reference, and an operator&apos;s
@@ -335,6 +375,16 @@ export function MoveModal({
             the range on the fair price, which is where it opens by default.
           </Notice>
         )}
+        {spotBlocked && (
+          <Notice tone="warn">
+            The destination pool trades <span className="num">{Math.abs(spotOff!).toFixed(0)}</span> bps{" "}
+            {spotOff! > 0 ? "above" : "below"} the oracle reference, and an operator may add only within{" "}
+            <span className="num">{ref.maxSpotDeviationBps}</span> bps of it — checked on the price after the
+            balancing swap. Unless that swap brings the pool back inside, the manager will reject this with
+            SpotPriceOutOfBounds. The owner is not gated.
+          </Notice>
+        )}
+        {swapOver !== undefined && <SwapDeviationNotice bps={swapOver} maxDeviationBps={ref.maxDeviationBps!} />}
         {!isOwner && ref.tick !== undefined && !offsetTooFar && (
           <p className="text-[12px] text-tx3">
             Centred on the oracle reference (<span className="num">{fmtPrice(priceAt(ref.tick))}</span>),
@@ -344,10 +394,10 @@ export function MoveModal({
 
         {refusal && rangeValid && <Notice tone="danger">{refusalText[refusal]}</Notice>}
 
-        {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+        <TxFeedback status={{ error, reverted, receiptError, hash }} what="the move" chainId={chainId} />
 
-        <button className="btn-accent w-full" disabled={!plan || busy} onClick={() => plan && move(plan)}>
-          {isPending ? "Confirm in wallet…" : isConfirming ? "Moving…" : "Move liquidity"}
+        <button className="btn-accent w-full" disabled={!plan || busy || operatorBlocked} onClick={() => plan && move(plan)}>
+          {isSimulating ? "Checking…" : isPending ? "Confirm in wallet…" : isConfirming ? "Moving…" : "Move liquidity"}
         </button>
       </div>
     </Modal>

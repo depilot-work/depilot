@@ -4,15 +4,31 @@ Every tool failure comes back as `isError` with a JSON body in one of three shap
 
 ```jsonc
 { "error": "<message>", "reason": "<one of the policy reasons below>" }       // refused before any RPC
-{ "error": "<human copy>", "reason": "simulation_reverted", "errorName": "…" } // the chain refused it
+{ "error": "<human copy>", "reason": "simulation_reverted", "errorName": "…",  // the chain refused it
+  "selector": "0x…", "revertReason": "…" }                                   // (or "send_reverted")
 { "error": "<message>", "reason": "internal_error" }                          // config / RPC / keystore
 ```
 
 `reason: "policy"` does **not** exist — if you were told it does, that guidance is stale.
 
+`send_reverted` is the same revert caught one step later, in `execute_*`'s own gas estimate just before
+signing: the state moved after the re-simulation. **Nothing was sent** and the intent is dropped — treat
+it like `simulation_reverted` (read `errorName`), and re-propose only if the table below says retrying
+can help.
+
 On `simulation_reverted`, **`errorName` is the authoritative signal**: it is the decoded custom error from
 the contract. `error` is human copy for the same thing and is deliberately generic for protocol
 invariants nobody can act on. Quote `errorName` to the human, then act on the table below.
+
+The server decodes a revert against every error a manager call can surface — the manager's own, the
+oracle's, the PositionMath library's and Uniswap v4 core's — so `errorName` is missing only when none of
+them matches. Then:
+
+- `selector` is the revert's first four bytes. Quote it verbatim; it is how a human looks the error up.
+- `revertReason` carries an `Error(string)` message (a token's `"STF"`, `"transfer amount exceeds
+  balance"`) or a `Panic(0x..)` description. Neither is a custom error, so neither goes in `errorName`.
+- Neither present: the call reverted with no data at all — or the server predates these two fields (they
+  arrived after `@envelop/mcp-lp` 1.3.1). Either way, report `error` verbatim and stop.
 
 ## Policy reasons — refused locally, no gas spent
 
@@ -31,11 +47,14 @@ invariants nobody can act on. Quote `errorName` to the human, then act on the ta
 | `reinvest_stable_only` | `reinvest` on a Volatile manager | Compound via `allocate` instead |
 | `position_not_found` | No open position with that salt | Re-read `list_positions`; the salt may be stale or from another manager |
 | `no_price_source` | The chain has no `StateView` address, so `minLiquidity` can't be sized | Nothing to retry. Report that allocate is unavailable on that chain |
+| `invalid_range` | Only one of `tickLower`/`tickUpper` (or `newTickLower`/`newTickUpper`), or a pair that is unordered, off the pool's `tickSpacing` grid, or past v4's tick bounds | Pass both ticks as multiples of `tickSpacing` with lower < upper — or neither, and let the server build the range |
+| `stable_range_fixed` | Ticks on a Stable leg that are not the pool's fixed range. The manager mints at that range whatever the leg names | Omit the ticks; the message names the real range when it is known |
 | `invalid_tick_spacing` | A leg's `tickSpacing` is not a positive integer | Do not guess it. Read the pool's real spacing from `get_manager_config` or `list_positions` and re-propose |
+| `pre_swap_too_large` | An explicit `preSwap` would move the pool past the leg's own price limit (about twice `slippageBps` of price) or, for an operator, past the oracle's spot bound — the transaction would revert `SwapSlippage` or `SpotPriceOutOfBounds` | Swap at most the amount the message names and deploy the rest in a later operation. On `recenter`/`move`, `autoBalance` sizes the swap for you and reports a cut one as `swapClamped` |
 | `positions_unavailable` | A volatile `allocate` could not read the manager's open positions | The read decides whether a leg opens a position or tops up the one already on that range, so it cannot be skipped. Retry; if it keeps failing, pass an explicit `salt` per leg (from `list_positions` to top up, or a fresh one to open) |
-| `intent_not_found` | Unknown or already-consumed `intentId` | Re-propose. Intents are single-use and process-local |
+| `intent_not_found` | Unknown or already-consumed `intentId`, or one dropped by `send_reverted` | Re-propose. Intents are single-use and process-local |
 | `intent_op_mismatch` | `execute_allocate` on a `recenter` intent (or similar) | Call the `execute_*` that matches the intent's `op` |
-| `intent_expired` | More than `intentTtlBlocks` blocks since the proposal | Re-propose and execute immediately — see the TTL note in SKILL.md |
+| `intent_expired` | More than `intentTtlBlocks` blocks (that chain's, see `get_status`) since the proposal | Re-propose and execute immediately — see the TTL note in SKILL.md |
 | `intent_already_broadcast` | An earlier `execute_*` on this id already handed the transaction to a node — the response failed, not the send | **Stop.** The message carries the tx hash when one is known. Check that transaction: if it landed, the operation is done and re-doing it spends real money twice. Never re-execute this id, and do not re-propose until you know |
 
 ## Simulation reverts — read `errorName`
@@ -48,6 +67,14 @@ invariants nobody can act on. Quote `errorName` to the human, then act on the ta
 | `OperatorSwapUnverified` | The oracle is wired but a currency of the pair has no feed, or the feed is stale | The owner adds/refreshes feeds for **both** currencies |
 | `PriceOutOfBounds` | The pool price deviates from the oracle beyond `maxDeviationBps` | Nobody — this is the guard working. **Never retry in a loop.** Report it and stop |
 
+### The oracle's checks on an operator's add (any `allocate`, `recenter`, `move` or `reinvest`)
+
+| errorName | Meaning | What to do |
+|---|---|---|
+| `SpotPriceOutOfBounds` | The pool's spot price has drifted from the oracle reference past the spot bound, so an operator may not add liquidity | Nobody can fix it from here. **Never retry in a loop.** Wait for pool and feeds to converge, or tell the human the owner can act (the owner is not gated) |
+| `PositionOffReference` | The range's midpoint is too far from the oracle reference | Omit `tickLower`/`tickUpper` so the server centres the range on the reference; see the policy reasons at the end of this file |
+| `OperatorOpsPerTx` | More than one operator action in one transaction | Send each operation on its own |
+
 Call `oracle_status` **before** proposing anything with a pre-swap; it returns the wired oracle and
 `maxDeviationBps` (`null` if the read failed).
 
@@ -55,8 +82,11 @@ Call `oracle_status` **before** proposing anything with a pre-swap; it returns t
 
 | errorName | What to change |
 |---|---|
-| `MinLiquidityNotMet`, `PoolLiquidityBelowMin` | Price moved past the slippage bound — re-propose (fresh price) or raise `slippageBps` |
+| `MinLiquidityNotMet`, `PoolLiquidityBelowMin` | Price moved past the slippage bound — re-propose (fresh price) or raise `slippageBps`. On a Stable leg or reinvest the band is capped at 5 bps and raising does not loosen it: re-propose at the fresh price |
 | `SwapSlippage`, `SwapMinOut` | The pre-swap hit its price limit — smaller `swapAmountIn`, or wider slippage |
+| `PriceLimitAlreadyExceeded` | Uniswap v4's own check: the pool had already moved past the pre-swap's price limit before it started. Re-propose at the fresh price; if the pool is far from the reference, report that instead of retrying |
+| `TickNotMultipleOfSpacing`, `InvalidTickRange`, `TickOutOfRange` | The range is malformed: a bound off the pool's `tickSpacing`, lower ≥ upper, or a bound past the usable ticks. Fix the ticks, or omit them and let the server build the range |
+| `CurrencyNotSettled` | Uniswap v4: the unlock left a token unpaid — the amounts didn't balance. Re-propose with fresh amounts; if it repeats, report it verbatim |
 | `NotDeposited` | The manager doesn't hold enough of that stable — the human deposits first |
 | `RangeMismatch` | Topping up an existing position needs its **exact** range from `list_positions` |
 | `SaltCollision` | A position with that range already exists — top it up, or choose another range |
@@ -65,7 +95,8 @@ Call `oracle_status` **before** proposing anything with a pre-swap; it returns t
 | `UnmanagedStable` | That currency isn't one of the manager's managed stables |
 | `DeltaExceedsLiquidity` | Pulling more liquidity than the position holds |
 | `ZeroAmount`, `ZeroDelta`, `ZeroLiquidity` | The amounts round to nothing on-chain — size up |
-| `NotAuthorized`, `Unauthorized` | The operator isn't authorized on that manager — owner runs `setOperator(addr, true)` on that chain |
+| `NotAuthorized`, `NotOwnerNFT` | The operator isn't authorized on that manager — owner runs `setOperator(addr, true)` on that chain |
+| `OwnableUnauthorizedAccount` | An owner-only function of the oracle or the factory. No operator can pass it — report it to the human |
 
 Anything else (`ReentrancyGuardReentrantCall`, `NotPoolManager`, `UnknownOp`, `FailedCall`, …) is a
 protocol invariant: it means the call was malformed, not that the human did something wrong. Report the
@@ -91,18 +122,22 @@ Say which chain and manager, what was refused, and the one action that unblocks 
 it (you, the human, or the manager's owner). A `reason` or `errorName` quoted verbatim is worth more to
 them than a paraphrase.
 
-## Operator range and the oracle reference — two policy reasons on `propose_move` / `propose_recenter`
+## Operator range and the oracle reference — policy reasons on `propose_allocate` / `propose_move` / `propose_recenter`
 
 Since task_054 the manager compares an operator's range **midpoint** against the oracle reference and
 rejects anything past `maxMidOffsetBps` (10 bps on every chain today). The pool tick is **not** that
 reference — they agree only while the pool tracks the feeds, and the moment they stop agreeing is the
 moment a recenter or a move is worth making. The server centres an operator's default range on the
-reference for you; the owner keeps the pool price, because the oracle does not measure them.
+reference for you — in allocate as well as in recenter and move; the owner keeps the pool price, because
+the oracle does not measure them.
 
 | `reason` | What happened | What to do |
 |---|---|---|
 | `operator_no_oracle_feed` | The oracle has no feed for one of the pool's currencies, so `checkOp` returns "no opinion" — which an operator's swap or add reads as a refusal. Nothing an operator does in that pool can succeed. | Report the currency by name and say the manager's **owner** must wire a feed (`setFeed` on the oracle). Until then only the owner can operate in that pool. Do not retry. |
 | `operator_range_off_reference` | The range's midpoint sits further from the reference than the bound allows. With caller-supplied ticks, they are the cause. Without them, the pool's `tickSpacing` is: the midpoint can only land on a multiple of it, so on a wide-spacing pool no range an operator can build may be inside a 10 bps bound. | Omit `tickLower`/`tickUpper` and let the server centre it. If it still refuses, say so plainly — the owner is not measured against the bound and can do the operation. |
+| `operator_position_off_reference` | A Volatile `allocate` leg would top up an existing position (adopted by range) whose midpoint has drifted past the bound. A top-up re-adds on the position's own range, and the manager measures it like any other operator add. | `propose_recenter` that position first — it centres it on the reference — then allocate onto it. Or pass an explicit `salt` to open a separate position. |
+| `operator_oracle_stale` | A feed of the pool's pair has not updated within its heartbeat (measured on chain time). The oracle then returns "no opinion", and an operator's swap or add fails closed as `OperatorSwapUnverified` — on every operation in that pool, allocate, recenter and move alike. | Say which currency's feed is stale and retry later: a Chainlink feed writes a round at least once per heartbeat, so this clears on its own. If it persists, the feed is broken — the owner can still act (the owner is not gated). |
+| `operator_spot_off_reference` | The pool itself trades further from the reference than `maxSpotDeviationBps`. The manager checks spot on every operator add, Stable and Volatile, after any pre-swap in the same call — without one pushing back, it reverts `SpotPriceOutOfBounds` whatever the range or the amount. | Wait for pool and feeds to converge and re-propose, or say plainly that the owner can do it (the owner is not gated). A `preSwap` toward the reference is passed to the simulation, which decides. |
 
 ## Cross-pool move (`propose_move`) — five more policy reasons
 

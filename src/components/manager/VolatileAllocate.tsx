@@ -22,8 +22,9 @@ import { deriveVolatileAllocationPlan, type VolatileRowState } from "@/lib/plann
 import { optimizeVolatileAllocate } from "@/lib/planner/optimizeVolatileAllocate";
 import { splitIdleAcrossRows, type BudgetRow, type BudgetToken } from "@/lib/planner/idleBudget";
 import { fmtUsd } from "@/lib/format";
-import { friendlyError } from "@/lib/errors";
+import { TxFeedback } from "@/components/ui/TxFeedback";
 import type { ManagerView, PositionView } from "@/lib/types";
+import { DEFAULT_SLIPPAGE_BPS } from "@/lib/planner/constants";
 
 // Volatile allocate — Stable-like per-pool tiles. Each pool renders a Top-up row per existing position
 // plus one editable Open-new row; every filled row is one leg, all batched into a single allocate(legs).
@@ -71,8 +72,8 @@ export function VolatileAllocate({
   const [optimizeRun, setOptimizeRun] = useState(0);
   // Per pool: the value share of currency0 its open-new row's range asks for (reported by the tile).
   const [openShares, setOpenShares] = useState<Record<string, number | undefined>>({});
-  const [slippage, setSlippage] = useState("50");
-  const slippageBps = Number(slippage) || 50;
+  const [slippage, setSlippage] = useState(String(DEFAULT_SLIPPAGE_BPS));
+  const slippageBps = Number(slippage) || DEFAULT_SLIPPAGE_BPS;
 
   const idle = useMemo(() => {
     const m: Record<string, bigint> = {};
@@ -143,12 +144,23 @@ export function VolatileAllocate({
   const plan = deriveVolatileAllocationPlan({ rows, tokens, idle });
   const over = plan.over;
 
-  const { allocate, isPending, isConfirming, isConfirmed, hash, error } = useVolatileAllocate(manager, chainId);
+  const tx = useVolatileAllocate(manager, chainId);
+  const { allocate, isPending, isSimulating, isConfirming, isConfirmed, hash, error, reverted, reset } = tx;
   useOnConfirmed(isConfirmed, () => router.push(base));
   const busy = isPending || isConfirming;
   const submittable = plan.legs.length > 0 && over.length === 0 && plan.dupSalts.length === 0 && !busy;
 
+  // An edit starts a new plan, so a failure that described the previous one must go: left on screen
+  // it answered "will this work?" about a batch that no longer exists (audit 2026-09 U4). Only on the
+  // user's own edits — row state is re-derived in an effect on every price refresh, and clearing
+  // there would wipe the error before anyone read it. `receiptError` is kept on purpose: that
+  // transaction may have landed, and "check the explorer before retrying" is exactly what an edit
+  // before a retry needs to see.
+  function clearStale() {
+    if (!busy && (error || reverted)) reset();
+  }
   function onAmt(rowId: string, v: string) {
+    clearStale();
     setAmounts((m) => ({ ...m, [rowId]: v }));
   }
   function onRowChange(rowId: string, state: VolatileRowState | null) {
@@ -164,6 +176,7 @@ export function VolatileAllocate({
   // reviews and executes). Preserves any top-up amounts already typed. See optimizeVolatileAllocate.ts.
   function handleOptimize() {
     if (!info) return;
+    clearStale();
     const idleUsd: Record<string, number> = {};
     const skipped: string[] = [];
     stables.forEach((a, i) => {
@@ -185,6 +198,12 @@ export function VolatileAllocate({
         liquidity: liquidity[id.toLowerCase()] ?? 0n,
         inRange: true, // open-new range is seeded around the live price → always in range
         share0: openShares[id],
+        // L is in base units of two priced tokens; these turn it into USD depth so pairs compare
+        // (task_148). A missing price drops the price factor for every pool, not just this one.
+        dec0: get(pc.key.currency0).decimals,
+        dec1: get(pc.key.currency1).decimals,
+        price0: priceGet(pc.key.currency0),
+        price1: priceGet(pc.key.currency1),
       };
     });
     const result = optimizeVolatileAllocate({ pools: optPools, idleUsd, hasLiquidity });
@@ -241,8 +260,11 @@ export function VolatileAllocate({
             inputMode="numeric"
             className="num w-20 rounded-[9px] border border-line2 bg-bg p-1.5 text-right"
             value={slippage}
-            placeholder="50"
-            onChange={(e) => setSlippage(e.target.value)}
+            placeholder={String(DEFAULT_SLIPPAGE_BPS)}
+            onChange={(e) => {
+              clearStale();
+              setSlippage(e.target.value);
+            }}
           />
           bps
         </label>
@@ -266,7 +288,10 @@ export function VolatileAllocate({
               slippageBps={slippageBps}
               advanced={advanced}
               range={ranges[id] ?? {}}
-              onRange={(r) => setRanges((m) => ({ ...m, [id]: r }))}
+              onRange={(r) => {
+                clearStale();
+                setRanges((m) => ({ ...m, [id]: r }));
+              }}
               amounts={amounts}
               optimizeRun={optimizeRun}
               onAmt={onAmt}
@@ -290,7 +315,7 @@ export function VolatileAllocate({
           Two positions target the same range in one batch. Change one open-new range so each position is distinct.
         </Notice>
       )}
-      {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+      <TxFeedback status={tx} what="the allocation" chainId={chainId} />
 
       {/* batch bar */}
       <div className="flex flex-wrap items-center gap-5 rounded-[14px] border border-line2 bg-gradient-to-b from-s2 to-s1 px-5 py-4">
@@ -311,11 +336,13 @@ export function VolatileAllocate({
           </div>
         </div>
         <button className="btn-accent ml-auto" disabled={!submittable} onClick={() => allocate(plan.legs)}>
-          {isPending
-            ? "Confirm in wallet…"
-            : isConfirming
-              ? "Allocating…"
-              : `Allocate · ${plan.legs.length} position${plan.legs.length === 1 ? "" : "s"}`}
+          {isSimulating
+            ? "Checking…"
+            : isPending
+              ? "Confirm in wallet…"
+              : isConfirming
+                ? "Allocating…"
+                : `Allocate · ${plan.legs.length} position${plan.legs.length === 1 ? "" : "s"}`}
         </button>
       </div>
 

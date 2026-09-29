@@ -1,4 +1,5 @@
 import { formatUnits, type Address } from "viem";
+import { getTickAtSqrtRatio } from "@/lib/planner/allocate";
 
 export function shortAddr(addr: string, lead = 6, tail = 4): string {
   return `${addr.slice(0, lead)}…${addr.slice(-tail)}`;
@@ -130,14 +131,12 @@ export function explorerAddrUrl(base: string | undefined, addr: Address): string
 }
 
 // A position is "in range" when the live tick sits within [tickLower, tickUpper).
-// We derive the live tick from sqrtPriceX96 via the standard log_1.0001(price) identity,
-// avoiding a separate getSlot0 tick read (UniLens already gives us sqrtPriceX96).
+// We derive the live tick from sqrtPriceX96, avoiding a separate getSlot0 tick read (UniLens already
+// gives us sqrtPriceX96). Exact, as the pool computes `slot0.tick` — a float log is a tick low on
+// exact boundaries, and a boundary is precisely where "in range" flips.
 export function tickFromSqrtPriceX96(sqrtPriceX96: bigint): number {
-  if (sqrtPriceX96 === 0n) return 0;
-  // price = (sqrtPriceX96 / 2^96)^2 ; tick = log(price)/log(1.0001)
-  const ratio = Number(sqrtPriceX96) / 2 ** 96;
-  const price = ratio * ratio;
-  return Math.floor(Math.log(price) / Math.log(1.0001));
+  if (sqrtPriceX96 <= 0n) return 0;
+  return getTickAtSqrtRatio(sqrtPriceX96);
 }
 
 export function inRange(p: { sqrtPriceX96: bigint; tickLower: number; tickUpper: number }): boolean {

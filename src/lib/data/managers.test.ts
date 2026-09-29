@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import { encodeAbiParameters, encodeEventTopics, getAddress, type Address } from "viem";
+import { encodeAbiParameters, encodeEventTopics, getAddress, type Address, type Log } from "viem";
 import {
+  createdManagerFromLogs,
   fetchManagers,
   filterByCurrentOwner,
   ENVELOP_DEPLOYMENT_EVENT,
@@ -130,3 +131,27 @@ describe("filterByCurrentOwner", () => {
 
 // Guards the oracle path: it answers "wNFT-721 this wallet owns", which includes Envelop wraps that
 // are not managers. One of those rendering as a manager card would break every read on it.
+
+// U5: the success screen shows the manager the receipt proves, not the one predicted before sending.
+describe("createdManagerFromLogs", () => {
+  const REAL_FACTORY = "0xf000000000000000000000000000000000000001" as const;
+  const OTHER = "0xf000000000000000000000000000000000000002" as const;
+  const receiptLog = (address: Address, manager: `0x${string}`) =>
+    ({ ...log(manager, 10n), address, logIndex: 0, transactionIndex: 0, removed: false }) as unknown as Log;
+
+  it("reads the proxy from the factory's EnvelopV2Deployment", () => {
+    expect(createdManagerFromLogs([receiptLog(REAL_FACTORY, M1)], REAL_FACTORY)).toBe(getAddress(M1));
+  });
+
+  it("ignores the same event emitted by any other contract", () => {
+    const logs = [receiptLog(OTHER, M2), receiptLog(REAL_FACTORY, M1)];
+    expect(createdManagerFromLogs(logs, REAL_FACTORY)).toBe(getAddress(M1));
+    expect(createdManagerFromLogs([receiptLog(OTHER, M2)], REAL_FACTORY)).toBeUndefined();
+  });
+
+  it("finds nothing in a receipt without the event", () => {
+    const transfer = { ...receiptLog(REAL_FACTORY, M1), topics: [`0x${"dd".repeat(32)}`] } as unknown as Log;
+    expect(createdManagerFromLogs([transfer], REAL_FACTORY)).toBeUndefined();
+    expect(createdManagerFromLogs([], REAL_FACTORY)).toBeUndefined();
+  });
+});

@@ -109,7 +109,13 @@ async function main() {
     } catch (err) {
       if (err instanceof PolicyError) return fail({ error: err.message, reason: err.reason });
       if (err instanceof SimulateError)
-        return fail({ error: err.friendly, reason: "simulation_reverted", errorName: err.errorName });
+        return fail({
+          error: err.friendly,
+          reason: err.code,
+          errorName: err.errorName,
+          selector: err.selector,
+          revertReason: err.reason,
+        });
       return fail({ error: (err as Error).message ?? String(err), reason: "internal_error" });
     }
   };
@@ -470,7 +476,7 @@ async function main() {
     "propose_allocate",
     {
       title: "Propose an allocate",
-      description: "Build + simulate an allocate (Stable or Volatile). Deploys idle balance into per-pool legs. Amounts are RAW base units (strings); ticks default to a band around the live price. Set `from` (Stable only) for allocateFrom(stable, amount, legs). Returns a decoded plan + intentId; call execute_allocate to broadcast.",
+      description: "Build + simulate an allocate (Stable or Volatile). Deploys idle balance into per-pool legs. Amounts are RAW base units (strings); Volatile ticks are both-or-neither and default to a band around the live price (an operator's band is centred on the oracle reference, which the manager measures it against); a Stable leg takes no ticks — the manager mints at the pool's fixed range, which the plan shows. Set `from` (Stable only) for allocateFrom(stable, amount, legs). Returns a decoded plan + intentId; call execute_allocate to broadcast.",
       inputSchema: {
         chainId: zChainId,
         manager: zAddress,
@@ -578,7 +584,9 @@ async function main() {
       handle(async ({ intentId }) => {
         const rt = requireWallet();
         const intent = rt.store.get(intentId);
-        if (!intent) throw new Error(`No proposed intent ${intentId}. Propose again.`);
+        // The documented reason, not an internal_error: the id is unknown to this process (never
+        // proposed here, already consumed, or dropped by a restart), and re-proposing is the answer.
+        if (!intent) throw new PolicyError("intent_not_found", `No proposed intent ${intentId}. Propose again.`);
         const chain = await rt.get(intent.chainId);
         return { chainId: intent.chainId, ...(await chain.writer.execute(intentId, op)) };
       }),

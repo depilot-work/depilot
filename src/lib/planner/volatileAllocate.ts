@@ -7,10 +7,11 @@ import {
   getAmountsForLiquidity,
   rangeShare0,
   sqrtPriceAfterSwap,
-  swapPriceLimit,
 } from "./allocate";
+import { minLiquidityForPriceBand, swapPriceLimit } from "./priceBand";
 import { usdToUnits } from "./units";
-import { clampPreSwap, maxPreSwapIn } from "./spotGuard";
+import { clampPreSwap, preSwapLimit } from "./spotGuard";
+import { DEFAULT_SLIPPAGE_BPS } from "./constants";
 
 // VolatileLPManager.allocate leg builder. Unlike Stable's AllocLeg (poolId-keyed, fixed pool range),
 // a volatile leg carries a caller-chosen `salt`, a PER-CALL `tickLower`/`tickUpper`, and a `minAmountOut`
@@ -57,6 +58,49 @@ export function estimateSwapOut(sqrtPriceX96: bigint, zeroForOne: boolean, amoun
   return zeroForOne ? (afterFee * priceX192) / (Q96 * Q96) : (afterFee * Q96 * Q96) / priceX192;
 }
 
+export type PreSwapRequest = { zeroForOne: boolean; swapAmountIn: bigint; minAmountOut?: bigint };
+
+export type PreSwapGuard = { zeroForOne: boolean; swapAmountIn: bigint; swapPriceLimit: bigint; minAmountOut: bigint };
+
+/**
+ * The guard fields a pre-swap carries on chain: `swapPriceLimit` from the live price and the slippage
+ * figure (applied to √P, see priceBand.ts), and `minAmountOut` as the spot estimate less the same
+ * figure unless the caller pins one. Zeroed when there is no swap. The volatile allocate leg and
+ * recenter used to spell this block out word for word (the audit's M3); a Stable leg takes the limit
+ * and has no `minAmountOut` field to put the rest in.
+ */
+export function guardPreSwap(p: {
+  sqrtPriceX96: bigint;
+  feePips: number;
+  slippageBps: number;
+  preSwap?: PreSwapRequest;
+}): PreSwapGuard {
+  if (!p.preSwap || p.preSwap.swapAmountIn <= 0n) return { zeroForOne: false, swapAmountIn: 0n, swapPriceLimit: 0n, minAmountOut: 0n };
+  const { zeroForOne, swapAmountIn } = p.preSwap;
+  const out = estimateSwapOut(p.sqrtPriceX96, zeroForOne, swapAmountIn, p.feePips);
+  return {
+    zeroForOne,
+    swapAmountIn,
+    swapPriceLimit: swapPriceLimit(p.sqrtPriceX96, zeroForOne, p.slippageBps),
+    minAmountOut: p.preSwap.minAmountOut ?? (out * (10_000n - BigInt(p.slippageBps))) / 10_000n,
+  };
+}
+
+/**
+ * Where a pre-swap of `swapAmountIn` leaves the price, by the single-tick identity — net of the pool
+ * fee, since the fee never reaches the curve. The spot price when there is no swap or no liquidity read.
+ */
+export function sqrtPriceAfterPreSwap(
+  sqrtPriceX96: bigint,
+  poolLiquidity: bigint | undefined,
+  feePips: number,
+  preSwap: { zeroForOne: boolean; swapAmountIn: bigint } | undefined,
+): bigint {
+  if (!preSwap || preSwap.swapAmountIn <= 0n || !poolLiquidity || poolLiquidity <= 0n || sqrtPriceX96 <= 0n) return sqrtPriceX96;
+  const net = (preSwap.swapAmountIn * BigInt(1_000_000 - feePips)) / 1_000_000n;
+  return sqrtPriceAfterSwap(sqrtPriceX96, poolLiquidity, preSwap.zeroForOne, net);
+}
+
 export type VolatileAllocInput = {
   key: PoolKey;
   tickLower: number;
@@ -64,53 +108,19 @@ export type VolatileAllocInput = {
   sqrtPriceX96: bigint; // live pool price (StateView.getSlot0)
   amount0Desired: bigint;
   amount1Desired: bigint;
-  slippageBps?: number; // price tolerance for the add, the swap limit and minAmountOut; default 50 bps
+  slippageBps?: number; // price tolerance for the add, the swap limit and minAmountOut; default DEFAULT_SLIPPAGE_BPS
   salt?: Hex; // default saltForRange (top-up semantics); override to open a second same-range position
-  preSwap?: { zeroForOne: boolean; swapAmountIn: bigint; minAmountOut?: bigint };
+  preSwap?: PreSwapRequest;
   // The price the add is expected to see once the pre-swap has moved it. The contract sizes L at the
   // post-swap price, so amounts aimed there mint less at spot; the floor takes the lower of the two
   // estimates so a well-aimed leg is not refused for the aim.
   sqrtPriceAtAdd?: bigint;
+  // The pool's active liquidity. Given and `sqrtPriceAtAdd` absent, the leg works the aim out itself
+  // from its own pre-swap. Move and MCP allocate used to pass neither, so their floor was measured only
+  // around spot while the swap took the price up to ~1.8× the tolerance away — and a move into a thin
+  // pool reverted MinLiquidityNotMet on its own swap, with no outside trade at all (the audit's R3).
+  poolLiquidity?: bigint;
 };
-
-// Rounding room under the floor: the contract's L and ours round down independently, a wei apart.
-const ROUNDING_BPS = 1n;
-const SQRT_SCALE = 1_000_000_000n;
-
-/** √P for a price moved by `bps` (signed): √(P·(1 + bps/1e4)) = √P · √(1 + bps/1e4). */
-function shiftSqrtPrice(sqrtPriceX96: bigint, bps: number): bigint {
-  const factor = BigInt(Math.round(Math.sqrt(1 + bps / 10_000) * Number(SQRT_SCALE)));
-  return (sqrtPriceX96 * factor) / SQRT_SCALE;
-}
-
-/**
- * The `minLiquidity` floor that tolerates the price moving by `slippageBps` — of PRICE, not of L.
- *
- * The contract compares the L it mints with this floor, and L is levered on price: at ±10 % a 1 bps
- * move of price costs ~10 bps of L, at ±1 % ~100 (task_133). A floor of "L × (1 − 50 bps)" therefore
- * tolerated ~5 bps of price on a ±10 % range and half a bp on ±1 % — one unrelated trade between quote
- * and inclusion — while the swap limit on the same leg, set from the same number, allowed more than 50
- * (it is applied to √P).
- *
- * So the floor is the liquidity the declared amounts still mint at the edges of the tolerated band,
- * around both the live price and the price the pre-swap aims at. `min(L0, L1)` peaks where the two
- * sides balance and falls toward either edge, so its minimum over the band is at one of the edges —
- * evaluating them is exact, no leverage approximation needed.
- */
-function minLiquidityForPriceBand(
-  estAt: (sqrtPriceX96: bigint) => bigint,
-  prices: readonly bigint[],
-  slippageBps: number,
-): bigint {
-  let floor: bigint | undefined;
-  for (const sq of prices) {
-    for (const bps of [0, -slippageBps, slippageBps]) {
-      const l = estAt(bps === 0 ? sq : shiftSqrtPrice(sq, bps));
-      if (floor === undefined || l < floor) floor = l;
-    }
-  }
-  return ((floor ?? 0n) * (10_000n - ROUNDING_BPS)) / 10_000n;
-}
 
 // Build one VolatileAllocLeg. `minLiquidity` is what the declared amounts still mint if the price moves
 // by `slippageBps` from the live price or from the post-swap aim (see minLiquidityForPriceBand). When a
@@ -118,24 +128,21 @@ function minLiquidityForPriceBand(
 // and slippage (an explicit `minAmountOut` overrides the estimate).
 export function planVolatileAllocLeg(p: VolatileAllocInput): VolatileAllocLeg {
   const poolId = poolIdOf(p.key);
-  const slip = p.slippageBps ?? 50;
+  const slip = p.slippageBps ?? DEFAULT_SLIPPAGE_BPS;
   const sqrtA = getSqrtRatioAtTick(p.tickLower);
   const sqrtB = getSqrtRatioAtTick(p.tickUpper);
   const estAt = (sq: bigint) => getLiquidityForAmounts(sq, sqrtA, sqrtB, p.amount0Desired, p.amount1Desired);
-  const prices = p.sqrtPriceAtAdd && p.sqrtPriceAtAdd !== p.sqrtPriceX96 ? [p.sqrtPriceX96, p.sqrtPriceAtAdd] : [p.sqrtPriceX96];
+  // The floor can only drop by adding the aim: it is the least over both bands, and the aim is where
+  // the leg's own swap — already bounded by `swapPriceLimit` — takes the price.
+  const atAdd = p.sqrtPriceAtAdd ?? sqrtPriceAfterPreSwap(p.sqrtPriceX96, p.poolLiquidity, p.key.fee, p.preSwap);
+  const prices = atAdd && atAdd !== p.sqrtPriceX96 ? [p.sqrtPriceX96, atAdd] : [p.sqrtPriceX96];
   const minLiquidity = minLiquidityForPriceBand(estAt, prices, slip);
-
-  let zeroForOne = false;
-  let swapAmountIn = 0n;
-  let priceLimit = 0n;
-  let minAmountOut = 0n;
-  if (p.preSwap && p.preSwap.swapAmountIn > 0n) {
-    zeroForOne = p.preSwap.zeroForOne;
-    swapAmountIn = p.preSwap.swapAmountIn;
-    priceLimit = swapPriceLimit(p.sqrtPriceX96, zeroForOne, slip);
-    const out = estimateSwapOut(p.sqrtPriceX96, zeroForOne, swapAmountIn, p.key.fee);
-    minAmountOut = p.preSwap.minAmountOut ?? (out * (10_000n - BigInt(slip))) / 10_000n;
-  }
+  const { zeroForOne, swapAmountIn, swapPriceLimit: priceLimit, minAmountOut } = guardPreSwap({
+    sqrtPriceX96: p.sqrtPriceX96,
+    feePips: p.key.fee,
+    slippageBps: slip,
+    preSwap: p.preSwap,
+  });
 
   return {
     poolId,
@@ -178,7 +185,7 @@ export type VolatileRowInput = {
   // (./idleBudget) hands out disjoint slices; a lone row still gets the entire balance.
   idle0: bigint;
   idle1: bigint;
-  slippageBps?: number; // default 50
+  slippageBps?: number; // default DEFAULT_SLIPPAGE_BPS
   salt?: Hex;
   // The pool's active liquidity (StateView.getLiquidity). With it the row predicts where its own
   // pre-swap leaves the price and aims the deposit there; without it the aim is the spot price.
@@ -186,8 +193,11 @@ export type VolatileRowInput = {
   // The oracle's spot tolerance, for an OPERATOR's row only (the owner is not gated). An operator's add
   // is checked against the reference at the price its own pre-swap leaves, so a swap larger than the
   // pool can absorb within this bound reverts `SpotPriceOutOfBounds` — the same cap recenter applies
-  // (task_133). Absent ⇒ the swap is not bounded.
+  // (task_133). Absent ⇒ only the swap's own price limit bounds it, which it does for everyone.
   spotToleranceBps?: number;
+  // The oracle reference the spot bound is measured from (unrounded tick). With it the budget counts
+  // where the pool already sits against it (the audit's R9); without it, the blind half-tolerance.
+  spotReferenceTick?: number;
 };
 
 export type VolatileRowResult = {
@@ -202,8 +212,9 @@ export type VolatileRowResult = {
   lp1: bigint;
   lpUsd: number; // USD value of lp0 + lp1 at the feed prices — what the row reports as deployed
   share0: number; // value share of token0 the range demands at the add price
-  // The pre-swap was cut to what the spot guard tolerates, so the row deploys less than asked and the
-  // short side stays short. Not an error — repeating the allocate rebalances the rest.
+  // The pre-swap was cut to what its price limit (and, for an operator, the spot guard) tolerates, so
+  // the row deploys less than asked and the short side stays short. Not an error — repeating the
+  // allocate rebalances the rest.
   swapClamped: boolean;
 };
 
@@ -271,8 +282,7 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
   let bal = balance(shareAt(sqrtAdd));
   const liq = p.poolLiquidity ?? 0n;
   for (let i = 0; i < 3 && liq > 0n && p.sqrtPriceX96 > 0n; i++) {
-    const net = (bal.swapAmountIn * BigInt(1_000_000 - p.key.fee)) / 1_000_000n;
-    const next = sqrtPriceAfterSwap(p.sqrtPriceX96, liq, bal.zeroForOne, net);
+    const next = sqrtPriceAfterPreSwap(p.sqrtPriceX96, liq, p.key.fee, bal);
     if (next === sqrtAdd) break;
     sqrtAdd = next;
     bal = balance(shareAt(sqrtAdd));
@@ -280,13 +290,22 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
   let { swapAmountIn, swapUsd, underfunded } = bal;
   const { zeroForOne } = bal;
 
-  // An operator's swap is bounded by what the oracle's spot guard tolerates after it (see
-  // spotToleranceBps). Cut it, re-aim at the price the smaller swap leaves, and let the short side's
-  // LP shrink to what it will actually hold — sizing it from the uncut swap would mint under
-  // minLiquidity.
+  // The swap is bounded by its own price limit for everyone, and an operator's also by what the
+  // oracle's spot guard tolerates after it (see spotToleranceBps). The owner used to be bounded by
+  // nothing: in a thin pool the balancing swap moved the price 170-340 bps against a ~100 bps limit and
+  // every such allocate reverted SwapSlippage (the audit's R4). Cut it, re-aim at the price the smaller
+  // swap leaves, and let the short side's LP shrink to what it will actually hold — sizing it from the
+  // uncut swap would mint under minLiquidity.
   const limit =
-    p.spotToleranceBps !== undefined && swapAmountIn > 0n
-      ? maxPreSwapIn({ liquidity: liq, sqrtPriceX96: p.sqrtPriceX96, zeroForOne, toleranceBps: p.spotToleranceBps })
+    swapAmountIn > 0n
+      ? preSwapLimit({
+          liquidity: liq,
+          sqrtPriceX96: p.sqrtPriceX96,
+          zeroForOne,
+          priceLimitBps: p.slippageBps ?? DEFAULT_SLIPPAGE_BPS,
+          spotToleranceBps: p.spotToleranceBps,
+          spotReferenceTick: p.spotReferenceTick,
+        })
       : undefined;
   const clamp = clampPreSwap(swapAmountIn, limit);
   if (clamp.clamped) {
@@ -294,8 +313,7 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
     const [inPrice, inDec] = zeroForOne ? [price0, p.dec0] : [price1, p.dec1];
     swapUsd = inPrice * Number(formatUnits(swapAmountIn, inDec));
     underfunded = true;
-    const net = (swapAmountIn * BigInt(1_000_000 - p.key.fee)) / 1_000_000n;
-    if (liq > 0n && p.sqrtPriceX96 > 0n) sqrtAdd = sqrtPriceAfterSwap(p.sqrtPriceX96, liq, zeroForOne, net);
+    sqrtAdd = sqrtPriceAfterPreSwap(p.sqrtPriceX96, liq, p.key.fee, { zeroForOne, swapAmountIn });
   }
   const share0 = shareAt(sqrtAdd);
 
@@ -363,12 +381,6 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
     share0,
     swapClamped: clamp.clamped,
   };
-}
-
-// Client-side pre-check of VolatileLPManager's RangeMismatch rule: topping up an existing salt must
-// reuse the SAME pool + range. True when the leg targets `pos`'s exact (pool, range).
-export function rangeMatchesPosition(pos: PositionView, poolId: Hex, tickLower: number, tickUpper: number): boolean {
-  return poolIdOf(pos.key).toLowerCase() === poolId.toLowerCase() && pos.tickLower === tickLower && pos.tickUpper === tickUpper;
 }
 
 /**

@@ -207,3 +207,39 @@ describe("optimizeAllocate — single-source mode", () => {
     ).toEqual({});
   });
 });
+
+// task_148 (audit U9): L is sqrt(x·y) in base units, so a DAI(18)/USDC(6) pool reads 10⁶× the L of a
+// USDC(6)/USDT(6) pool of the same depth. With decimals the fill ranks them by depth instead.
+describe("optimizeAllocate — depth across pairs of different decimals", () => {
+  const withDec = (p: OptimizePool, dec0: number, dec1: number): OptimizePool => ({ ...p, dec0, dec1 });
+  const idleUsd = { [lc(USDC)]: 1000, [lc(USDT)]: 1000, [lc(DAI)]: 1000 };
+
+  it("weighs equal-depth pools equally once decimals are known", () => {
+    // Both hold ~$1M a side: L = 1e6·√(10^dec0·10^dec1).
+    const a = withDec(pool(USDC, USDT, 1_000_000n * 10n ** 6n), 6, 6);
+    const b = withDec(pool(DAI, USDC, 1_000_000n * 10n ** 12n), 18, 6);
+    const r = optimizeAllocate({ pools: [a, b], idleUsd, source: "auto", hasLiquidity: true });
+    expect(Number(r[a.poolId]) / Number(r[b.poolId])).toBeCloseTo(1, 2);
+  });
+
+  it("without decimals it still ranks by raw L (the pre-task_148 behaviour)", () => {
+    const a = pool(USDC, USDT, 1_000_000n * 10n ** 6n);
+    const b = pool(DAI, USDC, 1_000_000n * 10n ** 12n);
+    const r = optimizeAllocate({ pools: [a, b], idleUsd, source: "auto", hasLiquidity: true });
+    expect(Number(r[a.poolId] ?? 0)).toBeLessThan(0.01);
+  });
+
+  it("the deeper 6/6 pool outweighs a shallower 18/6 pool whose raw L is far larger", () => {
+    const a = withDec(pool(USDC, USDT, 3_000_000n * 10n ** 6n), 6, 6); // $3M
+    const b = withDec(pool(DAI, USDC, 1_000_000n * 10n ** 12n), 18, 6); // $1M, 3·10⁵× the raw L
+    const r = optimizeAllocate({ pools: [a, b], idleUsd, source: USDC, hasLiquidity: true });
+    expect(Number(r[a.poolId]) / Number(r[b.poolId])).toBeCloseTo(3, 1);
+  });
+
+  it("one pool without decimals leaves the whole set on raw L rather than mixing scales", () => {
+    const a = withDec(pool(USDC, USDT, 1_000_000n * 10n ** 6n), 6, 6);
+    const b = pool(DAI, USDC, 1_000_000n * 10n ** 12n);
+    const r = optimizeAllocate({ pools: [a, b], idleUsd, source: "auto", hasLiquidity: true });
+    expect(Number(r[a.poolId] ?? 0)).toBeLessThan(0.01);
+  });
+});

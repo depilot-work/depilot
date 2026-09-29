@@ -3,10 +3,11 @@ import type { PositionView } from "@/lib/types";
 // Deciding whether a pool can still take a two-sided deposit.
 //
 // A pool has no range — a range belongs to a position. What a stable manager applies is a product
-// policy: one position per pool, always at one range, fixed at `initialize`. That range lives in an
-// internal mapping on the manager with no getter, so from outside it is knowable ONLY where a
-// position already exists: `UniLens.positions` carries the real ticks, and for the stable product
-// the salt IS the poolId.
+// policy: one position per pool, always at one range, fixed at `initialize`. That range is public —
+// `rangeOf(poolId)` on the manager, `UniLens.stableRanges(manager)` for all pools at once (the MCP
+// server's Reader.stableRange reads it; task_143). This module still works from positions only, where
+// `UniLens.positions` carries the real ticks and for the stable product the salt IS the poolId; wiring
+// the lens read into the dApp is a follow-up.
 //
 // The rule that matters: when the range is unknown, say nothing. The predecessor of this module
 // substituted 0/0 for "unknown" and compared the live tick against that, which reduced the test to

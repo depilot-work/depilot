@@ -1,37 +1,48 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { Address } from "viem";
-import { positionView } from "@/test/fixtures";
+import { ARB_DAI, ARB_USDC, ARB_USDT, positionView, Q96, ZERO } from "@/test/fixtures";
 import type { ManagerPool } from "@/lib/types";
+import type { MoveParams } from "@/lib/planner/move";
 import { MoveModal } from "./MoveModal";
 
-// The three hooks that reach the chain are stubbed; the test is about the range state, not the move.
+// The hooks that reach the chain are stubbed; the tests are about the range state and what the modal
+// lets through to the wallet. `hooks` is hoisted with the mocks so each test can set the oracle
+// reference it wants — the modal used to be tested with `isOwner: true` only (the audit's M10).
+const hooks = vi.hoisted(() => ({
+  move: vi.fn(),
+  ref: {} as Record<string, unknown>,
+}));
 vi.mock("@/hooks/useMove", () => ({
-  useMove: () => ({ move: vi.fn(), isPending: false, isConfirming: false, isConfirmed: false, error: null, reset: vi.fn() }),
+  useMove: () => ({ move: hooks.move, isPending: false, isConfirming: false, isConfirmed: false, error: null, reset: vi.fn() }),
 }));
 vi.mock("@/hooks/useOnConfirmed", () => ({ useOnConfirmed: () => {} }));
-vi.mock("@/hooks/useOracleReference", () => ({ useOracleReference: () => ({ tick: undefined }) }));
+vi.mock("@/hooks/useOracleReference", () => ({ useOracleReference: () => hooks.ref }));
 
-const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
-const USDT = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address;
-const DAI = "0xda10009cbd5d07dd0cecc66161fc93d7c9000da1" as Address;
-const ZERO = "0x0000000000000000000000000000000000000000" as Address;
-const Q96 = 2n ** 96n;
+const USDC = ARB_USDC;
+const USDT = ARB_USDT;
+const DAI = ARB_DAI;
 // sqrtPriceX96 for a tick around +30 — the kind of move a refetch on focus brings, not a repricing.
 const AT_TICK_30 = BigInt(Math.floor(Math.sqrt(1.0001 ** 30) * 2 ** 48)) * 2n ** 48n;
 // …and one far away, for switching destinations.
 const AT_TICK_1000 = BigInt(Math.floor(Math.sqrt(1.0001 ** 1000) * 2 ** 48)) * 2n ** 48n;
 
+beforeEach(() => {
+  hooks.move.mockReset();
+  // The owner's view: no reference, nothing loading. The operator tests set their own.
+  hooks.ref = { tick: undefined, isLoading: false };
+});
+
 const source = { currency0: USDC, currency1: USDT, fee: 100, tickSpacing: 1, hooks: ZERO };
 const dest = (sqrtPriceX96: bigint): ManagerPool => ({
-  key: { currency0: DAI, currency1: USDC, fee: 500, tickSpacing: 10, hooks: ZERO },
+  key: { currency0: USDC, currency1: DAI, fee: 500, tickSpacing: 10, hooks: ZERO },
   sqrtPriceX96,
 });
 const position = positionView({ key: source, tickLower: -100, tickUpper: 100, sqrtPriceX96: Q96, amount0: 1_000_000n, amount1: 1_000_000n });
 const get = (a: Address) => ({ symbol: a === DAI ? "DAI" : a === USDC ? "USDC" : "USDT", decimals: a === DAI ? 18 : 6 });
 
-function renderModal(pools: ManagerPool[]) {
-  const props = { open: true, onClose: () => {}, position, manager: USDC, chainId: 42161, get, isOwner: true, onMoved: () => {} };
+function renderModal(pools: ManagerPool[], isOwner = true) {
+  const props = { open: true, onClose: () => {}, position, manager: USDC, chainId: 42161, get, isOwner, onMoved: () => {} };
   const r = render(<MoveModal {...props} pools={pools} />);
   return { ...r, rerender: (next: ManagerPool[]) => r.rerender(<MoveModal {...props} pools={next} />) };
 }
@@ -79,5 +90,98 @@ describe("MoveModal out-of-range source (task_132)", () => {
     expect(screen.getByText(/holds only USDT/)).toBeTruthy();
     expect(screen.getByText(/Recenter it inside/)).toBeTruthy();
     expect((screen.getByRole("button", { name: /Move liquidity/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+// An operator's range is measured against the oracle reference (task_054), and the modal keeps the
+// button disabled for what the manager is already known to refuse (R8). Until task_149 all of this ran
+// only in production: every test above renders the owner.
+describe("MoveModal — operator", () => {
+  const ORACLE = "0x00000000000000000000000000000000000000aa" as Address;
+  // The destination pool sits at tick 0; the feeds say the pair trades at 30 — inside the 50 bps spot
+  // bound, so the add is allowed at all, and far enough that centring on the pool is refused (10 bps).
+  const REF = 30;
+  const READY = { tick: REF, tickExact: REF, maxMidOffsetBps: 10, maxSpotDeviationBps: 50, oracle: ORACLE, stale: false, isLoading: false };
+  const cta = () => screen.getByRole("button", { name: /Move liquidity/ }) as HTMLButtonElement;
+  const mid = () => {
+    const [lo, hi] = readouts();
+    return (lo + hi) / 2;
+  };
+
+  beforeEach(() => {
+    hooks.ref = { ...READY };
+  });
+
+  it("opens the range on the reference, not on the destination's price, and sends that range", () => {
+    renderModal([dest(Q96)], false);
+    expect(mid()).toBe(REF);
+    expect(screen.getByText(/Centred on the oracle reference/)).toBeTruthy();
+    expect(cta().disabled).toBe(false);
+    fireEvent.click(cta());
+    const sent = hooks.move.mock.calls.at(-1)?.[0] as MoveParams;
+    expect((sent.add.tickLower + sent.add.tickUpper) / 2).toBe(REF);
+  });
+
+  it("leaves the owner's range on the destination's price with the same reference in hand", () => {
+    renderModal([dest(Q96)], true);
+    expect(mid()).toBe(0);
+    expect(screen.queryByText(/Centred on the oracle reference/)).toBeNull();
+    expect(cta().disabled).toBe(false);
+  });
+
+  // The seed is keyed on the reference for an operator (task_108 keeps the pool tick out of the key):
+  // following the reference is what keeps the default range acceptable.
+  it("re-seeds when the reference moves, but not when the destination's price does", () => {
+    const { rerender } = renderModal([dest(Q96)], false);
+    rerender([dest(AT_TICK_30)]);
+    expect(mid()).toBe(REF);
+    hooks.ref = { ...READY, tick: 60, tickExact: 60 };
+    rerender([dest(AT_TICK_30)]);
+    expect(mid()).toBe(60);
+  });
+
+  it("keeps the button disabled while the reference is still loading", () => {
+    hooks.ref = { ...READY, isLoading: true };
+    renderModal([dest(Q96)], false);
+    expect(cta().disabled).toBe(true);
+  });
+
+  it("blocks an operator on a manager with no oracle, says why, and leaves the owner alone", () => {
+    hooks.ref = { isLoading: false };
+    const { unmount } = renderModal([dest(Q96)], false);
+    expect(screen.getByText(/has no price oracle/)).toBeTruthy();
+    expect(cta().disabled).toBe(true);
+    unmount();
+    renderModal([dest(Q96)], true);
+    expect(screen.queryByText(/has no price oracle/)).toBeNull();
+    expect(cta().disabled).toBe(false);
+  });
+
+  it("blocks an operator while a feed is stale", () => {
+    hooks.ref = { ...READY, stale: true };
+    renderModal([dest(Q96)], false);
+    expect(screen.getByText(/has not updated within its heartbeat/)).toBeTruthy();
+    expect(cta().disabled).toBe(true);
+  });
+
+  it("blocks a range dragged off the reference, and names the distance", () => {
+    renderModal([dest(Q96)], false);
+    const [lower, upper] = sliders();
+    // Shift the whole range down by 50 ticks: the midpoint lands at -20, ~50 bps from the reference.
+    fireEvent.change(lower, { target: { value: String(Number(lower.value) - 50) } });
+    fireEvent.change(upper, { target: { value: String(Number(upper.value) - 50) } });
+    expect(screen.getByText(/bps from the oracle reference/)).toBeTruthy();
+    expect(cta().disabled).toBe(true);
+    fireEvent.click(cta());
+    expect(hooks.move).not.toHaveBeenCalled();
+  });
+
+  // Checked on the price AFTER the balancing swap, which may bring the pool back inside the bound — so
+  // a warning, not a block (task_136); the pre-simulation has the last word.
+  it("warns, without blocking, when the destination trades past the spot bound", () => {
+    hooks.ref = { ...READY, tick: 100, tickExact: 100 };
+    renderModal([dest(Q96)], false);
+    expect(screen.getByText(/SpotPriceOutOfBounds/)).toBeTruthy();
+    expect(cta().disabled).toBe(false);
   });
 });

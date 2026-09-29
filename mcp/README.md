@@ -387,14 +387,15 @@ Every chain-specific tool takes `chainId` (see `list_chains`).
 | `setup_from_manager_url` / `setup_write_config` | setup | Turn a manager link into a config; write it |
 
 **Amounts are raw base units** (string integers) — read decimals from `get_manager_config`.
-A proposed intent expires after `intentTtlBlocks` blocks (default 200); `execute` re-simulates before
-broadcasting. Intents are process-local and single-use: a restart, a reconnect or a `use_wallet` drops
+A proposed intent expires after `intentTtlBlocks` blocks (default 200, overridable per chain as
+`chains.<id>.intentTtlBlocks` — 200 blocks is ~50 s on Arbitrum and ~40 min on Ethereum); `execute`
+re-simulates before broadcasting. Intents are process-local and single-use: a restart, a reconnect or a `use_wallet` drops
 every pending one.
 
 Before the server has a config, only `setup_from_manager_url`, `setup_write_config` and a reduced
 `get_status` are registered — the rest of the table appears after the first `setup_write_config` and a
 reconnect. Failures come back as JSON with a machine `reason` (a policy reason, or
-`simulation_reverted` with the decoded `errorName`, or `internal_error`) — `plugin/skills/envelop-mcp-lp/references/errors.md`
+`simulation_reverted` / `send_reverted` with the decoded `errorName`, or `internal_error`) — `plugin/skills/envelop-mcp-lp/references/errors.md`
 lists them all with the fix for each.
 
 ## Development (from the repo)

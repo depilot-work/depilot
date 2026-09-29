@@ -15,11 +15,12 @@ import { useMode } from "@/mode/ModeProvider";
 import { ManagerNav } from "@/components/ManagerNav";
 import { OptimizeChip } from "@/components/ai/OptimizeChip";
 import { Notice } from "@/components/ui/Notice";
+import { ReceiptUnknownNotice } from "@/components/ui/RevertNotice";
 import { PreviewRow } from "@/components/ui/DataRow";
 import { WithdrawResult } from "@/components/manager/WithdrawResult";
 import { SwapIdleCard } from "@/components/manager/SwapIdleCard";
 import { SourceRow, DestCard } from "@/components/manager/WithdrawControls";
-import { planWithdrawPositions, planCloseAll, valueInRequested, WITHDRAW_HAIRCUT_BPS, WITHDRAW_DRIFT_BPS } from "@/lib/planner/withdraw";
+import { planWithdrawPositions, planCloseAll, valueInRequested, withdrawHaircutBps, WITHDRAW_HAIRCUT_BPS, WITHDRAW_DRIFT_BPS } from "@/lib/planner/withdraw";
 import { fmtAmount, shortAddr } from "@/lib/format";
 import { PageLoading } from "@/components/ui/Loading";
 import { friendlyError } from "@/lib/errors";
@@ -71,7 +72,6 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
     return [...set] as Address[];
   }, [stables, allPositions]);
   const { get: meta } = useTokenMetas(currencies, chainId);
-  const dec = (a: Address) => meta(a).decimals;
 
   const [requested, setRequested] = useState<Address | undefined>();
   const [amount, setAmount] = useState("");
@@ -126,7 +126,7 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
   const positionAmount = parsed ? parsed - idleUse : 0n;
   const planPos =
     positionAmount > 0n && requested && recipientValid
-      ? planWithdrawPositions({ positions: effPositions, requestedStable: requested, amount: positionAmount, recipient: recipient as Address, dec })
+      ? planWithdrawPositions({ positions: effPositions, requestedStable: requested, amount: positionAmount, recipient: recipient as Address })
       : undefined;
 
   const busy = flow.busy;
@@ -150,7 +150,7 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
         (p.key.currency0.toLowerCase() === req.toLowerCase() || p.key.currency1.toLowerCase() === req.toLowerCase()) &&
         !selected?.has(p.salt.toLowerCase()),
     );
-    return planWithdrawPositions({ positions: usable, requestedStable: req, amount: want, recipient: recipient as Address, dec });
+    return planWithdrawPositions({ positions: usable, requestedStable: req, amount: want, recipient: recipient as Address });
   }
 
   function execute() {
@@ -226,8 +226,10 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
   // Upper bound on the over-delivery that settles back to the manager, over the two sides that
   // produce it (each ≈ half the pull): the haircut on the swapped side, most of which the actual swap
   // loss eats, plus the drift margin the leg deliberately over-buys on the requested side — that one
-  // comes back in full when the pool doesn't move (task_050).
-  const previewDust = ((positionAmount / 2n) * BigInt(WITHDRAW_HAIRCUT_BPS + WITHDRAW_DRIFT_BPS)) / 10000n;
+  // comes back in full when the pool doesn't move (task_050). The haircut is per pool now (each at its
+  // own fee), so the bound takes the widest one among the sources.
+  const haircutBound = effPositions.reduce((m, p) => Math.max(m, withdrawHaircutBps(undefined, p.key.fee)), WITHDRAW_HAIRCUT_BPS);
+  const previewDust = ((positionAmount / 2n) * BigInt(haircutBound + WITHDRAW_DRIFT_BPS)) / 10000n;
   const showPreview = !!parsed && parsed > 0n && parsed <= available && !planError && (idleUse > 0n || !!planPos?.params);
   const err = flow.error;
   const explorer = CHAIN_BY_ID[chainId]?.blockExplorers?.default?.url;
@@ -406,6 +408,10 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
                   </span>
                 )}
               </Notice>
+            )}
+            {/* Sent, receipt never read: not a revert, so no "nothing moved" — the step may have landed. */}
+            {flow.receiptError && !err && !flow.reverted && (
+              <ReceiptUnknownNotice hash={flow.unconfirmedHash} explorer={explorer} />
             )}
             {sameAsManager && idleUse > 0n && (
               <Notice>Destination is the manager itself — idle stays put; only positions are unwound to idle.</Notice>

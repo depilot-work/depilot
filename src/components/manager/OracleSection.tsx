@@ -12,7 +12,7 @@ import { explorerAddrUrl } from "@/lib/format";
 import { CHAIN_BY_ID } from "@config/chains";
 import { ChainlinkPriceOracleAbi, UniLensAbi } from "@abi/index";
 import { shortAddr } from "@/lib/format";
-import { friendlyError } from "@/lib/errors";
+import { TxFeedback } from "@/components/ui/TxFeedback";
 import type { SupportedChainId } from "@config/chains";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
@@ -30,7 +30,8 @@ const ZERO = "0x0000000000000000000000000000000000000000";
 export function OracleSection({ manager, chainId, isOwner }: { manager: Address; chainId: number; isOwner: boolean }) {
   const toast = useToast();
   const defaultOracle = deploymentAddresses(chainId).oracle;
-  const { current, refetchCurrent, setPriceOracle, isPending, isConfirming, isConfirmed, error } = useSetPriceOracle(manager, chainId);
+  const { current, refetchCurrent, setPriceOracle, ...tx } = useSetPriceOracle(manager, chainId);
+  const { isPending, isConfirming, isConfirmed } = tx;
   useOnConfirmed(isConfirmed, () => {
     toast("Price oracle set");
     refetchCurrent();
@@ -155,7 +156,7 @@ export function OracleSection({ manager, chainId, isOwner }: { manager: Address;
         </button>
       )}
       {!isOwner && <Notice>Only the manager owner can wire the oracle.</Notice>}
-      {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+      <TxFeedback status={tx} what="wiring the oracle" chainId={chainId} />
     </div>
   );
 }

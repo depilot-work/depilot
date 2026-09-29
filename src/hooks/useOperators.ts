@@ -2,12 +2,12 @@
 
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { usePublicClient, useReadContract, useWriteContract, useWaitForTransactionReceipt } from "wagmi";
+import { usePublicClient, useReadContract } from "wagmi";
 import type { Address } from "viem";
 import { StableLPManagerAbi, UniLensAbi } from "@abi/index";
 import { deploymentAddresses, factoryFromBlock } from "@/lib/contracts";
 import { fetchOperators, type OperatorSetResult } from "@/lib/data/operators";
-import type { SupportedChainId } from "@config/chains";
+import { useTxStatus } from "@/hooks/useTxStatus";
 
 // Current operators + setOperator(addr, allowed). Owner-only.
 //
@@ -21,7 +21,7 @@ import type { SupportedChainId } from "@config/chains";
 // shows an empty list for a manager that plainly has an operator. That is what this hook did until
 // now, and it is how the bug was found: a manager with one operator, set an hour earlier, listed none.
 export function useOperators(manager: Address | undefined, chainId?: number) {
-  const cid = chainId as SupportedChainId | undefined;
+  const { writeContract, cid, status } = useTxStatus(chainId);
   const client = usePublicClient({ chainId: cid });
   const lens = chainId !== undefined ? deploymentAddresses(chainId).lens : undefined;
 
@@ -46,9 +46,6 @@ export function useOperators(manager: Address | undefined, chainId?: number) {
     staleTime: 15_000,
   });
 
-  const { writeContract, data: hash, isPending, error, reset } = useWriteContract();
-  const receipt = useWaitForTransactionReceipt({ hash, chainId: cid });
-
   function setOperator(op: Address, allowed: boolean) {
     if (!manager) return;
     writeContract({
@@ -62,7 +59,7 @@ export function useOperators(manager: Address | undefined, chainId?: number) {
 
   // Refresh the list once a change confirms — succeeded, not merely mined (task_050): refetching after
   // a reverted setOperator just re-reads the state that is already on screen and reads as "it worked".
-  const confirmed = receipt.data?.status === "success";
+  const confirmed = status.isConfirmed;
   useEffect(() => {
     if (!confirmed) return;
     if (needsScan) list.refetch();
@@ -70,7 +67,7 @@ export function useOperators(manager: Address | undefined, chainId?: number) {
   }, [confirmed]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
-    reverted: receipt.data?.status === "reverted",
+    ...status,
     operators: needsScan ? (list.data?.operators ?? []) : ((onchain.data as readonly Address[] | undefined) ?? []),
     // Only ever true on the scan path. The scan skips a span it cannot read rather than failing
     // outright, and the fold is last-write-wins — so an unread span that held `OperatorSet(op, false)`
@@ -79,10 +76,5 @@ export function useOperators(manager: Address | undefined, chainId?: number) {
     truncated: needsScan ? (list.data?.truncated ?? false) : false,
     isLoading: onchain.isLoading || (needsScan && list.isLoading),
     setOperator,
-    hash,
-    isPending,
-    isConfirming: receipt.isLoading,
-    error,
-    reset,
   };
 }

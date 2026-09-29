@@ -10,6 +10,7 @@ import { useToast } from "@/components/ui/Toast";
 import { track } from "@/lib/analytics";
 import { decodeTransferFlows, flowsToList, type Flow, type TransferFilter } from "@/lib/tx/transfers";
 import type { WithdrawToParams } from "@/lib/planner/withdraw";
+import type { SupportedChainId } from "@config/chains";
 
 // One step of a sequenced withdrawal: mixed flows run idle via the escape hatch, positions via
 // withdrawTo. A step carries a PLANNER, not a plan — see `fireStep`. Both may refuse, which aborts the
@@ -30,7 +31,8 @@ export type WithdrawResultData = { toRecipient: Flow[]; toManager: Flow[] };
  */
 export function useWithdrawFlow(manager: Address, chainId: number, recipient: string) {
   const toast = useToast();
-  const client = usePublicClient();
+  // The manager's chain, not the wallet's current one — the receipts live where the txs were sent.
+  const client = usePublicClient({ chainId: chainId as SupportedChainId });
   const idleHook = useWithdrawIdle(manager, chainId);
   const posHook = useWithdraw(manager, chainId);
 
@@ -88,8 +90,11 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
       hashesRef.current = [];
       return;
     }
-    if (s.kind === "idle" && "items" in plan) idleHook.withdrawIdleBatch(plan.items!, plan.recipient!);
-    else if ("params" in plan) posHook.withdraw(plan.params!);
+    // Each write simulates before it asks the wallet (audit 2026-09 R7). A step that would revert
+    // never reaches the signature: its reason lands in that hook's `error`, and the abort effect below
+    // stops the sequence exactly as it does for a rejected signature.
+    if (s.kind === "idle" && "items" in plan) await idleHook.withdrawIdleBatch(plan.items!, plan.recipient!);
+    else if ("params" in plan) await posHook.withdraw(plan.params!);
   }
   function startSteps(s: WithdrawSeqStep[], evt: WithdrawEvt) {
     if (!s.length) return;
@@ -134,20 +139,24 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
   // re-enables — with the friendly error for a write failure, and `reverted` for the on-chain one
   // (which carries no error at all: the write succeeded, the transaction did not).
   const reverted = idleHook.reverted || posHook.reverted;
+  // A receipt that could not be read stops the machine as well: the step neither confirmed nor
+  // reverted, and waiting on it would hold the form "busy" until a reload. What happened is unknown,
+  // so the page says "check the explorer" rather than "failed".
+  const receiptError = idleHook.receiptError ?? posHook.receiptError;
   // Steps that already landed before the failure. A mixed withdrawal is [idle, positions]: when the
   // idle transfer succeeds and `withdrawTo` then reverts, funds HAVE moved, so neither the message nor
   // the record may claim otherwise. Kept in state (not the ref, which the abort clears) so the page
   // can name them after the sequence is gone.
   const [landed, setLanded] = useState<Hex[]>([]);
   useEffect(() => {
-    if ((idleHook.error || posHook.error || reverted) && steps) {
+    if ((idleHook.error || posHook.error || reverted || receiptError) && steps) {
       // Aborting the step machine on a failed write is the whole point of this effect.
       setLanded(hashesRef.current);
       setSteps(null);
       hashesRef.current = [];
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentionally abort only on new failures, not on `steps` identity
-  }, [idleHook.error, posHook.error, reverted]);
+  }, [idleHook.error, posHook.error, reverted, receiptError]);
 
   const busy = steps !== null || idleHook.isPending || idleHook.isConfirming || posHook.isPending || posHook.isConfirming;
   const error = idleHook.error ?? posHook.error;
@@ -155,15 +164,17 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
   // The hash of the reverted step, so the page can link it — a revert with no explorer link is
   // indistinguishable from "nothing happened".
   const revertedHash = posHook.reverted ? posHook.hash : idleHook.reverted ? idleHook.hash : undefined;
+  const unconfirmedHash = posHook.receiptError ? posHook.hash : idleHook.receiptError ? idleHook.hash : undefined;
 
   function startSequence(s: WithdrawSeqStep[], evt: WithdrawEvt) {
     setLanded([]); // a new attempt is not still carrying the last one's partial result
-    // `reverted` is derived from the last receipt each hook holds, so it stays true until that hook is
-    // written to again — and a retry need not touch the same hook. Without this reset a retry whose
-    // first step is the idle transfer runs under the previous failure's banner, and an idle-only retry
-    // never clears it at all.
-    if (idleHook.reverted) idleHook.reset();
-    if (posHook.reverted) posHook.reset();
+    // Every outcome a hook holds — `error`, `reverted`, `receiptError` — describes its LAST write and
+    // stays until that hook is written to again, and a retry need not touch the same hook. So both are
+    // cleared, unconditionally: a retry whose first step is the idle transfer otherwise ran under the
+    // previous failure's banner, and an idle-only retry never cleared a positions-step error at all
+    // (the old guard reset only on `reverted`/`receiptError`, never on a rejected write — audit U4).
+    idleHook.reset();
+    posHook.reset();
     startSteps(s, evt);
   }
 
@@ -176,6 +187,9 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
     error,
     reverted,
     revertedHash,
+    /** A step was sent but its receipt could not be read; what happened is unknown. */
+    receiptError,
+    unconfirmedHash,
     /** A step refused to plan against current state; nothing was signed. */
     planError,
     /** Transactions that succeeded before the failure — empty means nothing moved. */

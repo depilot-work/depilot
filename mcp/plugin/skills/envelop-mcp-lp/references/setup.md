@@ -210,6 +210,7 @@ Found in this order: `$MCP_CONFIG` → `--config <path>` → `./envelop-mcp-lp.j
     "42161": {
       "rpcUrl": "https://…",           // or "rpcUrlEnv": "ARBITRUM_RPC_URL"
       "execute": false,
+      "intentTtlBlocks": 2400,         // optional; overrides the global for this chain (~10 min here)
       "managers": [{ "address": "0x…", "type": "stable" | "volatile", "label": "…" }],
       "addresses": { "lens": "0x…", "stateView": "0x…", "fromBlock": 123 }   // only if this build lacks them
     }

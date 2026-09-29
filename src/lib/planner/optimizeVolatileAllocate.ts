@@ -11,7 +11,7 @@ import { EPS, fillBalanced, floor2, MIN_USD, tokensOf, weightsFor } from "./wate
 //   B) single-sided top-off — models the in-pool balancing pre-swap: a pool whose partner bucket is
 //      exhausted can still deploy funded 1:1 from its remaining side (buildVolatileAllocRow swaps that
 //      side to fund the short one). Distribute each token's residual value across the pools that can use
-//      it single-sided, weighted by liquidity.
+//      it single-sided, weighted by depth.
 // Output feeds each pool's amount input; the row builder + deriveVolatileAllocationPlan.over re-validate
 // feasibility, exactly as Stable's Optimize only fills and the user executes.
 
@@ -23,6 +23,11 @@ export type OptimizeVolatilePool = {
   liquidity: bigint; // StateView.getLiquidity; 0n when unknown
   inRange?: boolean; // false ⇒ skipped (no two-sided deposit possible); default true
   share0?: number; // value share of currency0 the open-new row's range asks for; default ½
+  // Decimals and USD prices turn L into USD depth so pairs compare (task_148; see WeightedPool).
+  dec0?: number;
+  dec1?: number;
+  price0?: number;
+  price1?: number;
 };
 
 export type OptimizeVolatileInput = {

@@ -164,3 +164,18 @@ failure's banner; the flow resets the hooks it is about to re-fire.
 
 **The MCP positions read is gated on need.** A proposal where every leg carries an explicit salt never
 consults it, so a transient RPC error no longer rejects one.
+
+## Correction (task_137, 2026-09)
+
+§B described the mechanism wrongly, and the fix built on it could not work. `useTxStatus` read the
+receipt through wagmi's `useWaitForTransactionReceipt`, and wagmi's action (unlike viem's) **throws**
+on `status: "reverted"`: it replays the call on the latest block and raises `new Error(<hex as
+string>)`. So `receipt.data?.status === "reverted"` was never observable, `reverted` stayed false, and
+every `RevertNotice` was dead code. The incident's "button did not come back" was not a false
+confirmation but the abort effect never firing: its dependencies (`error`, `reverted`) never changed,
+so `steps` stayed non-null and the form stayed busy until a reload. The unit test mocked a receipt
+shape the real action cannot produce and so pinned the dead path as working.
+
+task_137 replaced the observer with viem's `waitForTransactionReceipt` behind `useQuery` (it resolves
+for a revert), added `receiptError` for a receipt that could not be read, and rewrote the test to run
+the real action. See `tasks/task_137_receipt_observer.md`.

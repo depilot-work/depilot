@@ -63,10 +63,11 @@ export type PoolInfo = { key: PoolKey; sqrtPriceX96: bigint; liquidity: bigint }
 // A pool as a *manager* exposes it.
 //
 // The range the manager holds its position at is deliberately OPTIONAL. A pool has no range of its
-// own — a range belongs to a position — and the one a stable manager uses is a product policy it
-// keeps in an internal mapping with no getter, so it is only knowable once a position exists (via
-// UniLens.positions). Never substitute a placeholder: comparing a live tick against a fabricated
-// 0/0 range is exactly what made Allocate reject every healthy pool (task_023).
+// own — a range belongs to a position — and the one a stable manager uses is a product policy fixed at
+// init. It IS readable (`StableLPManager.rangeOf`, and `UniLens.stableRanges` for every pool at once —
+// the MCP server reads it, the dApp does not yet; task_143), but a source that has not read it must
+// leave it unset. Never substitute a placeholder: comparing a live tick against a fabricated 0/0 range
+// is exactly what made Allocate reject every healthy pool (task_023).
 //
 // `sqrtPriceX96`/`liquidity` are carried straight from UniLens.PoolInfo — the same read that
 // produced the pool list already knows the price, so it serves as the fallback for chains where

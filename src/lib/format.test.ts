@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { getSqrtRatioAtTick } from "@/lib/planner/allocate";
 import { fmtAmount, stableToUsd, fmtUsd, fmtBps, fmtFeePct, fmtAprWindow, aprWindowSuffix, fmtPoolSharePct, fmtPrice, shortAddr, fmtDate, fmtAge, tickFromSqrtPriceX96, inRange } from "./format";
 
 const Q96 = 1n << 96n;
@@ -173,6 +174,23 @@ describe("tickFromSqrtPriceX96", () => {
   it("higher sqrtPrice → higher tick", () => {
     expect(tickFromSqrtPriceX96(Q96 * 2n)).toBeGreaterThan(0);
     expect(tickFromSqrtPriceX96(Q96 / 2n)).toBeLessThan(0);
+  });
+  // The audit's M9: the float log landed a tick low on about half the exact boundaries — and a
+  // boundary is where "in range" flips. The pool's own `slot0.tick` is the floor, exactly.
+  it("matches slot0.tick exactly on and around tick boundaries", () => {
+    const ticks = [-887272, -276324, -200001, -1, 0, 1, 60, 12345, 276324, 887271];
+    for (let t = -300; t <= 300; t++) ticks.push(t * 997);
+    for (const t of ticks) {
+      const at = getSqrtRatioAtTick(t);
+      expect(tickFromSqrtPriceX96(at)).toBe(t);
+      if (t > -887272) expect(tickFromSqrtPriceX96(at - 1n)).toBe(t - 1);
+      if (t < 887272) expect(tickFromSqrtPriceX96(getSqrtRatioAtTick(t + 1) - 1n)).toBe(t);
+    }
+  });
+  it("inRange flips exactly at the lower boundary", () => {
+    const at = getSqrtRatioAtTick(-60);
+    expect(inRange({ sqrtPriceX96: at, tickLower: -60, tickUpper: 60 })).toBe(true);
+    expect(inRange({ sqrtPriceX96: at - 1n, tickLower: -60, tickUpper: 60 })).toBe(false);
   });
 });
 

@@ -5,7 +5,6 @@ import { use, useMemo, useState } from "react";
 import type { Address } from "viem";
 import { useManagerView } from "@/hooks/useManagerView";
 import { useFeeActions } from "@/hooks/useFeeActions";
-import { useVolatileFeeActions } from "@/hooks/useVolatileFeeActions";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useManagerNft } from "@/hooks/useManagerNft";
 import { useMode } from "@/mode/ModeProvider";
@@ -31,7 +30,7 @@ import { fmtDate, fmtUsd, inRange, shortAddr } from "@/lib/format";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { POSITION_HINTS } from "@/components/manager/positionHints";
 import { planReinvestLeg } from "@/lib/planner/allocate";
-import { friendlyError } from "@/lib/errors";
+import { TxFeedback, hasTxFeedback } from "@/components/ui/TxFeedback";
 import { Notice } from "@/components/ui/Notice";
 import type { PositionView } from "@/lib/types";
 import { poolLiquidityFor } from "@/lib/managerView";
@@ -50,9 +49,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const { info, positions, idle, isOwner, tvl, unpriced, get, priceGet, product, refetch } = useManagerView(manager, chainId, { poll: true });
   const isVol = product === "volatile";
   const nft = useManagerNft(manager, chainId);
-  const stableFees = useFeeActions(manager, chainId);
-  const volFees = useVolatileFeeActions(manager, chainId);
-  const fees = isVol ? volFees : stableFees; // shared surface: isPending/isConfirming/isConfirmed/error
+  const fees = useFeeActions(manager, chainId, product);
   const [claimTarget, setClaimTarget] = useState<PositionView | null>(null);
   const [recenterTarget, setRecenterTarget] = useState<PositionView | null>(null);
   const [moveTarget, setMoveTarget] = useState<PositionView | null>(null);
@@ -85,25 +82,33 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
     nft.hasDescriptor && !!appDescriptor && nft.descriptor?.toLowerCase() !== appDescriptor.toLowerCase();
 
   useOnConfirmed(fees.isConfirmed, () => {
-    toast(!isVol && stableFees.pendingFn === "reinvest" ? "Reinvested" : "Fees collected");
+    toast(fees.pendingFn === "reinvest" ? "Reinvested" : "Fees collected");
     setClaimTarget(null);
     refetch();
   });
 
-  function confirmClaim(mode: "collect" | "reinvest", slippageBps: number) {
+  function confirmClaim(mode: "collect" | "reinvest", floorBps: number) {
     if (!claimTarget) return;
     // Volatile has no reinvest — always collect. Stable can reinvest.
     if (!isVol && mode === "reinvest") {
-      stableFees.reinvest(planReinvestLeg(claimTarget, info?.protocolFeeBps ?? 0, slippageBps));
-    } else if (isVol) {
-      volFees.claimFees(claimTarget.salt);
+      fees.reinvest(planReinvestLeg(claimTarget, info?.protocolFeeBps ?? 0, floorBps));
     } else {
-      stableFees.claimFees(claimTarget.salt);
+      fees.claimFees(claimTarget.salt);
     }
   }
 
   const inRangeCount = positions?.filter((p) => inRange(p)).length ?? 0;
   const busy = fees.isPending || fees.isConfirming;
+  const feesWhat = fees.pendingFn === "reinvest" ? "the reinvest" : "collecting fees";
+
+  // A new target is a new attempt: the last one's error or revert belongs to another position (or
+  // an earlier try), and it used to greet the reopened popup as if it were this one's (audit U3).
+  // Never while a write is in flight — the cards are disabled then anyway, and dropping the hash
+  // would lose the only handle on that transaction.
+  function openClaim(p: PositionView) {
+    if (!busy) fees.reset();
+    setClaimTarget(p);
+  }
 
   return (
     <div className="space-y-6">
@@ -263,7 +268,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 protocolFeeBps={info?.protocolFeeBps ?? 0}
                 advanced={advanced}
                 busy={busy}
-                onCollect={() => setClaimTarget(p)}
+                onCollect={() => openClaim(p)}
                 onRecenter={isVol ? () => setRecenterTarget(p) : undefined}
                 onMove={isVol && supportsMove ? () => setMoveTarget(p) : undefined}
               />
@@ -272,7 +277,13 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
         ) : (
           <Notice>No open positions yet. Use Allocate to deploy idle balances into pools.</Notice>
         )}
-        {fees.error && <div className="mt-2 text-[12px] text-danger">{friendlyError(fees.error)}</div>}
+        {/* The popup shows its own outcome while it is open; this is for the one that lands after it
+            was closed mid-flight — a revert then would otherwise have nowhere to be said. */}
+        {!claimTarget && hasTxFeedback(fees) && (
+          <div className="mt-2">
+            <TxFeedback status={fees} what={feesWhat} chainId={chainId} />
+          </div>
+        )}
       </section>
 
       <ClaimFeesModal
@@ -283,7 +294,9 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
         price={priceGet}
         protocolFeeBps={info?.protocolFeeBps ?? 0}
         advanced={advanced}
-        busy={busy}
+        tx={fees}
+        what={feesWhat}
+        chainId={chainId}
         onConfirm={confirmClaim}
         canReinvest={!isVol}
       />

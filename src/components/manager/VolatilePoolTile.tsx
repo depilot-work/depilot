@@ -4,11 +4,14 @@ import { useEffect, useMemo, useRef } from "react";
 import type { Address, Hex } from "viem";
 import { usePoolSlot0 } from "@/hooks/usePoolSlot0";
 import { useOracleReference } from "@/hooks/useOracleReference";
+import { rangeOffReference, spotOffsetBps, sqrtPriceTick } from "@/lib/oracleReference";
+import { StaleOracleNotice } from "@/components/manager/OracleNotices";
 import { Notice } from "@/components/ui/Notice";
 import { RangeSlider } from "@/components/manager/RangeSlider";
 import { VolatileAllocRow } from "@/components/manager/VolatileAllocRow";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { rangeAroundTick } from "@/lib/data/pools";
+import { defaultRecenterRange } from "@/lib/planner/recenter";
 import { fmtAprWindow, fmtPrice, priceAtTick, shortAddr } from "@/lib/format";
 import { freeSaltForRange, positionOnRange } from "@/lib/planner/volatileAllocate";
 import { getSqrtRatioAtTick, rangeShare0 } from "@/lib/planner/allocate";
@@ -80,8 +83,9 @@ export function VolatilePoolTile({
   const spotToleranceBps = isOwner ? undefined : ref.maxSpotDeviationBps;
   // How far the pool sits from the reference right now. Past the spot bound an operator's add reverts
   // `SpotPriceOutOfBounds` whatever the range or the amount (task_133), so say it before the wallet does.
+  const poolTick = sqrtPriceX96 !== undefined ? sqrtPriceTick(sqrtPriceX96) : undefined;
   const spotOffBps =
-    !isOwner && tick !== undefined && ref.tick !== undefined ? Math.abs(1.0001 ** (tick - ref.tick) - 1) * 10_000 : undefined;
+    !isOwner && poolTick !== undefined && ref.tickExact !== undefined ? Math.abs(spotOffsetBps(poolTick, ref.tickExact)) : undefined;
   const spotBlocked = spotOffBps !== undefined && spotToleranceBps !== undefined && spotOffBps > spotToleranceBps;
   const sqrt = sqrtPriceX96 ?? 0n;
   const t0 = get(pc.key.currency0);
@@ -94,10 +98,22 @@ export function VolatilePoolTile({
   const priceAt = (t: number) => priceAtTick(t, dec0, dec1);
 
   // Open-new range: user override, else a band seeded around the live tick. Reset when the pool moves.
-  const seed = useMemo(
-    () => (tick !== undefined ? rangeAroundTick(pc.key.tickSpacing, tick) : undefined),
-    [tick, pc.key.tickSpacing],
-  );
+  //
+  // An operator's is seeded around the oracle reference instead (the audit's R5): the manager rejects
+  // an operator's range whose midpoint sits past `maxMidOffsetBps` of it (10 bps on Arbitrum), and the
+  // pool band's even count of spacings puts the midpoint on a multiple of the spacing next to the POOL
+  // tick — up to 30 ticks off at spacing 60 even when pool and reference agree. Lite has no range
+  // control to fix that with, so the default has to pass. Same builder as Recenter and Move, at this
+  // band's width (the half-grid it may use costs one spacing). Until the reference loads, the pool band
+  // stands in; the owner keeps it for good, being measured against nothing.
+  const refTick = isOwner ? undefined : ref.tick;
+  const seed = useMemo(() => {
+    if (tick === undefined) return undefined;
+    const spacing = pc.key.tickSpacing;
+    if (refTick === undefined) return rangeAroundTick(spacing, tick);
+    const r = defaultRecenterRange(tick, 0, 200 * spacing, spacing, refTick);
+    return { tickLower: r.lower, tickUpper: r.upper };
+  }, [tick, refTick, pc.key.tickSpacing]);
   const effLower = range.lower ?? seed?.tickLower;
   const effUpper = range.upper ?? seed?.tickUpper;
 
@@ -139,6 +155,21 @@ export function VolatilePoolTile({
   // Every position except the one the open-new row has adopted — two rows on one salt collide in the
   // batch, and `deriveVolatileAllocationPlan.dupSalts` would (rightly) block it.
   const topUps = positions.filter((p) => p.salt !== matched?.salt);
+
+  // Rows an operator's add will be refused on for the range alone (`PositionOffReference`). The manager
+  // measures every add, a top-up included — it re-adds on the position's own ticks — so a position that
+  // drifted off the reference can only be topped up once it is recentered, and adoption can pick one
+  // (it matches by overlap, not by midpoint). A warning, not a block: the preflight names the revert
+  // too, and the row's figure can simply be left at zero. The owner is measured against nothing.
+  const offRef = isOwner ? undefined : { tick: ref.tick, tickExact: ref.tickExact, maxMidOffsetBps: ref.maxMidOffsetBps };
+  const offRows = offRef
+    ? [
+        ...topUps.map((p) => ({ label: `#${shortAddr(p.salt, 4, 4)}`, bps: rangeOffReference(p.tickLower, p.tickUpper, offRef) })),
+        ...(rowLower !== undefined && rowUpper !== undefined && rowLower < rowUpper
+          ? [{ label: matched ? `#${shortAddr(matched.salt, 4, 4)}` : "the new position", bps: rangeOffReference(rowLower, rowUpper, offRef) }]
+          : []),
+      ].filter((r): r is { label: string; bps: number } => r.bps !== undefined)
+    : [];
 
   const openShare =
     sqrt > 0n && rowLower !== undefined && rowUpper !== undefined && rowLower < rowUpper
@@ -192,6 +223,10 @@ export function VolatilePoolTile({
     optimizeRun,
     poolLiquidity,
     spotToleranceBps,
+    // Operator only, like the tolerance: the budget then counts where the pool sits (R9), and the swap
+    // is warned about against the oracle's own bound on it (U6).
+    spotReferenceTick: isOwner ? undefined : ref.tickExact,
+    maxDeviationBps: isOwner ? undefined : ref.maxDeviationBps,
   };
   // A row with no budget entry yet (state not settled) sizes against nothing rather than against the
   // whole balance — under-filling a row is a correctable input, overspending is a blocked batch.
@@ -222,11 +257,28 @@ export function VolatilePoolTile({
         )}
       </div>
 
+      {!isOwner && ref.oracle && ref.stale && <StaleOracleNotice action="allocate" />}
+
       {spotBlocked && (
         <Notice tone="warn">
           This pool trades <span className="num">{spotOffBps!.toFixed(0)}</span> bps away from the oracle reference,
           and an operator may add only within <span className="num">{spotToleranceBps}</span> bps of it — every
           operator allocate here reverts until the two converge. The owner is not gated.
+        </Notice>
+      )}
+
+      {offRows.length > 0 && (
+        <Notice tone="warn">
+          An operator&apos;s range must sit within <span className="num">{ref.maxMidOffsetBps}</span> bps of the oracle
+          reference, measured at its midpoint, and a top-up is measured on the position&apos;s own range.{" "}
+          {offRows.map((r, i) => (
+            <span key={r.label}>
+              {i > 0 && "; "}
+              {r.label} is <span className="num">{r.bps.toFixed(0)}</span> bps off
+            </span>
+          ))}
+          {" "}— adding there reverts. Recenter a drifted position first, or leave its amount at zero. The owner is
+          not gated.
         </Notice>
       )}
 

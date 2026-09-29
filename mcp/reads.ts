@@ -4,7 +4,7 @@ import { UniLensAbi, StableLPManagerAbi, ChainlinkPriceOracleAbi } from "@abi/in
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 import { StateViewAbi } from "@/lib/abi/stateView";
 import { AggregatorV3Abi } from "@/lib/abi/aggregatorV3";
-import { referenceTick, type FeedPrice } from "@/lib/oracleReference";
+import { oracleReferenceFromStatus, pairFeeds, type FeedRound, type OracleReference, type OracleStatusView } from "@/lib/oracleReference";
 import type { ChainAddresses } from "./addresses.js";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { stablecoinsFor } from "@config/stablecoins";
@@ -70,6 +70,58 @@ export class Reader {
     const positions = await this.portfolio(manager);
     const s = salt.toLowerCase();
     return positions.find((p) => p.salt.toLowerCase() === s);
+  }
+
+  /**
+   * The range a Stable manager mints `poolId` at — fixed at `initialize`, one per pool, whatever ticks a
+   * leg names (the audit's R6).
+   *
+   * Three sources, most general first. `UniLens.stableRanges` answers for every configured pool in one
+   * call, so a pool with no position yet is covered too. `rangeOf` is the public mapping behind it,
+   * read directly for a lens that lacks the call. An open position is the last resort — for a Stable
+   * manager its salt IS the poolId, so it carries the very range. None of them ⇒ `undefined`: the leg
+   * then goes out with no liquidity floor, like the dApp's, rather than one sized against a guess
+   * (a guessed ±100-spacing band set the floor above what the real range mints and the add reverted
+   * MinLiquidityNotMet).
+   *
+   * A 0/0 answer is the mapping's default for a pool the manager does not know — not a range.
+   */
+  async stableRange(manager: Address, poolId: Hex): Promise<{ tickLower: number; tickUpper: number; source: "lens" | "rangeOf" | "position" } | undefined> {
+    const id = poolId.toLowerCase();
+    const real = (lo: number, hi: number) => Number(lo) < Number(hi);
+    const lens = this.addrs.lens;
+    if (lens) {
+      try {
+        const ranges = (await this.client.readContract({
+          address: lens,
+          abi: UniLensAbi,
+          functionName: "stableRanges",
+          args: [manager],
+        })) as readonly { poolId: Hex; tickLower: number; tickUpper: number }[];
+        const r = ranges.find((x) => x.poolId.toLowerCase() === id);
+        if (r && real(r.tickLower, r.tickUpper)) return { tickLower: Number(r.tickLower), tickUpper: Number(r.tickUpper), source: "lens" };
+      } catch {
+        // an older lens, or a manager that is not Stable — fall through
+      }
+    }
+    try {
+      const [lo, hi] = (await this.client.readContract({
+        address: manager,
+        abi: StableLPManagerAbi,
+        functionName: "rangeOf",
+        args: [poolId],
+      })) as readonly [number, number];
+      if (real(lo, hi)) return { tickLower: Number(lo), tickUpper: Number(hi), source: "rangeOf" };
+    } catch {
+      // an old clone without the getter — fall through
+    }
+    try {
+      const pos = (await this.portfolio(manager)).find((p) => p.salt.toLowerCase() === id && p.liquidity > 0n);
+      if (pos && real(pos.tickLower, pos.tickUpper)) return { tickLower: pos.tickLower, tickUpper: pos.tickUpper, source: "position" };
+    } catch {
+      // nothing left to ask
+    }
+    return undefined;
   }
 
   // Live pool price via StateView.getSlot0(poolId). hasSource=false when the chain has no StateView.
@@ -206,36 +258,48 @@ export class Reader {
    * but a total one: `checkOp` returns "no opinion", which an operator's call reads as a refusal, so
    * the operator can do nothing in that pool at all until the owner wires a feed.
    */
-  async oracleReference(manager: Address, key: PoolKey) {
+  async oracleReference(manager: Address, key: PoolKey): Promise<OracleReference & { oracle: Address }> {
     const st = await this.oracleStatus(manager);
-    // The direct-read fallback in `oracleStatus` carries no feeds at all (it runs against contracts
-    // that predate the lens call). No feeds ⇒ no reference, which is the honest answer, not an empty one.
-    const feeds = ("feeds" in st ? st.feeds : undefined) ?? [];
-    const feedFor = (c: Address) =>
-      feeds.find((f) => f.currency.toLowerCase() === c.toLowerCase() && f.aggregator !== ZERO_ADDRESS);
-    const f0 = feedFor(key.currency0);
-    const f1 = feedFor(key.currency1);
-    const missing = [
-      ...(f0 ? [] : [key.currency0]),
-      ...(f1 ? [] : [key.currency1]),
-    ];
-    const maxMidOffsetBps = "maxMidOffsetBps" in st ? st.maxMidOffsetBps : undefined;
-    if (!f0 || !f1) return { tick: undefined, missing, maxMidOffsetBps, oracle: st.oracle };
+    // The direct-read fallback in `oracleStatus` carries no feeds and none of the add-side bounds (it
+    // runs against contracts that predate the lens call). No feeds ⇒ no reference, which is the honest
+    // answer, not an empty one; what it all MEANS is decided in `oracleReferenceFromStatus`, the same
+    // function the dApp's hook uses (the audit's M5 — the two copies had drifted).
+    const view: OracleStatusView = {
+      oracle: st.oracle,
+      maxDeviationBps: st.maxDeviationBps,
+      maxSpotDeviationBps: "maxSpotDeviationBps" in st ? st.maxSpotDeviationBps : undefined,
+      maxMidOffsetBps: "maxMidOffsetBps" in st ? st.maxMidOffsetBps : undefined,
+      feeds: "feeds" in st ? st.feeds : [],
+    };
+    const { f0, f1 } = pairFeeds(view, key.currency0, key.currency1);
 
-    const read = async (f: { aggregator: Address; feedDecimals: number; tokenDecimals: number }) => {
+    const read = async (f: { aggregator: string } | undefined): Promise<FeedRound | undefined> => {
+      if (!f) return undefined;
       try {
         const r = (await this.client.readContract({
-          address: f.aggregator,
+          address: f.aggregator as Address,
           abi: AggregatorV3Abi,
           functionName: "latestRoundData",
         })) as readonly [bigint, bigint, bigint, bigint, bigint];
-        return { answer: r[1], feedDecimals: f.feedDecimals, tokenDecimals: f.tokenDecimals } satisfies FeedPrice;
+        return { answer: r[1], updatedAt: r[3] };
       } catch {
         // A feed that cannot be read is the same as one that is not there: no reference, no centring.
         return undefined;
       }
     };
-    const [p0, p1] = await Promise.all([read(f0), read(f1)]);
-    return { tick: referenceTick(p0, p1), missing, maxMidOffsetBps, oracle: st.oracle };
+    // Chain time is what the oracle measures a feed's age against. A block that cannot be read leaves
+    // the age unjudged rather than refusing the operator on a guess — the simulation still says it.
+    const now = async () => {
+      if (!f0 || !f1) return undefined;
+      try {
+        return (await this.client.getBlock()).timestamp;
+      } catch {
+        return undefined;
+      }
+    };
+    const [r0, r1, ts] = await Promise.all([read(f0), read(f1), now()]);
+    const ref = oracleReferenceFromStatus({ status: view, currency0: key.currency0, currency1: key.currency1, rounds: [r0, r1], now: ts });
+    // `oracle` is reported even when unwired (the zero address), so a refusal can name what it read.
+    return { ...ref, oracle: st.oracle };
   }
 }

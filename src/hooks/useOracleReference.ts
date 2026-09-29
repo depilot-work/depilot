@@ -1,34 +1,23 @@
 "use client";
 
 import type { Address } from "viem";
-import { useReadContracts } from "wagmi";
+import { useBlock, useReadContracts } from "wagmi";
 import { UniLensAbi } from "@abi/index";
 import { AggregatorV3Abi } from "@/lib/abi/aggregatorV3";
 import { deploymentAddresses } from "@/lib/contracts";
-import { referenceTick, type FeedPrice } from "@/lib/oracleReference";
+import { oracleReferenceFromStatus, pairFeeds, type FeedRound, type OracleStatusView } from "@/lib/oracleReference";
 import type { SupportedChainId } from "@config/chains";
-
-const ZERO = "0x0000000000000000000000000000000000000000";
-
-type FeedInfo = { currency: Address; aggregator: Address; heartbeat: number; feedDecimals: number; tokenDecimals: number };
-type OracleStatus = {
-  oracle: Address;
-  isChainlinkLike: boolean;
-  maxDeviationBps: number;
-  maxSpotDeviationBps: number;
-  maxMidOffsetBps: number;
-  sequencerUptimeFeed: Address;
-  sequencerGracePeriod: number;
-  feeds: readonly FeedInfo[];
-};
 
 /**
  * The tick the manager's oracle considers fair for a pair, and how far an operator's range may sit from
- * it. Two reads: the lens for which feeds this manager's oracle has, then the two feeds themselves.
+ * it. Two reads: the lens for which feeds this manager's oracle has, then the two feeds themselves —
+ * plus the latest block, whose timestamp is what the oracle measures a feed's age against.
  *
  * Everything here is optional on purpose. A manager with no oracle, an oracle without a feed for one of
  * the currencies, an older oracle whose lens call reverts — all of them mean "no reference to centre on",
  * and the caller falls back to the pool price rather than showing a number it cannot stand behind.
+ *
+ * What the reads mean is decided in `oracleReferenceFromStatus`, which the MCP Reader shares.
  */
 export function useOracleReference(
   manager: Address | undefined,
@@ -46,41 +35,56 @@ export function useOracleReference(
     query: { enabled },
   });
 
-  const st = status.data?.[0]?.status === "success" ? (status.data[0].result as OracleStatus) : undefined;
-  const wired = st && st.oracle !== ZERO ? st : undefined;
-  const feedFor = (c: Address | undefined) =>
-    c ? wired?.feeds.find((f) => f.currency.toLowerCase() === c.toLowerCase()) : undefined;
-  const f0 = feedFor(currency0);
-  const f1 = feedFor(currency1);
+  const st = status.data?.[0]?.status === "success" ? (status.data[0].result as OracleStatusView) : undefined;
+  const { f0, f1 } = pairFeeds(st, currency0 ?? "", currency1 ?? "");
 
   const answers = useReadContracts({
     contracts:
       f0 && f1
         ? [
-            { abi: AggregatorV3Abi, address: f0.aggregator, functionName: "latestRoundData", chainId: chainId as SupportedChainId },
-            { abi: AggregatorV3Abi, address: f1.aggregator, functionName: "latestRoundData", chainId: chainId as SupportedChainId },
+            { abi: AggregatorV3Abi, address: f0.aggregator as Address, functionName: "latestRoundData", chainId: chainId as SupportedChainId },
+            { abi: AggregatorV3Abi, address: f1.aggregator as Address, functionName: "latestRoundData", chainId: chainId as SupportedChainId },
           ]
         : [],
     query: { enabled: !!f0 && !!f1 },
   });
+  // Chain time, not the browser's: the oracle compares `updatedAt` with `block.timestamp`.
+  const block = useBlock({ chainId: chainId as SupportedChainId, query: { enabled: !!f0 && !!f1 } });
 
-  const price = (i: number, feed: FeedInfo | undefined): FeedPrice | undefined => {
+  const round = (i: number): FeedRound | undefined => {
     const r = answers.data?.[i];
-    if (!feed || r?.status !== "success") return undefined;
-    // latestRoundData returns a tuple; the answer is its second member.
-    const answer = (r.result as readonly [bigint, bigint, bigint, bigint, bigint])[1];
-    return { answer, feedDecimals: feed.feedDecimals, tokenDecimals: feed.tokenDecimals };
+    if (r?.status !== "success") return undefined;
+    // latestRoundData returns (roundId, answer, startedAt, updatedAt, answeredInRound).
+    const [, answer, , updatedAt] = r.result as readonly [bigint, bigint, bigint, bigint, bigint];
+    return { answer, updatedAt };
   };
+
+  const ref = oracleReferenceFromStatus({
+    status: st,
+    currency0: currency0 ?? "",
+    currency1: currency1 ?? "",
+    rounds: [round(0), round(1)],
+    now: block.data?.timestamp,
+  });
 
   return {
     /** Fair tick per the feeds, or undefined when there is nothing to centre on. */
-    tick: referenceTick(price(0, f0), price(1, f1)),
+    tick: ref.tick,
+    /** The same, unrounded — what a verdict (on the bound or on the spot margin) is measured against. */
+    tickExact: ref.tickExact,
     /** How far a range's midpoint may sit from it, in bps. Undefined on an oracle that predates the bound. */
-    maxMidOffsetBps: wired?.maxMidOffsetBps,
+    maxMidOffsetBps: ref.maxMidOffsetBps,
     /** How far the pool may sit from the reference when liquidity is added — the bound a pre-swap can trip. */
-    maxSpotDeviationBps: wired?.maxSpotDeviationBps,
+    maxSpotDeviationBps: ref.maxSpotDeviationBps,
+    /** How far below fair value an operator's swap may execute, fee and price impact included. */
+    maxDeviationBps: ref.maxDeviationBps,
+    /**
+     * A feed of this pair is past its heartbeat: the oracle declines to judge, and every operator swap or
+     * add in the pool fails closed (OperatorSwapUnverified) until the feed updates. The owner is not gated.
+     */
+    stale: ref.stale.length > 0,
     /** The oracle this manager is wired to, if any. Absent means an operator cannot act at all. */
-    oracle: wired?.oracle,
-    isLoading: status.isLoading || answers.isLoading,
+    oracle: ref.oracle as Address | undefined,
+    isLoading: status.isLoading || answers.isLoading || block.isLoading,
   };
 }

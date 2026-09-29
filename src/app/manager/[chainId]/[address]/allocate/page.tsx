@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, use } from "react";
 import { BackLink } from "@/components/BackLink";
 import { useRouter } from "next/navigation";
 import type { Address } from "viem";
+import { useAccount } from "wagmi";
 
 import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
@@ -17,6 +18,7 @@ import { ManagerNav } from "@/components/ManagerNav";
 import { VolatileAllocate } from "@/components/manager/VolatileAllocate";
 import { IdleSummary } from "@/components/manager/IdleSummary";
 import { AllocRow, DisabledPoolRow } from "@/components/manager/AllocRow";
+import { StableOracleNotice } from "@/components/manager/OracleNotices";
 import { AllocResult } from "@/components/manager/AllocResult";
 import { AllocPreview } from "@/components/manager/AllocPreview";
 import { OptimizeChip } from "@/components/ai/OptimizeChip";
@@ -25,8 +27,10 @@ import { getSqrtRatioAtTick, poolIdOf, rangeShare0 } from "@/lib/planner/allocat
 import { deriveAllocationPlan, type RowState } from "@/lib/planner/allocatePlan";
 import { isTickOutsideRange, positionRanges } from "@/lib/planner/rangeGuard";
 import { optimizeAllocate } from "@/lib/planner/optimizeAllocate";
+import { stableRowSizing, stableShare0 } from "@/lib/planner/allocateRow";
+import { splitStableIdle, type StableBudgetRow } from "@/lib/planner/stableIdleBudget";
 import { fmtUsd, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
-import { friendlyError } from "@/lib/errors";
+import { TxFeedback } from "@/components/ui/TxFeedback";
 
 export default function AllocatePage(props: { params: Promise<{ chainId: string; address: string }> }) {
   const params = use(props.params);
@@ -37,6 +41,10 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
   const toast = useToast();
 
   const { data: info } = useManagerInfo(manager, chainId);
+  const { address: account } = useAccount();
+  // Until both are known, treat the caller as the owner — the same default VolatileAllocate takes: the
+  // operator-only notices below cost reads, and guessing "operator" would warn an owner for nothing.
+  const isOwner = !account || !info || account.toLowerCase() === info.owner.toLowerCase();
   const { product } = useProduct(manager, chainId);
   const isVol = product === "volatile";
   const { data: positions } = usePortfolio(manager, chainId);
@@ -107,6 +115,36 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
     return set;
   }, [pools, poolState, ranges]);
 
+  // Each row's slice of idle in "All idle" mode. Pools share token buckets, so a row handed the WHOLE
+  // idle decides its pre-swap as if it were alone and the batch can block on a plan that has a funded
+  // arrangement (audit 2026-09 U7) — see stableIdleBudget.ts. Built from the typed amounts and the
+  // same range/price the row sizes from, never from the rows' emitted state, so the split cannot feed
+  // back into itself. Single-source mode keeps the whole idle: there the source pays every row by
+  // construction and the overspend guard is on that one token.
+  const budgets = useMemo(() => {
+    if (source !== "auto") return undefined;
+    const budgetRows: StableBudgetRow[] = pools.map((pc) => {
+      const id = poolIdOf(pc.key);
+      const usd = Number(amounts[id]) || 0;
+      // An out-of-range row keeps its amount in state but emits no leg; it must not reserve idle.
+      const sizing =
+        usd > 0 && !outOfRange.has(id)
+          ? stableRowSizing({
+              usd,
+              share0: stableShare0({
+                tickLower: pc.tickLower,
+                tickUpper: pc.tickUpper,
+                sqrtPriceX96: sqrtPrices[id.toLowerCase()] ?? pc.sqrtPriceX96 ?? 0n,
+              }),
+              dec0: get(pc.key.currency0).decimals,
+              dec1: get(pc.key.currency1).decimals,
+            })
+          : undefined;
+      return { rowId: id, c0: pc.key.currency0, c1: pc.key.currency1, sizing };
+    });
+    return splitStableIdle({ rows: budgetRows, idle });
+  }, [source, pools, amounts, outOfRange, sqrtPrices, get, idle]);
+
   const { active, legs, opens, topups, totalDeploy, totalSwap, sourceUsed, over, spendList } = deriveAllocationPlan({
     rows,
     source,
@@ -144,6 +182,9 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
         liquidity: poolState[id]?.liquidity ?? 0n,
         inRange: !outOfRange.has(poolIdOf(pc.key)),
         share0,
+        // L is in base units; decimals make pairs comparable (task_148).
+        dec0: get(pc.key.currency0).decimals,
+        dec1: get(pc.key.currency1).decimals,
       };
     });
     const result = optimizeAllocate({ pools: optPools, idleUsd, source, hasLiquidity });
@@ -246,15 +287,24 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
               return <DisabledPoolRow key={id} pc={pc} chainId={chainId} get={get} sourceSym={get(source as Address).symbol} />;
             }
             return (
+              <div key={`${id}-${source}`} className="space-y-2">
+              <StableOracleNotice
+                manager={manager}
+                chainId={chainId}
+                currency0={pc.key.currency0}
+                currency1={pc.key.currency1}
+                sqrtPriceX96={sqrtPrices[id.toLowerCase()] ?? pc.sqrtPriceX96}
+                isOwner={isOwner}
+                label={`${get(pc.key.currency0).symbol}/${get(pc.key.currency1).symbol}`}
+              />
               <AllocRow
-                key={`${id}-${source}`}
                 pc={pc}
                 poolId={id}
                 chainId={chainId}
                 apr={aprs.get(id)}
                 statePrice={sqrtPrices[id.toLowerCase()]}
-                idle0={idle[pc.key.currency0.toLowerCase()] ?? 0n}
-                idle1={idle[pc.key.currency1.toLowerCase()] ?? 0n}
+                idle0={budgets?.[id]?.idle0 ?? idle[pc.key.currency0.toLowerCase()] ?? 0n}
+                idle1={budgets?.[id]?.idle1 ?? idle[pc.key.currency1.toLowerCase()] ?? 0n}
                 topup={existing.has(id.toLowerCase())}
                 get={get}
                 forceSwapFrom={side}
@@ -263,7 +313,11 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
                 optimizeRun={optimizeRun}
                 onAmt={(v) => setAmounts((m) => ({ ...m, [id]: v }))}
                 maxUsd={
-                  source === "auto" ? undefined : stableToUsd(idle[source.toLowerCase()] ?? 0n, get(source as Address).decimals)
+                  source === "auto"
+                    ? budgets?.[id] &&
+                      stableToUsd(budgets[id].max0, get(pc.key.currency0).decimals) +
+                        stableToUsd(budgets[id].max1, get(pc.key.currency1).decimals)
+                    : stableToUsd(idle[source.toLowerCase()] ?? 0n, get(source as Address).decimals)
                 }
                 onChange={(state) =>
                   setRows((r) => {
@@ -274,6 +328,7 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
                   })
                 }
               />
+              </div>
             );
           })}
         </div>
@@ -294,7 +349,7 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
           deposit more.
         </Notice>
       )}
-      {flow.error && <Notice tone="danger">{friendlyError(flow.error)}</Notice>}
+      <TxFeedback status={flow} what="the allocation" chainId={chainId} />
 
       {/* Pre-confirm preview (from the plan) */}
       {active.length > 0 && over.length === 0 && (
@@ -320,7 +375,7 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
           </div>
         </div>
         <button className="btn-accent ml-auto" disabled={!submittable} onClick={execute}>
-          {flow.isPending ? "Confirm in wallet…" : flow.isConfirming ? "Allocating…" : `Execute · ${legs.length} position${legs.length === 1 ? "" : "s"}`}
+          {flow.isSimulating ? "Checking…" : flow.isPending ? "Confirm in wallet…" : flow.isConfirming ? "Allocating…" : `Execute · ${legs.length} position${legs.length === 1 ? "" : "s"}`}
         </button>
       </div>
       </>

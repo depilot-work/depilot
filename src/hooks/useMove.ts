@@ -2,7 +2,6 @@
 
 import { encodeFunctionData, type Address } from "viem";
 import { useReadContract } from "wagmi";
-import { usePreflight } from "@/hooks/usePreflight";
 import { useTxStatus } from "@/hooks/useTxStatus";
 import { VolatileLPManagerAbi } from "@abi/index";
 import type { MoveParams } from "@/lib/planner/move";
@@ -19,16 +18,16 @@ import type { SupportedChainId } from "@config/chains";
 // move is priced off a lens read that can be seconds old and funded from amounts the contract measures
 // only inside the unlock, so the planner cannot rule every revert out — and a wallet will send a
 // transaction it expects to fail if the user clicks through. A failed simulation lands in `error`, the
-// same slot a rejected signature does, so the modal's existing notice explains it.
+// same slot a rejected signature does, so the modal's existing notice explains it. The simulation is
+// `guard` from useTxStatus, shared with every other write that needs one (audit 2026-09 R7).
 export function useMove(manager: Address | undefined, chainId?: number) {
-  const { writeContract, cid, status } = useTxStatus(chainId);
-  const pre = usePreflight(cid);
+  const { writeContract, guard, cid, status } = useTxStatus(chainId);
 
   async function move(params: MoveParams) {
     if (!manager) return;
     const args = [params.fromSalt, params.liquidity, params.add] as const;
     const data = encodeFunctionData({ abi: VolatileLPManagerAbi, functionName: "moveLiquidity", args });
-    if (!(await pre.preflight(manager, data))) return;
+    if (!(await guard(manager, data))) return;
     writeContract({
       abi: VolatileLPManagerAbi,
       address: manager,
@@ -38,16 +37,7 @@ export function useMove(manager: Address | undefined, chainId?: number) {
     });
   }
 
-  return {
-    move,
-    ...status,
-    isPending: status.isPending || pre.simulating,
-    error: pre.error ?? status.error,
-    reset: () => {
-      pre.clear();
-      status.reset();
-    },
-  };
+  return { move, ...status };
 }
 
 /**

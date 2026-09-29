@@ -31,3 +31,11 @@ describe("decodeTokenUri", () => {
     expect(decodeTokenUri(uri as string | undefined)).toBeNull();
   });
 });
+// A manager named in Cyrillic (0x307C…0111 on Arbitrum) rendered as mojibake: `atob` hands back Latin-1.
+describe("decodeTokenUri — UTF-8 names", () => {
+  it("decodes a non-Latin name in the browser path", () => {
+    const b64 = Buffer.from(JSON.stringify({ name: "тестовый #1" }), "utf8").toString("base64");
+    expect(typeof atob).toBe("function");
+    expect(decodeTokenUri(`data:application/json;base64,${b64}`)?.name).toBe("тестовый #1");
+  });
+});
