@@ -10,7 +10,7 @@ import {
   freeSaltForRange,
   buildVolatileAllocRow,
 } from "./volatileAllocate";
-import { getSqrtRatioAtTick, poolIdOf } from "./allocate";
+import { getAmountsForLiquidity, getLiquidityForAmounts, getSqrtRatioAtTick, poolIdOf } from "./allocate";
 import type { PoolKey, PositionView } from "@/lib/types";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as const;
@@ -328,5 +328,82 @@ describe("freeSaltForRange", () => {
   it("ignores a closed position holding the salt", () => {
     const closed = positionView({ salt: derived, key, tickLower: -600, tickUpper: -300, liquidity: 0n });
     expect(freeSaltForRange([closed], pid, -60, 60)).toBe(derived);
+  });
+});
+
+// task_133. minLiquidity used to be "L × (1 − slippage)", and L is levered on price — so "50 bps" held
+// ~5 bps of price on a ±10 % range and half a bp on ±1 %. The floor now tolerates `slippageBps` of
+// PRICE, whatever the width.
+describe("minLiquidity tolerates slippage of price, not of L (task_133)", () => {
+  const liqAt = (sq: bigint, tl: number, tu: number, a0: bigint, a1: bigint) =>
+    getLiquidityForAmounts(sq, getSqrtRatioAtTick(tl), getSqrtRatioAtTick(tu), a0, a1);
+  const shifted = (sq: bigint, bps: number) =>
+    (sq * BigInt(Math.round(Math.sqrt(1 + bps / 10_000) * 1e12))) / 1_000_000_000_000n;
+
+  // The leg behind the task: ETH/USD₮0 0.05 % on Arbitrum, ±10 %, reverted on +5 bps of price.
+  it("survives the move that reverted the real leg", () => {
+    const ethUsdt: PoolKey = { currency0: ZERO, currency1: B, fee: 500, tickSpacing: 10, hooks: ZERO };
+    // Spot recovered from the leg's own swapPriceLimit (√P × 1.005 for a one-for-zero swap at 50 bps).
+    const sq = (4134573772780290215067520n * 10_000n) / 10_050n;
+    const a0 = 10_906_342_000_000_000n;
+    const a1 = 29_100_000n;
+    const leg = planVolatileAllocLeg({ key: ethUsdt, tickLower: -198320, tickUpper: -196320, sqrtPriceX96: sq, amount0Desired: a0, amount1Desired: a1, slippageBps: 50 });
+    for (const bps of [5, -10, 25, -25, 50, -50]) {
+      expect(liqAt(shifted(sq, bps), -198320, -196320, a0, a1)).toBeGreaterThanOrEqual(leg.minLiquidity);
+    }
+    // The old floor (est × 0.995) sat above what +5 bps mints — the revert.
+    const old = (liqAt(sq, -198320, -196320, a0, a1) * 9_950n) / 10_000n;
+    expect(liqAt(shifted(sq, 5), -198320, -196320, a0, a1)).toBeLessThan(old);
+  });
+
+  it("holds for every range width from ±1 % to ±50 % and every move within the tolerance", () => {
+    const spacing = 10;
+    for (const halfPct of [1, 5, 10, 20, 50]) {
+      const half = Math.round(Math.log(1 + halfPct / 100) / Math.log(1.0001) / spacing) * spacing;
+      const [tl, tu] = [-half, half];
+      // Balanced amounts for L = 1e18 at parity: what a well-aimed row declares.
+      const { amount0, amount1 } = getAmountsForLiquidity(Q96, getSqrtRatioAtTick(tl), getSqrtRatioAtTick(tu), 10n ** 18n);
+      for (const slip of [10, 50, 100]) {
+        const leg = planVolatileAllocLeg({ key, tickLower: tl, tickUpper: tu, sqrtPriceX96: Q96, amount0Desired: amount0, amount1Desired: amount1, slippageBps: slip });
+        for (const bps of [-slip, -slip / 2, 0, slip / 2, slip]) {
+          expect(liqAt(shifted(Q96, bps), tl, tu, amount0, amount1)).toBeGreaterThanOrEqual(leg.minLiquidity);
+        }
+        // …and is still a floor, not a waiver.
+        expect(leg.minLiquidity).toBeGreaterThan(0n);
+      }
+    }
+  });
+});
+
+// task_133. An operator's add is checked against the oracle at the price its own pre-swap leaves, so the
+// swap is bounded the way recenter bounds it — and the row then deploys only what it will really hold.
+describe("an operator's pre-swap is bounded by the spot guard (task_133)", () => {
+  const ethUsdc: PoolKey = { currency0: ZERO, currency1: B, fee: 500, tickSpacing: 10, hooks: ZERO };
+  const rowBase = {
+    key: ethUsdc, tickLower: -199080, tickUpper: -197080, sqrtPriceX96: getSqrtRatioAtTick(-198080),
+    usd: 1000, dec0: 18, dec1: 6, sym0: "ETH", sym1: "USDC", price0: 2500, price1: 1,
+  };
+  // Thin enough that the ~0.2 ETH swap moves the price past half of 45 bps (the cap is ~0.11 ETH), deep
+  // enough that the price stays inside the range.
+  const thin = 5n * 10n ** 15n;
+
+  it("leaves the owner's swap alone", () => {
+    const r = buildVolatileAllocRow({ ...rowBase, idle0: 10n ** 18n, idle1: 0n, poolLiquidity: thin })!;
+    expect(r.swapClamped).toBe(false);
+  });
+
+  it("cuts an operator's swap and shrinks the short side to what the cut swap delivers", () => {
+    const owner = buildVolatileAllocRow({ ...rowBase, idle0: 10n ** 18n, idle1: 0n, poolLiquidity: thin })!;
+    const op = buildVolatileAllocRow({ ...rowBase, idle0: 10n ** 18n, idle1: 0n, poolLiquidity: thin, spotToleranceBps: 45 })!;
+    expect(op.swapClamped).toBe(true);
+    expect(op.leg.swapAmountIn).toBeLessThan(owner.leg.swapAmountIn);
+    expect(op.lp1).toBeLessThan(owner.lp1);
+    // The deficit side is booked at its LP need, not "all of idle": it is short on purpose.
+    expect(op.used1).toBe(op.lp1);
+  });
+
+  it("does not cut a swap the pool absorbs within the bound", () => {
+    const r = buildVolatileAllocRow({ ...rowBase, idle0: 10n ** 18n, idle1: 0n, poolLiquidity: 10n ** 24n, spotToleranceBps: 45 })!;
+    expect(r.swapClamped).toBe(false);
   });
 });

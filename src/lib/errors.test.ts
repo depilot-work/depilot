@@ -11,7 +11,7 @@ describe("friendlyError — maps raw reverts to calm copy", () => {
   it.each([
     ["User rejected the request.", /rejected the request in your wallet/i],
     ["insufficient funds for gas", /insufficient balance/i],
-    ["execution reverted: MinLiquidityNotMet()", /slippage/i],
+    ["execution reverted: MinLiquidityNotMet()", /tolerance/i],
     ["SwapSlippage()", /pre-swap hit its price limit/i],
     ["NotDeposited()", /deposit first/i],
     ["CurrencyNotSettled()", /didn't balance out/i],
@@ -48,7 +48,7 @@ describe("friendlyError — maps raw reverts to calm copy", () => {
   });
 
   it("finds the error name in metaMessages", () => {
-    expect(friendlyError({ shortMessage: "reverted", metaMessages: ['Error: MinLiquidityNotMet()'] })).toMatch(/slippage/i);
+    expect(friendlyError({ shortMessage: "reverted", metaMessages: ['Error: MinLiquidityNotMet()'] })).toMatch(/tolerance/i);
   });
 
   it("never leaks an unknown raw string", () => {

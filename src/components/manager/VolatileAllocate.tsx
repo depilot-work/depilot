@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useAccount } from "wagmi";
 import { useRouter } from "next/navigation";
 import { formatUnits, type Address, type Hex } from "viem";
 import { Notice } from "@/components/ui/Notice";
@@ -45,6 +46,10 @@ export function VolatileAllocate({
   const toast = useToast();
   const { mode } = useMode();
   const advanced = mode === "advanced";
+  const { address: account } = useAccount();
+  // Until both are known, treat the caller as the owner: the operator-only guards add reads and caps, and
+  // guessing "operator" would cap an owner's swap for nothing.
+  const isOwner = !account || !info || account.toLowerCase() === info.owner.toLowerCase();
 
   const pools = useMemo(() => info?.pools ?? [], [info]);
   const stables = useMemo(() => info?.managedStables ?? [], [info]);
@@ -231,7 +236,7 @@ export function VolatileAllocate({
 
       {advanced && (
         <label className="flex items-center gap-2 text-[11.5px] text-tx3">
-          Slippage
+          Price tolerance
           <input
             inputMode="numeric"
             className="num w-20 rounded-[9px] border border-line2 bg-bg p-1.5 text-right"
@@ -268,6 +273,8 @@ export function VolatileAllocate({
               onRowChange={onRowChange}
               poolLiquidity={liquidity[id.toLowerCase()]}
               onOpenShare={(s) => setOpenShares((m) => (m[id] === s ? m : { ...m, [id]: s }))}
+              manager={manager}
+              isOwner={isOwner}
             />
           );
         })}

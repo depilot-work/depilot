@@ -1,28 +1,12 @@
 "use client";
 
-import { useState } from "react";
-import { BaseError, decodeErrorResult, encodeFunctionData, type Abi, type Address, type Hex } from "viem";
-import { useAccount, usePublicClient, useReadContract } from "wagmi";
+import { encodeFunctionData, type Address } from "viem";
+import { useReadContract } from "wagmi";
+import { usePreflight } from "@/hooks/usePreflight";
 import { useTxStatus } from "@/hooks/useTxStatus";
-import { ChainlinkPriceOracleAbi, VolatileLPManagerAbi } from "@abi/index";
+import { VolatileLPManagerAbi } from "@abi/index";
 import type { MoveParams } from "@/lib/planner/move";
 import type { SupportedChainId } from "@config/chains";
-
-// What the simulation decodes a revert against: the manager's own errors plus the oracle's, which an
-// operator's move reverts with from inside the manager (`PositionOffReference`, `SpotOffReference`).
-const REVERT_ABI: Abi = [...VolatileLPManagerAbi, ...ChainlinkPriceOracleAbi.filter((x) => x.type === "error")];
-
-/** The simulation's failure, with a custom error decoded to its name so `friendlyError` can match it. */
-function simulationError(e: unknown): unknown {
-  const data = e instanceof BaseError ? (e.walk((x) => typeof (x as { data?: unknown }).data === "string") as { data?: Hex } | null)?.data : undefined;
-  if (!data) return e;
-  try {
-    const { errorName } = decodeErrorResult({ abi: REVERT_ABI, data });
-    return new Error(`The move would revert: ${errorName}`);
-  } catch {
-    return e;
-  }
-}
 
 // VolatileLPManager.moveLiquidity(fromSalt, liquidity, add) — free a position in one pool and
 // re-deploy it into another inside a single unlock. onlyAuthorized (owner | operator).
@@ -38,29 +22,13 @@ function simulationError(e: unknown): unknown {
 // same slot a rejected signature does, so the modal's existing notice explains it.
 export function useMove(manager: Address | undefined, chainId?: number) {
   const { writeContract, cid, status } = useTxStatus(chainId);
-  const client = usePublicClient({ chainId: cid });
-  const { address: account } = useAccount();
-  const [simulating, setSimulating] = useState(false);
-  const [simError, setSimError] = useState<unknown>(null);
+  const pre = usePreflight(cid);
 
   async function move(params: MoveParams) {
     if (!manager) return;
     const args = [params.fromSalt, params.liquidity, params.add] as const;
-    setSimError(null);
-    if (client && account) {
-      setSimulating(true);
-      try {
-        // A plain eth_call rather than `simulateContract`: viem's generics over the full manager ABI and
-        // the multi-chain client type exhaust tsc's heap. `encodeFunctionData` keeps `args` type-checked.
-        const data = encodeFunctionData({ abi: VolatileLPManagerAbi, functionName: "moveLiquidity", args });
-        await client.call({ account, to: manager, data });
-      } catch (e) {
-        setSimError(simulationError(e));
-        return;
-      } finally {
-        setSimulating(false);
-      }
-    }
+    const data = encodeFunctionData({ abi: VolatileLPManagerAbi, functionName: "moveLiquidity", args });
+    if (!(await pre.preflight(manager, data))) return;
     writeContract({
       abi: VolatileLPManagerAbi,
       address: manager,
@@ -73,10 +41,10 @@ export function useMove(manager: Address | undefined, chainId?: number) {
   return {
     move,
     ...status,
-    isPending: status.isPending || simulating,
-    error: simError ?? status.error,
+    isPending: status.isPending || pre.simulating,
+    error: pre.error ?? status.error,
     reset: () => {
-      setSimError(null);
+      pre.clear();
       status.reset();
     },
   };

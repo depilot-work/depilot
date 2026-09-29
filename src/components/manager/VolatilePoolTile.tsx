@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { Address, Hex } from "viem";
 import { usePoolSlot0 } from "@/hooks/usePoolSlot0";
+import { useOracleReference } from "@/hooks/useOracleReference";
+import { Notice } from "@/components/ui/Notice";
 import { RangeSlider } from "@/components/manager/RangeSlider";
 import { VolatileAllocRow } from "@/components/manager/VolatileAllocRow";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
@@ -38,6 +40,8 @@ export function VolatilePoolTile({
   onRowChange,
   poolLiquidity,
   onOpenShare,
+  manager,
+  isOwner = true,
 }: {
   pc: ManagerPool;
   poolId: Hex;
@@ -66,8 +70,19 @@ export function VolatilePoolTile({
    * Optimize draws each bucket at the rate the row will (task_124). Undefined until price and range load.
    */
   onOpenShare?: (share0: number | undefined) => void;
+  manager?: Address;
+  /** The connected account owns the manager. An operator's add is gated by the oracle; the owner's is not. */
+  isOwner?: boolean;
 }) {
   const { sqrtPriceX96, tick } = usePoolSlot0(poolId, chainId);
+  // Only an operator is measured against the oracle, so only an operator pays for the reads.
+  const ref = useOracleReference(isOwner ? undefined : manager, chainId, pc.key.currency0, pc.key.currency1);
+  const spotToleranceBps = isOwner ? undefined : ref.maxSpotDeviationBps;
+  // How far the pool sits from the reference right now. Past the spot bound an operator's add reverts
+  // `SpotPriceOutOfBounds` whatever the range or the amount (task_133), so say it before the wallet does.
+  const spotOffBps =
+    !isOwner && tick !== undefined && ref.tick !== undefined ? Math.abs(1.0001 ** (tick - ref.tick) - 1) * 10_000 : undefined;
+  const spotBlocked = spotOffBps !== undefined && spotToleranceBps !== undefined && spotOffBps > spotToleranceBps;
   const sqrt = sqrtPriceX96 ?? 0n;
   const t0 = get(pc.key.currency0);
   const t1 = get(pc.key.currency1);
@@ -176,6 +191,7 @@ export function VolatilePoolTile({
     priceAt,
     optimizeRun,
     poolLiquidity,
+    spotToleranceBps,
   };
   // A row with no budget entry yet (state not settled) sizes against nothing rather than against the
   // whole balance — under-filling a row is a correctable input, overspending is a blocked batch.
@@ -205,6 +221,14 @@ export function VolatilePoolTile({
           </span>
         )}
       </div>
+
+      {spotBlocked && (
+        <Notice tone="warn">
+          This pool trades <span className="num">{spotOffBps!.toFixed(0)}</span> bps away from the oracle reference,
+          and an operator may add only within <span className="num">{spotToleranceBps}</span> bps of it — every
+          operator allocate here reverts until the two converge. The owner is not gated.
+        </Notice>
+      )}
 
       {/* Top-up rows: one per existing position in this pool (range pinned, salt = pos.salt). */}
       {topUps.map((p) => (

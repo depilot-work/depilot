@@ -43,6 +43,7 @@ export function VolatileAllocRow({
   onAmt,
   onChange,
   poolLiquidity,
+  spotToleranceBps,
 }: {
   poolKey: PoolKey;
   sqrtPriceX96: bigint;
@@ -72,6 +73,8 @@ export function VolatileAllocRow({
   onAmt: (v: string) => void;
   onChange: (state: VolatileRowState | null) => void;
   poolLiquidity?: bigint;
+  /** The oracle's spot tolerance when an OPERATOR is allocating; bounds the pre-swap (task_133). */
+  spotToleranceBps?: number;
 }) {
   // A two-sided deposit only balances when the live price is inside the row's range.
   const inRange = tick === undefined ? true : tick >= tickLower && tick < tickUpper;
@@ -98,8 +101,9 @@ export function VolatileAllocRow({
       slippageBps,
       salt,
       poolLiquidity,
+      spotToleranceBps,
     });
-  }, [usd, inRange, poolKey, tickLower, tickUpper, sqrtPriceX96, price0, price1, idle0, idle1, slippageBps, salt, poolLiquidity]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [usd, inRange, poolKey, tickLower, tickUpper, sqrtPriceX96, price0, price1, idle0, idle1, slippageBps, salt, poolLiquidity, spotToleranceBps]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     onChange(
@@ -194,6 +198,13 @@ export function VolatileAllocRow({
           {row.swapUsd > 0 && (
             <span className="ml-auto inline-flex items-center gap-1.5 rounded-[8px] border border-accent-line bg-accent-soft px-2 py-1 text-[11px] text-accent">
               ⇄ Swap ~{fmtUsd(row.swapUsd)} → {row.swapShort}
+              {row.swapClamped && " (capped)"}
+            </span>
+          )}
+          {row.swapClamped && (
+            <span className="basis-full text-[11px] text-tx3">
+              The balancing swap is capped at what this pool absorbs within the oracle&apos;s spot bound, so
+              part of the amount stays idle. Allocate again afterwards to deploy the rest.
             </span>
           )}
         </div>
