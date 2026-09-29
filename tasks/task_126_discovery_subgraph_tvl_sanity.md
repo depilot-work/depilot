@@ -1,6 +1,6 @@
 # task_126 — Discovery берёт `totalValueLockedUSD` сабграфа за истину: витрины Ethereum потеряли настоящие пулы и показывают пулы на «$1 млрд», которых нет
 
-**Статус:** open · **Приоритет:** S2 (контур качества, `quality/findings/2026-09-22-ethereum-shelves-from-the-live-subgraph-list-artefacts-and-lose-the-real-pools.md`) · **Ветка:** `task/126-discovery-subgraph-tvl-sanity` · **Перенумерована** 2026-09-25 из task_124: номер занят продуктовой линией (volatile allocate)
+**Статус:** in review (2026-09-28, MR с ветки, не в master) · **Приоритет:** S2 (контур качества, `quality/findings/2026-09-22-ethereum-shelves-from-the-live-subgraph-list-artefacts-and-lose-the-real-pools.md`) · **Ветка:** `task/126-discovery-subgraph-tvl-sanity` · **Перенумерована** 2026-09-25 из task_124: номер занят продуктовой линией (volatile allocate)
 **Связано:** task_106 (сабграф Ethereum/Arbitrum, потолок $10B — §3 предсказал этот остаток), task_119 (потолок комиссии — режет после окна), task_105/122 (эффективная комиссия), task_078/041 (цена токена без источника), task_121 (`indexedAt`).
 
 ## Симптом
@@ -76,3 +76,55 @@ $ jq -s '.[0].prices as $p | [.[1].pools[0:8][] | "\(.symbol1) \($p[.currency1] 
 4. `docker logs` за час после деплоя: `discovery.fee.rejected chainId 1 source subgraph … dropped:0`; `discovery.tvl.rejected` с `reason` и счётчиками на всех четырёх сетях.
 5. `npm run check:pools -- --base=https://unisafe.envelop.is` — зелёный, колонка «пул» без 1xUSDC / UPD / RYY.
 6. `npm run lint && npm run typecheck && npm run coverage` зелёные; новые тесты из п.5 падают на текущем `master` и проходят после фикса.
+
+## Решение
+
+Сделаны п. 1–5, п. 3 — полный вариант (добор строками шлюза).
+
+* **Запрос** (`src/lib/data/pools.ts`, `fetchHooklessPoolsIndexed`): `feeTier_lte: "100000"` в `where`
+  (`MAX_LP_FEE` переехал в `pools.ts`, `discover.ts` его реэкспортирует); пол `totalValueLockedUSD_gte`
+  из запроса убран, потолок $10B оставлен; окно `first: 200` без `poolDayData`. Дни — вторым запросом
+  `id_in` только для строк витрины (≤ 50): `poolDayData` на 200 строк — 240 кБ и ~2 с на Ethereum
+  против 0.5 с. В `id_in`-запросах стоит `orderBy`: без него индекс Arbitrum отвечает на 50 id за
+  13 с, с ним — за 0.3 с.
+* **TVL — наш** (`src/lib/data/tvlSanity.ts`): количества × карта `/api/prices`, по правилу
+  `usePricesUsd` (нативный → WETH, стейбл из allowlist без цены → $1). Количество < 0 (или не число) →
+  `negative`, токен без цены → `unpriced`; пол $1k, сортировка и обрезка до `first` — по нашему
+  числу. Ключ (`verifyPoolKey`) сверяется только у оценённых строк, по убыванию TVL, пока не набрано
+  `first`: восстановление ключа — до ~14k keccak на строку, и на Arbitrum 24 строки окна из 200
+  блокировали event loop до таймаута собственного запроса.
+* **Карта цен** вынесена из маршрута в `src/lib/server/tokenPrices.ts` (`cachedPrices`, Cushion,
+  `tokenPricesUsd` — кэш, иначе last-good, иначе throw → проба `subgraph` падает в шлюз). Второго
+  похода в шлюз за ценами нет.
+* **Добор отрицательных** (`src/lib/data/discover.ts`, `negativeTvlBackfill`): ExploreStats
+  запрашивается параллельно с сабграфом (`fetchGatewayPoolStats`, без восстановления ключей); ждём не
+  дольше 3 с сверх сабграфа. V4-пулы шлюза, которых нет на витрине, спрашиваются у сабграфа по id
+  (`fetchNegativeTvlPoolIds`) — отрицательные ниже окна иначе не найти, индекс ставит их последними.
+  Отрицательные (в окне или по id) добираются строкой шлюза (`gatewayCandidates` с `onlyIds` — ключ
+  восстанавливается только им). Сбой/таймаут → `discovery.tvl.backfill.failed`, витрина без добора.
+* **Событие** `discovery.tvl.rejected` — по строке на причину: `chainId, source, reason, dropped,
+  kept, pools[≤10]`, для `negative` ещё `backfilled`, `backfilledPools`.
+* **`scripts/check-pools.mjs`**: печатает TVL первой строки; красный, если первая строка > $5e8 или
+  её токена нет в `/api/prices/<chain>` (нативный — по WETH). На проде до деплоя — красный на
+  Ethereum volatile (mUSD/AUR «$4 999 234 260») и Arbitrum volatile (UPD/USDC, UPD без цены).
+* **Тесты**: `discover.test.ts` — (а) 37 ловушек + 13 неоценённых над ETH/LINK $23M, (б) добор
+  USDT/USDS из-под окна, отрицательная строка в окне без шлюза, сбой добора; `pools.test.ts` —
+  (б) `negative`, (в) `unpriced`, (г) `feeTier 625` → 500/10, порядок/пол/обрезка по нашему числу;
+  `tvlSanity.test.ts`.
+* `docs/data-sources.md` — схема, таблица кода и раздел «TVL на витрине — наш» с ценой решения.
+
+Живая проверка тем же кодом против настоящих сабграфов и цен прода (2026-09-28): Ethereum volatile —
+subgraph, 49 строк, 2.4 с; ETH/LINK 3000 $23.5M, ETH/WBTC 3000 $16.4M, WBTC/cbBTC 100 $14.6M,
+ETH/USDC 500 $10.6M и ETH/USDT 500 $11.1M (добор), первая — PYUSD/USDS 5 $100.2M; ни одной строки без
+цены. Ethereum stable — USDT/USDS 5 $50.2M, USDC/USDT 10/8/7, DAI/USDT 68 (добор). Arbitrum volatile —
+subgraph, первая ETH/USDC 500 $9.2M, UPD/USDC нет. Unichain — без изменений по составу.
+
+**Не сделано / осталось:**
+
+* PYUSD/USDS 5 на Ethereum по нашему пересчёту — $100.2M, шлюз говорит $47.1M: количества в сабграфе
+  положительные, но, похоже, завышены. Под порог $200M проходит; если критично — сверять с шлюзом
+  (отдельная задача).
+* Base volatile по-прежнему уходит в шлюз по `TimeoutError`: список Base отвечает ~5 с уже на
+  `first: 50` — не регрессия этой задачи, но и не починено ею.
+* Отрицательная строка, которой нет у шлюза, с витрины уходит (видна только в `discovery.tvl.rejected`).
+* Пункты «Как проверить» 1–5 на проде — после деплоя.

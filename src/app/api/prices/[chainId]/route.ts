@@ -1,50 +1,19 @@
 import { NextResponse } from "next/server";
-import { unstable_cache } from "next/cache";
-import { EmptyPrices, fetchGatewayTokenPricesStrict } from "@/lib/data/gatewayPrices";
+import { EmptyPrices } from "@/lib/data/gatewayPrices";
 import { parseChainId } from "@/lib/server/chainRoute";
-import { logHealthLine } from "@/lib/server/healthLog";
-import { Cushion } from "@/lib/server/cushion";
-import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
+import { cachedPrices, lastGoodPrices, pricesKey } from "@/lib/server/tokenPrices";
 
 // Hourly-cached, server-side Uniswap-API token USD prices (the primary pricing source). The browser
 // GETs /api/prices/<chainId>; the token→USD map is recomputed at most once per hour, keeping the
 // gateway headers server-side. Mirrors /api/pools — including, since task_078, its guards: an empty
 // map from a gateway chain is never cached, the failure is logged to the durable sink, and the last
 // good map is served as `stale` meanwhile. Until then this route had the shape of /api/pools and
-// none of its defences, and `{"prices":{}}` with a 200 was a perfectly cacheable success.
+// none of its defences, and `{"prices":{}}` with a 200 was a perfectly cacheable success. The cache
+// and the cushion live in lib/server/tokenPrices since task_126: discovery reads the same map.
 
 // Route-segment `revalidate` must be a static literal (Next 16 / Turbopack); keep in sync with
-// POOLS_REVALIDATE_SECONDS (3600), still used for the unstable_cache TTL below.
+// POOLS_REVALIDATE_SECONDS (3600), still used for the unstable_cache TTL in lib/server/tokenPrices.
 export const revalidate = 3600;
-
-type PricesPayload = { prices: Record<string, number>; source: "gateway" | "none"; updatedAt: number };
-// Memory over a file in SNAPSHOT_DIR, the same two-tier cushion /api/pools uses (task_115).
-const lastGood = new Cushion<PricesPayload>();
-
-function cachedPrices(chainId: number) {
-  return unstable_cache(
-    async (): Promise<PricesPayload> => {
-      try {
-        return { ...(await fetchGatewayTokenPricesStrict(chainId)), updatedAt: Date.now() };
-      } catch (e) {
-        // Logged here, the one place both the foreground request and the background revalidation
-        // pass through — see the same comment in /api/pools.
-        logHealthLine(
-          JSON.stringify({
-            evt: "cache.revalidate.failed",
-            t: Date.now(),
-            key: `token-prices,${chainId}`,
-            reason: e instanceof Error ? e.message : "price fetch failed",
-            version: process.env.APP_COMMIT || "dev",
-          }),
-        );
-        throw e;
-      }
-    },
-    ["token-prices", String(chainId)],
-    { revalidate: POOLS_REVALIDATE_SECONDS, tags: [`prices-${chainId}`] },
-  )();
-}
 
 export async function GET(_req: Request, props: { params: Promise<{ chainId: string }> }) {
   const { chainId: raw } = await props.params;
@@ -54,13 +23,13 @@ export async function GET(_req: Request, props: { params: Promise<{ chainId: str
   }
   try {
     const data = await cachedPrices(chainId);
-    lastGood.set(`token-prices,${chainId}`, data);
+    lastGoodPrices.set(pricesKey(chainId), data);
     return NextResponse.json(
       { chainId, ...data },
       { headers: { "cache-control": "public, max-age=300, stale-while-revalidate=3600" } },
     );
   } catch (e) {
-    const fallback = await lastGood.get(`token-prices,${chainId}`);
+    const fallback = await lastGoodPrices.get(pricesKey(chainId));
     if (fallback) {
       return NextResponse.json(
         { chainId, ...fallback, stale: true },

@@ -28,13 +28,30 @@ const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 // (USDC/USDT, fee 100, spacing 1, no hooks) rather than a placeholder.
 const POOL_ID = poolIdOf({ currency0: USDC, currency1: USDT, fee: 100, tickSpacing: 1, hooks: ZERO });
 
+// Our own price map (task_126): the shelf values each row's token amounts by it.
+const PRICES = { [USDC]: 1, [USDT]: 1, [DAI]: 1 };
+// A USDC/USDT 100 subgraph row; `over` replaces any field.
+const row = (over: Record<string, unknown> = {}) => ({
+  id: POOL_ID,
+  feeTier: "100",
+  tickSpacing: "1",
+  hooks: "0x0000000000000000000000000000000000000000",
+  totalValueLockedUSD: "1000000",
+  totalValueLockedToken0: "500000",
+  totalValueLockedToken1: "500000",
+  token0: { id: USDC, symbol: "USDC", decimals: "6" },
+  token1: { id: USDT, symbol: "USDT", decimals: "6" },
+  poolDayData: [],
+  ...over,
+});
+
 function mockFetch(payload: unknown, ok = true, status = 200) {
   const fn = vi.fn(async () => ({ ok, status, json: async () => payload }) as unknown as Response);
   vi.stubGlobal("fetch", fn);
   return fn;
 }
-function lastBody(fn: ReturnType<typeof vi.fn>): string {
-  return JSON.parse((fn.mock.calls[0][1] as RequestInit).body as string).query;
+function lastBody(fn: ReturnType<typeof vi.fn>, call = 0): string {
+  return JSON.parse((fn.mock.calls[call][1] as RequestInit).body as string).query;
 }
 
 afterEach(() => {
@@ -202,11 +219,11 @@ describe("fetchHooklessPools", () => {
   it("returns [] (no fetch) when no subgraph key is configured", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "");
     const fn = mockFetch({});
-    expect(await fetchHooklessPools(130, { stableOnly: true })).toEqual([]);
+    expect(await fetchHooklessPools(130, { stableOnly: true, prices: PRICES })).toEqual([]);
     expect(fn).not.toHaveBeenCalled();
   });
 
-  it("pushes the stable/stable + TVL filter into the GraphQL query and maps the result", async () => {
+  it("pushes the stable/stable + fee filter into the GraphQL query and maps the result", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     const fn = mockFetch({
       data: {
@@ -217,6 +234,8 @@ describe("fetchHooklessPools", () => {
             tickSpacing: "1",
             hooks: "0x0000000000000000000000000000000000000000",
             totalValueLockedUSD: "1234567",
+            totalValueLockedToken0: "617283.5",
+            totalValueLockedToken1: "617283.5",
             token0: { id: USDC, symbol: "USDC", decimals: "6" },
             token1: { id: USDT, symbol: "USDT", decimals: "6" },
             poolDayData: [{ feesUSD: "1234.567" }], // avg daily fees / tvl * 365 * 100 = 36.5%
@@ -224,12 +243,18 @@ describe("fetchHooklessPools", () => {
         ],
       },
     });
-    const out = await fetchHooklessPools(130, { stableOnly: true, minTvlUsd: 1000 });
+    const out = await fetchHooklessPools(130, { stableOnly: true, minTvlUsd: 1000, prices: PRICES });
     const q = lastBody(fn);
     expect(q).toContain("token0_in");
     expect(q).toContain("token1_in");
-    expect(q).toContain('totalValueLockedUSD_gte: "1000"');
-    expect(q).toContain("poolDayData");
+    // The fee cap is in the query (task_126); the TVL floor is not — it is applied to our own figure.
+    expect(q).toContain('feeTier_lte: "100000"');
+    expect(q).not.toContain("totalValueLockedUSD_gte");
+    expect(q).toContain("first: 200");
+    // The fortnight is asked for separately, for the rows that made the shelf only.
+    expect(q).not.toContain("poolDayData");
+    expect(lastBody(fn, 1)).toContain(`id_in: ["${POOL_ID}"]`);
+    expect(lastBody(fn, 1)).toContain("poolDayData");
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({
       currency0: USDC,
@@ -258,6 +283,8 @@ describe("fetchHooklessPools", () => {
             tickSpacing: "1",
             hooks: "0x0000000000000000000000000000000000000000",
             totalValueLockedUSD: "1000000",
+            totalValueLockedToken0: "500000",
+            totalValueLockedToken1: "500000",
             token0: { id: USDC, symbol: "USDC", decimals: "6" },
             token1: { id: USDT, symbol: "USDT", decimals: "6" },
             poolDayData: Array.from({ length: 7 }, () => ({ feesUSD: "100" })),
@@ -265,7 +292,7 @@ describe("fetchHooklessPools", () => {
         ],
       },
     });
-    const out = await fetchHooklessPools(130, { stableOnly: true });
+    const out = await fetchHooklessPools(130, { stableOnly: true, prices: PRICES });
     // The headline is one day on every source since task_083 — the wizard and the position card
     // cannot show one pool as "14d" on one screen and "24h" on another.
     expect(out[0].aprWindowDays).toBe(1);
@@ -286,6 +313,8 @@ describe("fetchHooklessPools", () => {
             tickSpacing: "1",
             hooks: "0x0000000000000000000000000000000000000000",
             totalValueLockedUSD: "1000000",
+            totalValueLockedToken0: "500000",
+            totalValueLockedToken1: "500000",
             token0: { id: USDC, symbol: "USDC", decimals: "6" },
             token1: { id: USDT, symbol: "USDT", decimals: "6" },
             poolDayData: [],
@@ -293,7 +322,7 @@ describe("fetchHooklessPools", () => {
         ],
       },
     });
-    const out = await fetchHooklessPools(130, { stableOnly: true });
+    const out = await fetchHooklessPools(130, { stableOnly: true, prices: PRICES });
     expect(out[0].aprPct).toBeUndefined();
     expect(out[0].aprWindowDays).toBeUndefined();
   });
@@ -301,7 +330,7 @@ describe("fetchHooklessPools", () => {
   it("omits the token_in filter on the non-stable path", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     const fn = mockFetch({ data: { pools: [] } });
-    await fetchHooklessPools(130, { stableOnly: false });
+    await fetchHooklessPools(130, { stableOnly: false, prices: PRICES });
     expect(lastBody(fn)).not.toContain("token0_in");
   });
 
@@ -323,6 +352,8 @@ describe("fetchHooklessPools", () => {
             tickSpacing: "200",
             hooks: "0x0000000000000000000000000000000000000000",
             totalValueLockedUSD: "109.56",
+            totalValueLockedToken0: "0.02",
+            totalValueLockedToken1: "1000",
             token0: { id: ZERO, symbol: "ETH", decimals: "18" },
             token1: { id: WOFI, symbol: "WOFI", decimals: "18" },
             poolDayData: [],
@@ -333,6 +364,8 @@ describe("fetchHooklessPools", () => {
             tickSpacing: "18000",
             hooks: "0x0000000000000000000000000000000000000000",
             totalValueLockedUSD: "34259393.78",
+            totalValueLockedToken0: "1",
+            totalValueLockedToken1: "1000",
             token0: { id: ZERO, symbol: "ETH", decimals: "18" },
             token1: { id: JUSDC, symbol: "jUSDC", decimals: "6" },
             poolDayData: [],
@@ -340,9 +373,11 @@ describe("fetchHooklessPools", () => {
         ],
       },
     });
-    const out = await fetchHooklessPools(8453, { stableOnly: false });
+    // Native ETH is priced by the chain's WETH (task_126), as positions are.
+    const prices = { "0x4200000000000000000000000000000000000006": 4000, [WOFI]: 0.03, [JUSDC]: 1 };
+    const out = await fetchHooklessPools(8453, { stableOnly: false, prices });
     expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ fee: 10000, tickSpacing: 200, symbol1: "WOFI" });
+    expect(out[0]).toMatchObject({ fee: 10000, tickSpacing: 200, symbol1: "WOFI", tvlUsd: 110 });
     expect(poolIdOf({ currency0: NATIVE_ADDRESS, currency1: WOFI, fee: 10000, tickSpacing: 200, hooks: ZERO })).toBe(out[0].poolId);
     // The drop is counted, not swallowed.
     expect(warn).toHaveBeenCalledTimes(1);
@@ -353,7 +388,7 @@ describe("fetchHooklessPools", () => {
   it("caps TVL at the top of the query too: a $23T pricing artefact must not lead the list", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     const fn = mockFetch({ data: { pools: [] } });
-    await fetchHooklessPools(8453, { stableOnly: false });
+    await fetchHooklessPools(8453, { stableOnly: false, prices: PRICES });
     expect(lastBody(fn)).toContain('totalValueLockedUSD_lt: "10000000000"');
   });
 
@@ -377,13 +412,15 @@ describe("fetchHooklessPools", () => {
             tickSpacing: "1",
             hooks: "0x0000000000000000000000000000000000000000",
             totalValueLockedUSD: "1000",
+            totalValueLockedToken0: "500",
+            totalValueLockedToken1: "500",
             token0: { id: USDC, symbol: "USDC", decimals: "6" },
             token1: { id: USDT, symbol: "USDT", decimals: "6" },
           },
         ],
       },
     });
-    const out = await fetchHooklessPools(130, { stableOnly: false });
+    const out = await fetchHooklessPools(130, { stableOnly: false, prices: PRICES });
     expect(out).toHaveLength(1);
     expect(out[0].poolId).toBe(POOL_ID);
   });
@@ -391,15 +428,85 @@ describe("fetchHooklessPools", () => {
   it("returns indexedAt beside the list, and asks each day for its date (task_121)", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     const fn = mockFetch({ data: { _meta: { block: { number: 1, timestamp: 1789811383 } }, pools: [] } });
-    const r = await fetchHooklessPoolsIndexed(130, { stableOnly: true });
-    expect(r).toEqual({ pools: [], indexedAt: 1789811383 });
-    expect(lastBody(fn)).toContain("{ date feesUSD }");
+    const r = await fetchHooklessPoolsIndexed(130, { stableOnly: true, prices: PRICES });
+    expect(r).toEqual({ pools: [], indexedAt: 1789811383, rejected: [] });
+    // Nothing on the shelf, nothing to ask the fortnight for.
+    expect(fn).toHaveBeenCalledTimes(1);
+    mockFetch({ data: { _meta: { block: { number: 1, timestamp: 1789811383 } }, pools: [row()] } });
+    const fn2 = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    await fetchHooklessPoolsIndexed(130, { stableOnly: true, prices: PRICES });
+    expect(lastBody(fn2, 1)).toContain("{ date feesUSD }");
   });
 
   it("throws a clean error on a non-ok response", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     mockFetch({}, false, 502);
-    await expect(fetchHooklessPools(130, { stableOnly: true })).rejects.toThrow(/502/);
+    await expect(fetchHooklessPools(130, { stableOnly: true, prices: PRICES })).rejects.toThrow(/502/);
+  });
+});
+
+describe("fetchHooklessPools values rows by our prices, not the index's (task_126)", () => {
+  it("prices the amounts and ignores the index's USD figure", async () => {
+    // USDC/1xUSDC on Ethereum: 2 transactions, $1 of lifetime volume, "$1 000 049 998" in the index.
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    mockFetch({ data: { pools: [row({ totalValueLockedUSD: "1000049998", totalValueLockedToken0: "30", totalValueLockedToken1: "20" })] } });
+    const out = await fetchHooklessPools(1, { stableOnly: false, prices: PRICES });
+    expect(out[0].tvlUsd).toBe(50);
+  });
+
+  it("rejects a negative token balance as `negative` — not $0, not silence", async () => {
+    // USDT/USDS on Ethereum: tvlToken0 −51.5T in the index, tvlUsd −$51.5T. The old floor dropped it
+    // without a trace; now it is an outcome the caller logs and backfills.
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    mockFetch({ data: { pools: [row({ totalValueLockedUSD: "-51535231691181.54", totalValueLockedToken0: "-51535292681436.4", totalValueLockedToken1: "61041151.33" })] } });
+    const r = await fetchHooklessPoolsIndexed(1, { stableOnly: false, prices: PRICES });
+    expect(r.pools).toEqual([]);
+    expect(r.rejected).toEqual([{ poolId: POOL_ID, symbol0: "USDC", symbol1: "USDT", reason: "negative" }]);
+  });
+
+  it("rejects a token without a price as `unpriced`", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const RYY = "0xffffffffffffffffffffffffffffffffffffffff";
+    const id = poolIdOf({ currency0: USDC, currency1: RYY, fee: 3000, tickSpacing: 60, hooks: ZERO });
+    mockFetch({
+      data: {
+        pools: [
+          row({ id, feeTier: "3000", tickSpacing: "60", totalValueLockedUSD: "3193715395", totalValueLockedToken0: "0.000015", totalValueLockedToken1: "3193715395", token1: { id: RYY, symbol: "RYY", decimals: "18" } }),
+        ],
+      },
+    });
+    const r = await fetchHooklessPoolsIndexed(1, { stableOnly: false, prices: PRICES });
+    expect(r.pools).toEqual([]);
+    expect(r.rejected).toEqual([{ poolId: id, symbol0: "USDC", symbol1: "RYY", reason: "unpriced" }]);
+  });
+
+  it("still takes an effective feeTier (625 for a 500 pool, task_105) — under the query's fee cap", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const id = poolIdOf({ currency0: USDC, currency1: USDT, fee: 500, tickSpacing: 10, hooks: ZERO });
+    mockFetch({ data: { pools: [row({ id, feeTier: "625", tickSpacing: "10" })] } });
+    const out = await fetchHooklessPools(42161, { stableOnly: false, prices: PRICES });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ poolId: id, fee: 500, tickSpacing: 10, tvlUsd: 1_000_000 });
+  });
+
+  it("orders and floors by our figure, and cuts to `first` after judging", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const DAI_USDC = poolIdOf({ currency0: DAI, currency1: USDC, fee: 100, tickSpacing: 1, hooks: ZERO });
+    const DUST = poolIdOf({ currency0: DAI, currency1: USDC, fee: 500, tickSpacing: 10, hooks: ZERO });
+    const dai = { id: DAI, symbol: "DAI", decimals: "18" };
+    const usdc = { id: USDC, symbol: "USDC", decimals: "6" };
+    mockFetch({
+      data: {
+        pools: [
+          // The index's order: its biggest figure first. Ours says the opposite.
+          row({ totalValueLockedUSD: "9000000", totalValueLockedToken0: "1000", totalValueLockedToken1: "1000" }),
+          row({ id: DAI_USDC, token0: dai, token1: usdc, totalValueLockedUSD: "10", totalValueLockedToken0: "40000", totalValueLockedToken1: "40000" }),
+          row({ id: DUST, feeTier: "500", tickSpacing: "10", token0: dai, token1: usdc, totalValueLockedUSD: "5000", totalValueLockedToken0: "100", totalValueLockedToken1: "100" }),
+        ],
+      },
+    });
+    const out = await fetchHooklessPools(1, { stableOnly: false, minTvlUsd: 1000, first: 1, prices: PRICES });
+    expect(out.map((p) => [p.poolId, p.tvlUsd])).toEqual([[DAI_USDC, 80_000]]);
   });
 });
 

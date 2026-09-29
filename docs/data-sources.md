@@ -80,7 +80,7 @@ flowchart LR
   classDef fail fill:#f3f3f3,stroke:#888,stroke-dasharray:3 3
 
   subgraph L["Список пулов (stable / volatile), TVL, APR в списке — /api/pools/{chain}"]
-    D0(["discoverPools"]) -->|1| SG["The Graph V4-сабграф<br/>pools(hooks=0, TVL 1k…1e10)<br/>+ poolDayData(14)<br/>таймаут 5 с, ключ сверяется по poolId<br/>fee > 10 % отбрасывается на всех путях (MAX_LP_FEE, task_119)<br/>_meta.block.timestamp → indexedAt: возраст данных, не снимка (task_121)"]:::graphq
+    D0(["discoverPools"]) -->|1| SG["The Graph V4-сабграф<br/>pools(first 200, hooks=0, feeTier ≤ 100000, TVL до 1e10)<br/>TVL = количества токенов × наша карта цен (/api/prices), пол 1k по ней (task_126)<br/>без цены / количество ниже 0 → discovery.tvl.rejected<br/>отрицательные, известные шлюзу → строка шлюза<br/>+ poolDayData(14) вторым запросом для ≤ 50 строк<br/>таймаут 5 с на запрос, ключ сверяется по poolId<br/>fee > 10 % отбрасывается на всех путях (MAX_LP_FEE, task_119)<br/>_meta.block.timestamp → indexedAt: возраст данных, не снимка (task_121)"]:::graphq
     SG -.->|"throw / 0 пулов"| GW1["Explore gateway ExploreStats<br/>TVL, volume1Day, feeTier (эффективная!),<br/>цены токенов; ключ подбирается по хэшу"]:::ext
     GW1 -.->|"0 v4-пулов (Base)"| GW2["Explore gateway GraphQL topV4Pools<br/>только TVL + токены, без APR"]:::ext
     GW2 -.->|"всё пусто / ошибка"| CUSH["Cushion lastGood<br/>(память + SNAPSHOT_DIR) → stale:true"]:::fail
@@ -115,13 +115,38 @@ flowchart LR
 
 | Узел | Код |
 |---|---|
-| порядок discovery | `src/lib/data/discover.ts:35-67`; сабграф `src/lib/data/pools.ts:196-292`; ExploreStats `src/lib/data/exploreGateway.ts:46-126`; topV4Pools `:204-297` |
+| порядок discovery | `src/lib/data/discover.ts:82-147`; сабграф `src/lib/data/pools.ts:236-442`; ExploreStats `src/lib/data/exploreGateway.ts:46-143`; topV4Pools `:248-324` |
 | эффективная fee и подбор ключа | `src/lib/data/poolKey.ts` (`resolvePoolKeyParams`, `poolIdMatches`); `config/subgraphs.ts:29-31` (Arbitrum тоже отдаёт эффективную) |
 | маршрут `/api/pools`, пустое не кэшируется, Cushion | `src/app/api/pools/[chainId]/route.ts:50-127`; `src/lib/server/cushion.ts` |
 | APR 24 ч | `src/lib/data/poolApr.ts:34-64`; формула `src/lib/valuation.ts:127-149`; маршрут `src/app/api/pool/[chainId]/[poolId]/route.ts:62-80` |
 | история комиссий и её состояния | `src/lib/charts/poolFees.ts:100-125`, `src/components/manager/PoolFeesPanel.tsx:23-30`; страница пула `src/lib/data/poolView.ts:57-141` |
 | спот-цена | `src/hooks/usePoolSlot0.ts`, `src/hooks/usePoolsLiquidity.ts`; фолбэк на lens `src/app/manager/[chainId]/[address]/allocate/page.tsx:84-94` |
 | сети источников | `config/discovery.ts:15,34-39` (gateway), `config/subgraphs.ts:9-38` (The Graph), `config/deployments.json` (lens, stateView) |
+| TVL витрины (task_126) | оценка `src/lib/data/tvlSanity.ts`; окно и отсев `src/lib/data/pools.ts` (`fetchHooklessPoolsIndexed`); добор отрицательных и лог `src/lib/data/discover.ts` (`negativeTvlBackfill`, `logTvlRejected`); карта цен `src/lib/server/tokenPrices.ts` |
+
+### TVL на витрине — наш, а не сабграфа (task_126)
+
+`totalValueLockedUSD` сабграфа — мнение индекса, а не факт: он оценивает токен по первому попавшемуся
+пулу, каким бы тонким тот ни был (USDC/1xUSDC на Ethereum — «$1 000 049 998» при $1 объёма за жизнь,
+USDC/RYY на Base — «$3.19B»), и держит отрицательные балансы (USDT/USDS на Ethereum — −51.5T USDT).
+Поэтому витрина по сабграфу:
+
+1. берёт окно в 200 строк (порядок — по числу сабграфа, другого он не даёт; комиссия > 10 % отсечена
+   прямо в `where`, чтобы ловушки не занимали окно);
+2. считает TVL каждой строки сама: `totalValueLockedToken0/1` × цена из той же часовой карты, что
+   отдаёт `/api/prices/{chain}` (нативный ETH — по WETH сети, стейбл из allowlist без цены — $1, как
+   в `usePricesUsd`); пол $1k, сортировка и обрезка до 50 — по этому числу;
+3. строку, где у токена нет цены (`unpriced`) или количество < 0 (`negative`), не показывает — ни
+   «$0», ни числом сабграфа — и пишет `discovery.tvl.rejected` с причиной, счётчиками и первыми
+   десятью пулами;
+4. пулы шлюза, которые сабграф держит с отрицательным балансом (в окне или ниже него — их ищем по
+   id), добирает строкой шлюза: его TVL, ключ сверен по poolId. На Ethereum это USDT/USDS 5,
+   USDC/USDT 10/8/7, DAI/USDT 68, ETH/USDC 500, ETH/USDT 500. Шлюз ждём не дольше 3 с сверх запроса
+   сабграфа; не ответил — витрина без добора и `discovery.tvl.backfill.failed`.
+
+**Цена решения.** Настоящий пул с токеном, которого нет в карте цен (agETH, GOLDX, liquidETH на
+Ethereum, cbBTC на Arbitrum), с витрины уходит: продукт и так не оценил бы позицию в нём — «нет цены =
+нет числа, не ноль» (task_041/078). На Ethereum это 1–2 строки из 50.
 
 ## 3. Что есть в какой сети
 

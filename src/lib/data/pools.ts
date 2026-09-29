@@ -4,6 +4,7 @@ import { stablecoinsFor } from "@config/stablecoins";
 import { NATIVE_ADDRESS } from "@/lib/types";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { verifyPoolKey } from "./poolKey";
+import { pricedTvlUsd, type TvlRejectReason } from "./tvlSanity";
 // feeAprPct is re-exported below with the SCALAR signature (feeAprFromDaily) for the discovery
 // modules, so the array form must arrive under a different local name — the audit (2026-08, 1.2)
 // found two copies of this formula precisely because the same name meant two things.
@@ -164,15 +165,16 @@ export function looksStable(symbol?: string): boolean {
 // One row of `poolDayData` as the fetchPool query asks for it. Every field arrives as a string.
 type SubgraphDay = { date: string; volumeUSD: string; feesUSD: string; tvlUSD: string };
 
+type SubgraphToken = { id: string; symbol: string; decimals: string };
 type SubgraphPool = {
   id: string;
   feeTier: string;
   tickSpacing: string;
   hooks: string;
-  totalValueLockedUSD: string;
-  token0: { id: string; symbol: string; decimals: string };
-  token1: { id: string; symbol: string; decimals: string };
-  poolDayData?: { date: string; feesUSD: string }[];
+  totalValueLockedToken0: string;
+  totalValueLockedToken1: string;
+  token0: SubgraphToken;
+  token1: SubgraphToken;
 };
 
 /** `_meta.block.timestamp` from the same response as the data: when the index last saw the chain. */
@@ -182,7 +184,30 @@ const indexedAtOf = (meta: SubgraphMeta | undefined): number | undefined => {
   return typeof t === "number" && t > 0 ? t : undefined;
 };
 
+/**
+ * The highest LP fee a listed pool may charge, in PoolKey units (hundredths of a bip; 1 000 000 is
+ * 100 %). V4 lets anyone open a pool at any fee up to `LPFeeLibrary.MAX_LP_FEE`, and people do:
+ * ETH/CMETH on Ethereum at 999870 (99.987 %) with $67M TVL led the volatile shelf, four USDe/USDC
+ * pools on Base at 750000–879900 sat on the STABLE shelf, one of them with a 748 % 24h APR — a
+ * single ~$70 swap of which the pool kept $59, annualised over $2.9k of TVL (task_119). Discovery
+ * had a floor and a ceiling on TVL and nothing on the fee.
+ *
+ * 10 % cuts all eleven observed traps (≥ 200000) with no real tier anywhere near it: genuine tiers
+ * are ≤ 10000 (1 %), the Base meme pools sit at 20000–30000 (2–3 %). Dynamic-fee pools are hooked
+ * and never reach the hookless shelf, so the flag bit is not a concern here.
+ *
+ * Lives here, not in discover.ts, because since task_126 the subgraph query filters on it too.
+ */
+export const MAX_LP_FEE = 100_000;
+
 const MAX_PLAUSIBLE_TVL_USD = 10_000_000_000;
+/**
+ * How many rows the shelf reads from the subgraph before judging them. The window is still ordered by
+ * the index's own `totalValueLockedUSD` — the only order it can give — and on Ethereum 37 of the
+ * top 50 by that figure were fee traps or mispriced tokens, so the real pools under $31M never made
+ * it into a 50-row window at all (task_126). 200 rows, cut to `first` after our own valuation.
+ */
+export const SUBGRAPH_WINDOW = 200;
 const SUBGRAPH_TIMEOUT_MS = 5_000;
 /**
  * Budget for one pool's stats. A live subgraph answers in 0.2–0.3 s on every chain; a gateway with
@@ -192,13 +217,43 @@ const SUBGRAPH_TIMEOUT_MS = 5_000;
  */
 export const POOL_STATS_TIMEOUT_MS = 3_000;
 
+/** A window row the shelf could not value by our prices (task_126) — named in `discovery.tvl.rejected`. */
+export type TvlRejection = { poolId: Hex; symbol0: string; symbol1: string; reason: TvlRejectReason };
+
+export type HooklessPoolsOpts = {
+  first?: number;
+  stableOnly?: boolean;
+  minTvlUsd?: number;
+  /**
+   * Token → USD (lowercase address), the map /api/prices serves. A promise is accepted so the caller
+   * can start both requests at once: the map is only needed once the rows are in.
+   */
+  prices: Record<string, number> | Promise<Record<string, number>>;
+};
+
 // Discover hookless pools via the official Uniswap V4 subgraph (mainnets only). Returns [] when
 // no subgraph/key is configured for the chain (e.g. Unichain Sepolia — use manual entry there).
-export async function fetchHooklessPools(
-  chainId: number,
-  opts: { first?: number; stableOnly?: boolean; minTvlUsd?: number } = {},
-): Promise<PoolCandidate[]> {
+export async function fetchHooklessPools(chainId: number, opts: HooklessPoolsOpts): Promise<PoolCandidate[]> {
   return (await fetchHooklessPoolsIndexed(chainId, opts)).pools;
+}
+
+// One POST to the subgraph with the discovery budget. A gateway that neither answers nor refuses
+// would otherwise hold the whole revalidation; the fall-through to the explore gateway in
+// discoverPools only helps if this call actually ends. Five seconds, not ten: the health probe gives
+// cold discovery eight in total, and the first deploy of task_106 showed exactly that — the unserved
+// mainnet subgraph hung for the full ten, the gateway answered in one, and discovery:1 reported a
+// TimeoutError on the first request.
+async function subgraphData<T>(url: string, query: string): Promise<T> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ query }),
+    signal: AbortSignal.timeout(SUBGRAPH_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`subgraph ${res.status}`);
+  const json = await res.json();
+  if (json.errors) throw new Error(json.errors[0]?.message ?? "subgraph error");
+  return (json.data ?? {}) as T;
 }
 
 /**
@@ -206,15 +261,20 @@ export async function fetchHooklessPools(
  * (unix s) of the response — the time of the DATA, as opposed to `updatedAt` on the route, which is
  * the time of OUR snapshot. The Base index stood still for a day on 2026-09-19 while every shelf
  * and pool page kept serving it as current (task_121); this is the field that lets them say so.
+ *
+ * `rejected` is every window row our prices could not value (task_126): a token without a price, or
+ * a token amount below zero. Neither is shown — not at $0, not at the index's figure — and neither
+ * is dropped silently: discoverPools logs them, and backfills the negative ones the gateway knows.
  */
 export async function fetchHooklessPoolsIndexed(
   chainId: number,
-  opts: { first?: number; stableOnly?: boolean; minTvlUsd?: number } = {},
-): Promise<{ pools: PoolCandidate[]; indexedAt?: number }> {
+  opts: HooklessPoolsOpts,
+): Promise<{ pools: PoolCandidate[]; indexedAt?: number; rejected: TvlRejection[] }> {
   const url = v4SubgraphUrl(chainId);
-  if (!url) return { pools: [] };
+  if (!url) return { pools: [], rejected: [] };
 
   const first = opts.first ?? 100;
+  const minTvlUsd = opts.minTvlUsd ?? 0;
   const allowlist = opts.stableOnly ? stablecoinsFor(chainId) : null;
 
   // Push the stable/stable filter into the query when an allowlist exists: the V4 subgraph stores
@@ -225,48 +285,70 @@ export async function fetchHooklessPoolsIndexed(
     const inList = JSON.stringify(allowlist.map((a) => a.toLowerCase()));
     whereParts.push(`token0_in: ${inList}`, `token1_in: ${inList}`);
   }
-  // Drop dust/spam pools at the source. V4 lets anyone open a pool at any fee tier, so a stable
-  // pair has dozens of near-empty ($0–$3 TVL) deployments; a TVL floor keeps the list meaningful.
-  if (opts.minTvlUsd) whereParts.push(`totalValueLockedUSD_gte: "${opts.minTvlUsd}"`);
-  // …and the opposite end: the subgraphs price some tokens from a single thin pool, and the result is
-  // a $2.3T ETH/1xETH row on Arbitrum and a $23T ETH/mmETH row on Base sitting above every real pool
-  // in a TVL-ordered list. No V4 pool holds $10B; anything claiming more is a pricing artefact.
+  // The fee traps, at the source (task_126). Filtered after the query they still filled the window:
+  // on Ethereum 37 of 50 rows were `fee > 100000` pools with a fake TVL. `feeTier` is an effective
+  // fee on Base and Arbitrum (625 for 500, 10990 for 10000 — task_105/122), a few per cent above the
+  // real one, so real tiers are nowhere near this line. withoutFeeTraps stays as the check.
+  whereParts.push(`feeTier_lte: "${MAX_LP_FEE}"`);
+  // No floor on the index's TVL any more: it dropped the largest stable pools on Ethereum (their
+  // token0 balance is negative in the index) without a trace. The floor is applied to OUR figure
+  // below. The ceiling stays: the subgraphs price some tokens from a single thin pool, a $2.3T
+  // ETH/1xETH row on Arbitrum and a $23T ETH/mmETH on Base would otherwise head every window.
   whereParts.push(`totalValueLockedUSD_lt: "${MAX_PLAUSIBLE_TVL_USD}"`);
+  // No poolDayData here: fourteen days on 200 rows is 240 kB and 2 s on Ethereum against 0.5 s
+  // without. It is asked for below, for the rows that make the shelf.
   const query = `{
     _meta { block { number timestamp } }
-    pools(first: ${first}, orderBy: totalValueLockedUSD, orderDirection: desc,
+    pools(first: ${Math.max(first, SUBGRAPH_WINDOW)}, orderBy: totalValueLockedUSD, orderDirection: desc,
           where: { ${whereParts.join(", ")} }) {
-      id feeTier tickSpacing hooks totalValueLockedUSD
+      id feeTier tickSpacing hooks totalValueLockedToken0 totalValueLockedToken1
       token0 { id symbol decimals }
       token1 { id symbol decimals }
-      poolDayData(first: 14, orderBy: date, orderDirection: desc) { date feesUSD }
     }
   }`;
-
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ query }),
-    // A gateway that neither answers nor refuses would otherwise hold the whole revalidation; the
-    // fall-through to the explore gateway in discoverPools only helps if this call actually ends.
-    // Five seconds, not ten: the health probe gives cold discovery eight in total, and the first
-    // deploy of task_106 showed exactly that — the unserved mainnet subgraph hung for the full ten,
-    // the gateway answered in one, and discovery:1 reported a TimeoutError on the first request.
-    signal: AbortSignal.timeout(SUBGRAPH_TIMEOUT_MS),
-  });
-  if (!res.ok) throw new Error(`subgraph ${res.status}`);
-  const json = await res.json();
-  if (json.errors) throw new Error(json.errors[0]?.message ?? "subgraph error");
+  const data = await subgraphData<{ pools?: SubgraphPool[]; _meta?: SubgraphMeta }>(url, query);
+  const prices = await opts.prices;
 
   // V4-only: keep pools whose id is a bytes32 poolId. The V4 subgraph returns only V4 pools, but this
   // makes the invariant explicit and hard-fails safely if the URL ever points at a non-V4 deployment.
-  const pools: SubgraphPool[] = (json.data?.pools ?? []).filter((p: SubgraphPool) => isV4PoolId(p.id));
-  const indexedAt = indexedAtOf(json.data?._meta);
-  const mapped: PoolCandidate[] = [];
-  let unresolved = 0;
+  const pools = (data.pools ?? []).filter((p) => isV4PoolId(p.id));
+  const indexedAt = indexedAtOf(data._meta);
+  const rejected: TvlRejection[] = [];
+  // Valued first, keyed second. Pricing is arithmetic; checking a key that does not reproduce is a
+  // recovery sweep of up to ~14k keccaks (poolKey.ts), and Arbitrum's effective fees send 24 of 200
+  // window rows down it — seconds of blocked event loop, long enough for this very request's
+  // timeouts to fire. So only the rows that can make the shelf, best first, are keyed at all.
+  const priced: { p: SubgraphPool; currency0: Address; currency1: Address; tvlUsd: number }[] = [];
   for (const p of pools) {
     const currency0 = normalizeCurrency(p.token0.id);
     const currency1 = normalizeCurrency(p.token1.id);
+    const tvl = pricedTvlUsd({
+      chainId,
+      prices,
+      currency0,
+      currency1,
+      amount0: Number(p.totalValueLockedToken0),
+      amount1: Number(p.totalValueLockedToken1),
+    });
+    if ("reason" in tvl) {
+      rejected.push({ poolId: p.id as Hex, symbol0: p.token0.symbol, symbol1: p.token1.symbol, reason: tvl.reason });
+      continue;
+    }
+    // Dust/spam: V4 lets anyone open a pool at any fee tier, so a pair has dozens of near-empty
+    // deployments. Not an outcome worth a log line — the old floor did the same, on the index's number.
+    if (tvl.tvlUsd < minTvlUsd) continue;
+    // Allowlist path is already pure stable/stable. Otherwise fall back to the symbol regex
+    // (subgraph chains without an allowlist), or pass through for the advanced (non-stable) path.
+    if (opts.stableOnly && !allowlist && !(looksStable(p.token0.symbol) && looksStable(p.token1.symbol))) continue;
+    priced.push({ p, currency0, currency1, tvlUsd: tvl.tvlUsd });
+  }
+  // Our figure orders the shelf now; the index's order only chose the window.
+  priced.sort((a, b) => b.tvlUsd - a.tvlUsd);
+
+  const kept: PoolCandidate[] = [];
+  let unresolved = 0;
+  for (const { p, currency0, currency1, tvlUsd } of priced) {
+    if (kept.length >= first) break;
     // `feeTier` is not always the PoolKey fee: on Base and Arbitrum the subgraph reports an
     // *effective* fee (10990 for a 10000 pool, 625 for 500) exactly as the explore gateway does, and
     // a key built from it hashes to a poolId that does not exist — an allocation into it reverts
@@ -278,42 +360,85 @@ export async function fetchHooklessPoolsIndexed(
       unresolved++;
       continue;
     }
-    const { fee, tickSpacing } = key;
-    const tvlUsd = Number(p.totalValueLockedUSD);
-    // Newest first (`orderDirection: desc`); which row is the last COMPLETE day depends on how far
-    // the index got, not on the position — see feeAprLast24h.
-    const days = (p.poolDayData ?? []).map((d) => ({ date: Number(d.date), feesUsd: Number(d.feesUSD) }));
-    mapped.push({
+    kept.push({
       poolId: p.id as Hex,
       currency0,
       currency1,
-      fee,
-      tickSpacing,
+      fee: key.fee,
+      tickSpacing: key.tickSpacing,
       hooks: ZERO_HOOKS,
       symbol0: p.token0.symbol,
       symbol1: p.token1.symbol,
       decimals0: Number(p.token0.decimals),
       decimals1: Number(p.token1.decimals),
       tvlUsd,
-      aprPct: feeAprLast24h(days, tvlUsd, indexedAt),
-      aprWindowDays: days.length ? 1 : undefined,
-      // The real window, not the 14 we asked for: a pool that has existed for three days returns
-      // three points, and that is exactly when the caller most needs to know the figure is thin.
-      aprAvgPct: days.length ? feeAprOverDays(days, tvlUsd) : undefined,
-      aprAvgWindowDays: days.length || undefined,
       source: "subgraph",
     });
   }
   if (unresolved > 0) {
     // Counted, not swallowed: the duty reads this the way it reads cache.revalidate.failed.
-    console.warn(JSON.stringify({ evt: "discovery.poolkey.unresolved", chainId, source: "subgraph", dropped: unresolved, kept: mapped.length }));
+    console.warn(JSON.stringify({ evt: "discovery.poolkey.unresolved", chainId, source: "subgraph", dropped: unresolved, kept: kept.length }));
   }
 
-  // Allowlist path is already pure stable/stable. Otherwise fall back to the symbol regex
-  // (subgraph chains without an allowlist), or pass through for the advanced (non-stable) path.
-  const kept =
-    allowlist || !opts.stableOnly ? mapped : mapped.filter((p) => looksStable(p.symbol0) && looksStable(p.symbol1));
-  return { pools: kept, indexedAt };
+  const days = await fetchFeeDays(url, kept.map((p) => p.poolId as string));
+  for (const p of kept) {
+    // Newest first (`orderDirection: desc`); which row is the last COMPLETE day depends on how far
+    // the index got, not on the position — see feeAprLast24h.
+    const d = days.get(p.poolId as string) ?? [];
+    p.aprPct = feeAprLast24h(d, p.tvlUsd ?? 0, indexedAt);
+    p.aprWindowDays = d.length ? 1 : undefined;
+    // The real window, not the 14 we asked for: a pool that has existed for three days returns
+    // three points, and that is exactly when the caller most needs to know the figure is thin.
+    p.aprAvgPct = d.length ? feeAprOverDays(d, p.tvlUsd ?? 0) : undefined;
+    p.aprAvgWindowDays = d.length || undefined;
+  }
+  return { pools: kept, indexedAt, rejected };
+}
+
+/**
+ * Fourteen days of fees for the rows that made the shelf — one request, by id. The `orderBy` is not
+ * decoration: without it the Arbitrum index answers `id_in` over 50 ids in 13 s, with it in 0.3 s
+ * (measured 2026-09-28; Ethereum and Base are indifferent). Same in fetchNegativeTvlPoolIds.
+ */
+async function fetchFeeDays(url: string, ids: string[]): Promise<Map<string, { date: number; feesUsd: number }[]>> {
+  const out = new Map<string, { date: number; feesUsd: number }[]>();
+  if (ids.length === 0) return out;
+  const query = `{
+    pools(first: ${ids.length}, orderBy: totalValueLockedUSD, orderDirection: desc, where: { id_in: ${JSON.stringify(ids)} }) {
+      id
+      poolDayData(first: 14, orderBy: date, orderDirection: desc) { date feesUSD }
+    }
+  }`;
+  const data = await subgraphData<{ pools?: { id: string; poolDayData?: { date: string; feesUSD: string }[] }[] }>(url, query);
+  for (const p of data.pools ?? []) {
+    out.set(
+      p.id,
+      (p.poolDayData ?? []).map((d) => ({ date: Number(d.date), feesUsd: Number(d.feesUSD) })),
+    );
+  }
+  return out;
+}
+
+/**
+ * Which of these pools the index holds with a token balance below zero (task_126). The pools with a
+ * negative balance never reach the TVL-ordered window — USDT/USDS on Ethereum sits at −$51.5T — so
+ * discoverPools asks about the gateway's pools that are missing from the shelf by id, and backfills
+ * the ones this names. Throws like any subgraph call; the caller treats that as "none known".
+ */
+export async function fetchNegativeTvlPoolIds(chainId: number, ids: string[]): Promise<Set<string>> {
+  const url = v4SubgraphUrl(chainId);
+  const out = new Set<string>();
+  if (!url || ids.length === 0) return out;
+  const query = `{
+    pools(first: ${ids.length}, orderBy: totalValueLockedUSD, orderDirection: desc, where: { id_in: ${JSON.stringify(ids.map((i) => i.toLowerCase()))} }) {
+      id totalValueLockedToken0 totalValueLockedToken1
+    }
+  }`;
+  const data = await subgraphData<{ pools?: { id: string; totalValueLockedToken0: string; totalValueLockedToken1: string }[] }>(url, query);
+  for (const p of data.pools ?? []) {
+    if (!(Number(p.totalValueLockedToken0) >= 0) || !(Number(p.totalValueLockedToken1) >= 0)) out.add(p.id.toLowerCase());
+  }
+  return out;
 }
 
 // Rich single-pool stats for the pool card (revert.finance-style), straight from the V4 subgraph.

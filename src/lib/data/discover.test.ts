@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { discoverPools, MAX_LP_FEE } from "./discover";
+import { poolIdOf } from "@/lib/planner/allocate";
+
+// The price map discovery values subgraph rows with (task_126) — /api/prices' cache in production,
+// a fixture here. `prices.map` is swapped per test; lowercase keys, as the gateway produces them.
+const prices = vi.hoisted(() => ({ map: {} as Record<string, number> }));
+vi.mock("@/lib/server/tokenPrices", () => ({ tokenPricesUsd: async () => prices.map }));
 
 // Real hookless USDC/USDT0 V4 pool (Unichain) — its poolId lets tickSpacing be recovered to 1.
 const USDC = "0x078D782b760474a361dDA0AF3839290b0EF57AD6";
@@ -28,7 +34,10 @@ const TOP_V4 = {
   },
 };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  prices.map = {};
+});
 
 describe("discoverPools gateway fallback (Base)", () => {
   it("falls back to topV4Pools when ExploreStats returns no V4", async () => {
@@ -104,6 +113,8 @@ const SUBGRAPH_POOLS = {
         tickSpacing: "1",
         hooks: "0x0000000000000000000000000000000000000000",
         totalValueLockedUSD: "24783",
+        totalValueLockedToken0: "12000",
+        totalValueLockedToken1: "12783",
         token0: { id: USDC, symbol: "USDC", decimals: "6" },
         token1: { id: USDT0, symbol: "USDT", decimals: "6" },
         poolDayData: [],
@@ -115,8 +126,9 @@ const SUBGRAPH_POOLS = {
 describe("discoverPools with a configured subgraph (Base)", () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  it("prefers the subgraph and never touches the gateway when it answers", async () => {
+  it("prefers the subgraph and does not fall through to the gateway when it answers", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "test-key");
+    prices.map = { [USDC.toLowerCase()]: 1, [USDT0.toLowerCase()]: 1 };
     const fetchMock = vi.fn(async (url: string | URL) =>
       String(url).includes("gateway.thegraph.com")
         ? new Response(JSON.stringify(SUBGRAPH_POOLS), { status: 200 })
@@ -128,7 +140,9 @@ describe("discoverPools with a configured subgraph (Base)", () => {
     expect(source).toBe("subgraph");
     expect(pools).toHaveLength(1);
     expect(tried).toEqual(["subgraph"]);
-    expect(fetchMock.mock.calls.every((c) => String(c[0]).includes("gateway.thegraph.com"))).toBe(true);
+    expect(pools[0].tvlUsd).toBe(24_783);
+    // ExploreStats is read once for the negative-TVL backfill (task_126); the v4-native fallback never.
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/v1/graphql"))).toBe(false);
   });
 
   it("falls through to the gateway when the subgraph is unhealthy", async () => {
@@ -166,6 +180,8 @@ describe("discoverPools drops fee traps (task_119)", () => {
     tickSpacing,
     hooks: "0x0000000000000000000000000000000000000000",
     totalValueLockedUSD: tvl,
+    totalValueLockedToken0: String(Number(tvl) / 2),
+    totalValueLockedToken1: String(Number(tvl) / 2),
     token0: { id: t0, symbol: "A", decimals: "6" },
     token1: { id: t1, symbol: "B", decimals: "6" },
     poolDayData: [{ feesUSD: "59" }, { feesUSD: "0" }],
@@ -173,6 +189,7 @@ describe("discoverPools drops fee traps (task_119)", () => {
 
   it("keeps a real tier and drops an 84 % pool, counting the drop", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
+    prices.map = { [USDE]: 1, [USDC_BASE]: 1, [USDBC]: 1 };
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { poolIdOf } = await import("@/lib/planner/allocate");
     const ZERO = "0x0000000000000000000000000000000000000000";
@@ -205,6 +222,7 @@ describe("discoverPools drops fee traps (task_119)", () => {
 
   it("says nothing when nothing was dropped", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
+    prices.map = { [USDC_BASE]: 1, [USDBC]: 1 };
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const { poolIdOf } = await import("@/lib/planner/allocate");
     const real = poolIdOf({ currency0: USDC_BASE, currency1: USDBC, fee: 6, tickSpacing: 1, hooks: "0x0000000000000000000000000000000000000000" });
@@ -263,5 +281,165 @@ describe("discoverPools names how each source answered (task_120)", () => {
     expect(r.probes[0].detail!.startsWith("bad indexers: {0xabc")).toBe(true);
     expect(r.probes[0].detail!.length).toBeLessThanOrEqual(120);
     expect(r.probes[2]).toMatchObject({ source: "topV4", outcome: "ok" });
+  });
+});
+
+describe("discoverPools values the subgraph shelf itself (task_126)", () => {
+  const ZERO = "0x0000000000000000000000000000000000000000";
+  const WETH = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+  const LINK = "0x514910771af9ca656af840dff83e8264ecf986ca";
+  const USDC1 = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
+  const USDT1 = "0xdac17f958d2ee523a2206206994597c13d831ec7";
+  const USDS = "0xdc035d45d973e3ec169d2276ddab16f1e407384f";
+  // A token per trap / artefact, address-sorted above USDC so USDC stays token0.
+  const junk = (i: number) => `0xf${i.toString(16).padStart(39, "0")}`;
+  const ETH_LINK = poolIdOf({ currency0: ZERO, currency1: LINK, fee: 3000, tickSpacing: 60, hooks: ZERO });
+  const USDT_USDS = poolIdOf({ currency0: USDT1, currency1: USDS, fee: 5, tickSpacing: 1, hooks: ZERO });
+
+  type Row = { id: string; feeTier: string; tickSpacing: string; hooks: string; totalValueLockedUSD: string; totalValueLockedToken0: string; totalValueLockedToken1: string; token0: object; token1: object };
+  const row = (c0: string, s0: string, c1: string, s1: string, fee: number, spacing: number, usd: number, a0: number, a1: number): Row => ({
+    id: poolIdOf({ currency0: c0 as `0x${string}`, currency1: c1 as `0x${string}`, fee, tickSpacing: spacing, hooks: ZERO }),
+    feeTier: String(fee),
+    tickSpacing: String(spacing),
+    hooks: ZERO,
+    totalValueLockedUSD: String(usd),
+    totalValueLockedToken0: String(a0),
+    totalValueLockedToken1: String(a1),
+    token0: { id: c0, symbol: s0, decimals: "18" },
+    token1: { id: c1, symbol: s1, decimals: "18" },
+  });
+
+  // Ethereum, 2026-09-22: 37 fee traps above $100M on the index's figure, 13 unpriced artefacts
+  // above $31M, and ETH/LINK $23M below all of them — the 51st row of a 50-row window.
+  const TRAPS = Array.from({ length: 37 }, (_, i) => row(USDC1, "USDC", junk(i), `TRAP${i}`, 840000, 16800, 2e8 + i, 1, 1));
+  const ARTEFACTS = Array.from({ length: 13 }, (_, i) => row(USDC1, "USDC", junk(100 + i), `ART${i}`, 3000, 60, 5e7 + i, 1, 1e9));
+  const REAL = row(ZERO, "ETH", LINK, "LINK", 3000, 60, 23_127_288, 2000, 1_000_000);
+
+  // A subgraph that honours what the query asks for — `feeTier_lte`, `first`, `id_in` — over a fixed
+  // set of rows, so the test pins the query as much as the code that reads the answer.
+  function subgraph(rows: Row[]) {
+    return (body: string) => {
+      const q = JSON.parse(body).query as string;
+      const ids = q.match(/id_in: (\[[^\]]*\])/);
+      if (ids) {
+        const want = new Set(JSON.parse(ids[1]) as string[]);
+        return { data: { pools: rows.filter((r) => want.has(r.id)).map((r) => ({ ...r, poolDayData: [] })) } };
+      }
+      const cap = q.match(/feeTier_lte: "(\d+)"/);
+      const first = Number(q.match(/first: (\d+)/)![1]);
+      const window = rows
+        .filter((r) => !cap || Number(r.feeTier) <= Number(cap[1]))
+        .filter((r) => Number(r.totalValueLockedUSD) >= Number(q.match(/totalValueLockedUSD_gte: "(\d+)"/)?.[1] ?? -Infinity))
+        .sort((a, b) => Number(b.totalValueLockedUSD) - Number(a.totalValueLockedUSD))
+        .slice(0, first);
+      return { data: { pools: window } };
+    };
+  }
+  const exploreStats = (pools: object[]) => ({ stats: { poolStats: pools } });
+  function stubFetch(rows: Row[], explore: object = EXPLORE_NO_V4) {
+    const answer = subgraph(rows);
+    const fn = vi.fn(async (url: string | URL, init?: RequestInit) =>
+      String(url).includes("gateway.thegraph.com")
+        ? new Response(JSON.stringify(answer(String(init?.body))), { status: 200 })
+        : new Response(JSON.stringify(explore), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fn);
+    return fn;
+  }
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("finds the real pool under 37 fee traps and 13 unpriced artefacts, and names what it rejected", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    prices.map = { [WETH]: 4000, [LINK]: 15, [USDC1]: 1 };
+    stubFetch([...TRAPS, ...ARTEFACTS, REAL]);
+
+    const r = await discoverPools(1, { stableOnly: false });
+    expect(r.source).toBe("subgraph");
+    expect(r.pools.map((p) => `${p.symbol0}/${p.symbol1}`)).toEqual(["ETH/LINK"]);
+    expect(r.pools[0].tvlUsd).toBe(2000 * 4000 + 1_000_000 * 15);
+
+    const events = warn.mock.calls.map((c) => JSON.parse(String(c[0])));
+    // The traps never reach the window any more, so the control after the query drops nothing.
+    expect(events.filter((e) => e.evt === "discovery.fee.rejected")).toEqual([]);
+    const tvl = events.filter((e) => e.evt === "discovery.tvl.rejected");
+    expect(tvl).toHaveLength(1);
+    expect(tvl[0]).toMatchObject({ chainId: 1, source: "subgraph", reason: "unpriced", dropped: 13, kept: 1 });
+    expect(tvl[0].pools).toHaveLength(10);
+    expect(tvl[0].pools[0]).toMatch(/^USDC\/ART12 0x/);
+    warn.mockRestore();
+  });
+
+  it("puts a negative-balance pool the gateway knows back on the shelf, with the gateway's TVL", async () => {
+    // USDT/USDS 5 on Ethereum: −51.5T USDT in the index, $50.2M on the gateway. The index orders it
+    // last, so it is not in the window at all: it is found by asking about the gateway's pools by id.
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    prices.map = { [USDT1]: 1, [USDS]: 1, [USDC1]: 1 };
+    const USDC_USDT = row(USDC1, "USDC", USDT1, "USDT", 100, 1, 3_000_000, 1_500_000, 1_500_000);
+    const NEG = row(USDT1, "USDT", USDS, "USDS", 5, 1, -51535231691181.54, -51535292681436.4, 61041151.33);
+    const gatewayRow = {
+      id: USDT_USDS,
+      protocolVersion: "V4",
+      feeTier: 5,
+      totalLiquidity: { value: 50_200_000 },
+      volume1Day: { value: 1_000_000 },
+      token0: { address: USDT1, symbol: "USDT", decimals: 6, price: { value: 1 } },
+      token1: { address: USDS, symbol: "USDS", decimals: 18, price: { value: 1 } },
+    };
+    // Two hundred dust pools fill the window above it, as a thousand do on Ethereum.
+    const DUST = Array.from({ length: 200 }, (_, i) => row(USDC1, "USDC", USDT1, "USDT", 1000 + i, 1, 2, 1, 1));
+    const fn = stubFetch([USDC_USDT, ...DUST, NEG], exploreStats([gatewayRow]));
+
+    const r = await discoverPools(1, { stableOnly: true });
+    expect(r.source).toBe("subgraph");
+    expect(r.pools.map((p) => [`${p.symbol0}/${p.symbol1}`, p.tvlUsd, p.source])).toEqual([
+      ["USDT/USDS", 50_200_000, "gateway"],
+      ["USDC/USDT", 3_000_000, "subgraph"],
+    ]);
+    expect(r.pools[0]).toMatchObject({ fee: 5, tickSpacing: 1 });
+    // It was asked about by id — the one way a row the index orders last can be found.
+    const bodies = fn.mock.calls.filter((c) => String(c[0]).includes("thegraph")).map((c) => JSON.parse(String(c[1]?.body)).query as string);
+    expect(bodies.some((q) => q.includes(`id_in: ["${USDT_USDS}"]`) && q.includes("totalValueLockedToken0"))).toBe(true);
+    const tvl = warn.mock.calls.map((c) => JSON.parse(String(c[0]))).filter((e) => e.evt === "discovery.tvl.rejected");
+    expect(tvl).toEqual([expect.objectContaining({ reason: "negative", dropped: 0, backfilled: 1, kept: 2 })]);
+    warn.mockRestore();
+  });
+
+  it("logs a negative row in the window and goes without it when the gateway does not know it", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    prices.map = { [WETH]: 4000, [LINK]: 15, [USDC1]: 1 };
+    // ETH/USDC 500: −5630 ETH in the index while its USD figure is a plausible $13.9M.
+    const ETH_USDC = row(ZERO, "ETH", USDC1, "USDC", 500, 10, 13_866_795, -5630, 30_000_000);
+    stubFetch([ETH_USDC, REAL]);
+
+    const r = await discoverPools(1, { stableOnly: false });
+    expect(r.pools.map((p) => p.poolId)).toEqual([ETH_LINK]);
+    const tvl = warn.mock.calls.map((c) => JSON.parse(String(c[0]))).filter((e) => e.evt === "discovery.tvl.rejected");
+    expect(tvl).toEqual([expect.objectContaining({ reason: "negative", dropped: 1, backfilled: 0, pools: [`ETH/USDC ${ETH_USDC.id}`] })]);
+    warn.mockRestore();
+  });
+
+  it("keeps the shelf when the backfill fails, and says so", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    prices.map = { [WETH]: 4000, [LINK]: 15 };
+    const answer = subgraph([REAL]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL, init?: RequestInit) =>
+        String(url).includes("gateway.thegraph.com")
+          ? new Response(JSON.stringify(answer(String(init?.body))), { status: 200 })
+          : new Response("", { status: 502 }),
+      ),
+    );
+    const r = await discoverPools(1, { stableOnly: false });
+    expect(r.source).toBe("subgraph");
+    expect(r.pools.map((p) => p.poolId)).toEqual([ETH_LINK]);
+    const failed = warn.mock.calls.map((c) => JSON.parse(String(c[0]))).filter((e) => e.evt === "discovery.tvl.backfill.failed");
+    expect(failed).toEqual([expect.objectContaining({ chainId: 1, reason: "explore gateway 502" })]);
+    warn.mockRestore();
   });
 });
