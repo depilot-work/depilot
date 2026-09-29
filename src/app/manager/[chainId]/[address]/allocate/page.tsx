@@ -27,6 +27,8 @@ import { getSqrtRatioAtTick, poolIdOf, rangeShare0 } from "@/lib/planner/allocat
 import { deriveAllocationPlan, type RowState } from "@/lib/planner/allocatePlan";
 import { isTickOutsideRange, positionRanges } from "@/lib/planner/rangeGuard";
 import { optimizeAllocate } from "@/lib/planner/optimizeAllocate";
+import { stableRowSizing, stableShare0 } from "@/lib/planner/allocateRow";
+import { splitStableIdle, type StableBudgetRow } from "@/lib/planner/stableIdleBudget";
 import { fmtUsd, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
 import { TxFeedback } from "@/components/ui/TxFeedback";
 
@@ -112,6 +114,36 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
     });
     return set;
   }, [pools, poolState, ranges]);
+
+  // Each row's slice of idle in "All idle" mode. Pools share token buckets, so a row handed the WHOLE
+  // idle decides its pre-swap as if it were alone and the batch can block on a plan that has a funded
+  // arrangement (audit 2026-09 U7) — see stableIdleBudget.ts. Built from the typed amounts and the
+  // same range/price the row sizes from, never from the rows' emitted state, so the split cannot feed
+  // back into itself. Single-source mode keeps the whole idle: there the source pays every row by
+  // construction and the overspend guard is on that one token.
+  const budgets = useMemo(() => {
+    if (source !== "auto") return undefined;
+    const budgetRows: StableBudgetRow[] = pools.map((pc) => {
+      const id = poolIdOf(pc.key);
+      const usd = Number(amounts[id]) || 0;
+      // An out-of-range row keeps its amount in state but emits no leg; it must not reserve idle.
+      const sizing =
+        usd > 0 && !outOfRange.has(id)
+          ? stableRowSizing({
+              usd,
+              share0: stableShare0({
+                tickLower: pc.tickLower,
+                tickUpper: pc.tickUpper,
+                sqrtPriceX96: sqrtPrices[id.toLowerCase()] ?? pc.sqrtPriceX96 ?? 0n,
+              }),
+              dec0: get(pc.key.currency0).decimals,
+              dec1: get(pc.key.currency1).decimals,
+            })
+          : undefined;
+      return { rowId: id, c0: pc.key.currency0, c1: pc.key.currency1, sizing };
+    });
+    return splitStableIdle({ rows: budgetRows, idle });
+  }, [source, pools, amounts, outOfRange, sqrtPrices, get, idle]);
 
   const { active, legs, opens, topups, totalDeploy, totalSwap, sourceUsed, over, spendList } = deriveAllocationPlan({
     rows,
@@ -268,8 +300,8 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
                 chainId={chainId}
                 apr={aprs.get(id)}
                 statePrice={sqrtPrices[id.toLowerCase()]}
-                idle0={idle[pc.key.currency0.toLowerCase()] ?? 0n}
-                idle1={idle[pc.key.currency1.toLowerCase()] ?? 0n}
+                idle0={budgets?.[id]?.idle0 ?? idle[pc.key.currency0.toLowerCase()] ?? 0n}
+                idle1={budgets?.[id]?.idle1 ?? idle[pc.key.currency1.toLowerCase()] ?? 0n}
                 topup={existing.has(id.toLowerCase())}
                 get={get}
                 forceSwapFrom={side}
@@ -278,7 +310,11 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
                 optimizeRun={optimizeRun}
                 onAmt={(v) => setAmounts((m) => ({ ...m, [id]: v }))}
                 maxUsd={
-                  source === "auto" ? undefined : stableToUsd(idle[source.toLowerCase()] ?? 0n, get(source as Address).decimals)
+                  source === "auto"
+                    ? budgets?.[id] &&
+                      stableToUsd(budgets[id].max0, get(pc.key.currency0).decimals) +
+                        stableToUsd(budgets[id].max1, get(pc.key.currency1).decimals)
+                    : stableToUsd(idle[source.toLowerCase()] ?? 0n, get(source as Address).decimals)
                 }
                 onChange={(state) =>
                   setRows((r) => {
