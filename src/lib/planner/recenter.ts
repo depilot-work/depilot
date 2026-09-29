@@ -1,12 +1,14 @@
 import type { Hex } from "viem";
 import type { PositionView } from "@/lib/types";
-import { getSqrtRatioAtTick, getLiquidityForAmounts, swapPriceLimit } from "./allocate";
+import { getAmountsForLiquidity, getLiquidityForAmounts, getSqrtRatioAtTick, sqrtPriceAfterSwap } from "./allocate";
+import { marginalPriceMoveBps, minLiquidityForPriceBand, swapPriceLimit } from "./priceBand";
 import { clampPreSwap, maxPreSwapIn } from "./spotGuard";
 import { estimateSwapOut } from "./volatileAllocate";
 
 // VolatileLPManager.recenter param builder: move an open position to a new range (remove → optional
 // rebalancing swap → re-add under the same salt). The re-add is sized from the FREED amounts (the
-// position's current principal), like reinvest; `minLiquidity` floors it at (1 − slippage).
+// position's current principal), like reinvest; `minLiquidity` floors it at what that re-add still mints
+// if the price moves by the slippage figure (see planRecenter).
 
 export type RecenterParams = {
   salt: Hex;
@@ -19,7 +21,13 @@ export type RecenterParams = {
   minLiquidity: bigint;
 };
 
-export type RecenterInput = Pick<PositionView, "salt" | "key" | "amount0" | "amount1" | "sqrtPriceX96">;
+// The old range and its liquidity are part of the input because what a recenter frees depends on where
+// the price is when it runs: the floor re-projects the position at each price it tolerates instead of
+// taking today's amounts as fixed (the audit's R2).
+export type RecenterInput = Pick<
+  PositionView,
+  "salt" | "key" | "amount0" | "amount1" | "sqrtPriceX96" | "tickLower" | "tickUpper" | "liquidity"
+>;
 
 /**
  * The range of exactly `n` spacings whose midpoint sits closest to `target`.
@@ -140,7 +148,7 @@ export function recenterPreSwap(
     const spot = bound(guard.spotToleranceBps ?? 0);
     // √P moves by the slippage figure, so the price may move by twice it; `use` keeps a margin for the
     // liquidity the swap crosses into, which the single-tick identity does not model.
-    const priceLimit = bound(2 * guard.priceLimitBps, 0.9);
+    const priceLimit = bound(marginalPriceMoveBps(guard.priceLimitBps), 0.9);
     const limits = [spot, priceLimit].filter((l): l is bigint => l !== undefined);
     const limit = limits.length ? limits.reduce((a, b) => (a < b ? a : b)) : undefined;
     return { zeroForOne, ...clampPreSwap(BigInt(Math.floor(amount)), limit) };
@@ -156,16 +164,16 @@ export function planRecenter(
   position: RecenterInput,
   newTickLower: number,
   newTickUpper: number,
-  opts: { slippageBps?: number; preSwap?: { zeroForOne: boolean; swapAmountIn: bigint; minAmountOut?: bigint } } = {},
+  opts: {
+    slippageBps?: number;
+    preSwap?: { zeroForOne: boolean; swapAmountIn: bigint; minAmountOut?: bigint };
+    // The pool's active liquidity, to aim the floor at the price the pre-swap leaves. Without it the
+    // floor assumes the swap may take the price all the way to its own limit.
+    poolLiquidity?: bigint;
+  } = {},
 ): RecenterParams {
   const slip = opts.slippageBps ?? 50;
-  const sqrtA = getSqrtRatioAtTick(newTickLower);
-  const sqrtB = getSqrtRatioAtTick(newTickUpper);
-  // Freed principal re-projected onto the new range at the live price → the L we can re-add. Floor at
-  // (1 − slippage). (A rebalancing swap shifts the freed ratio; the floor stays conservative, and the
-  // manager sizes the real add from the actual freed deltas — minLiquidity is only the guard.)
-  const est = getLiquidityForAmounts(position.sqrtPriceX96, sqrtA, sqrtB, position.amount0, position.amount1);
-  const minLiquidity = (est * (10_000n - BigInt(slip))) / 10_000n;
+  const spot = position.sqrtPriceX96;
 
   let zeroForOne = false;
   let swapAmountIn = 0n;
@@ -174,9 +182,60 @@ export function planRecenter(
   if (opts.preSwap && opts.preSwap.swapAmountIn > 0n) {
     zeroForOne = opts.preSwap.zeroForOne;
     swapAmountIn = opts.preSwap.swapAmountIn;
-    priceLimit = swapPriceLimit(position.sqrtPriceX96, zeroForOne, slip);
-    const out = estimateSwapOut(position.sqrtPriceX96, zeroForOne, swapAmountIn, position.key.fee);
+    priceLimit = swapPriceLimit(spot, zeroForOne, slip);
+    const out = estimateSwapOut(spot, zeroForOne, swapAmountIn, position.key.fee);
     minAmountOut = opts.preSwap.minAmountOut ?? (out * (10_000n - BigInt(slip))) / 10_000n;
+  }
+
+  // The floor models what the contract does (VolatileLPManager._handleRecenter): pull the whole position
+  // at the price of the moment, run the swap, re-add the freed deltas at the new range at the price the
+  // swap left. It used to be "today's amounts at today's price × (1 − slippage)", which failed both ways:
+  //
+  // * L is levered on price, and on a recenter doubly so — the freed amounts move with the price too —
+  //   so without a swap one or two ticks of drift reverted MinLiquidityNotMet ([-200,200] → [-400,400]
+  //   at ±2 ticks);
+  // * with a swap, the estimate came from the unbalanced amounts BEFORE it, and a one-sided position
+  //   has min(L0, 0) = 0 there — no floor at all.
+  //
+  // Now: freed amounts re-projected at the removal price, minus the swap input, plus the least the swap
+  // may return (`minAmountOut`, which the contract enforces), re-added at the removal price and at where
+  // the swap is aimed from there. `minLiquidityForPriceBand` walks the removal price across the band.
+  const oldA = getSqrtRatioAtTick(position.tickLower);
+  const oldB = getSqrtRatioAtTick(position.tickUpper);
+  const newA = getSqrtRatioAtTick(newTickLower);
+  const newB = getSqrtRatioAtTick(newTickUpper);
+  // Where the swap takes the price, as a ratio of √P that holds wherever it starts in the band: the
+  // single-tick estimate when the pool's liquidity is known, else the swap's own limit (past it the
+  // manager reverts SwapSlippage anyway, so no successful recenter adds further out).
+  const aim =
+    swapAmountIn === 0n
+      ? spot
+      : opts.poolLiquidity && opts.poolLiquidity > 0n
+        ? sqrtPriceAfterSwap(spot, opts.poolLiquidity, zeroForOne, (swapAmountIn * BigInt(1_000_000 - position.key.fee)) / 1_000_000n)
+        : priceLimit;
+  const addAt = (sqRemove: bigint) => (sqRemove * aim) / spot;
+  const floor0 = (x: bigint) => (x > 0n ? x : 0n);
+  const estAt = (sq: bigint) => {
+    const freed = getAmountsForLiquidity(sq, oldA, oldB, position.liquidity);
+    const a0 = floor0(freed.amount0 + (zeroForOne ? -swapAmountIn : minAmountOut));
+    const a1 = floor0(freed.amount1 + (zeroForOne ? minAmountOut : -swapAmountIn));
+    const here = getLiquidityForAmounts(sq, newA, newB, a0, a1);
+    if (aim === spot) return here;
+    // The add lands somewhere between the removal price and the aim; the L of fixed amounts peaks
+    // inside an interval and falls toward its ends, so the ends bound it.
+    const there = getLiquidityForAmounts(addAt(sq), newA, newB, a0, a1);
+    return here < there ? here : there;
+  };
+  // A band that reaches past the old range's edge can hold a price where the position frees only one
+  // token and the re-add mints nothing, so the honest floor over it is 0 — and a 0 floor is no price
+  // guard on the add at all, less than the old "× (1 − slippage)" gave. Narrow the tolerance until the
+  // floor is real instead: such a recenter then reverts on a move it could not have survived anyway,
+  // rather than adding at whatever price it meets.
+  let bps = slip;
+  let minLiquidity = spot > 0n ? minLiquidityForPriceBand(estAt, [spot], bps) : 0n;
+  while (spot > 0n && minLiquidity === 0n && bps > 0) {
+    bps = Math.floor(bps / 2);
+    minLiquidity = minLiquidityForPriceBand(estAt, [spot], bps);
   }
 
   return {

@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { positionView } from "@/test/fixtures";
 import { planRecenter, defaultRecenterRange, recenterPreSwap } from "./recenter";
 import { estimateSwapOut } from "./volatileAllocate";
+import { getAmountsForLiquidity, getSqrtRatioAtTick } from "./allocate";
 import type { PoolKey, PositionView } from "@/lib/types";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as const;
@@ -83,8 +84,13 @@ describe("recenterPreSwap", () => {
   });
 });
 
-const pos = (over: Partial<PositionView> = {}): PositionView =>
-  positionView({ salt: SALT, key, amount0: 1_000_000_000n, amount1: 1_000_000_000n, ...over });
+// Amounts derived from the liquidity, as the lens reports them: the floor now re-projects the position
+// from its range and L (task_140), so a fixture whose amounts disagreed with them would test nothing.
+const pos = (over: Partial<PositionView> = {}): PositionView => {
+  const base = positionView({ salt: SALT, key, liquidity: 10n ** 12n, ...over });
+  const held = getAmountsForLiquidity(base.sqrtPriceX96, getSqrtRatioAtTick(base.tickLower), getSqrtRatioAtTick(base.tickUpper), base.liquidity);
+  return { ...base, ...held, ...over };
+};
 
 describe("planRecenter", () => {
   it("keeps the salt, sets the new range, and floors minLiquidity from freed amounts", () => {
@@ -104,6 +110,7 @@ describe("planRecenter", () => {
 
   it("sizes a rebalancing swap: price limit + minAmountOut", () => {
     const p = planRecenter(pos(), -120, 120, { preSwap: { zeroForOne: true, swapAmountIn: 1_000_000n } });
+    expect(p.minLiquidity).toBeGreaterThan(0n);
     expect(p.swapAmountIn).toBe(1_000_000n);
     expect(p.swapPriceLimit).toBeGreaterThan(0n);
     expect(p.minAmountOut).toBeGreaterThan(0n);

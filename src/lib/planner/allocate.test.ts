@@ -9,6 +9,7 @@ import {
   planReinvestLeg,
   type PlanInput,
 } from "./allocate";
+import { shiftSqrtPrice } from "./priceBand";
 import type { PoolKey, PositionView } from "@/lib/types";
 
 const Q96 = 1n << 96n;
@@ -121,16 +122,24 @@ describe("planAllocLeg", () => {
     amount1Desired: 1_000_000n,
   };
 
-  it("minLiquidity = est * (1 - slippage); default 50 bps", () => {
-    const est = estimateLiquidity(input);
+  // These two used to pin "est × (1 − slippage)" — the floor the audit's R2 showed reverting on one tick
+  // of drift. The floor is now L at the edges of the price band, which on this ±10-tick range (±0.1 %)
+  // means past the range's edge for 50 bps: what the amounts mint there, one-sided.
+  it("minLiquidity = L at the live price ± 50 bps of price by default, less 1 bp of rounding", () => {
     const leg = planAllocLeg(input);
-    expect(leg.minLiquidity).toBe((est * 9_950n) / 10_000n);
+    const edges = [-50, 50].map((bps) =>
+      estimateLiquidity({ ...input, sqrtPriceX96: shiftSqrtPrice(input.sqrtPriceX96, bps) }),
+    );
+    const worst = edges.reduce((a, b) => (a < b ? a : b));
+    expect(leg.minLiquidity).toBe((worst * 9_999n) / 10_000n);
+    expect(leg.minLiquidity).toBeLessThan(estimateLiquidity(input));
   });
 
   it("honours a custom slippageBps", () => {
-    const est = estimateLiquidity(input);
-    const leg = planAllocLeg({ ...input, slippageBps: 200 });
-    expect(leg.minLiquidity).toBe((est * 9_800n) / 10_000n);
+    const wide = { ...input, tickLower: -1000, tickUpper: 1000 };
+    const tight = planAllocLeg({ ...wide, slippageBps: 10 }).minLiquidity;
+    const loose = planAllocLeg({ ...wide, slippageBps: 200 }).minLiquidity;
+    expect(loose).toBeLessThan(tight);
   });
 
   it("carries no floor when the range is unknown, and still encodes the deposit", () => {
@@ -189,8 +198,43 @@ describe("planReinvestLeg", () => {
   });
 
   it("minLiquidity floor falls as slippage widens", () => {
-    const tight = planReinvestLeg(pos, 1000, 50).minLiquidity;
-    const loose = planReinvestLeg(pos, 1000, 200).minLiquidity;
+    // ±10 ticks is narrower than 50 bps of price, so both tolerances reach past the range and floor at
+    // the same one-sided L; a range wider than the band is where the figure shows.
+    const wide = { ...pos, tickLower: -1000, tickUpper: 1000 };
+    const tight = planReinvestLeg(wide, 1000, 50).minLiquidity;
+    const loose = planReinvestLeg(wide, 1000, 200).minLiquidity;
     expect(loose).toBeLessThan(tight);
+  });
+});
+
+// The audit's R2. A stable band is narrow, so L is levered ~100× on price: "L × (1 − 50 bps)" failed on
+// one tick of drift, and every top-up and reinvest into a known range reverted MinLiquidityNotMet on
+// routine USDC/USDT noise. The floor now holds for any move within the declared price tolerance.
+describe("Stable minLiquidity tolerates slippage of price, not of L (task_140)", () => {
+  const liqAt = (sq: bigint, tl: number, tu: number, a0: bigint, a1: bigint) =>
+    getLiquidityForAmounts(sq, getSqrtRatioAtTick(tl), getSqrtRatioAtTick(tu), a0, a1);
+  const spot = getSqrtRatioAtTick(0);
+
+  it("survives a one-tick move on ±100 ticks — the geometry that reverted", () => {
+    const leg = planAllocLeg({ key: key(USDC, USDT), tickLower: -100, tickUpper: 100, sqrtPriceX96: spot, amount0Desired: 1_000_000n, amount1Desired: 1_000_000n });
+    for (const tick of [-1, 1]) {
+      expect(liqAt(getSqrtRatioAtTick(tick), -100, 100, 1_000_000n, 1_000_000n)).toBeGreaterThanOrEqual(leg.minLiquidity);
+    }
+    // The old floor sat above what a one-tick move mints — the revert.
+    const old = (liqAt(spot, -100, 100, 1_000_000n, 1_000_000n) * 9_950n) / 10_000n;
+    expect(liqAt(getSqrtRatioAtTick(1), -100, 100, 1_000_000n, 1_000_000n)).toBeLessThan(old);
+  });
+
+  it("holds for stable-sized ranges, off-centre prices and every move within the tolerance", () => {
+    for (const [tl, tu, at] of [[-10, 10, 0], [-100, 100, 0], [-100, 100, 80], [-500, 500, -300], [0, 200, 190]] as const) {
+      const sq = getSqrtRatioAtTick(at);
+      for (const slip of [5, 10, 50, 100]) {
+        const leg = planAllocLeg({ key: key(USDC, USDT), tickLower: tl, tickUpper: tu, sqrtPriceX96: sq, amount0Desired: 3_000_000n, amount1Desired: 2_000_000n, slippageBps: slip });
+        for (const bps of [-slip, -slip / 2, -slip / 5, 0, slip / 5, slip / 2, slip]) {
+          expect(liqAt(shiftSqrtPrice(sq, bps), tl, tu, 3_000_000n, 2_000_000n)).toBeGreaterThanOrEqual(leg.minLiquidity);
+        }
+        expect(leg.minLiquidity).toBeGreaterThan(0n);
+      }
+    }
   });
 });

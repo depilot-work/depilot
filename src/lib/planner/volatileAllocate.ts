@@ -7,8 +7,8 @@ import {
   getAmountsForLiquidity,
   rangeShare0,
   sqrtPriceAfterSwap,
-  swapPriceLimit,
 } from "./allocate";
+import { minLiquidityForPriceBand, swapPriceLimit } from "./priceBand";
 import { usdToUnits } from "./units";
 import { clampPreSwap, maxPreSwapIn } from "./spotGuard";
 
@@ -72,45 +72,6 @@ export type VolatileAllocInput = {
   // estimates so a well-aimed leg is not refused for the aim.
   sqrtPriceAtAdd?: bigint;
 };
-
-// Rounding room under the floor: the contract's L and ours round down independently, a wei apart.
-const ROUNDING_BPS = 1n;
-const SQRT_SCALE = 1_000_000_000n;
-
-/** √P for a price moved by `bps` (signed): √(P·(1 + bps/1e4)) = √P · √(1 + bps/1e4). */
-function shiftSqrtPrice(sqrtPriceX96: bigint, bps: number): bigint {
-  const factor = BigInt(Math.round(Math.sqrt(1 + bps / 10_000) * Number(SQRT_SCALE)));
-  return (sqrtPriceX96 * factor) / SQRT_SCALE;
-}
-
-/**
- * The `minLiquidity` floor that tolerates the price moving by `slippageBps` — of PRICE, not of L.
- *
- * The contract compares the L it mints with this floor, and L is levered on price: at ±10 % a 1 bps
- * move of price costs ~10 bps of L, at ±1 % ~100 (task_133). A floor of "L × (1 − 50 bps)" therefore
- * tolerated ~5 bps of price on a ±10 % range and half a bp on ±1 % — one unrelated trade between quote
- * and inclusion — while the swap limit on the same leg, set from the same number, allowed more than 50
- * (it is applied to √P).
- *
- * So the floor is the liquidity the declared amounts still mint at the edges of the tolerated band,
- * around both the live price and the price the pre-swap aims at. `min(L0, L1)` peaks where the two
- * sides balance and falls toward either edge, so its minimum over the band is at one of the edges —
- * evaluating them is exact, no leverage approximation needed.
- */
-function minLiquidityForPriceBand(
-  estAt: (sqrtPriceX96: bigint) => bigint,
-  prices: readonly bigint[],
-  slippageBps: number,
-): bigint {
-  let floor: bigint | undefined;
-  for (const sq of prices) {
-    for (const bps of [0, -slippageBps, slippageBps]) {
-      const l = estAt(bps === 0 ? sq : shiftSqrtPrice(sq, bps));
-      if (floor === undefined || l < floor) floor = l;
-    }
-  }
-  return ((floor ?? 0n) * (10_000n - ROUNDING_BPS)) / 10_000n;
-}
 
 // Build one VolatileAllocLeg. `minLiquidity` is what the declared amounts still mint if the price moves
 // by `slippageBps` from the live price or from the post-swap aim (see minLiquidityForPriceBand). When a

@@ -97,7 +97,7 @@ export function RecenterModal({
       // with no pre-simulation on this path, a mined revert (the audit's R4).
       priceLimitBps: Number(slippage) || 50,
     });
-    const params = planRecenter(position, lower, upper, { slippageBps: Number(slippage) || 50, preSwap });
+    const params = planRecenter(position, lower, upper, { slippageBps: Number(slippage) || 50, preSwap, poolLiquidity });
     return { params, preSwap };
   }, [position, lower, upper, slippage, poolLiquidity, isOwner, ref.maxSpotDeviationBps]);
 
@@ -170,9 +170,11 @@ export function RecenterModal({
         </div>
 
         <details className="rounded-[11px] border border-line2 bg-bg px-3.5 py-2.5">
-          <summary className="cursor-pointer text-[12.5px] text-tx2">Advanced — swap slippage</summary>
+          <summary className="cursor-pointer text-[12.5px] text-tx2">Advanced — price tolerance</summary>
+          {/* One figure for the swap limit, its minimum output and the liquidity floor — and the floor reads
+              it as a move of price, so that is what it is called (task_140, as task_133 did for allocate). */}
           <label className="mt-3 flex items-center gap-2 text-[11.5px] text-tx3">
-            slippage (bps)
+            price tolerance (bps)
             <input
               inputMode="numeric"
               className="num w-24 rounded-[9px] border border-line2 bg-bg p-1.5"

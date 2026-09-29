@@ -336,6 +336,7 @@ export class Writer {
     const params: RecenterParams = planRecenter(pos, range.lower, range.upper, {
       slippageBps: input.slippageBps ?? this.cfg.policy.defaultSlippageBps,
       preSwap,
+      poolLiquidity: price.liquidity,
     });
 
     // The whole principal of the position changes range, and any pre-swap sells part of one side. That

@@ -139,7 +139,7 @@ export function ClaimFeesModal({
 
         {mode === "reinvest" && advanced && (
           <div className="space-y-1.5">
-            <label className="text-[12.5px] font-semibold text-tx2">Slippage (bps)</label>
+            <label className="text-[12.5px] font-semibold text-tx2">Price tolerance (bps)</label>
             <input
               inputMode="numeric"
               className="w-full rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[14px] outline-none placeholder:text-tx3"

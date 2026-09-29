@@ -1,5 +1,6 @@
 import { encodeAbiParameters, keccak256, type Hex } from "viem";
 import type { PoolKey, PositionView } from "@/lib/types";
+import { minLiquidityForPriceBand, swapPriceLimit } from "./priceBand";
 
 // Client-side liquidity math, ported from Uniswap v4 TickMath + LiquidityAmounts, so the
 // allocate form can size `minLiquidity` (the on-chain slippage floor) from the user's desired
@@ -184,7 +185,7 @@ export type PlanInput = {
   sqrtPriceX96: bigint; // live pool price (StateView.getSlot0, or the lens's PoolInfo)
   amount0Desired: bigint;
   amount1Desired: bigint;
-  slippageBps?: number; // floor = estimatedL * (1 - slippage); default 50 bps
+  slippageBps?: number; // price tolerance: the floor is L at the live price ± this many bps; default 50
 };
 
 // Estimated liquidity for the desired amounts at the live price. Undefined range ⇒ 0n: the amount of
@@ -198,25 +199,23 @@ export function estimateLiquidity(p: PlanInput): bigint {
   return getLiquidityForAmounts(p.sqrtPriceX96, sqrtA, sqrtB, p.amount0Desired, p.amount1Desired);
 }
 
-// sqrtPriceLimitX96 guard for a pre-swap leg, derived from the live price ± slippage. Selling
-// token0 (zeroForOne) pushes price down, so the limit is a lower bound; buying token0 pushes it
-// up, so the limit is an upper bound. Matches the AllocLeg.swapPriceLimit field the manager passes
-// straight into the V4 swap.
-export function swapPriceLimit(sqrtPriceX96: bigint, zeroForOne: boolean, slippageBps: number): bigint {
-  const bps = BigInt(slippageBps);
-  return zeroForOne
-    ? (sqrtPriceX96 * (10_000n - bps)) / 10_000n
-    : (sqrtPriceX96 * (10_000n + bps)) / 10_000n;
-}
+// The swap limit lives with the other two readings of the slippage figure (priceBand.ts, the audit's M2);
+// re-exported because half the planner already imports it from here.
+export { swapPriceLimit };
 
 // Build a no-pre-swap AllocLeg with minLiquidity sized from slippage. Pre-swap fields are left
 // zero; Advanced mode can set zeroForOne/swapAmountIn/swapPriceLimit on the returned leg.
 // With an unknown range `est` is 0n and so is the floor — the leg then carries no slippage
 // protection at all, which the row states explicitly rather than leaving the user to assume.
+//
+// The floor is what the amounts still mint `slippageBps` of PRICE either side of the live price — the
+// same band the volatile leg has had since task_133. It used to be "L × (1 − slippage)", and a stable
+// band is narrow enough that L is levered ~100× on price: on ±100 ticks one tick of drift cost ~1 % of L,
+// so every top-up and reinvest into a known range reverted MinLiquidityNotMet on routine USDC/USDT
+// noise (the audit's R2).
 export function planAllocLeg(p: PlanInput): AllocLeg {
-  const est = estimateLiquidity(p);
-  const bps = BigInt(p.slippageBps ?? 50);
-  const minLiquidity = (est * (10_000n - bps)) / 10_000n;
+  const bps = p.slippageBps ?? 50;
+  const minLiquidity = minLiquidityForPriceBand((sq) => estimateLiquidity({ ...p, sqrtPriceX96: sq }), [p.sqrtPriceX96], bps);
   return {
     poolId: poolIdOf(p.key),
     zeroForOne: false,

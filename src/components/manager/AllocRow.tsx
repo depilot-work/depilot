@@ -198,7 +198,8 @@ export function AllocRow({
         {showAdv && (
           <div className="mt-2.5 space-y-3">
             <div className="flex items-center gap-2">
-              <span className="w-28 text-[11.5px] text-tx3">Slippage</span>
+              {/* The floor reads this as a move of price since task_140 (the audit's R2), like Volatile's. */}
+              <span className="w-28 text-[11.5px] text-tx3">Price tolerance</span>
               <input
                 type="number"
                 min={0}
@@ -212,8 +213,8 @@ export function AllocRow({
             {!rangeKnown && (
               <p className="text-[11px] text-tx3">
                 No minimum-liquidity floor is sent with this leg: the range this manager holds its position
-                at isn&apos;t readable on-chain, so there is nothing to size the floor against. Slippage still
-                bounds the pre-swap price.
+                at isn&apos;t readable on-chain, so there is nothing to size the floor against. The tolerance
+                still bounds the pre-swap price.
               </p>
             )}
 
