@@ -5,22 +5,23 @@ import { MoveRefused, carriesInto, freedForDestination, moveDestinations, planMo
 import { getLiquidityForAmounts, getSqrtRatioAtTick, sqrtPriceAfterSwap } from "./allocate";
 import { estimateSwapOut } from "./volatileAllocate";
 import { COMPOSITION_DRIFT_BPS } from "./constants";
+import { ARB_USDC, ARB_USDT, ZERO } from "@/test/fixtures";
 
-const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
-const FRAX = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address;
+// 0xFd08… was named FRAX here and USDT elsewhere; it is Arbitrum's USD₮0 (the audit's M10).
+const USDC = ARB_USDC;
+const USDT = ARB_USDT;
 const OTHER = "0xffffffffffffffffffffffffffffffffffffffff" as Address;
-const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 
 const KEY: PoolKey = {
   currency0: USDC,
-  currency1: FRAX,
+  currency1: USDT,
   fee: 500,
   tickSpacing: 60,
   hooks: ZERO,
 };
 
-// Shares FRAX with KEY, but FRAX is its currency0 — the case a slot-wise copy gets wrong silently.
-const SLOT_SHIFTED: PoolKey = { currency0: FRAX, currency1: OTHER, fee: 500, tickSpacing: 60, hooks: ZERO };
+// Shares USDT with KEY, but USDT is its currency0 — the case a slot-wise copy gets wrong silently.
+const SLOT_SHIFTED: PoolKey = { currency0: USDT, currency1: OTHER, fee: 500, tickSpacing: 60, hooks: ZERO };
 // Shares nothing with KEY.
 const FOREIGN: PoolKey = {
   currency0: "0x1111111111111111111111111111111111111111" as Address,
@@ -55,7 +56,7 @@ describe("freedForDestination", () => {
   });
 
   it("follows the shared currency into the slot it occupies at the destination", () => {
-    // FRAX is the source's currency1 and the destination's currency0.
+    // USDT is the source's currency1 and the destination's currency0.
     expect(freedForDestination(KEY, 10n, 20n, SLOT_SHIFTED)).toEqual({
       amount0: 20n,
       amount1: 0n,
@@ -184,9 +185,9 @@ describe("planMove", () => {
   });
 
   it("declares only the shared side, and reports the rest as idle", () => {
-    // A range above the price takes token0 only, so the carried FRAX alone can fill it.
+    // A range above the price takes token0 only, so the carried USDT alone can fill it.
     const p = planMove(source(), { key: SLOT_SHIFTED, tickLower: 60, tickUpper: 120, sqrtPriceX96: AT_PARITY });
-    // FRAX (the source's currency1) is the destination's currency0; USDC does not travel.
+    // USDT (the source's currency1) is the destination's currency0; USDC does not travel.
     expect(p.add.amount0Desired).toBe((1_000_000n * BigInt(10_000 - COMPOSITION_DRIFT_BPS)) / 10_000n);
     expect(p.add.amount1Desired).toBe(0n);
     expect(p.idle0).toBe(1_000_000n);
@@ -194,7 +195,7 @@ describe("planMove", () => {
   });
 
   // Guards the ordering: the balancing swap answers "what does the destination range want", so it has
-  // to see the re-labelled amounts. Fed the source's slots instead, an all-FRAX position looks like it
+  // to see the re-labelled amounts. Fed the source's slots instead, an all-USDT position looks like it
   // already holds the token1 this range wants and no swap is planned at all.
   it("auto-balances from the re-labelled amounts, not the source's slots", () => {
     const p = planMove(
@@ -221,7 +222,7 @@ describe("planMove refusals that would otherwise revert on chain (task_132)", ()
   };
 
   it("refuses a destination that trades only the currency the position holds none of", () => {
-    // All USDC (the source's currency0), none of FRAX — and SLOT_SHIFTED trades FRAX, not USDC.
+    // All USDC (the source's currency0), none of USDT — and SLOT_SHIFTED trades USDT, not USDC.
     const outOfRange = source({ amount0: 1_000_000n, amount1: 0n });
     expect(
       refusal(() =>
@@ -244,7 +245,7 @@ describe("planMove refusals that would otherwise revert on chain (task_132)", ()
   });
 
   it("refuses a carried side the range cannot use at all", () => {
-    // Only FRAX (destination token0) is carried, but a range below the price wants token1 only.
+    // Only USDT (destination token0) is carried, but a range below the price wants token1 only.
     expect(
       refusal(() => planMove(source(), { key: SLOT_SHIFTED, tickLower: -120, tickUpper: -60, sqrtPriceX96: AT_PARITY })),
     ).toBe("zero-liquidity");

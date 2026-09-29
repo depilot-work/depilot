@@ -20,6 +20,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { arbitrum } from "viem/chains";
 import { decodeRevert, explicitRange, sentNothing, SimulateError, Writer } from "./write.js";
 import { estimateLiquidity, getSqrtRatioAtTick, poolIdOf } from "@/lib/planner/allocate";
+import { ARB_USDC, ARB_USDT, ARB_WBTC, ARB_WETH } from "@/test/fixtures";
 
 // execute() is the only place in this server that spends real money, and its ordering is the whole
 // safety property. It used to broadcast, THEN record the op, THEN delete the intent — so anything
@@ -525,9 +526,9 @@ describe("decodeRevert names what the manager ABI does not", () => {
 // attempt reached the chain and reverted. These are policy reasons, not simulation failures: they are
 // knowable from the manager's own configuration.
 describe("proposeMove refuses what cannot be funded", () => {
-  const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
-  const USDT = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address;
-  const WBTC = "0x2f2a2543b76a4166549f7aab2e75bef0aefc5b0f" as Address;
+  const USDC = ARB_USDC;
+  const USDT = ARB_USDT;
+  const WBTC = ARB_WBTC;
   const ZERO_ADDR = "0x0000000000000000000000000000000000000000" as Address;
   const SIGNER = "0x1111111111111111111111111111111111111111" as Address;
   const poolKey = (c0: Address, c1: Address) => ({ currency0: c0, currency1: c1, fee: 500, tickSpacing: 10, hooks: ZERO_ADDR });
@@ -624,8 +625,8 @@ describe("proposeMove refuses what cannot be funded", () => {
 // disagree exactly when a move is worth making. The dApp has centred on the reference since task_091;
 // this server centred on the pool tick and the manager answered PositionOffReference.
 describe("proposeMove centres an operator's range on the oracle reference", () => {
-  const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
-  const USDT = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address;
+  const USDC = ARB_USDC;
+  const USDT = ARB_USDT;
   const SPARE = "0x2222222222222222222222222222222222222222" as Address;
   const ZERO_ADDR = "0x0000000000000000000000000000000000000000" as Address;
   const SIGNER = "0x1111111111111111111111111111111111111111" as Address;
@@ -751,8 +752,8 @@ describe("proposeMove centres an operator's range on the oracle reference", () =
 // and, for an operator, by the oracle's spot bound — the Recenter modal, the allocate row and this
 // server each used to apply a different subset, and every path missing one reverted for it.
 describe("pre-swaps are bounded the same way on every path", () => {
-  const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
-  const USDT = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address;
+  const USDC = ARB_USDC;
+  const USDT = ARB_USDT;
   const SPARE = "0x2222222222222222222222222222222222222222" as Address;
   const ZERO_ADDR = "0x0000000000000000000000000000000000000000" as Address;
   const SIGNER = "0x1111111111111111111111111111111111111111" as Address;
@@ -896,8 +897,8 @@ describe("pre-swaps are bounded the same way on every path", () => {
 // at spacing 60, from even a reference the pool agrees with. The manager answered PositionOffReference
 // to the very range this server picked. Allocate now shares recenter's and move's operator context.
 describe("proposeAllocate centres an operator's new range on the oracle reference", () => {
-  const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
-  const WETH = "0x82af49447d8a07e3bd95bd0d56f35241523fbab1" as Address;
+  const USDC = ARB_USDC;
+  const WETH = ARB_WETH;
   const ZERO_ADDR = "0x0000000000000000000000000000000000000000" as Address;
   const SIGNER = "0x1111111111111111111111111111111111111111" as Address;
   const OTHER_OWNER = "0x3333333333333333333333333333333333333333" as Address;
@@ -1113,8 +1114,8 @@ describe("explicitRange", () => {
 // band mints more than the real range does, so the floor sat above what the add could reach and the
 // simulation reverted MinLiquidityNotMet.
 describe("proposeAllocate sizes a Stable leg on the pool's fixed range", () => {
-  const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
-  const USDT = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address;
+  const USDC = ARB_USDC;
+  const USDT = ARB_USDT;
   const ZERO_ADDR = "0x0000000000000000000000000000000000000000" as Address;
   const SIGNER = "0x1111111111111111111111111111111111111111" as Address;
   const STABLE_MGR = "0x4444444444444444444444444444444444444444" as Address;
