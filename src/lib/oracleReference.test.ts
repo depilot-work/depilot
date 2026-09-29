@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { referenceTick, midOffsetBps } from "./oracleReference";
+import { referenceTick, midOffsetBps, spotOffsetBps } from "./oracleReference";
 import { priceAtTick } from "./format";
 
 const usdc = { answer: 100_000_000n, feedDecimals: 8, tokenDecimals: 6 }; // $1.00
@@ -57,5 +57,20 @@ describe("midOffsetBps", () => {
       expect(bps).toBeGreaterThan(99);
       expect(bps).toBeLessThan(101);
     }
+  });
+});
+
+describe("spotOffsetBps", () => {
+  it("is zero when the pool trades at the reference", () => {
+    expect(spotOffsetBps(500, 500)).toBe(0);
+  });
+
+  // The sign is the point: it says which way a swap must push to bring the pool back, and the
+  // spot-blocked notices print it as above/below.
+  it("is positive above the reference and negative below it", () => {
+    expect(spotOffsetBps(60, 0)).toBeGreaterThan(59);
+    expect(spotOffsetBps(60, 0)).toBeLessThan(61);
+    expect(spotOffsetBps(-60, 0)).toBeLessThan(-59);
+    expect(spotOffsetBps(-60, 0)).toBeGreaterThan(-61);
   });
 });

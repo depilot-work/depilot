@@ -8,7 +8,7 @@ import { RangeSlider } from "@/components/manager/RangeSlider";
 import { useMove } from "@/hooks/useMove";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useOracleReference } from "@/hooks/useOracleReference";
-import { midOffsetBps } from "@/lib/oracleReference";
+import { midOffsetBps, spotOffsetBps } from "@/lib/oracleReference";
 import { MoveRefused, moveDestinations, planMove, type MoveRefusal } from "@/lib/planner/move";
 import { defaultRecenterRange } from "@/lib/planner/recenter";
 import { fmtAmount, fmtPrice, priceAtTick, tickFromSqrtPriceX96 } from "@/lib/format";
@@ -155,6 +155,15 @@ export function MoveModal({
   const offsetBps = !isOwner && ref.tick !== undefined && rangeValid ? midOffsetBps(lower, upper, ref.tick) : undefined;
   const offsetTooFar = offsetBps !== undefined && ref.maxMidOffsetBps !== undefined && offsetBps > ref.maxMidOffsetBps;
   const noOracle = !isOwner && !ref.isLoading && !ref.oracle;
+  // Where the destination pool already sits against the reference: the add there is checked on the
+  // price after the balancing swap, and that swap starts from here (the audit's R9).
+  const spotOff =
+    !isOwner && ref.tick !== undefined && destination?.sqrtPriceX96 !== undefined ? spotOffsetBps(destTick, ref.tick) : undefined;
+  const spotBlocked =
+    spotOff !== undefined && ref.maxSpotDeviationBps !== undefined && Math.abs(spotOff) > ref.maxSpotDeviationBps;
+  // Belt and braces next to the move's pre-simulation: an operator's move the modal already knows will
+  // be refused keeps the button disabled, and so does one whose guards are still loading (R8).
+  const operatorBlocked = !isOwner && (ref.isLoading || noOracle || offsetTooFar);
   const swap = plan?.add.swapAmountIn && plan.add.swapAmountIn > 0n ? plan.add : undefined;
   const swapFrom = swap ? (swap.zeroForOne ? to0 : to1) : undefined;
   const swapTo = swap ? (swap.zeroForOne ? to1 : to0) : undefined;
@@ -335,6 +344,15 @@ export function MoveModal({
             the range on the fair price, which is where it opens by default.
           </Notice>
         )}
+        {spotBlocked && (
+          <Notice tone="warn">
+            The destination pool trades <span className="num">{Math.abs(spotOff!).toFixed(0)}</span> bps{" "}
+            {spotOff! > 0 ? "above" : "below"} the oracle reference, and an operator may add only within{" "}
+            <span className="num">{ref.maxSpotDeviationBps}</span> bps of it — checked on the price after the
+            balancing swap. Unless that swap brings the pool back inside, the manager will reject this with
+            SpotPriceOutOfBounds. The owner is not gated.
+          </Notice>
+        )}
         {!isOwner && ref.tick !== undefined && !offsetTooFar && (
           <p className="text-[12px] text-tx3">
             Centred on the oracle reference (<span className="num">{fmtPrice(priceAt(ref.tick))}</span>),
@@ -346,7 +364,7 @@ export function MoveModal({
 
         {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
 
-        <button className="btn-accent w-full" disabled={!plan || busy} onClick={() => plan && move(plan)}>
+        <button className="btn-accent w-full" disabled={!plan || busy || operatorBlocked} onClick={() => plan && move(plan)}>
           {isPending ? "Confirm in wallet…" : isConfirming ? "Moving…" : "Move liquidity"}
         </button>
       </div>

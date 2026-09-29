@@ -48,3 +48,16 @@ export function midOffsetBps(tickLower: number, tickUpper: number, reference: nu
   const mid = (tickLower + tickUpper) / 2;
   return Math.abs(1.0001 ** (mid - reference) - 1) * 10_000;
 }
+
+/**
+ * How far the pool's price sits from the reference, in basis points, SIGNED: positive when the pool
+ * trades above it (more token1 per token0), negative below.
+ *
+ * This is the distance the oracle's spot guard checks when an operator adds liquidity — on the price
+ * AFTER any pre-swap in the same call, but where the pool already sits is where that swap starts. The
+ * sign says which way a swap has to push to bring it back: token0 in lowers the price, token1 in raises
+ * it. Callers that only need the size take `Math.abs`.
+ */
+export function spotOffsetBps(poolTick: number, reference: number): number {
+  return (1.0001 ** (poolTick - reference) - 1) * 10_000;
+}

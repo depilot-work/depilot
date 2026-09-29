@@ -109,8 +109,10 @@ export function recenterPreSwap(
   // allows the price to move about twice that. Past it the swap partially fills and the manager answers
   // SwapSlippage, which is what a rebalancing swap does in a thin pool. Applies to everyone.
   //
-  // Absent liquidity, or absent both tolerances, nothing is capped.
-  guard?: { poolLiquidity?: bigint; spotToleranceBps?: number; priceLimitBps?: number },
+  // Absent liquidity, nothing is capped. `priceLimitBps` is required, and so is the guard: a caller that
+  // left it out got an uncapped swap in a thin pool and a mined SwapSlippage (the audit's R4 — the
+  // Recenter modal did exactly that), and the compiler is the cheapest place to catch the next one.
+  guard: { poolLiquidity?: bigint; spotToleranceBps?: number; priceLimitBps: number },
 ): { zeroForOne: boolean; swapAmountIn: bigint; clamped: boolean } | undefined {
   const sp = Number(freed.sqrtPriceX96) / 2 ** 96; // sqrt(price)
   if (!(sp > 0)) return undefined;
@@ -134,11 +136,11 @@ export function recenterPreSwap(
 
   const capped = (zeroForOne: boolean, amount: number) => {
     const bound = (toleranceBps: number, use?: number) =>
-      maxPreSwapIn({ liquidity: guard?.poolLiquidity, sqrtPriceX96: freed.sqrtPriceX96, zeroForOne, toleranceBps, use });
-    const spot = bound(guard?.spotToleranceBps ?? 0);
+      maxPreSwapIn({ liquidity: guard.poolLiquidity, sqrtPriceX96: freed.sqrtPriceX96, zeroForOne, toleranceBps, use });
+    const spot = bound(guard.spotToleranceBps ?? 0);
     // √P moves by the slippage figure, so the price may move by twice it; `use` keeps a margin for the
     // liquidity the swap crosses into, which the single-tick identity does not model.
-    const priceLimit = bound(2 * (guard?.priceLimitBps ?? 0), 0.9);
+    const priceLimit = bound(2 * guard.priceLimitBps, 0.9);
     const limits = [spot, priceLimit].filter((l): l is bigint => l !== undefined);
     const limit = limits.length ? limits.reduce((a, b) => (a < b ? a : b)) : undefined;
     return { zeroForOne, ...clampPreSwap(BigInt(Math.floor(amount)), limit) };

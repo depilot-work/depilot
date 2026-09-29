@@ -28,19 +28,22 @@ describe("defaultRecenterRange", () => {
 
 describe("recenterPreSwap", () => {
   const Q = 1n << 96n; // sqrtPriceX96 at price 1 (tick ~0)
+  // The guard is mandatory (R4); without a liquidity read it bounds nothing, which is what the shape
+  // tests below want.
+  const NO_POOL = { priceLimitBps: 50 };
   it("no swap when the new range is symmetric around the current price and holdings are balanced", () => {
     // price 1, balanced holdings, symmetric range → already ~50/50 → no swap
-    const s = recenterPreSwap({ amount0: 1_000_000n, amount1: 1_000_000n, sqrtPriceX96: Q }, -600, 600);
+    const s = recenterPreSwap({ amount0: 1_000_000n, amount1: 1_000_000n, sqrtPriceX96: Q }, -600, 600, NO_POOL);
     expect(s).toBeUndefined();
   });
   it("single-sided token0 into a symmetric range → swaps token0 → token1", () => {
-    const s = recenterPreSwap({ amount0: 1_000_000n, amount1: 0n, sqrtPriceX96: Q }, -600, 600);
+    const s = recenterPreSwap({ amount0: 1_000_000n, amount1: 0n, sqrtPriceX96: Q }, -600, 600, NO_POOL);
     expect(s?.zeroForOne).toBe(true);
     expect(s!.swapAmountIn).toBeGreaterThan(0n);
     expect(s!.swapAmountIn).toBeLessThan(1_000_000n);
   });
   it("a range entirely ABOVE the current price wants all token0 → swaps token1 → token0", () => {
-    const s = recenterPreSwap({ amount0: 0n, amount1: 1_000_000n, sqrtPriceX96: Q }, 600, 1200);
+    const s = recenterPreSwap({ amount0: 0n, amount1: 1_000_000n, sqrtPriceX96: Q }, 600, 1200, NO_POOL);
     expect(s?.zeroForOne).toBe(false);
     expect(s!.swapAmountIn).toBeGreaterThan(0n);
   });
@@ -50,7 +53,7 @@ describe("recenterPreSwap", () => {
   // swap does in a thin pool, and nothing used to bound it for an owner.
   describe("bounded by the leg's own price limit", () => {
     const freed = { amount0: 1_000_000n, amount1: 0n, sqrtPriceX96: Q };
-    const unbounded = () => recenterPreSwap(freed, -600, 600)!.swapAmountIn;
+    const unbounded = () => recenterPreSwap(freed, -600, 600, NO_POOL)!.swapAmountIn;
 
     it("clamps the swap in a pool too thin to absorb it", () => {
       const s = recenterPreSwap(freed, -600, 600, { poolLiquidity: 1_000_000n, priceLimitBps: 50 })!;

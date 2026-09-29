@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { Address, Hex } from "viem";
 import { usePoolSlot0 } from "@/hooks/usePoolSlot0";
 import { useOracleReference } from "@/hooks/useOracleReference";
+import { spotOffsetBps } from "@/lib/oracleReference";
 import { Notice } from "@/components/ui/Notice";
 import { RangeSlider } from "@/components/manager/RangeSlider";
 import { VolatileAllocRow } from "@/components/manager/VolatileAllocRow";
@@ -81,7 +82,7 @@ export function VolatilePoolTile({
   // How far the pool sits from the reference right now. Past the spot bound an operator's add reverts
   // `SpotPriceOutOfBounds` whatever the range or the amount (task_133), so say it before the wallet does.
   const spotOffBps =
-    !isOwner && tick !== undefined && ref.tick !== undefined ? Math.abs(1.0001 ** (tick - ref.tick) - 1) * 10_000 : undefined;
+    !isOwner && tick !== undefined && ref.tick !== undefined ? Math.abs(spotOffsetBps(tick, ref.tick)) : undefined;
   const spotBlocked = spotOffBps !== undefined && spotToleranceBps !== undefined && spotOffBps > spotToleranceBps;
   const sqrt = sqrtPriceX96 ?? 0n;
   const t0 = get(pc.key.currency0);

@@ -9,7 +9,7 @@ import { useRecenter } from "@/hooks/useRecenter";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { defaultRecenterRange, planRecenter, recenterPreSwap } from "@/lib/planner/recenter";
 import { useOracleReference } from "@/hooks/useOracleReference";
-import { midOffsetBps } from "@/lib/oracleReference";
+import { midOffsetBps, spotOffsetBps } from "@/lib/oracleReference";
 import { fmtAmount, fmtPrice, fmtUsd, priceAtTick, tickFromSqrtPriceX96 } from "@/lib/format";
 import { valueUsd } from "@/lib/pricing/usd";
 import { friendlyError } from "@/lib/errors";
@@ -56,15 +56,25 @@ export function RecenterModal({
   const ref = useOracleReference(manager, chainId, position?.key.currency0, position?.key.currency1);
   const centreOn = !isOwner ? ref.tick : undefined;
 
-  // Seed the default (symmetric, same-width) range whenever the modal opens on a position.
+  // Clear the last attempt and the slippage once per opening, not on every re-seed below. They used to
+  // share the range's effect, so the oracle reference landing a moment after the modal opened (and
+  // `centreOn` changing with it) reset the write — a click in that first second lost its hash and the
+  // button came back for a second recenter (the audit's R8). The same split MoveModal has.
+  useEffect(() => {
+    if (!open) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot reset on open
+    setSlippage("50");
+    reset();
+  }, [open, position?.salt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Seed the default (symmetric, same-width) range whenever the modal opens on a position, and again
+  // when an operator's reference arrives: their range is anchored to it (task_054), deliberately.
   useEffect(() => {
     if (!open || !position) return;
     const d = defaultRecenterRange(curTick, position.tickLower, position.tickUpper, spacing, centreOn);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot seed of the range on open
     setLower(d.lower);
     setUpper(d.upper);
-    setSlippage("50");
-    reset();
   }, [open, position?.salt, centreOn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useOnConfirmed(isConfirmed, () => {
@@ -79,6 +89,10 @@ export function RecenterModal({
       // Only an operator is measured against the spot bound; the owner's own swap is not gated, so
       // capping theirs would just leave their position unbalanced for no reason.
       spotToleranceBps: isOwner ? undefined : ref.maxSpotDeviationBps,
+      // The leg's `swapPriceLimit` comes from the same slippage figure, for everyone. Without this bound
+      // an owner's rebalance in a thin pool partially filled and the manager answered SwapSlippage —
+      // with no pre-simulation on this path, a mined revert (the audit's R4).
+      priceLimitBps: Number(slippage) || 50,
     });
     const params = planRecenter(position, lower, upper, { slippageBps: Number(slippage) || 50, preSwap });
     return { params, preSwap };
@@ -106,6 +120,17 @@ export function RecenterModal({
   const offsetBps = !isOwner && ref.tick !== undefined && rangeValid ? midOffsetBps(lower, upper, ref.tick) : undefined;
   const offsetTooFar = offsetBps !== undefined && ref.maxMidOffsetBps !== undefined && offsetBps > ref.maxMidOffsetBps;
   const noOracle = !isOwner && !ref.isLoading && !ref.oracle;
+  // Where the pool already sits against the reference. The spot guard checks the price after the
+  // balancing swap, but that swap starts from here, and the clamp above budgets from here too — so a
+  // pool already past the bound is a revert the preview cannot size its way out of (the audit's R9).
+  const spotOff = !isOwner && ref.tick !== undefined ? spotOffsetBps(curTick, ref.tick) : undefined;
+  const spotBlocked =
+    spotOff !== undefined && ref.maxSpotDeviationBps !== undefined && Math.abs(spotOff) > ref.maxSpotDeviationBps;
+  // An operator's call the modal already knows the manager will refuse. Recenter has no pre-simulation,
+  // so letting the button through meant a paid, predictable revert (R8). While the reference is still
+  // loading the guards cannot be evaluated at all — wait for it rather than guess. The owner is not
+  // gated by any of these.
+  const operatorBlocked = !isOwner && (ref.isLoading || noOracle || offsetTooFar);
   const swap = preview?.preSwap;
   const fromT = swap ? (swap.zeroForOne ? t0 : t1) : undefined;
   const toT = swap ? (swap.zeroForOne ? t1 : t0) : undefined;
@@ -174,9 +199,10 @@ export function RecenterModal({
             )}
             {swap?.clamped && (
               <p className="pt-1 text-[11.5px] text-tx3">
-                Capped: a larger swap would move the pool past the price the oracle accepts for the add
-                that follows it, and the whole operation would revert. This one rebalances part of the
-                way — run it again to go further.
+                Capped: a larger swap would move the pool past its own price limit
+                {isOwner ? "" : " or the price the oracle accepts for the add that follows it"}, and the
+                whole operation would revert. This one rebalances part of the way — run it again to go
+                further.
               </p>
             )}
             <Row k="Min liquidity re-added" v={<span className="num">{preview.params.minLiquidity.toString()}</span>} />
@@ -200,6 +226,15 @@ export function RecenterModal({
             pre-swap first and re-add centred.
           </Notice>
         )}
+        {spotBlocked && (
+          <Notice tone="warn">
+            The pool trades <span className="num">{Math.abs(spotOff!).toFixed(0)}</span> bps{" "}
+            {spotOff! > 0 ? "above" : "below"} the oracle reference, and an operator may re-add only within{" "}
+            <span className="num">{ref.maxSpotDeviationBps}</span> bps of it — checked on the price after the
+            balancing swap. Unless that swap brings the pool back inside, the manager will reject this with
+            SpotPriceOutOfBounds. The owner is not gated.
+          </Notice>
+        )}
         {!isOwner && ref.tick !== undefined && !offsetTooFar && (
           <p className="text-[12px] text-tx3">
             Centred on the oracle reference (<span className="num">{fmtPrice(priceAt(ref.tick))}</span>),
@@ -211,7 +246,7 @@ export function RecenterModal({
 
         <button
           className="btn-accent w-full"
-          disabled={!preview || busy}
+          disabled={!preview || busy || operatorBlocked}
           onClick={() => preview && recenter(preview.params)}
         >
           {isPending ? "Confirm in wallet…" : isConfirming ? "Recentering…" : "Recenter"}
