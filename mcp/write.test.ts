@@ -11,8 +11,8 @@ import { VolatileLPManagerAbi } from "@abi/index";
 import type { ChainConfig } from "./config.js";
 import { computeIntentId, IntentStore, type Intent } from "./intents.js";
 import { PolicyError, PolicyGuard } from "./policy.js";
-import { decodeRevert, SimulateError, Writer } from "./write.js";
-import { poolIdOf } from "@/lib/planner/allocate";
+import { decodeRevert, explicitRange, SimulateError, Writer } from "./write.js";
+import { estimateLiquidity, getSqrtRatioAtTick, poolIdOf } from "@/lib/planner/allocate";
 
 // execute() is the only place in this server that spends real money, and its ordering is the whole
 // safety property. It used to broadcast, THEN record the op, THEN delete the intent — so anything
@@ -678,6 +678,15 @@ describe("pre-swaps are bounded the same way on every path", () => {
     expect(await reason(() => w.proposeRecenter({ manager: MANAGER, salt: SALT, preSwap: { zeroForOne: false, swapAmountIn: 1_000n } }))).toBe("no-error");
   });
 
+  // A lone tick used to be dropped without a word and the range auto-centred (the audit's U10).
+  it("refuses a lone or off-grid tick on recenter and move instead of ignoring it", async () => {
+    const w = writerFor({ owner: SIGNER, poolLiquidity: DEEP });
+    expect(await reason(() => w.proposeRecenter({ manager: MANAGER, salt: SALT, newTickLower: -200 }))).toBe("invalid_range");
+    expect(await reason(() => w.proposeRecenter({ manager: MANAGER, salt: SALT, newTickLower: -205, newTickUpper: 200 }))).toBe("invalid_range");
+    expect(await reason(() => w.proposeMove({ manager: MANAGER, salt: SALT, toPoolId: poolIdOf(DEST) as Hex, tickUpper: 200 }))).toBe("invalid_range");
+    expect(await reason(() => w.proposeRecenter({ manager: MANAGER, salt: SALT, newTickLower: -200, newTickUpper: 200 }))).toBe("no-error");
+  });
+
   it("measures an operator's allocate pre-swap against the spot bound, and the owner's only against the price limit", async () => {
     const leg = {
       currency0: DEST.currency0, currency1: DEST.currency1, fee: DEST.fee, tickSpacing: DEST.tickSpacing,
@@ -734,7 +743,8 @@ describe("proposeAllocate centres an operator's new range on the oracle referenc
         })),
       poolPrice: async () => ({
         poolId: poolIdOf(KEY), hasSource: true as const, sqrtPriceX96: 1n << 96n, tick: opts.poolTick, lpFee: 3000, liquidity: 10n ** 18n,
-      }),
+      }),      // A Stable leg's range is the pool's fixed one; these tests are about the spot check, not the floor.
+      stableRange: async () => undefined,
     };
     const writer = new Writer(
       {
@@ -834,5 +844,122 @@ describe("proposeAllocate centres an operator's new range on the oracle referenc
     const away = leg({ preSwap: { zeroForOne: false, swapAmountIn: 1_000n } });
     expect(await reason(() => allocate(writerFor(off).writer, toward, STABLE_MGR))).toBe("no-error");
     expect(await reason(() => allocate(writerFor(off).writer, away, STABLE_MGR))).toBe("operator_spot_off_reference");
+  });
+});
+
+// The audit's U10. Allocate mixed one caller tick with the default band's other, recenter and move
+// dropped a lone tick without a word, and nothing checked order or grid before the pool reverted.
+describe("explicitRange", () => {
+  const reasonOf = (fn: () => unknown) => {
+    try {
+      fn();
+      return "no-error";
+    } catch (e) {
+      return e instanceof PolicyError ? e.reason : `not-a-policy-error: ${String(e)}`;
+    }
+  };
+
+  it("is undefined when the caller named no tick", () => {
+    expect(explicitRange(undefined, undefined, 10)).toBeUndefined();
+  });
+
+  it("returns an ordered, on-grid pair as given", () => {
+    expect(explicitRange(-120, 60, 60)).toEqual({ lower: -120, upper: 60 });
+  });
+
+  it.each([
+    ["one tick alone", -100, undefined],
+    ["the other tick alone", undefined, 100],
+    ["an unordered pair", 100, -100],
+    ["an empty range", 100, 100],
+    ["an off-grid tick", -100, 105],
+    ["a fractional tick", -100, 100.5],
+    ["a tick past v4's bounds", -887280, 0],
+  ] as const)("refuses %s with invalid_range", (_what, lower, upper) => {
+    expect(reasonOf(() => explicitRange(lower, upper, 10))).toBe("invalid_range");
+  });
+});
+
+// The audit's R6. A Stable manager mints at the range fixed for the pool at init and ignores the leg's
+// ticks, but the floor was sized on a ±100-spacing band around the live tick. A few ticks off par that
+// band mints more than the real range does, so the floor sat above what the add could reach and the
+// simulation reverted MinLiquidityNotMet.
+describe("proposeAllocate sizes a Stable leg on the pool's fixed range", () => {
+  const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
+  const USDT = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address;
+  const ZERO_ADDR = "0x0000000000000000000000000000000000000000" as Address;
+  const SIGNER = "0x1111111111111111111111111111111111111111" as Address;
+  const STABLE_MGR = "0x4444444444444444444444444444444444444444" as Address;
+  const KEY = { currency0: USDC, currency1: USDT, fee: 100, tickSpacing: 1, hooks: ZERO_ADDR };
+  const TICK = 20;
+  const SQRT = getSqrtRatioAtTick(TICK);
+  const REAL = { tickLower: -100, tickUpper: 100 };
+  const cfg: ChainConfig = { ...chainCfg, managers: [{ address: STABLE_MGR, type: "stable" }] };
+
+  function writerFor(range: { tickLower: number; tickUpper: number } | undefined) {
+    const reader = {
+      managerOwner: async () => SIGNER,
+      stableRange: vi.fn(async () => (range ? { ...range, source: "lens" as const } : undefined)),
+      poolPrice: async () => ({ poolId: poolIdOf(KEY), hasSource: true as const, sqrtPriceX96: SQRT, tick: TICK, lpFee: 100, liquidity: 10n ** 18n }),
+    };
+    const writer = new Writer(
+      {
+        chain: { id: 42161 },
+        publicClient: { getBlockNumber: async () => 1000n, simulateContract: async () => ({ request: {} }), estimateContractGas: async () => 100_000n },
+        walletClient: { account: { address: SIGNER } },
+      } as never,
+      reader as never,
+      cfg,
+      new IntentStore(),
+      new PolicyGuard(cfg),
+    );
+    return { writer, reader };
+  }
+  const leg = (extra: Record<string, unknown> = {}) => ({
+    currency0: USDC, currency1: USDT, fee: 100, tickSpacing: 1, amount0Desired: 1_000_000_000n, amount1Desired: 1_000_000_000n, ...extra,
+  });
+  type Plan = { plan: { legs: { tickLower: number | null; tickUpper: number | null; minLiquidity: bigint }[] } };
+  const allocate = async (w: Writer, l = leg()) => ((await w.proposeAllocate({ manager: STABLE_MGR, legs: [l] })) as unknown as Plan).plan.legs[0];
+  const reason = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      return "no-error";
+    } catch (e) {
+      return e instanceof PolicyError ? e.reason : `not-a-policy-error: ${String(e)}`;
+    }
+  };
+  const amounts = { sqrtPriceX96: SQRT, amount0Desired: 1_000_000_000n, amount1Desired: 1_000_000_000n, key: KEY };
+
+  it("puts the floor under what the real range mints, where the guessed band's sat above it", async () => {
+    const minted = estimateLiquidity({ ...amounts, ...REAL });
+    // The bug, pinned: the old band around tick 20 ([-80, 120] at spacing 1) mints more than the manager will.
+    const guessed = estimateLiquidity({ ...amounts, tickLower: TICK - 100, tickUpper: TICK + 100 });
+    expect(guessed).toBeGreaterThan(minted);
+    const l = await allocate(writerFor(REAL).writer);
+    expect(l.minLiquidity).toBeGreaterThan(0n);
+    expect(l.minLiquidity).toBeLessThanOrEqual(minted);
+  });
+
+  it("shows the range the manager will mint at in the plan", async () => {
+    expect(await allocate(writerFor(REAL).writer)).toMatchObject({ tickLower: -100, tickUpper: 100 });
+  });
+
+  it("goes out with no floor, and says so, when no read names the range", async () => {
+    expect(await allocate(writerFor(undefined).writer)).toMatchObject({ tickLower: null, tickUpper: null, minLiquidity: 0n });
+  });
+
+  it("refuses ticks that are not the fixed range, known or not", async () => {
+    expect(await reason(() => allocate(writerFor(REAL).writer, leg({ tickLower: -80, tickUpper: 120 })))).toBe("stable_range_fixed");
+    expect(await reason(() => allocate(writerFor(undefined).writer, leg({ tickLower: -100, tickUpper: 100 })))).toBe("stable_range_fixed");
+  });
+
+  it("accepts the fixed range named back to it", async () => {
+    expect(await allocate(writerFor(REAL).writer, leg({ tickLower: -100, tickUpper: 100 }))).toMatchObject({ tickLower: -100, tickUpper: 100 });
+  });
+
+  it("refuses a lone tick before anything is read", async () => {
+    const { writer, reader } = writerFor(REAL);
+    expect(await reason(() => allocate(writer, leg({ tickLower: -100 })))).toBe("invalid_range");
+    expect(reader.stableRange).not.toHaveBeenCalled();
   });
 });

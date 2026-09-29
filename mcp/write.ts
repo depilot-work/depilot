@@ -82,9 +82,43 @@ export function decodeRevert(err: unknown): { errorName?: string; selector?: Hex
   return { ...decoded, friendly };
 }
 
+// v4's TickMath bounds; a tick past them reverts inside the pool, not in anything that names it.
+const MIN_TICK = -887272;
+const MAX_TICK = 887272;
+
+/**
+ * The caller's range, validated — or `undefined` when they named none (the audit's U10).
+ *
+ * Both ticks or neither. Allocate used to take one bound from the agent and the other from the default
+ * band, and recenter and move silently dropped a lone tick, so the agent got a range it never asked for
+ * and no word about it. The remaining checks are the ones the pool itself makes: an unordered or
+ * off-grid range reverts `TickNotMultipleOfSpacing` / `TicksMisordered` after the gas, with a name the
+ * agent can do nothing with.
+ */
+export function explicitRange(
+  lower: number | undefined,
+  upper: number | undefined,
+  tickSpacing: number,
+): { lower: number; upper: number } | undefined {
+  if (lower === undefined && upper === undefined) return undefined;
+  const invalid = (why: string) =>
+    new PolicyError("invalid_range", `tickLower ${lower ?? "(missing)"} / tickUpper ${upper ?? "(missing)"}: ${why}`);
+  if (lower === undefined || upper === undefined) {
+    throw invalid("pass both ticks, or neither to have the server build the range. One tick alone is not a range.");
+  }
+  if (!Number.isInteger(lower) || !Number.isInteger(upper)) throw invalid("ticks must be integers.");
+  if (lower >= upper) throw invalid("tickLower must be below tickUpper.");
+  if (lower < MIN_TICK || upper > MAX_TICK) throw invalid(`ticks must lie within ${MIN_TICK}…${MAX_TICK}.`);
+  if (lower % tickSpacing !== 0 || upper % tickSpacing !== 0) {
+    throw invalid(`both must be multiples of the pool's tickSpacing (${tickSpacing}).`);
+  }
+  return { lower, upper };
+}
+
 // One allocate leg as the agent supplies it. Amounts are RAW base units (bigint); get_manager_config
 // exposes each token's decimals so the agent can size them. Ticks default to a spacing-aligned band
-// around the live price when omitted.
+// around the live price when omitted, and are both-or-neither (explicitRange). A Stable leg takes no
+// ticks at all: the manager mints at the range fixed for the pool at init.
 export interface AllocLegInput {
   currency0: Address;
   currency1: Address;
@@ -112,8 +146,9 @@ type BuiltLeg = {
   currency0: Address;
   currency1: Address;
   poolId: Hex;
-  tickLower: number;
-  tickUpper: number;
+  /** Undefined only for a Stable leg whose fixed range no source could name (Reader.stableRange). */
+  tickLower: number | undefined;
+  tickUpper: number | undefined;
   sqrtPriceX96: bigint;
 };
 
@@ -211,8 +246,7 @@ export class Writer {
    * contract refuses exactly when the pool has drifted, which is when a recenter or a move is wanted —
    * the dApp has centred on the reference since task_091 and this server did not.
    *
-   * `explicit` may name one bound only (allocate lets the agent pin either); the other comes from the
-   * default. Either way the result is the caller's, so the refusal points at their ticks.
+   * `explicit` is the caller's validated pair (explicitRange); the refusal then points at their ticks.
    */
   private rangeFor(
     ctx: OperatorContext,
@@ -221,12 +255,12 @@ export class Writer {
       tickLower: number;
       tickUpper: number;
       tickSpacing: number;
-      explicit?: { lower?: number; upper?: number };
+      explicit?: { lower: number; upper: number };
     },
   ): { lower: number; upper: number; spotToleranceBps?: number } {
     const { curTick, tickLower, tickUpper, tickSpacing, explicit } = args;
     const def = defaultRecenterRange(curTick, tickLower, tickUpper, tickSpacing, ctx.ref?.tick);
-    const range = { lower: explicit?.lower ?? def.lower, upper: explicit?.upper ?? def.upper };
+    const range = explicit ?? def;
     if (ctx.byOwner) return range;
 
     this.requireOnReference(ctx, range.lower, range.upper, explicit ? "explicit" : "default", tickSpacing);
@@ -390,8 +424,10 @@ export class Writer {
       topUp: b.topUp,
       currency0: b.currency0,
       currency1: b.currency1,
-      tickLower: b.tickLower,
-      tickUpper: b.tickUpper,
+      // A Stable leg shows the range the manager will actually mint at; null when nothing could name it,
+      // and then minLiquidity is 0 — the leg carries no floor, which the agent should see, not guess.
+      tickLower: b.tickLower ?? null,
+      tickUpper: b.tickUpper ?? null,
       sqrtPriceX96: b.sqrtPriceX96,
       amount0Desired: b.leg.amount0Desired,
       amount1Desired: b.leg.amount1Desired,
@@ -429,10 +465,7 @@ export class Writer {
       tickLower: pos.tickLower,
       tickUpper: pos.tickUpper,
       tickSpacing: spacing,
-      explicit:
-        input.newTickLower !== undefined && input.newTickUpper !== undefined
-          ? { lower: input.newTickLower, upper: input.newTickUpper }
-          : undefined,
+      explicit: explicitRange(input.newTickLower, input.newTickUpper, spacing),
     });
 
     const slippageBps = input.slippageBps ?? this.cfg.policy.defaultSlippageBps;
@@ -561,10 +594,7 @@ export class Writer {
       tickLower: pos.tickLower,
       tickUpper: pos.tickUpper,
       tickSpacing: spacing,
-      explicit:
-        input.tickLower !== undefined && input.tickUpper !== undefined
-          ? { lower: input.tickLower, upper: input.tickUpper }
-          : undefined,
+      explicit: explicitRange(input.tickLower, input.tickUpper, spacing),
     });
 
     // The planner refuses moves the contract would revert — above all one that carries nothing the
@@ -776,6 +806,7 @@ export class Writer {
         `tickSpacing must be a positive integer (got ${li.tickSpacing}). Read it from get_manager_config / list_positions rather than guessing.`,
       );
     }
+    const explicit = explicitRange(li.tickLower, li.tickUpper, li.tickSpacing);
     const key: PoolKey = {
       currency0: li.currency0,
       currency1: li.currency1,
@@ -801,25 +832,23 @@ export class Writer {
     // on a multiple of the spacing next to the POOL tick, up to half a spacing — 30 ticks at spacing 60,
     // three times Arbitrum's 10 bps bound — off even when pool and reference agree, so the default range
     // was refused by the manager's `PositionOffReference`. Same builder, same width (200 spacings, give
-    // or take the one the half-grid costs) as recenter and move. A Stable leg's ticks only size the
-    // floor estimate — the manager mints at its fixed range — so they stay on the pool.
-    const band = rangeAroundTick(li.tickSpacing, price.tick);
-    const pinned = li.tickLower !== undefined || li.tickUpper !== undefined;
-    const range =
-      type === "volatile" && !ctx.byOwner
+    // or take the one the half-grid costs) as recenter and move.
+    this.requirePreSwapFits({ preSwap: li.preSwap, liquidity: price.liquidity, sqrtPriceX96: price.sqrtPriceX96, slippageBps, spotToleranceBps });
+
+    if (type === "volatile") {
+      const pinned = explicit !== undefined;
+      const band = rangeAroundTick(li.tickSpacing, price.tick);
+      const range = !ctx.byOwner
         ? this.rangeFor(ctx, {
             curTick: price.tick,
             tickLower: 0,
             tickUpper: 200 * li.tickSpacing,
             tickSpacing: li.tickSpacing,
-            explicit: pinned ? { lower: li.tickLower, upper: li.tickUpper } : undefined,
+            explicit,
           })
-        : { lower: li.tickLower ?? band.tickLower, upper: li.tickUpper ?? band.tickUpper };
-    const tickLower = range.lower;
-    const tickUpper = range.upper;
-    this.requirePreSwapFits({ preSwap: li.preSwap, liquidity: price.liquidity, sqrtPriceX96: price.sqrtPriceX96, slippageBps, spotToleranceBps });
-
-    if (type === "volatile") {
+        : (explicit ?? { lower: band.tickLower, upper: band.tickUpper });
+      const tickLower = range.lower;
+      const tickUpper = range.upper;
       // No explicit salt ⇒ the leg would derive one from the range, and the manager merges by salt
       // alone. Two ways that goes wrong, both because `recenter` keeps a position's salt while moving
       // its range: a position already sitting on this band has a salt the range does not derive (so
@@ -851,8 +880,22 @@ export class Writer {
       return { leg, topUp: !!adopt, currency0: li.currency0, currency1: li.currency1, poolId: price.poolId, tickLower: legLower, tickUpper: legUpper, sqrtPriceX96: price.sqrtPriceX96 };
     }
 
-    // Stable AllocLeg: poolId-keyed, ticks feed only the minLiquidity estimate. A pre-swap mirrors the
-    // UI's allocateRow (drop minLiquidity to 0 since the post-swap split is unknown).
+    // Stable AllocLeg: poolId-keyed. The manager mints at the range fixed for the pool at init and
+    // ignores any other, so the floor is sized on THAT range (the audit's R6) — it used to be sized on a
+    // band around the live tick, which set it above what the real range mints and the add reverted
+    // MinLiquidityNotMet a few ticks off par. Unknown range ⇒ no floor, as in the dApp, not a guessed one.
+    const fixed = await this.reader.stableRange(manager, price.poolId);
+    if (explicit && (!fixed || fixed.tickLower !== explicit.lower || fixed.tickUpper !== explicit.upper)) {
+      throw new PolicyError(
+        "stable_range_fixed",
+        `A Stable manager holds one position per pool at the range fixed when it was created${
+          fixed ? ` (${fixed.tickLower}…${fixed.tickUpper} for this pool)` : ""
+        }, and mints there whatever a leg names. Omit tickLower/tickUpper.`,
+      );
+    }
+    const tickLower = fixed?.tickLower;
+    const tickUpper = fixed?.tickUpper;
+    // A pre-swap mirrors the UI's allocateRow (drop minLiquidity to 0 since the post-swap split is unknown).
     let leg: AllocLeg = planAllocLeg({
       key,
       tickLower,

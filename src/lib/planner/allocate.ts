@@ -177,10 +177,10 @@ export type AllocLeg = {
 
 export type PlanInput = {
   key: PoolKey;
-  // The range the position will be opened at. Optional because a stable manager does not expose the
-  // range it holds its position at (see planner/rangeGuard.ts): with no range there is nothing to
-  // estimate the minted liquidity against, so the floor below is left at zero rather than derived
-  // from a guessed range. Known ranges (a top-up, or reinvest into an existing position) do get one.
+  // The range the position will be opened at. Optional because a caller may not have read the stable
+  // manager's fixed range (`rangeOf` / `UniLens.stableRanges`; the dApp reads it only off an open
+  // position, see planner/rangeGuard.ts): with no range there is nothing to estimate the minted
+  // liquidity against, so the floor below is left at zero rather than derived from a guessed range.
   tickLower?: number;
   tickUpper?: number;
   sqrtPriceX96: bigint; // live pool price (StateView.getSlot0, or the lens's PoolInfo)

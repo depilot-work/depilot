@@ -2,7 +2,7 @@
 name: envelop-mcp-lp
 description: Use for Envelop unisafe (unisafe.envelop.is) Uniswap v4 LP managers — both explaining the product to someone meeting it for the first time (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through the two MCP servers — envelop-mcp-lp (local, holds the operator key; allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and envelop-lp-insight (hosted, no key; position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it) — or installing and connecting either. Trigger on "unisafe", "manager NFT", "what is a manager", "recenter", "allocate", "move liquidity", "claim fees", "reinvest", "LP position", "position history", "which pool pays best", or any envelop-mcp-lp / envelop-lp-insight tool call.
 metadata:
-  version: 4.3.4
+  version: 4.3.5
   audience: agents operating live on-chain LP positions
   server: envelop-mcp-lp (@envelop/mcp-lp)
   package: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
@@ -114,7 +114,8 @@ propose_<op>(chainId, …)  →  show the human the decoded plan  →  execute_<
 ## Choosing what to do
 
 - **allocate** — deploy idle balance into pool legs. Omit ticks to get a band around the live price (an
-  operator's is centred on the oracle reference instead).
+  operator's is centred on the oracle reference instead). A Stable leg takes no ticks: the manager mints at
+  the pool's fixed range, and the plan shows it. Ticks, wherever you pass them, go in pairs.
   Stable-only `from: { stable, amount }` maps to `allocateFrom`.
 - **recenter** (volatile only) — one tx: remove → optional rebalancing swap → re-add at a new range. Omit
   ticks to auto-center on the live price keeping the current width; `autoBalance: true` computes the

@@ -100,15 +100,15 @@ Each leg:
 |---|---|---|
 | `currency0`, `currency1`, `fee`, `tickSpacing` | yes | — |
 | `hooks` | no | zero address |
-| `tickLower`, `tickUpper` | no | a band of ±`tickSpacing * 100` around the spacing-snapped live tick. For an **operator** on a Volatile manager the band is centred on the oracle reference instead (the manager measures an operator's range midpoint against it) and may be one spacing wider to reach it |
+| `tickLower`, `tickUpper` | no | **Volatile:** a band of ±`tickSpacing * 100` around the spacing-snapped live tick. For an **operator** the band is centred on the oracle reference instead (the manager measures an operator's range midpoint against it) and may be one spacing wider to reach it. Both or neither, ordered, multiples of `tickSpacing` — else `invalid_range`. **Stable:** omit them. The manager mints at the range fixed for the pool at creation, which the plan's `tickLower`/`tickUpper` show; other ticks are refused with `stable_range_fixed`. When no read could name that range the plan shows `null` and the leg carries no `minLiquidity` floor |
 | `amount0Desired`, `amount1Desired` | yes | — (raw base units, strings) |
 | `slippageBps` | no | `policy.defaultSlippageBps` (50) |
 | `salt` | no | Volatile only — override the deterministic range salt to open a second position at the same range |
 | `preSwap` | no | `{ zeroForOne, swapAmountIn }` — goes through the oracle guard. One the pool cannot absorb within the leg's price limit (or, for an operator, the oracle's spot bound) is refused with `pre_swap_too_large` |
 
 **`propose_recenter`** (Volatile only) — `chainId`, `manager`, `salt`, `newTickLower?`, `newTickUpper?`,
-`slippageBps?`, `autoBalance?`, `preSwap?`. Pass **both** ticks or neither: supplying just one silently
-falls back to auto-centering on the live price at the current width. `autoBalance` sizes the balancing
+`slippageBps?`, `autoBalance?`, `preSwap?`. Pass **both** ticks or neither: one alone is refused with
+`invalid_range`, as are unordered or off-grid ticks. `autoBalance` sizes the balancing
 swap under the leg's price limit and, for an operator, under the oracle's spot bound; when it had to cut
 the swap the plan says `swapClamped: true` — the new range is only partly rebalanced, and another
 recenter finishes the job. `propose_move` reports the same flag.

@@ -72,6 +72,58 @@ export class Reader {
     return positions.find((p) => p.salt.toLowerCase() === s);
   }
 
+  /**
+   * The range a Stable manager mints `poolId` at — fixed at `initialize`, one per pool, whatever ticks a
+   * leg names (the audit's R6).
+   *
+   * Three sources, most general first. `UniLens.stableRanges` answers for every configured pool in one
+   * call, so a pool with no position yet is covered too. `rangeOf` is the public mapping behind it,
+   * read directly for a lens that lacks the call. An open position is the last resort — for a Stable
+   * manager its salt IS the poolId, so it carries the very range. None of them ⇒ `undefined`: the leg
+   * then goes out with no liquidity floor, like the dApp's, rather than one sized against a guess
+   * (a guessed ±100-spacing band set the floor above what the real range mints and the add reverted
+   * MinLiquidityNotMet).
+   *
+   * A 0/0 answer is the mapping's default for a pool the manager does not know — not a range.
+   */
+  async stableRange(manager: Address, poolId: Hex): Promise<{ tickLower: number; tickUpper: number; source: "lens" | "rangeOf" | "position" } | undefined> {
+    const id = poolId.toLowerCase();
+    const real = (lo: number, hi: number) => Number(lo) < Number(hi);
+    const lens = this.addrs.lens;
+    if (lens) {
+      try {
+        const ranges = (await this.client.readContract({
+          address: lens,
+          abi: UniLensAbi,
+          functionName: "stableRanges",
+          args: [manager],
+        })) as readonly { poolId: Hex; tickLower: number; tickUpper: number }[];
+        const r = ranges.find((x) => x.poolId.toLowerCase() === id);
+        if (r && real(r.tickLower, r.tickUpper)) return { tickLower: Number(r.tickLower), tickUpper: Number(r.tickUpper), source: "lens" };
+      } catch {
+        // an older lens, or a manager that is not Stable — fall through
+      }
+    }
+    try {
+      const [lo, hi] = (await this.client.readContract({
+        address: manager,
+        abi: StableLPManagerAbi,
+        functionName: "rangeOf",
+        args: [poolId],
+      })) as readonly [number, number];
+      if (real(lo, hi)) return { tickLower: Number(lo), tickUpper: Number(hi), source: "rangeOf" };
+    } catch {
+      // an old clone without the getter — fall through
+    }
+    try {
+      const pos = (await this.portfolio(manager)).find((p) => p.salt.toLowerCase() === id && p.liquidity > 0n);
+      if (pos && real(pos.tickLower, pos.tickUpper)) return { tickLower: pos.tickLower, tickUpper: pos.tickUpper, source: "position" };
+    } catch {
+      // nothing left to ask
+    }
+    return undefined;
+  }
+
   // Live pool price via StateView.getSlot0(poolId). hasSource=false when the chain has no StateView.
   //
   // Active liquidity rides along because every caller that sizes a pre-swap needs it: it is the only

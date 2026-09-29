@@ -476,7 +476,7 @@ async function main() {
     "propose_allocate",
     {
       title: "Propose an allocate",
-      description: "Build + simulate an allocate (Stable or Volatile). Deploys idle balance into per-pool legs. Amounts are RAW base units (strings); ticks default to a band around the live price (an operator's Volatile band is centred on the oracle reference, which the manager measures it against). Set `from` (Stable only) for allocateFrom(stable, amount, legs). Returns a decoded plan + intentId; call execute_allocate to broadcast.",
+      description: "Build + simulate an allocate (Stable or Volatile). Deploys idle balance into per-pool legs. Amounts are RAW base units (strings); Volatile ticks are both-or-neither and default to a band around the live price (an operator's band is centred on the oracle reference, which the manager measures it against); a Stable leg takes no ticks — the manager mints at the pool's fixed range, which the plan shows. Set `from` (Stable only) for allocateFrom(stable, amount, legs). Returns a decoded plan + intentId; call execute_allocate to broadcast.",
       inputSchema: {
         chainId: zChainId,
         manager: zAddress,
