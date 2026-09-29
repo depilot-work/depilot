@@ -43,7 +43,7 @@ export function RecenterModal({
   isOwner: boolean;
   onRecentered: () => void;
 }) {
-  const { recenter, isPending, isConfirming, isConfirmed, error, reverted, receiptError, hash, reset } = useRecenter(
+  const { recenter, isPending, isSimulating, isConfirming, isConfirmed, error, reverted, receiptError, hash, reset } = useRecenter(
     manager,
     chainId,
   );
@@ -252,7 +252,7 @@ export function RecenterModal({
           disabled={!preview || busy || operatorBlocked}
           onClick={() => preview && recenter(preview.params)}
         >
-          {isPending ? "Confirm in wallet…" : isConfirming ? "Recentering…" : "Recenter"}
+          {isSimulating ? "Checking…" : isPending ? "Confirm in wallet…" : isConfirming ? "Recentering…" : "Recenter"}
         </button>
       </div>
     </Modal>

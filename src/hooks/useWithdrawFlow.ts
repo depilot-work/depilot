@@ -90,8 +90,11 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
       hashesRef.current = [];
       return;
     }
-    if (s.kind === "idle" && "items" in plan) idleHook.withdrawIdleBatch(plan.items!, plan.recipient!);
-    else if ("params" in plan) posHook.withdraw(plan.params!);
+    // Each write simulates before it asks the wallet (audit 2026-09 R7). A step that would revert
+    // never reaches the signature: its reason lands in that hook's `error`, and the abort effect below
+    // stops the sequence exactly as it does for a rejected signature.
+    if (s.kind === "idle" && "items" in plan) await idleHook.withdrawIdleBatch(plan.items!, plan.recipient!);
+    else if ("params" in plan) await posHook.withdraw(plan.params!);
   }
   function startSteps(s: WithdrawSeqStep[], evt: WithdrawEvt) {
     if (!s.length) return;

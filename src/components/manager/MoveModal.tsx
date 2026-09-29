@@ -48,7 +48,7 @@ export function MoveModal({
   isOwner: boolean;
   onMoved: () => void;
 }) {
-  const { move, isPending, isConfirming, isConfirmed, error, reverted, receiptError, hash, reset } = useMove(manager, chainId);
+  const { move, isPending, isSimulating, isConfirming, isConfirmed, error, reverted, receiptError, hash, reset } = useMove(manager, chainId);
   const [toPoolId, setToPoolId] = useState<string>("");
   const [lower, setLower] = useState(0);
   const [upper, setUpper] = useState(0);
@@ -365,7 +365,7 @@ export function MoveModal({
         <TxFeedback status={{ error, reverted, receiptError, hash }} what="the move" chainId={chainId} />
 
         <button className="btn-accent w-full" disabled={!plan || busy || operatorBlocked} onClick={() => plan && move(plan)}>
-          {isPending ? "Confirm in wallet…" : isConfirming ? "Moving…" : "Move liquidity"}
+          {isSimulating ? "Checking…" : isPending ? "Confirm in wallet…" : isConfirming ? "Moving…" : "Move liquidity"}
         </button>
       </div>
     </Modal>

@@ -41,7 +41,7 @@ export function ClaimFeesModal({
   protocolFeeBps: number;
   advanced: boolean;
   /** The fee write's status — pending/confirming for the button, the rest for `TxFeedback`. */
-  tx: TxFeedbackStatus & { isPending: boolean; isConfirming: boolean };
+  tx: TxFeedbackStatus & { isPending: boolean; isConfirming: boolean; isSimulating?: boolean };
   /** What did not happen if it reverted: "collecting fees" or "the reinvest". */
   what: string;
   chainId: number;
@@ -159,17 +159,20 @@ export function ClaimFeesModal({
             disabled={confirmDisabled}
             onClick={() => onConfirm(mode, slippageValid ? slippageBps : 50)}
           >
-            {/* Two different waits: the wallet has not signed yet, or the chain has not mined yet. One
-                label for both told a user staring at a confirmed wallet prompt to confirm it again. */}
-            {tx.isPending
-              ? "Confirm in wallet…"
-              : tx.isConfirming
-                ? mode === "collect"
-                  ? "Collecting…"
-                  : "Reinvesting…"
-                : mode === "collect"
-                  ? "Collect fees"
-                  : "Reinvest"}
+            {/* Different waits: the simulation, the wallet has not signed yet, or the chain has not mined
+                yet. One label for both told a user staring at a confirmed wallet prompt to confirm it
+                again. */}
+            {tx.isSimulating
+              ? "Checking…"
+              : tx.isPending
+                ? "Confirm in wallet…"
+                : tx.isConfirming
+                  ? mode === "collect"
+                    ? "Collecting…"
+                    : "Reinvesting…"
+                  : mode === "collect"
+                    ? "Collect fees"
+                    : "Reinvest"}
           </button>
         </div>
       </div>

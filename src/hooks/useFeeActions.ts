@@ -1,6 +1,6 @@
 "use client";
 
-import type { Address, Hex } from "viem";
+import { encodeFunctionData, type Address, type Hex } from "viem";
 import { useTxStatus } from "@/hooks/useTxStatus";
 import { StableLPManagerAbi, VolatileLPManagerAbi } from "@abi/index";
 import type { AllocLeg } from "@/lib/planner/allocate";
@@ -15,7 +15,7 @@ import type { Product } from "@/lib/product";
 // same selector on both managers; the ABI still follows the product so each call stays type-checked
 // against the contract it is actually sent to.
 export function useFeeActions(manager: Address | undefined, chainId: number | undefined, product: Product | undefined) {
-  const { writeContract, cid, variables, status } = useTxStatus(chainId);
+  const { writeContract, guard, cid, variables, status } = useTxStatus(chainId);
 
   function claimFees(salt: Hex) {
     if (!manager || !product) return;
@@ -26,10 +26,16 @@ export function useFeeActions(manager: Address | undefined, chainId: number | un
     }
   }
 
-  function reinvest(leg: AllocLeg) {
+  // Reinvest is simulated first (`guard`, audit 2026-09 R7): it re-adds liquidity with a
+  // `minLiquidity` and, for an operator, an oracle-checked pre-swap — the reverts a wallet cannot name.
+  // Claim is not: it only moves the position's own fees to idle and has no guard to trip.
+  async function reinvest(leg: AllocLeg) {
     // VolatileLPManager has no reinvest: sending the Stable selector there would only revert.
     if (!manager || product !== "stable") return;
-    writeContract({ abi: StableLPManagerAbi, address: manager, functionName: "reinvest", args: [leg], chainId: cid });
+    const args = [leg] as const;
+    const data = encodeFunctionData({ abi: StableLPManagerAbi, functionName: "reinvest", args });
+    if (!(await guard(manager, data))) return;
+    writeContract({ abi: StableLPManagerAbi, address: manager, functionName: "reinvest", args, chainId: cid });
   }
 
   return {

@@ -320,7 +320,7 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
           </div>
         </div>
         <button className="btn-accent ml-auto" disabled={!submittable} onClick={execute}>
-          {flow.isPending ? "Confirm in wallet…" : flow.isConfirming ? "Allocating…" : `Execute · ${legs.length} position${legs.length === 1 ? "" : "s"}`}
+          {flow.isSimulating ? "Checking…" : flow.isPending ? "Confirm in wallet…" : flow.isConfirming ? "Allocating…" : `Execute · ${legs.length} position${legs.length === 1 ? "" : "s"}`}
         </button>
       </div>
       </>

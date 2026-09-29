@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { usePublicClient, useWriteContract } from "wagmi";
 import { WaitForTransactionReceiptTimeoutError, type Hash, type TransactionReceipt } from "viem";
 import type { SupportedChainId } from "@config/chains";
+import { usePreflight } from "@/hooks/usePreflight";
 
 /** How long to wait for a receipt before saying "could not confirm" instead of spinning forever.
  *  Generous on purpose: a slow block on mainnet is not a failure, and giving up only changes what the
@@ -67,23 +68,45 @@ export function useReceipt(hash: Hash | undefined, chainId?: number) {
  * viem's argument type-checking, and these calls encode transactions that move funds. So callers keep
  * their own fully-typed `writeContract({ abi: StableLPManagerAbi, functionName: "allocate", ... })`
  * and spread `status` into whatever else they return.
+ *
+ * `guard(to, data)` is the pre-simulation (usePreflight): the caller encodes the same call with
+ * `encodeFunctionData` — typed against the ABI there too — and writes only when it resolves true:
+ *
+ *   const data = encodeFunctionData({ abi, functionName: "recenter", args });
+ *   if (!(await guard(manager, data))) return;
+ *   writeContract({ abi, address: manager, functionName: "recenter", args, chainId: cid });
+ *
+ * It lives here rather than in each hook because the merge it needs — its error ahead of the write's,
+ * its wait inside `isPending`, one `reset` for both — was copied word for word into every hook that
+ * simulated, and each new one was a chance to get it wrong (audit 2026-09 R7). Hooks that never call
+ * `guard` pay nothing but an unused `useAccount`.
  */
 export function useTxStatus(chainId?: number) {
   const cid = chainId as SupportedChainId | undefined;
   const { writeContract, data: hash, isPending, error, reset, variables } = useWriteContract();
   const { receipt, isConfirming, isConfirmed, reverted, receiptError } = useReceipt(hash, chainId);
+  const pre = usePreflight(cid);
 
   return {
     /** Pass the ABI/functionName/args at the call site so they stay type-checked against the ABI. */
     writeContract,
     /** The chain id, already narrowed for wagmi. */
     cid,
+    /** Simulate `data` against `to` from the connected account; true = go ahead and write. Fails
+     *  open (true) when there is no client or account to simulate with — the wallet still checks. */
+    guard: pre.preflight,
     /** What the last write was called with — `useFeeActions` uses it to tell claim from reinvest. */
     variables,
     receipt,
     status: {
       hash,
-      isPending,
+      /** Busy before anything is mined: simulating OR waiting for the signature. One flag on purpose —
+       *  every button already disables on it, and a click during the simulation must not start a
+       *  second one. */
+      isPending: isPending || pre.simulating,
+      /** The pre-simulation alone, for a "Checking…" label instead of "Confirm in wallet…" while the
+       *  wallet has not even been asked yet. */
+      isSimulating: pre.simulating,
       isConfirming,
       /** Mined AND succeeded. A reverted transaction is never confirmed. */
       isConfirmed,
@@ -93,8 +116,12 @@ export function useTxStatus(chainId?: number) {
       /** Sent, but the receipt could not be read. Neither confirmed nor reverted: a step machine must
        *  stop on it too, or it waits forever. */
       receiptError,
-      error,
-      reset,
+      /** A failed simulation first: it is newer than anything the last write left behind. */
+      error: pre.error ?? error,
+      reset: () => {
+        pre.clear();
+        reset();
+      },
     },
   };
 }

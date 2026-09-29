@@ -82,6 +82,9 @@ vi.mock("wagmi", () => ({
     variables: undefined,
   }),
   usePublicClient: () => publicClient,
+  // No account: `guard` is not exercised here (writeGuards.test.tsx covers it), and without one it
+  // stays out of the way.
+  useAccount: () => ({ address: undefined }),
 }));
 
 const { useTxStatus, retryReceipt } = await import("./useTxStatus");

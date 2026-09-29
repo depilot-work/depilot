@@ -144,7 +144,7 @@ export function VolatileAllocate({
   const over = plan.over;
 
   const tx = useVolatileAllocate(manager, chainId);
-  const { allocate, isPending, isConfirming, isConfirmed, hash, error, reverted, reset } = tx;
+  const { allocate, isPending, isSimulating, isConfirming, isConfirmed, hash, error, reverted, reset } = tx;
   useOnConfirmed(isConfirmed, () => router.push(base));
   const busy = isPending || isConfirming;
   const submittable = plan.legs.length > 0 && over.length === 0 && plan.dupSalts.length === 0 && !busy;
@@ -329,11 +329,13 @@ export function VolatileAllocate({
           </div>
         </div>
         <button className="btn-accent ml-auto" disabled={!submittable} onClick={() => allocate(plan.legs)}>
-          {isPending
-            ? "Confirm in wallet…"
-            : isConfirming
-              ? "Allocating…"
-              : `Allocate · ${plan.legs.length} position${plan.legs.length === 1 ? "" : "s"}`}
+          {isSimulating
+            ? "Checking…"
+            : isPending
+              ? "Confirm in wallet…"
+              : isConfirming
+                ? "Allocating…"
+                : `Allocate · ${plan.legs.length} position${plan.legs.length === 1 ? "" : "s"}`}
         </button>
       </div>
 

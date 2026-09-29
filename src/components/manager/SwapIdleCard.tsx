@@ -192,7 +192,7 @@ export function SwapIdleCard({
           hook.withdraw(plan.params);
         }}
       >
-        {hook.isPending ? "Confirm in wallet…" : hook.isConfirming ? "Converting…" : "Convert"}
+        {hook.isSimulating ? "Checking…" : hook.isPending ? "Confirm in wallet…" : hook.isConfirming ? "Converting…" : "Convert"}
       </button>
 
       <details className="text-[11.5px] text-tx3">
