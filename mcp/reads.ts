@@ -4,7 +4,7 @@ import { UniLensAbi, StableLPManagerAbi, ChainlinkPriceOracleAbi } from "@abi/in
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 import { StateViewAbi } from "@/lib/abi/stateView";
 import { AggregatorV3Abi } from "@/lib/abi/aggregatorV3";
-import { referenceTick, type FeedPrice } from "@/lib/oracleReference";
+import { oracleReferenceFromStatus, pairFeeds, type FeedRound, type OracleReference, type OracleStatusView } from "@/lib/oracleReference";
 import type { ChainAddresses } from "./addresses.js";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { stablecoinsFor } from "@config/stablecoins";
@@ -258,43 +258,48 @@ export class Reader {
    * but a total one: `checkOp` returns "no opinion", which an operator's call reads as a refusal, so
    * the operator can do nothing in that pool at all until the owner wires a feed.
    */
-  async oracleReference(manager: Address, key: PoolKey) {
+  async oracleReference(manager: Address, key: PoolKey): Promise<OracleReference & { oracle: Address }> {
     const st = await this.oracleStatus(manager);
-    // The direct-read fallback in `oracleStatus` carries no feeds at all (it runs against contracts
-    // that predate the lens call). No feeds ⇒ no reference, which is the honest answer, not an empty one.
-    const feeds = ("feeds" in st ? st.feeds : undefined) ?? [];
-    const feedFor = (c: Address) =>
-      feeds.find((f) => f.currency.toLowerCase() === c.toLowerCase() && f.aggregator !== ZERO_ADDRESS);
-    const f0 = feedFor(key.currency0);
-    const f1 = feedFor(key.currency1);
-    const missing = [
-      ...(f0 ? [] : [key.currency0]),
-      ...(f1 ? [] : [key.currency1]),
-    ];
-    const maxMidOffsetBps = "maxMidOffsetBps" in st ? st.maxMidOffsetBps : undefined;
-    // The two other bounds an operator's operation is measured against, carried with the reference so
-    // a caller that has one has all three: the spot bound caps an operator's pre-swap (the price after
-    // it is what the add is checked on), the swap bound is what the swap itself executes against.
-    // Absent on the direct-read fallback, which runs against contracts that predate them.
-    const maxSpotDeviationBps = "maxSpotDeviationBps" in st ? st.maxSpotDeviationBps : undefined;
-    const maxDeviationBps = st.maxDeviationBps ?? undefined;
-    const bounds = { maxMidOffsetBps, maxSpotDeviationBps, maxDeviationBps };
-    if (!f0 || !f1) return { tick: undefined, missing, ...bounds, oracle: st.oracle };
+    // The direct-read fallback in `oracleStatus` carries no feeds and none of the add-side bounds (it
+    // runs against contracts that predate the lens call). No feeds ⇒ no reference, which is the honest
+    // answer, not an empty one; what it all MEANS is decided in `oracleReferenceFromStatus`, the same
+    // function the dApp's hook uses (the audit's M5 — the two copies had drifted).
+    const view: OracleStatusView = {
+      oracle: st.oracle,
+      maxDeviationBps: st.maxDeviationBps,
+      maxSpotDeviationBps: "maxSpotDeviationBps" in st ? st.maxSpotDeviationBps : undefined,
+      maxMidOffsetBps: "maxMidOffsetBps" in st ? st.maxMidOffsetBps : undefined,
+      feeds: "feeds" in st ? st.feeds : [],
+    };
+    const { f0, f1 } = pairFeeds(view, key.currency0, key.currency1);
 
-    const read = async (f: { aggregator: Address; feedDecimals: number; tokenDecimals: number }) => {
+    const read = async (f: { aggregator: string } | undefined): Promise<FeedRound | undefined> => {
+      if (!f) return undefined;
       try {
         const r = (await this.client.readContract({
-          address: f.aggregator,
+          address: f.aggregator as Address,
           abi: AggregatorV3Abi,
           functionName: "latestRoundData",
         })) as readonly [bigint, bigint, bigint, bigint, bigint];
-        return { answer: r[1], feedDecimals: f.feedDecimals, tokenDecimals: f.tokenDecimals } satisfies FeedPrice;
+        return { answer: r[1], updatedAt: r[3] };
       } catch {
         // A feed that cannot be read is the same as one that is not there: no reference, no centring.
         return undefined;
       }
     };
-    const [p0, p1] = await Promise.all([read(f0), read(f1)]);
-    return { tick: referenceTick(p0, p1), missing, ...bounds, oracle: st.oracle };
+    // Chain time is what the oracle measures a feed's age against. A block that cannot be read leaves
+    // the age unjudged rather than refusing the operator on a guess — the simulation still says it.
+    const now = async () => {
+      if (!f0 || !f1) return undefined;
+      try {
+        return (await this.client.getBlock()).timestamp;
+      } catch {
+        return undefined;
+      }
+    };
+    const [r0, r1, ts] = await Promise.all([read(f0), read(f1), now()]);
+    const ref = oracleReferenceFromStatus({ status: view, currency0: key.currency0, currency1: key.currency1, rounds: [r0, r1], now: ts });
+    // `oracle` is reported even when unwired (the zero address), so a refusal can name what it read.
+    return { ...ref, oracle: st.oracle };
   }
 }

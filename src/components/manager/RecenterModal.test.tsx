@@ -28,7 +28,8 @@ vi.mock("@/hooks/useOnConfirmed", () => ({ useOnConfirmed: () => {} }));
 vi.mock("@/hooks/useOracleReference", () => ({ useOracleReference: () => hooks.ref }));
 
 const ORACLE = "0x00000000000000000000000000000000000000aa" as Address;
-const READY = { tick: 0, maxMidOffsetBps: 50, maxSpotDeviationBps: 50, oracle: ORACLE, isLoading: false };
+// `tickExact` is what verdicts are measured against since task_145; the hook always returns both.
+const READY = { tick: 0, tickExact: 0, maxMidOffsetBps: 50, maxSpotDeviationBps: 50, oracle: ORACLE, isLoading: false };
 
 // All token0 at a 1:1 price into a symmetric range: the modal plans a large token0 → token1 swap.
 const position = positionView({
@@ -126,9 +127,32 @@ describe("RecenterModal — operator", () => {
 
   // R9, the part this modal can see: the pool already sits past the spot bound before the swap.
   it("warns when the pool already trades outside the spot bound", () => {
-    hooks.ref = { ...READY, tick: -200 };
+    hooks.ref = { ...READY, tick: -200, tickExact: -200 };
     renderModal({ isOwner: false });
     expect(screen.getByText(/bps\s+above\s+the oracle reference/)).toBeTruthy();
+  });
+
+  // task_145 (U6): a feed past its heartbeat makes the oracle decline, and the operator's call fails
+  // closed as OperatorSwapUnverified. Known before the wallet opens, so the button waits.
+  it("blocks while a feed is stale, and says why", () => {
+    hooks.ref = { ...READY, stale: true };
+    renderModal({ isOwner: false });
+    expect(screen.getByText(/has not updated within its heartbeat/)).toBeTruthy();
+    expect(cta().disabled).toBe(true);
+  });
+
+  // task_145 (U6): the swap's own oracle check counts the fee. A warning, not a block.
+  it("warns when the balancing swap reaches the oracle's maxDeviationBps, for an operator only", () => {
+    hooks.ref = { ...READY, maxDeviationBps: 30 }; // a 0.3 % pool: the fee alone is the budget
+    renderModal({ isOwner: false, poolLiquidity: 10n ** 24n });
+    expect(screen.getByText(/likely reject it with\s+PriceOutOfBounds/)).toBeTruthy();
+    expect(cta().disabled).toBe(false);
+  });
+
+  it("does not warn at the deployed 100 bps budget in a deep 0.3 % pool", () => {
+    hooks.ref = { ...READY, maxDeviationBps: 100 };
+    renderModal({ isOwner: false, poolLiquidity: 10n ** 24n });
+    expect(screen.queryByText(/PriceOutOfBounds/)).toBeNull();
   });
 
   // R8: the reference arriving after the modal opened re-seeds the range (deliberately) but must not

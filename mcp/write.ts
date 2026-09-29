@@ -24,11 +24,11 @@ import {
   positionOnRange,
   type VolatileAllocLeg,
 } from "@/lib/planner/volatileAllocate";
-import { maxPreSwapIn, preSwapLimit } from "@/lib/planner/spotGuard";
+import { maxPreSwapIn, preSwapLimit, swapOverOracleBudget } from "@/lib/planner/spotGuard";
 import { marginalPriceMoveBps } from "@/lib/planner/priceBand";
 import { MoveRefused, planMove } from "@/lib/planner/move";
 import { sharesCurrency } from "@/lib/planner/currency";
-import { rangeOffReference, spotOffsetBps } from "@/lib/oracleReference";
+import { rangeOffReference, spotOffsetBps, sqrtPriceTick } from "@/lib/oracleReference";
 import {
   defaultRecenterRange,
   planRecenter,
@@ -171,6 +171,8 @@ type BuiltLeg = {
   tickLower: number | undefined;
   tickUpper: number | undefined;
   sqrtPriceX96: bigint;
+  /** swapWarning's text for this leg, when it has one. */
+  warning?: string;
 };
 
 export class Writer {
@@ -254,6 +256,15 @@ export class Writer {
         `The manager's price oracle (${ref.oracle}) has no feed for ${ref.missing.join(" and ")}, so it returns no opinion for this pool and an operator's swap or add fails closed. The manager's owner sets one with setFeed; until then only the owner can operate in this pool.`,
       );
     }
+    // The same "no opinion", for a while rather than for good: the oracle's `_read` declines an answer
+    // older than the feed's heartbeat, and the operator's call fails closed as OperatorSwapUnverified —
+    // a revert that names nothing (the audit's U6). Chain time, so a skewed local clock cannot flip it.
+    if (ref.stale?.length) {
+      throw new PolicyError(
+        "operator_oracle_stale",
+        `The oracle's feed for ${ref.stale.join(" and ")} has not updated within its heartbeat, so the oracle returns no opinion for this pool and an operator's swap or add fails closed (OperatorSwapUnverified). Retry once the feed updates — Chainlink writes a round at least once per heartbeat; the manager's owner is not gated.`,
+      );
+    }
     return { byOwner: false, ref };
   }
 
@@ -278,7 +289,7 @@ export class Writer {
       tickSpacing: number;
       explicit?: { lower: number; upper: number };
     },
-  ): { lower: number; upper: number; spotToleranceBps?: number } {
+  ): { lower: number; upper: number; spotToleranceBps?: number; spotReferenceTick?: number } {
     const { curTick, tickLower, tickUpper, tickSpacing, explicit } = args;
     const def = defaultRecenterRange(curTick, tickLower, tickUpper, tickSpacing, ctx.ref?.tick);
     const range = explicit ?? def;
@@ -289,7 +300,8 @@ export class Writer {
     // operator's operation against, and the pre-swap has to be sized under it (the audit's R4 — this
     // server never passed it, so every operator recenter or move with autoBalance in a thin pool
     // reverted SpotPriceOutOfBounds on its own swap).
-    return { ...range, spotToleranceBps: ctx.ref.maxSpotDeviationBps };
+    // With the reference it is measured from, so the budget counts where the pool already sits (R9).
+    return { ...range, spotToleranceBps: ctx.ref.maxSpotDeviationBps, spotReferenceTick: ctx.ref.tickExact ?? ctx.ref.tick };
   }
 
   /**
@@ -337,8 +349,9 @@ export class Writer {
   ) {
     if (ctx.byOwner) return;
     const { tick, maxSpotDeviationBps } = ctx.ref;
-    if (tick === undefined || maxSpotDeviationBps === undefined) return;
-    const off = spotOffsetBps(poolTick, tick);
+    const reference = ctx.ref.tickExact ?? tick;
+    if (reference === undefined || maxSpotDeviationBps === undefined) return;
+    const off = spotOffsetBps(poolTick, reference);
     if (Math.abs(off) <= maxSpotDeviationBps) return;
     // Above the reference the price has to come down, which token0 in does; below, token1 in.
     if (preSwap && preSwap.swapAmountIn > 0n && preSwap.zeroForOne === off > 0) return;
@@ -364,25 +377,65 @@ export class Writer {
     sqrtPriceX96: bigint;
     slippageBps: number;
     spotToleranceBps?: number;
+    spotReferenceTick?: number;
   }) {
-    const { preSwap, liquidity, sqrtPriceX96, slippageBps, spotToleranceBps } = args;
+    const { preSwap, liquidity, sqrtPriceX96, slippageBps, spotToleranceBps, spotReferenceTick } = args;
     if (!preSwap || preSwap.swapAmountIn <= 0n) return;
-    const hard = (toleranceBps: number) =>
-      maxPreSwapIn({ liquidity, sqrtPriceX96, zeroForOne: preSwap.zeroForOne, toleranceBps, use: 1 });
+    const hard = (toleranceBps: number, offsetBps?: number) =>
+      maxPreSwapIn({ liquidity, sqrtPriceX96, zeroForOne: preSwap.zeroForOne, toleranceBps, use: 1, offsetBps, marginBps: 0 });
     const priceEdge = hard(marginalPriceMoveBps(slippageBps));
-    const spotEdge = spotToleranceBps !== undefined ? hard(spotToleranceBps) : undefined;
+    // The spot edge is directional when the reference is known (R9): measured from where the pool sits
+    // against it, not from the pool's own price.
+    const poolTick = sqrtPriceTick(sqrtPriceX96);
+    const offsetBps = spotReferenceTick !== undefined && poolTick !== undefined ? spotOffsetBps(poolTick, spotReferenceTick) : undefined;
+    const spotEdge = spotToleranceBps !== undefined ? hard(spotToleranceBps, offsetBps) : undefined;
     const over = [
       priceEdge !== undefined && preSwap.swapAmountIn > priceEdge ? `its own price limit (${slippageBps} bps of √P)` : undefined,
       spotEdge !== undefined && preSwap.swapAmountIn > spotEdge ? `the oracle's ${spotToleranceBps} bps spot bound for an operator's add` : undefined,
     ].filter(Boolean);
     if (!over.length) return;
-    const fits = preSwapLimit({ liquidity, sqrtPriceX96, zeroForOne: preSwap.zeroForOne, priceLimitBps: slippageBps, spotToleranceBps });
+    const fits = preSwapLimit({
+      liquidity,
+      sqrtPriceX96,
+      zeroForOne: preSwap.zeroForOne,
+      priceLimitBps: slippageBps,
+      spotToleranceBps,
+      spotReferenceTick,
+    });
     throw new PolicyError(
       "pre_swap_too_large",
       `A pre-swap of ${preSwap.swapAmountIn} moves this pool (active liquidity ${liquidity}) past ${over.join(" and ")}, so the transaction would revert. Swap at most ${fits ?? 0n} here and deploy the rest in a later operation${
         spotEdge !== undefined ? "" : ", or raise slippageBps"
       }.`,
     );
+  }
+
+  /**
+   * A warning, not a refusal, when an operator's pre-swap is expected to realize past the oracle's
+   * `maxDeviationBps` below fair value — fee, impact and the pool's own offset from the reference
+   * together (the audit's U6). On a 1% pool the fee alone is the whole 100 bps budget. The simulation
+   * already refuses what reverts at this block; the estimate is deliberately a little conservative, so
+   * this names the swap that passed now but sits on the edge, where one block of drift fails it.
+   */
+  private swapWarning(
+    ctx: OperatorContext,
+    a: {
+      feePips: number;
+      sqrtPriceX96: bigint;
+      swap: { zeroForOne: boolean; swapAmountIn: bigint } | undefined;
+      liquidity: bigint | undefined;
+      slippageBps: number;
+      where?: string;
+    },
+  ): string | undefined {
+    if (ctx.byOwner) return undefined;
+    const bps = swapOverOracleBudget({
+      ...a,
+      referenceTick: ctx.ref.tickExact ?? ctx.ref.tick,
+      maxDeviationBps: ctx.ref.maxDeviationBps,
+    });
+    if (bps === undefined) return undefined;
+    return `The pre-swap${a.where ? ` ${a.where}` : ""} is expected to realize ~${bps.toFixed(0)} bps below the oracle's fair price (pool fee, price impact and the pool's offset from the reference), and an operator's swap may give up at most ${ctx.ref.maxDeviationBps} bps — it may revert PriceOutOfBounds by the time it lands. A smaller swap leaves more room; the fee does not shrink with it.`;
   }
 
   // ---- propose_allocate (stable & volatile) ----
@@ -458,7 +511,15 @@ export class Writer {
       swapPriceLimit: b.leg.swapPriceLimit,
     }));
 
-    return this.finalize(entry, "allocate", functionName, args, spend, { legs: summaryLegs, from: input.from ?? null });
+    return this.finalize(
+      entry,
+      "allocate",
+      functionName,
+      args,
+      spend,
+      { legs: summaryLegs, from: input.from ?? null },
+      built.flatMap((b) => (b.warning ? [b.warning] : [])),
+    );
   }
 
   // ---- propose_recenter (volatile only) ----
@@ -481,7 +542,8 @@ export class Writer {
     const spacing = pos.key.tickSpacing;
     const price = await this.reader.poolPrice(pos.key);
     const curTick = price.hasSource ? price.tick : Math.round((pos.tickLower + pos.tickUpper) / 2);
-    const range = this.rangeFor(await this.operatorContext(input.manager, pos.key), {
+    const ctx = await this.operatorContext(input.manager, pos.key);
+    const range = this.rangeFor(ctx, {
       curTick,
       tickLower: pos.tickLower,
       tickUpper: pos.tickUpper,
@@ -500,7 +562,12 @@ export class Writer {
         // The leg's own swapPriceLimit comes from this same slippage figure, and a pre-swap larger than
         // that bound partially fills — the manager then answers SwapSlippage. An operator's is also
         // checked against the oracle at the price it leaves.
-        { poolLiquidity: price.liquidity, priceLimitBps: slippageBps, spotToleranceBps: range.spotToleranceBps },
+        {
+          poolLiquidity: price.liquidity,
+          priceLimitBps: slippageBps,
+          spotToleranceBps: range.spotToleranceBps,
+          spotReferenceTick: range.spotReferenceTick,
+        },
       );
       if (auto) {
         preSwap = { zeroForOne: auto.zeroForOne, swapAmountIn: auto.swapAmountIn };
@@ -513,6 +580,7 @@ export class Writer {
         sqrtPriceX96: pos.sqrtPriceX96,
         slippageBps,
         spotToleranceBps: range.spotToleranceBps,
+        spotReferenceTick: range.spotReferenceTick,
       });
     }
 
@@ -545,7 +613,15 @@ export class Writer {
       // partly rebalanced, and another recenter (or allocate) finishes the job.
       swapClamped,
       params,
-    });
+    }, [
+      this.swapWarning(ctx, {
+        feePips: pos.key.fee,
+        sqrtPriceX96: pos.sqrtPriceX96,
+        swap: params,
+        liquidity: price.liquidity,
+        slippageBps,
+      }),
+    ].filter((w): w is string => !!w));
   }
 
   // ---- propose_move (volatile only) ----
@@ -612,7 +688,8 @@ export class Writer {
     // Same width, re-centred on the destination — on its price for the owner, on the oracle's reference
     // for an operator. Keeping the width is the closest analogue to what recenter does, and it carries a
     // deliberate choice across the move.
-    const range = this.rangeFor(await this.operatorContext(input.manager, target.key), {
+    const ctx = await this.operatorContext(input.manager, target.key);
+    const range = this.rangeFor(ctx, {
       curTick: price.tick,
       tickLower: pos.tickLower,
       tickUpper: pos.tickUpper,
@@ -629,6 +706,7 @@ export class Writer {
       sqrtPriceX96: price.sqrtPriceX96,
       slippageBps: input.slippageBps ?? this.cfg.policy.defaultSlippageBps,
       spotToleranceBps: range.spotToleranceBps,
+      spotReferenceTick: range.spotReferenceTick,
     });
     let params: ReturnType<typeof planMove>;
     try {
@@ -642,6 +720,7 @@ export class Writer {
           salt: input.toSalt,
           liquidity: price.liquidity,
           spotToleranceBps: range.spotToleranceBps,
+          spotReferenceTick: range.spotReferenceTick,
         },
         {
           liquidity: input.liquidity,
@@ -686,7 +765,15 @@ export class Writer {
       // agent has to be able to see that a "move" carried only part of the position.
       idle: { currency0: pos.key.currency0, amount0: params.idle0, currency1: pos.key.currency1, amount1: params.idle1 },
       params,
-    });
+    }, [
+      this.swapWarning(ctx, {
+        feePips: target.key.fee,
+        sqrtPriceX96: price.sqrtPriceX96,
+        swap: params.add,
+        liquidity: price.liquidity,
+        slippageBps: input.slippageBps ?? this.cfg.policy.defaultSlippageBps,
+      }),
+    ].filter((w): w is string => !!w));
   }
 
   // ---- propose_claim_fees (stable & volatile) ----
@@ -872,15 +959,32 @@ export class Writer {
     // An operator's add is measured against the oracle on both products: the spot price on every add,
     // and on Volatile the range's midpoint as well. The owner's is not measured at all.
     const ctx = await this.operatorContext(manager, key, byOwner);
-    this.requireSpotOnReference(ctx, price.tick, li.preSwap);
+    this.requireSpotOnReference(ctx, sqrtPriceTick(price.sqrtPriceX96) ?? price.tick, li.preSwap);
     const spotToleranceBps = ctx.ref?.maxSpotDeviationBps;
+    const spotReferenceTick = ctx.ref?.tickExact ?? ctx.ref?.tick;
+    const legWarning = (leg: { zeroForOne: boolean; swapAmountIn: bigint }) =>
+      this.swapWarning(ctx, {
+        feePips: key.fee,
+        sqrtPriceX96: price.sqrtPriceX96,
+        swap: leg,
+        liquidity: price.liquidity,
+        slippageBps,
+        where: `in pool ${price.poolId}`,
+      });
     // The owner's default band sits on the pool — the price they trade at. An operator's volatile band
     // is centred on the reference instead (the audit's R5): an even count of spacings puts the midpoint
     // on a multiple of the spacing next to the POOL tick, up to half a spacing — 30 ticks at spacing 60,
     // three times Arbitrum's 10 bps bound — off even when pool and reference agree, so the default range
     // was refused by the manager's `PositionOffReference`. Same builder, same width (200 spacings, give
     // or take the one the half-grid costs) as recenter and move.
-    this.requirePreSwapFits({ preSwap: li.preSwap, liquidity: price.liquidity, sqrtPriceX96: price.sqrtPriceX96, slippageBps, spotToleranceBps });
+    this.requirePreSwapFits({
+      preSwap: li.preSwap,
+      liquidity: price.liquidity,
+      sqrtPriceX96: price.sqrtPriceX96,
+      slippageBps,
+      spotToleranceBps,
+      spotReferenceTick,
+    });
 
     if (type === "volatile") {
       const pinned = explicit !== undefined;
@@ -924,7 +1028,17 @@ export class Writer {
         // agent's pre-swap in a thin pool reverted MinLiquidityNotMet on its own price move.
         poolLiquidity: price.liquidity,
       });
-      return { leg, topUp: !!adopt, currency0: li.currency0, currency1: li.currency1, poolId: price.poolId, tickLower: legLower, tickUpper: legUpper, sqrtPriceX96: price.sqrtPriceX96 };
+      return {
+        leg,
+        topUp: !!adopt,
+        currency0: li.currency0,
+        currency1: li.currency1,
+        poolId: price.poolId,
+        tickLower: legLower,
+        tickUpper: legUpper,
+        sqrtPriceX96: price.sqrtPriceX96,
+        warning: legWarning(leg),
+      };
     }
 
     // Stable AllocLeg: poolId-keyed. The manager mints at the range fixed for the pool at init and
@@ -963,7 +1077,16 @@ export class Writer {
         minLiquidity: 0n,
       };
     }
-    return { leg, currency0: li.currency0, currency1: li.currency1, poolId: price.poolId, tickLower, tickUpper, sqrtPriceX96: price.sqrtPriceX96 };
+    return {
+      leg,
+      currency0: li.currency0,
+      currency1: li.currency1,
+      poolId: price.poolId,
+      tickLower,
+      tickUpper,
+      sqrtPriceX96: price.sqrtPriceX96,
+      warning: legWarning(leg),
+    };
   }
 
   // Simulate (eth_call) + gas estimate. Throws SimulateError with the decoded custom-error name on revert.
@@ -1015,6 +1138,7 @@ export class Writer {
     args: readonly unknown[],
     spend: Map<string, bigint>,
     plan: Record<string, unknown>,
+    planWarnings: string[] = [],
   ) {
     const abi = this.abiFor(entry.type);
     // The block is read BEFORE the simulation, so the TTL counts from a block no later than the state
@@ -1053,9 +1177,13 @@ export class Writer {
       estimatedGas: gas ?? null,
       // The simulation passed but the estimate did not come back. Say so rather than hand over a bare
       // null: execute estimates again before sending, and a revert there is answered as send_reverted.
-      ...(gas === undefined
-        ? { warnings: ["Gas estimate failed although the simulation passed; execute will estimate again before sending."] }
-        : {}),
+      ...(() => {
+        const warnings = [
+          ...planWarnings,
+          ...(gas === undefined ? ["Gas estimate failed although the simulation passed; execute will estimate again before sending."] : []),
+        ];
+        return warnings.length ? { warnings } : {};
+      })(),
       simulated: true,
       createdBlock,
       ttlBlocks: this.cfg.intentTtlBlocks,

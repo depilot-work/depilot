@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, use } from "react";
 import { BackLink } from "@/components/BackLink";
 import { useRouter } from "next/navigation";
 import type { Address } from "viem";
+import { useAccount } from "wagmi";
 
 import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { usePortfolio } from "@/hooks/usePortfolio";
@@ -17,6 +18,7 @@ import { ManagerNav } from "@/components/ManagerNav";
 import { VolatileAllocate } from "@/components/manager/VolatileAllocate";
 import { IdleSummary } from "@/components/manager/IdleSummary";
 import { AllocRow, DisabledPoolRow } from "@/components/manager/AllocRow";
+import { StableOracleNotice } from "@/components/manager/OracleNotices";
 import { AllocResult } from "@/components/manager/AllocResult";
 import { AllocPreview } from "@/components/manager/AllocPreview";
 import { OptimizeChip } from "@/components/ai/OptimizeChip";
@@ -37,6 +39,10 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
   const toast = useToast();
 
   const { data: info } = useManagerInfo(manager, chainId);
+  const { address: account } = useAccount();
+  // Until both are known, treat the caller as the owner — the same default VolatileAllocate takes: the
+  // operator-only notices below cost reads, and guessing "operator" would warn an owner for nothing.
+  const isOwner = !account || !info || account.toLowerCase() === info.owner.toLowerCase();
   const { product } = useProduct(manager, chainId);
   const isVol = product === "volatile";
   const { data: positions } = usePortfolio(manager, chainId);
@@ -246,8 +252,17 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
               return <DisabledPoolRow key={id} pc={pc} chainId={chainId} get={get} sourceSym={get(source as Address).symbol} />;
             }
             return (
+              <div key={`${id}-${source}`} className="space-y-2">
+              <StableOracleNotice
+                manager={manager}
+                chainId={chainId}
+                currency0={pc.key.currency0}
+                currency1={pc.key.currency1}
+                sqrtPriceX96={sqrtPrices[id.toLowerCase()] ?? pc.sqrtPriceX96}
+                isOwner={isOwner}
+                label={`${get(pc.key.currency0).symbol}/${get(pc.key.currency1).symbol}`}
+              />
               <AllocRow
-                key={`${id}-${source}`}
                 pc={pc}
                 poolId={id}
                 chainId={chainId}
@@ -274,6 +289,7 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
                   })
                 }
               />
+              </div>
             );
           })}
         </div>

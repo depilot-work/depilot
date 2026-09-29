@@ -73,3 +73,70 @@ describe("Reader.stableRange", () => {
     expect(await reader.stableRange(MANAGER, POOL)).toBeUndefined();
   });
 });
+
+// Reader.oracleReference — the audit's M5 and U6. The meaning of the reads lives in the shared
+// oracleReferenceFromStatus; what is pinned here is that the Reader feeds it the whole round (the age,
+// not just the answer) and CHAIN time, and drops a feed registered with a zero aggregator.
+describe("Reader.oracleReference", () => {
+  const USDC = "0x1000000000000000000000000000000000000001" as Address;
+  const WETH = "0x2000000000000000000000000000000000000002" as Address;
+  const AGG0 = "0x3000000000000000000000000000000000000003" as Address;
+  const AGG1 = "0x4000000000000000000000000000000000000004" as Address;
+  const ORACLE = "0x6000000000000000000000000000000000000006" as Address;
+  const key = { currency0: USDC, currency1: WETH, fee: 3000, tickSpacing: 60, hooks: "0x0000000000000000000000000000000000000000" as Address };
+  const NOW = 1_800_000_000n;
+
+  function oracleReader(opts: { updatedAt1?: bigint; agg1?: Address; now?: bigint | Error }) {
+    const status = {
+      oracle: ORACLE,
+      isChainlinkLike: true,
+      maxDeviationBps: 100,
+      maxSpotDeviationBps: 50,
+      maxMidOffsetBps: 10,
+      sequencerUptimeFeed: "0x0000000000000000000000000000000000000000",
+      sequencerGracePeriod: 3600,
+      feeds: [
+        { currency: USDC, aggregator: AGG0, heartbeat: 86_400, feedDecimals: 8, tokenDecimals: 6 },
+        { currency: WETH, aggregator: opts.agg1 ?? AGG1, heartbeat: 3600, feedDecimals: 8, tokenDecimals: 18 },
+      ],
+    };
+    const readContract = vi.fn(async ({ functionName, address }: { functionName: string; address: Address }) => {
+      if (functionName === "oracleStatus") return status;
+      if (functionName === "latestRoundData") {
+        return address === AGG0
+          ? [1n, 100_000_000n, 0n, NOW - 60n, 1n] // $1, a minute old
+          : [1n, 300_000_000_000n, 0n, opts.updatedAt1 ?? NOW - 60n, 1n]; // $3000
+      }
+      throw new Error(`unexpected ${functionName}`);
+    });
+    const getBlock = vi.fn(async () => {
+      if (opts.now instanceof Error) throw opts.now;
+      return { timestamp: opts.now ?? NOW };
+    });
+    return new Reader({ readContract, getBlock } as never, 42161, { lens: LENS, fromBlock: 0n });
+  }
+
+  it("carries the reference, all three bounds and no stale feed on fresh answers", async () => {
+    const ref = await oracleReader({}).oracleReference(MANAGER, key);
+    expect(ref).toMatchObject({ missing: [], stale: [], maxDeviationBps: 100, maxSpotDeviationBps: 50, maxMidOffsetBps: 10, oracle: ORACLE });
+    expect(ref.tick).toBe(Math.round(ref.tickExact!));
+  });
+
+  it("names the currency whose feed is past its heartbeat, by chain time", async () => {
+    const ref = await oracleReader({ updatedAt1: NOW - 3601n }).oracleReference(MANAGER, key);
+    expect(ref.stale).toEqual([WETH]);
+    // Still a reference to centre on — just not one the oracle will act on right now.
+    expect(ref.tick).toBeDefined();
+  });
+
+  it("leaves the age unjudged when the block cannot be read", async () => {
+    const ref = await oracleReader({ updatedAt1: NOW - 3601n, now: new Error("rpc down") }).oracleReference(MANAGER, key);
+    expect(ref.stale).toEqual([]);
+  });
+
+  it("treats a zero aggregator as no feed, as the contract does", async () => {
+    const ref = await oracleReader({ agg1: "0x0000000000000000000000000000000000000000" }).oracleReference(MANAGER, key);
+    expect(ref.missing).toEqual([WETH]);
+    expect(ref.tick).toBeUndefined();
+  });
+});

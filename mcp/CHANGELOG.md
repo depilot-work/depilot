@@ -13,6 +13,13 @@
 - `maxAmountPerTx`: recenter counts the principal without adding the swap that sells part of it, and
   move counts the principal the source frees instead of the destination's add plus its swap. A full
   move and a recenter of the same position now weigh the same. Skill 4.3.6.
+- An operator is refused `operator_oracle_stale` while a feed of the pool's pair is past its heartbeat
+  (chain time): the oracle declines to judge then, and the call would revert `OperatorSwapUnverified`.
+- An operator's automatic pre-swap budget counts where the pool already sits against the reference, so
+  a clamped swap no longer lands past the spot bound; a caller's `preSwap` is measured the same way.
+- The range and spot verdicts use the unrounded reference and the contract's own rounding.
+- Proposals warn when an operator's pre-swap is expected to realize past `maxDeviationBps` below fair
+  value (fee, impact, pool offset). Skill 4.3.7.
 
 ## 1.3.1 — the docs stop promising an update that does not happen
 

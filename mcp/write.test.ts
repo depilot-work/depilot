@@ -915,7 +915,14 @@ describe("proposeAllocate centres an operator's new range on the oracle referenc
   function writerFor(opts: {
     owner: Address;
     poolTick: number;
-    ref?: { tick?: number; missing?: Address[]; maxMidOffsetBps?: number; maxSpotDeviationBps?: number };
+    ref?: {
+      tick?: number;
+      missing?: Address[];
+      stale?: Address[];
+      maxMidOffsetBps?: number;
+      maxSpotDeviationBps?: number;
+      maxDeviationBps?: number;
+    };
     positions?: { salt: Hex; tickLower: number; tickUpper: number }[];
   }) {
     const reader = {
@@ -923,8 +930,10 @@ describe("proposeAllocate centres an operator's new range on the oracle referenc
       oracleReference: vi.fn(async () => ({
         tick: opts.ref?.tick,
         missing: opts.ref?.missing ?? [],
+        stale: opts.ref?.stale ?? [],
         maxMidOffsetBps: opts.ref?.maxMidOffsetBps ?? 10,
         maxSpotDeviationBps: opts.ref?.maxSpotDeviationBps ?? 50,
+        maxDeviationBps: opts.ref?.maxDeviationBps,
         oracle: "0x000000000000000000000000000000000000dead" as Address,
       })),
       portfolio: async () =>
@@ -932,9 +941,12 @@ describe("proposeAllocate centres an operator's new range on the oracle referenc
           ...p, key: KEY, liquidity: 1_000_000n, openedAt: 0n, sqrtPriceX96: 1n << 96n,
           amount0: 1n, amount1: 1n, fees0: 0n, fees1: 0n,
         })),
+      // The price agrees with the tick: the spot check reads √P itself now (task_145), not the floored
+      // slot0 tick, and this fixture used to pair every tick with price 1.
       poolPrice: async () => ({
-        poolId: poolIdOf(KEY), hasSource: true as const, sqrtPriceX96: 1n << 96n, tick: opts.poolTick, lpFee: 3000, liquidity: 10n ** 18n,
-      }),      // A Stable leg's range is the pool's fixed one; these tests are about the spot check, not the floor.
+        poolId: poolIdOf(KEY), hasSource: true as const, sqrtPriceX96: getSqrtRatioAtTick(opts.poolTick), tick: opts.poolTick, lpFee: 3000, liquidity: 10n ** 18n,
+      }),
+      // A Stable leg's range is the pool's fixed one; these tests are about the spot check, not the floor.
       stableRange: async () => undefined,
     };
     const writer = new Writer(
@@ -1035,6 +1047,31 @@ describe("proposeAllocate centres an operator's new range on the oracle referenc
     const away = leg({ preSwap: { zeroForOne: false, swapAmountIn: 1_000n } });
     expect(await reason(() => allocate(writerFor(off).writer, toward, STABLE_MGR))).toBe("no-error");
     expect(await reason(() => allocate(writerFor(off).writer, away, STABLE_MGR))).toBe("operator_spot_off_reference");
+  });
+
+  // task_145 (the audit's U6): a feed past its heartbeat makes the oracle decline, and the operator's
+  // call reverts OperatorSwapUnverified — which names nothing. Refused up front, on both products.
+  it("refuses an operator while a feed of the pair is stale, and leaves the owner alone", async () => {
+    const stale = { owner: OTHER_OWNER, poolTick: 0, ref: { tick: 0, stale: [WETH] } };
+    expect(await reason(() => allocate(writerFor(stale).writer))).toBe("operator_oracle_stale");
+    expect(await reason(() => allocate(writerFor(stale).writer, leg(), STABLE_MGR))).toBe("operator_oracle_stale");
+    expect(await reason(() => allocate(writerFor({ ...stale, owner: SIGNER }).writer))).toBe("no-error");
+  });
+
+  // On a 1% pool the fee alone is the oracle's whole 100 bps swap budget: the swap is not cut for it
+  // (a smaller one pays the same fee), but the proposal says so.
+  it("warns when an operator's pre-swap reaches the oracle's maxDeviationBps, and only then", async () => {
+    const warnings = async (fee: number, owner = OTHER_OWNER) => {
+      const { writer } = writerFor({ owner, poolTick: 0, ref: { tick: 0, maxDeviationBps: 100 } });
+      const out = (await writer.proposeAllocate({
+        manager: MANAGER,
+        legs: [leg({ fee, preSwap: { zeroForOne: true, swapAmountIn: 1_000n } })],
+      })) as { warnings?: string[] };
+      return out.warnings ?? [];
+    };
+    expect((await warnings(10_000)).join(" ")).toMatch(/PriceOutOfBounds/);
+    expect(await warnings(3000)).toEqual([]);
+    expect(await warnings(10_000, SIGNER)).toEqual([]);
   });
 });
 

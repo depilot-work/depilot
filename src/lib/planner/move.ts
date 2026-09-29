@@ -48,6 +48,8 @@ export type MoveDestination = {
   liquidity?: bigint;
   /** Oracle spot tolerance, for an OPERATOR move only. Absent ⇒ the owner's swap, which is not gated. */
   spotToleranceBps?: number;
+  /** The reference that bound is measured from, so the budget counts where the pool already sits (R9). */
+  spotReferenceTick?: number;
 };
 
 /**
@@ -191,6 +193,7 @@ export function planMove(
       {
         poolLiquidity: destination.liquidity,
         spotToleranceBps: destination.spotToleranceBps,
+        spotReferenceTick: destination.spotReferenceTick,
         // The swap the leg carries is bounded by `swapPriceLimit`, derived from the same slippage
         // figure; a pre-swap larger than that bound partially fills and the manager answers
         // SwapSlippage. Sizing it here is the difference between a smaller rebalance and a revert.

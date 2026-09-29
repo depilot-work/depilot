@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef } from "react";
 import type { Address, Hex } from "viem";
 import { usePoolSlot0 } from "@/hooks/usePoolSlot0";
 import { useOracleReference } from "@/hooks/useOracleReference";
-import { rangeOffReference, spotOffsetBps } from "@/lib/oracleReference";
+import { rangeOffReference, spotOffsetBps, sqrtPriceTick } from "@/lib/oracleReference";
+import { StaleOracleNotice } from "@/components/manager/OracleNotices";
 import { Notice } from "@/components/ui/Notice";
 import { RangeSlider } from "@/components/manager/RangeSlider";
 import { VolatileAllocRow } from "@/components/manager/VolatileAllocRow";
@@ -82,8 +83,9 @@ export function VolatilePoolTile({
   const spotToleranceBps = isOwner ? undefined : ref.maxSpotDeviationBps;
   // How far the pool sits from the reference right now. Past the spot bound an operator's add reverts
   // `SpotPriceOutOfBounds` whatever the range or the amount (task_133), so say it before the wallet does.
+  const poolTick = sqrtPriceX96 !== undefined ? sqrtPriceTick(sqrtPriceX96) : undefined;
   const spotOffBps =
-    !isOwner && tick !== undefined && ref.tick !== undefined ? Math.abs(spotOffsetBps(tick, ref.tick)) : undefined;
+    !isOwner && poolTick !== undefined && ref.tickExact !== undefined ? Math.abs(spotOffsetBps(poolTick, ref.tickExact)) : undefined;
   const spotBlocked = spotOffBps !== undefined && spotToleranceBps !== undefined && spotOffBps > spotToleranceBps;
   const sqrt = sqrtPriceX96 ?? 0n;
   const t0 = get(pc.key.currency0);
@@ -159,7 +161,7 @@ export function VolatilePoolTile({
   // drifted off the reference can only be topped up once it is recentered, and adoption can pick one
   // (it matches by overlap, not by midpoint). A warning, not a block: the preflight names the revert
   // too, and the row's figure can simply be left at zero. The owner is measured against nothing.
-  const offRef = isOwner ? undefined : { tick: ref.tick, maxMidOffsetBps: ref.maxMidOffsetBps };
+  const offRef = isOwner ? undefined : { tick: ref.tick, tickExact: ref.tickExact, maxMidOffsetBps: ref.maxMidOffsetBps };
   const offRows = offRef
     ? [
         ...topUps.map((p) => ({ label: `#${shortAddr(p.salt, 4, 4)}`, bps: rangeOffReference(p.tickLower, p.tickUpper, offRef) })),
@@ -221,6 +223,10 @@ export function VolatilePoolTile({
     optimizeRun,
     poolLiquidity,
     spotToleranceBps,
+    // Operator only, like the tolerance: the budget then counts where the pool sits (R9), and the swap
+    // is warned about against the oracle's own bound on it (U6).
+    spotReferenceTick: isOwner ? undefined : ref.tickExact,
+    maxDeviationBps: isOwner ? undefined : ref.maxDeviationBps,
   };
   // A row with no budget entry yet (state not settled) sizes against nothing rather than against the
   // whole balance — under-filling a row is a correctable input, overspending is a blocked batch.
@@ -250,6 +256,8 @@ export function VolatilePoolTile({
           </span>
         )}
       </div>
+
+      {!isOwner && ref.oracle && ref.stale && <StaleOracleNotice action="allocate" />}
 
       {spotBlocked && (
         <Notice tone="warn">

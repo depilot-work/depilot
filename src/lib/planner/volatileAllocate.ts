@@ -195,6 +195,9 @@ export type VolatileRowInput = {
   // pool can absorb within this bound reverts `SpotPriceOutOfBounds` — the same cap recenter applies
   // (task_133). Absent ⇒ only the swap's own price limit bounds it, which it does for everyone.
   spotToleranceBps?: number;
+  // The oracle reference the spot bound is measured from (unrounded tick). With it the budget counts
+  // where the pool already sits against it (the audit's R9); without it, the blind half-tolerance.
+  spotReferenceTick?: number;
 };
 
 export type VolatileRowResult = {
@@ -301,6 +304,7 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
           zeroForOne,
           priceLimitBps: p.slippageBps ?? DEFAULT_SLIPPAGE_BPS,
           spotToleranceBps: p.spotToleranceBps,
+          spotReferenceTick: p.spotReferenceTick,
         })
       : undefined;
   const clamp = clampPreSwap(swapAmountIn, limit);

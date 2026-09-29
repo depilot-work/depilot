@@ -90,6 +90,10 @@ All five return: `intentId`, `op`, `manager`, `managerType`, `functionName`, `es
 `createdBlock`, `ttlBlocks`, `executeEnabled`, a decoded `plan`, `spendByToken`, and a `next` line.
 `warnings` appears when the simulation passed but the gas estimate did not come back (`estimatedGas` is
 then `null`); `execute_*` estimates again before sending and refuses with `send_reverted` if that reverts.
+It also appears, for an operator, when a pre-swap is expected to realize at or past the oracle's
+`maxDeviationBps` below fair value — pool fee, price impact and the pool's offset from the reference
+together (on a 1% pool the fee alone is the whole 100 bps budget). The simulation passed, but one block of
+drift can turn it into `PriceOutOfBounds`; tell the human, and prefer a smaller swap or a deeper pool.
 Show the human the `plan` before executing.
 
 **`propose_allocate`** — `chainId`, `manager`, `legs[]` (1…`maxLegsPerCall`, default max 8),

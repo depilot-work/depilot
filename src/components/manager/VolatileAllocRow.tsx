@@ -3,6 +3,7 @@
 import { useEffect, useMemo } from "react";
 import { useFillFlash } from "@/hooks/useFillFlash";
 import type { Address, Hex } from "viem";
+import { swapOverOracleBudget } from "@/lib/planner/spotGuard";
 import { buildVolatileAllocRow } from "@/lib/planner/volatileAllocate";
 import { fmtAmount, fmtPrice, fmtUsd } from "@/lib/format";
 import { valueUsd } from "@/lib/pricing/usd";
@@ -44,6 +45,8 @@ export function VolatileAllocRow({
   onChange,
   poolLiquidity,
   spotToleranceBps,
+  spotReferenceTick,
+  maxDeviationBps,
 }: {
   poolKey: PoolKey;
   sqrtPriceX96: bigint;
@@ -75,6 +78,10 @@ export function VolatileAllocRow({
   poolLiquidity?: bigint;
   /** The oracle's spot tolerance when an OPERATOR is allocating; bounds the pre-swap (task_133). */
   spotToleranceBps?: number;
+  /** The reference that bound is measured from — the budget then counts where the pool sits (R9). */
+  spotReferenceTick?: number;
+  /** The oracle's bound on an OPERATOR's swap, fee included — only warned about, never sized to (U6). */
+  maxDeviationBps?: number;
 }) {
   // A two-sided deposit only balances when the live price is inside the row's range.
   const inRange = tick === undefined ? true : tick >= tickLower && tick < tickUpper;
@@ -102,8 +109,9 @@ export function VolatileAllocRow({
       salt,
       poolLiquidity,
       spotToleranceBps,
+      spotReferenceTick,
     });
-  }, [usd, inRange, poolKey, tickLower, tickUpper, sqrtPriceX96, price0, price1, idle0, idle1, slippageBps, salt, poolLiquidity, spotToleranceBps]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [usd, inRange, poolKey, tickLower, tickUpper, sqrtPriceX96, price0, price1, idle0, idle1, slippageBps, salt, poolLiquidity, spotToleranceBps, spotReferenceTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     onChange(
@@ -141,6 +149,20 @@ export function VolatileAllocRow({
     const v1 = price1 ? valueUsd(max1, dec1, price1) : 0;
     return v0 + v1;
   }, [max0, max1, price0, price1, dec0, dec1]);
+
+  // An operator's pre-swap is itself checked against the reference, fee included; on a 1% pool, or one
+  // already off the reference on the wrong side, it can be refused however small (the audit's U6).
+  const swapOver = row
+    ? swapOverOracleBudget({
+        feePips: poolKey.fee,
+        sqrtPriceX96,
+        referenceTick: spotReferenceTick,
+        maxDeviationBps,
+        swap: row.leg,
+        liquidity: poolLiquidity,
+        slippageBps,
+      })
+    : undefined;
 
   const included = usd > 0;
   const rangeText = `${fmtPrice(priceAt(tickLower))} – ${fmtPrice(priceAt(tickUpper))}`;
@@ -208,6 +230,13 @@ export function VolatileAllocRow({
               idle. Allocate again afterwards to deploy the rest.
             </span>
           )}
+        </div>
+      )}
+      {swapOver !== undefined && (
+        <div className="mt-1.5 text-[11px] font-semibold text-warn">
+          ⚠ The balancing swap is expected to realize ~{swapOver.toFixed(0)} bps below the oracle&apos;s fair price
+          (fee, impact and the pool&apos;s offset together), past the {maxDeviationBps} bps an operator&apos;s swap may
+          give up — the manager will likely reject it (PriceOutOfBounds).
         </div>
       )}
       {row && row.lpUsd < DEPLOY_WARN * usd && (

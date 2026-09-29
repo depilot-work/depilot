@@ -121,7 +121,10 @@ export function recenterPreSwap(
   // Absent liquidity, nothing is capped. `priceLimitBps` is required, and so is the guard: a caller that
   // left it out got an uncapped swap in a thin pool and a mined SwapSlippage (the audit's R4 — the
   // Recenter modal did exactly that), and the compiler is the cheapest place to catch the next one.
-  guard: { poolLiquidity?: bigint; spotToleranceBps?: number; priceLimitBps: number },
+  //
+  // `spotReferenceTick` — the reference that spot bound is measured from. With it the budget counts
+  // where the pool already sits against it (the audit's R9); without it, the blind half-tolerance.
+  guard: { poolLiquidity?: bigint; spotToleranceBps?: number; spotReferenceTick?: number; priceLimitBps: number },
 ): { zeroForOne: boolean; swapAmountIn: bigint; clamped: boolean } | undefined {
   const sp = Number(freed.sqrtPriceX96) / 2 ** 96; // sqrt(price)
   if (!(sp > 0)) return undefined;
@@ -150,6 +153,7 @@ export function recenterPreSwap(
       zeroForOne,
       priceLimitBps: guard.priceLimitBps,
       spotToleranceBps: guard.spotToleranceBps,
+      spotReferenceTick: guard.spotReferenceTick,
     });
     return { zeroForOne, ...clampPreSwap(BigInt(Math.floor(amount)), limit) };
   };
