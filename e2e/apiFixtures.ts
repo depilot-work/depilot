@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Page, Route } from "@playwright/test";
+import { decodeFunctionData, decodeFunctionResult, encodeFunctionResult, parseAbi, type Hex } from "viem";
 
 // Recorded answers for everything the screens ask the app's own API for, so a screenshot depends on
 // the code and on nothing else (task_096).
@@ -16,6 +17,10 @@ import type { Page, Route } from "@playwright/test";
 //     request's `id`, which viem assigns at runtime and which differs between runs. A batch is taken
 //     apart, each call answered from its own record, and the batch put back together with the ids
 //     the page sent.
+//     A Multicall3 `aggregate3` is also stored call by call (`rpcinner:`), because which reads viem
+//     coalesces into one aggregate depends on timing (wagmi batches within a 24 ms window): the same
+//     screen sends [a, b, c] on one run and [a, b] + [c] on the next, and a key over the whole batch
+//     then misses at random. A batch with no record of its own is answered from its calls' records.
 //   * every other /api/* GET — keyed by method + path + query.
 //
 // Recording (VISUAL_RECORD=1) forwards to the real server and stores what came back; replay serves
@@ -39,6 +44,30 @@ function save(store: Store): void {
   mkdirSync(dirname(FIXTURE_FILE), { recursive: true });
   const sorted = Object.fromEntries(Object.entries(store).sort(([a], [b]) => a.localeCompare(b)));
   writeFileSync(FIXTURE_FILE, JSON.stringify(sorted, null, 1) + "\n");
+}
+
+const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11";
+const AGGREGATE3 = parseAbi([
+  "function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[] returnData)",
+]);
+type Inner = { target: string; callData: Hex };
+type InnerResult = { success: boolean; returnData: Hex };
+
+const innerKey = (chain: string, i: Inner) =>
+  `rpcinner:${chain}:${i.target.toLowerCase()}:${createHash("sha1").update(i.callData.toLowerCase()).digest("hex").slice(0, 16)}`;
+
+/** The calls inside an `eth_call` to Multicall3.aggregate3, or null for any other request. */
+function aggregateCalls(c: RpcCall): Inner[] | null {
+  if (c.method !== "eth_call") return null;
+  const tx = (c.params?.[0] ?? {}) as { to?: string; data?: Hex; input?: Hex };
+  const data = tx.data ?? tx.input;
+  if (tx.to?.toLowerCase() !== MULTICALL3 || !data?.startsWith("0x82ad56cb")) return null;
+  try {
+    const { args } = decodeFunctionData({ abi: AGGREGATE3, data });
+    return (args[0] as readonly { target: string; callData: Hex }[]).map((x) => ({ target: x.target, callData: x.callData }));
+  } catch {
+    return null;
+  }
 }
 
 const rpcKey = (chain: string, c: RpcCall) =>
@@ -80,6 +109,13 @@ export async function installApiFixtures(page: Page): Promise<Fixtures> {
           const a = list.find((x) => x.id === c.id) as { result?: unknown; error?: unknown } | undefined;
           if (a) {
             store[rpcKey(chain, c)] = "error" in a && a.error !== undefined ? { error: a.error } : { result: a.result };
+            const inner = aggregateCalls(c);
+            if (inner && typeof a.result === "string") {
+              const results = decodeFunctionResult({ abi: AGGREGATE3, functionName: "aggregate3", data: a.result as Hex }) as readonly InnerResult[];
+              inner.forEach((i, k) => {
+                if (results[k]) store[innerKey(chain, i)] = { success: results[k].success, returnData: results[k].returnData };
+              });
+            }
             dirty = true;
           }
         }
@@ -90,7 +126,14 @@ export async function installApiFixtures(page: Page): Promise<Fixtures> {
     }
 
     const answers = calls.map((c) => {
-      const rec = store[rpcKey(chain, c)] as { result?: unknown; error?: unknown } | undefined;
+      let rec = store[rpcKey(chain, c)] as { result?: unknown; error?: unknown } | undefined;
+      const inner = rec ? null : aggregateCalls(c);
+      if (inner) {
+        const parts = inner.map((i) => store[innerKey(chain, i)] as InnerResult | undefined);
+        if (parts.every(Boolean)) {
+          rec = { result: encodeFunctionResult({ abi: AGGREGATE3, functionName: "aggregate3", result: parts as InnerResult[] }) };
+        }
+      }
       if (!rec) {
         misses.push(rpcKey(chain, c) + ` (${c.method})`);
         return { jsonrpc: "2.0", id: c.id, error: { code: -32000, message: `no fixture for ${c.method}` } };
