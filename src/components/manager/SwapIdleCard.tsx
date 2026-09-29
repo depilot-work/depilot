@@ -7,12 +7,11 @@ import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useToast } from "@/components/ui/Toast";
 import { Notice } from "@/components/ui/Notice";
 import { PreviewRow } from "@/components/ui/DataRow";
-import { RevertNotice } from "@/components/ui/RevertNotice";
+import { TxFeedback } from "@/components/ui/TxFeedback";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { planIdleSwap, routeForPair } from "@/lib/planner/idleSwap";
 import { WITHDRAW_SLIPPAGE_BPS } from "@/lib/planner/withdraw";
 import { fmtAmount, fmtFeePct } from "@/lib/format";
-import { friendlyError } from "@/lib/errors";
 import type { ManagerView } from "@/lib/types";
 import { track } from "@/lib/analytics";
 
@@ -182,8 +181,7 @@ export function SwapIdleCard({
       )}
       {parseError && <Notice tone="danger">Enter a valid amount.</Notice>}
       {error && !parseError && <Notice tone="danger">{error}</Notice>}
-      {hook.error && <Notice tone="danger">{friendlyError(hook.error)}</Notice>}
-      {hook.reverted && !hook.error && <RevertNotice what="the conversion" />}
+      <TxFeedback status={hook} what="the conversion" chainId={chainId} />
 
       <button
         className="btn-accent w-full"

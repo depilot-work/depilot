@@ -14,9 +14,7 @@ import { TokenIcon } from "@/components/TokenIcon";
 import { Notice } from "@/components/ui/Notice";
 import { useToast } from "@/components/ui/Toast";
 import { fmtAmount } from "@/lib/format";
-import { friendlyError } from "@/lib/errors";
-import { ReceiptUnknownNotice, RevertNotice } from "@/components/ui/RevertNotice";
-import { CHAIN_BY_ID } from "@config/chains";
+import { TxFeedback } from "@/components/ui/TxFeedback";
 import { track } from "@/lib/analytics";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 
@@ -36,7 +34,6 @@ export default function DepositPage(props: { params: Promise<{ chainId: string; 
     manager,
     chainId,
   );
-  const explorer = CHAIN_BY_ID[chainId]?.blockExplorers?.default?.url;
 
   const [selected, setSelected] = useState<Address | undefined>();
   const [amount, setAmount] = useState("");
@@ -134,9 +131,7 @@ export default function DepositPage(props: { params: Promise<{ chainId: string; 
 
             {parseError && <Notice tone="danger">Enter a valid amount.</Notice>}
             {overBalance && !parseError && <Notice tone="danger">Amount exceeds your wallet balance.</Notice>}
-            {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
-            {reverted && !error && <RevertNotice what="the deposit" hash={hash} explorer={explorer} />}
-            {receiptError && !error && <ReceiptUnknownNotice hash={hash} explorer={explorer} />}
+            <TxFeedback status={{ error, reverted, receiptError, hash }} what="the deposit" chainId={chainId} />
 
             <button className="btn-accent w-full" disabled={!canSubmit} onClick={() => selected && deposit(selected, parsed)}>
               {isPending ? "Confirm in wallet…" : isConfirming ? "Depositing…" : "Deposit"}

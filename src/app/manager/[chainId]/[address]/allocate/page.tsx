@@ -26,7 +26,7 @@ import { deriveAllocationPlan, type RowState } from "@/lib/planner/allocatePlan"
 import { isTickOutsideRange, positionRanges } from "@/lib/planner/rangeGuard";
 import { optimizeAllocate } from "@/lib/planner/optimizeAllocate";
 import { fmtUsd, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
-import { friendlyError } from "@/lib/errors";
+import { TxFeedback } from "@/components/ui/TxFeedback";
 
 export default function AllocatePage(props: { params: Promise<{ chainId: string; address: string }> }) {
   const params = use(props.params);
@@ -294,7 +294,7 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
           deposit more.
         </Notice>
       )}
-      {flow.error && <Notice tone="danger">{friendlyError(flow.error)}</Notice>}
+      <TxFeedback status={flow} what="the allocation" chainId={chainId} />
 
       {/* Pre-confirm preview (from the plan) */}
       {active.length > 0 && over.length === 0 && (

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { Address } from "viem";
 import { Modal } from "@/components/ui/Modal";
+import { TxFeedback, type TxFeedbackStatus } from "@/components/ui/TxFeedback";
 import { fmtAmount, fmtUsd, stableToUsd } from "@/lib/format";
 import { valueUsd } from "@/lib/pricing/usd";
 import type { PositionView } from "@/lib/types";
@@ -13,6 +14,11 @@ type Mode = "collect" | "reinvest";
 // harvesting fees to the manager balance (claimFees) and compounding them back into the position
 // (reinvest) — no separate reinvest button. The slippage field (reinvest minLiquidity floor) is
 // Advanced-only; retail uses the default 50 bps.
+//
+// The write's outcome is drawn HERE, not on the page: the popup is a full-screen overlay, and the
+// page's error line sat underneath it — a rejection in the wallet or a mined revert was invisible for
+// as long as the popup stayed open, which is exactly while the user is deciding to try again (audit
+// U3). The popup stays open on anything but success, so this is where the answer has to be.
 export function ClaimFeesModal({
   open,
   onClose,
@@ -21,7 +27,9 @@ export function ClaimFeesModal({
   price,
   protocolFeeBps,
   advanced,
-  busy,
+  tx,
+  what,
+  chainId,
   onConfirm,
   canReinvest = true,
 }: {
@@ -32,7 +40,11 @@ export function ClaimFeesModal({
   price?: (a: Address) => number | undefined; // real USD; $1-par fallback
   protocolFeeBps: number;
   advanced: boolean;
-  busy: boolean;
+  /** The fee write's status — pending/confirming for the button, the rest for `TxFeedback`. */
+  tx: TxFeedbackStatus & { isPending: boolean; isConfirming: boolean };
+  /** What did not happen if it reverted: "collecting fees" or "the reinvest". */
+  what: string;
+  chainId: number;
   onConfirm: (mode: Mode, slippageBps: number) => void;
   canReinvest?: boolean; // Volatile has no reinvest — hide the toggle, collect only
 }) {
@@ -50,6 +62,8 @@ export function ClaimFeesModal({
   /* eslint-enable react-hooks/set-state-in-effect */
 
   if (!position) return null;
+
+  const busy = tx.isPending || tx.isConfirming;
 
   const t0 = get(position.key.currency0);
   const t1 = get(position.key.currency1);
@@ -137,13 +151,25 @@ export function ClaimFeesModal({
           </div>
         )}
 
+        <TxFeedback status={tx} what={what} chainId={chainId} />
+
         <div className="flex justify-end pt-1">
           <button
             className="btn-accent"
             disabled={confirmDisabled}
             onClick={() => onConfirm(mode, slippageValid ? slippageBps : 50)}
           >
-            {busy ? "Confirm in wallet…" : mode === "collect" ? "Collect fees" : "Reinvest"}
+            {/* Two different waits: the wallet has not signed yet, or the chain has not mined yet. One
+                label for both told a user staring at a confirmed wallet prompt to confirm it again. */}
+            {tx.isPending
+              ? "Confirm in wallet…"
+              : tx.isConfirming
+                ? mode === "collect"
+                  ? "Collecting…"
+                  : "Reinvesting…"
+                : mode === "collect"
+                  ? "Collect fees"
+                  : "Reinvest"}
           </button>
         </div>
       </div>

@@ -12,7 +12,7 @@ import { useOracleReference } from "@/hooks/useOracleReference";
 import { midOffsetBps, spotOffsetBps } from "@/lib/oracleReference";
 import { fmtAmount, fmtPrice, fmtUsd, priceAtTick, tickFromSqrtPriceX96 } from "@/lib/format";
 import { valueUsd } from "@/lib/pricing/usd";
-import { friendlyError } from "@/lib/errors";
+import { TxFeedback } from "@/components/ui/TxFeedback";
 import type { PositionView } from "@/lib/types";
 
 // Recenter a Volatile position to a new range in one tx (remove → balancing swap → re-add), opened from
@@ -43,7 +43,10 @@ export function RecenterModal({
   isOwner: boolean;
   onRecentered: () => void;
 }) {
-  const { recenter, isPending, isConfirming, isConfirmed, error, reset } = useRecenter(manager, chainId);
+  const { recenter, isPending, isConfirming, isConfirmed, error, reverted, receiptError, hash, reset } = useRecenter(
+    manager,
+    chainId,
+  );
   const [lower, setLower] = useState<number>(0);
   const [upper, setUpper] = useState<number>(0);
   const [slippage, setSlippage] = useState("50");
@@ -242,7 +245,7 @@ export function RecenterModal({
           </p>
         )}
 
-        {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+        <TxFeedback status={{ error, reverted, receiptError, hash }} what="the recenter" chainId={chainId} />
 
         <button
           className="btn-accent w-full"

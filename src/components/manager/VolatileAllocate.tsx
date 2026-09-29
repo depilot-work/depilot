@@ -22,7 +22,7 @@ import { deriveVolatileAllocationPlan, type VolatileRowState } from "@/lib/plann
 import { optimizeVolatileAllocate } from "@/lib/planner/optimizeVolatileAllocate";
 import { splitIdleAcrossRows, type BudgetRow, type BudgetToken } from "@/lib/planner/idleBudget";
 import { fmtUsd } from "@/lib/format";
-import { friendlyError } from "@/lib/errors";
+import { TxFeedback } from "@/components/ui/TxFeedback";
 import type { ManagerView, PositionView } from "@/lib/types";
 
 // Volatile allocate — Stable-like per-pool tiles. Each pool renders a Top-up row per existing position
@@ -143,12 +143,23 @@ export function VolatileAllocate({
   const plan = deriveVolatileAllocationPlan({ rows, tokens, idle });
   const over = plan.over;
 
-  const { allocate, isPending, isConfirming, isConfirmed, hash, error } = useVolatileAllocate(manager, chainId);
+  const tx = useVolatileAllocate(manager, chainId);
+  const { allocate, isPending, isConfirming, isConfirmed, hash, error, reverted, reset } = tx;
   useOnConfirmed(isConfirmed, () => router.push(base));
   const busy = isPending || isConfirming;
   const submittable = plan.legs.length > 0 && over.length === 0 && plan.dupSalts.length === 0 && !busy;
 
+  // An edit starts a new plan, so a failure that described the previous one must go: left on screen
+  // it answered "will this work?" about a batch that no longer exists (audit 2026-09 U4). Only on the
+  // user's own edits — row state is re-derived in an effect on every price refresh, and clearing
+  // there would wipe the error before anyone read it. `receiptError` is kept on purpose: that
+  // transaction may have landed, and "check the explorer before retrying" is exactly what an edit
+  // before a retry needs to see.
+  function clearStale() {
+    if (!busy && (error || reverted)) reset();
+  }
   function onAmt(rowId: string, v: string) {
+    clearStale();
     setAmounts((m) => ({ ...m, [rowId]: v }));
   }
   function onRowChange(rowId: string, state: VolatileRowState | null) {
@@ -164,6 +175,7 @@ export function VolatileAllocate({
   // reviews and executes). Preserves any top-up amounts already typed. See optimizeVolatileAllocate.ts.
   function handleOptimize() {
     if (!info) return;
+    clearStale();
     const idleUsd: Record<string, number> = {};
     const skipped: string[] = [];
     stables.forEach((a, i) => {
@@ -242,7 +254,10 @@ export function VolatileAllocate({
             className="num w-20 rounded-[9px] border border-line2 bg-bg p-1.5 text-right"
             value={slippage}
             placeholder="50"
-            onChange={(e) => setSlippage(e.target.value)}
+            onChange={(e) => {
+              clearStale();
+              setSlippage(e.target.value);
+            }}
           />
           bps
         </label>
@@ -266,7 +281,10 @@ export function VolatileAllocate({
               slippageBps={slippageBps}
               advanced={advanced}
               range={ranges[id] ?? {}}
-              onRange={(r) => setRanges((m) => ({ ...m, [id]: r }))}
+              onRange={(r) => {
+                clearStale();
+                setRanges((m) => ({ ...m, [id]: r }));
+              }}
               amounts={amounts}
               optimizeRun={optimizeRun}
               onAmt={onAmt}
@@ -290,7 +308,7 @@ export function VolatileAllocate({
           Two positions target the same range in one batch. Change one open-new range so each position is distinct.
         </Notice>
       )}
-      {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+      <TxFeedback status={tx} what="the allocation" chainId={chainId} />
 
       {/* batch bar */}
       <div className="flex flex-wrap items-center gap-5 rounded-[14px] border border-line2 bg-gradient-to-b from-s2 to-s1 px-5 py-4">

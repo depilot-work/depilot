@@ -11,6 +11,7 @@ const hooks = vi.hoisted(() => ({
   recenter: vi.fn(),
   reset: vi.fn(),
   ref: {} as Record<string, unknown>,
+  status: {} as Record<string, unknown>,
 }));
 vi.mock("@/hooks/useRecenter", () => ({
   useRecenter: () => ({
@@ -20,6 +21,7 @@ vi.mock("@/hooks/useRecenter", () => ({
     isConfirming: false,
     isConfirmed: false,
     error: null,
+    ...hooks.status,
   }),
 }));
 vi.mock("@/hooks/useOnConfirmed", () => ({ useOnConfirmed: () => {} }));
@@ -58,6 +60,7 @@ const cta = () => screen.getByRole("button", { name: /^Recenter$/ }) as HTMLButt
 const sent = () => hooks.recenter.mock.calls.at(-1)?.[0] as RecenterParams;
 
 beforeEach(() => {
+  hooks.status = {};
   hooks.recenter.mockReset();
   hooks.reset.mockReset();
   hooks.ref = { ...READY };
@@ -140,5 +143,15 @@ describe("RecenterModal — operator", () => {
     // …while the range did follow the reference.
     const [lower, upper] = screen.getAllByRole("slider") as HTMLInputElement[];
     expect((Number(lower.value) + Number(upper.value)) / 2).toBe(120);
+  });
+
+  // R1: a mined revert carries no `error`, and this modal used to render `error` alone — the button
+  // came back and nothing said the recenter had not happened.
+  it("says so when the recenter mined and reverted", () => {
+    hooks.ref = READY;
+    hooks.status = { reverted: true, hash: "0xabc" };
+    renderModal({ isOwner: true });
+    expect(screen.getByText(/the recenter did not happen/)).toBeTruthy();
+    expect(screen.getByText("View transaction").getAttribute("href")).toMatch(/\/tx\/0xabc$/);
   });
 });

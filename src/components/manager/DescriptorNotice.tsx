@@ -7,7 +7,7 @@ import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { deploymentAddresses } from "@/lib/contracts";
 import { useToast } from "@/components/ui/Toast";
 import { WarnIcon } from "@/components/ui/Icon";
-import { friendlyError } from "@/lib/errors";
+import { TxFeedback, hasTxFeedback } from "@/components/ui/TxFeedback";
 
 // Calm, dismissible amber card shown when a manager's on-chain descriptor isn't the app's current one —
 // either not linked at all (connect) or pointing at an older descriptor (update). Replaces raw errors.
@@ -53,7 +53,13 @@ export function DescriptorNotice({
       <div className="min-w-0 flex-1">
         <div className="text-[14px] font-semibold text-tx">{title}</div>
         <div className="text-[12.5px] text-tx2">{body}</div>
-        {setDesc.error && <div className="mt-1 text-[12px] text-danger">{friendlyError(setDesc.error)}</div>}
+        {/* The card sits on the manager page with no other place to say what happened to its one
+            write — a revert here used to leave the button re-enabled and nothing else. */}
+        {hasTxFeedback(setDesc) && (
+          <div className="mt-2">
+            <TxFeedback status={setDesc} what="linking the descriptor" chainId={chainId} />
+          </div>
+        )}
       </div>
       {isOwner && (
         <button

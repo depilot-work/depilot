@@ -165,12 +165,13 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
 
   function startSequence(s: WithdrawSeqStep[], evt: WithdrawEvt) {
     setLanded([]); // a new attempt is not still carrying the last one's partial result
-    // `reverted` is derived from the last receipt each hook holds, so it stays true until that hook is
-    // written to again — and a retry need not touch the same hook. Without this reset a retry whose
-    // first step is the idle transfer runs under the previous failure's banner, and an idle-only retry
-    // never clears it at all.
-    if (idleHook.reverted || idleHook.receiptError) idleHook.reset();
-    if (posHook.reverted || posHook.receiptError) posHook.reset();
+    // Every outcome a hook holds — `error`, `reverted`, `receiptError` — describes its LAST write and
+    // stays until that hook is written to again, and a retry need not touch the same hook. So both are
+    // cleared, unconditionally: a retry whose first step is the idle transfer otherwise ran under the
+    // previous failure's banner, and an idle-only retry never cleared a positions-step error at all
+    // (the old guard reset only on `reverted`/`receiptError`, never on a rejected write — audit U4).
+    idleHook.reset();
+    posHook.reset();
     startSteps(s, evt);
   }
 

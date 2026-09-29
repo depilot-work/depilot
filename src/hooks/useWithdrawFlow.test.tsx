@@ -18,8 +18,10 @@ type HookState = {
 const idle0: HookState = { isPending: false, isConfirming: false, isConfirmed: false, reverted: false };
 const state: { idle: HookState; pos: HookState } = { idle: { ...idle0 }, pos: { ...idle0 } };
 
-vi.mock("@/hooks/useWithdraw", () => ({ useWithdraw: () => ({ withdraw, reset: vi.fn(), ...state.pos }) }));
-vi.mock("@/hooks/useWithdrawIdle", () => ({ useWithdrawIdle: () => ({ withdrawIdleBatch, reset: vi.fn(), ...state.idle }) }));
+const posReset = vi.fn();
+const idleReset = vi.fn();
+vi.mock("@/hooks/useWithdraw", () => ({ useWithdraw: () => ({ withdraw, reset: posReset, ...state.pos }) }));
+vi.mock("@/hooks/useWithdrawIdle", () => ({ useWithdrawIdle: () => ({ withdrawIdleBatch, reset: idleReset, ...state.idle }) }));
 vi.mock("wagmi", () => ({ usePublicClient: () => undefined }));
 vi.mock("@/components/ui/Toast", () => ({ useToast: () => vi.fn() }));
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
@@ -36,6 +38,8 @@ beforeEach(() => {
   state.pos = { ...idle0 };
   withdraw.mockClear();
   withdrawIdleBatch.mockClear();
+  posReset.mockClear();
+  idleReset.mockClear();
 });
 
 describe("useWithdrawFlow — planning at fire time", () => {
@@ -137,5 +141,29 @@ describe("useWithdrawFlow — a step that does not confirm", () => {
     expect(result.current.reverted).toBe(false);
     expect(result.current.receiptError).toBeInstanceOf(Error);
     expect(result.current.unconfirmedHash).toBe(TX);
+  });
+});
+
+// U4: each hook's error/revert describes ITS last write, and a retry need not write to the same hook.
+// The old guard reset only on `reverted`/`receiptError`, so a rejected positions step kept its error
+// on screen through an idle-only retry.
+describe("useWithdrawFlow — a retry starts clean", () => {
+  it("clears both hooks on every start, including a plain write error", async () => {
+    state.pos = { ...idle0, error: new Error("User rejected the request.") };
+    const { result } = renderHook(() => useWithdrawFlow(MANAGER, 42161, RECIP));
+    const plan = vi.fn().mockResolvedValue({ items: [{ stable: TOKEN, amount: 1n }], recipient: RECIP });
+
+    act(() => result.current.startSteps([{ kind: "idle", plan }], { kind: "idle" }));
+    expect(posReset).toHaveBeenCalledTimes(1);
+    expect(idleReset).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears both hooks even when neither holds a failure", () => {
+    const { result } = renderHook(() => useWithdrawFlow(MANAGER, 42161, RECIP));
+    const plan = vi.fn().mockResolvedValue({ params });
+
+    act(() => result.current.startSteps([{ kind: "positions", plan }], { kind: "positions" }));
+    expect(posReset).toHaveBeenCalledTimes(1);
+    expect(idleReset).toHaveBeenCalledTimes(1);
   });
 });

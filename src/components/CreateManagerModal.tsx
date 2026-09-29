@@ -38,7 +38,7 @@ import { CopyButton } from "@/components/CopyButton";
 import { chainShort } from "@config/chainMeta";
 import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
-import { ReceiptUnknownNotice, RevertNotice } from "@/components/ui/RevertNotice";
+import { TxFeedback } from "@/components/ui/TxFeedback";
 import { fmtAprWindow, fmtFeePct, fmtUsd, shortAddr } from "@/lib/format";
 import { nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import type { Product } from "@/lib/product";
@@ -418,8 +418,7 @@ export function CreateManagerModal({
               onRemove={(k) => setSelected((l) => removeSelected(l, k))}
             />
 
-            {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
-            {reverted && !error && <RevertNotice what="creating the manager" hash={hash} explorer={explorer} />}
+            <TxFeedback status={{ error, reverted, receiptError, hash }} what="creating the manager" chainId={chainId} />
             <div className="flex justify-between pt-1">
               <button className="btn-secondary" onClick={() => setStep(1)}>Back</button>
               <button className="btn-accent" disabled={count === 0} onClick={() => setStep(3)}>Review ({count} selected)</button>
@@ -479,9 +478,7 @@ export function CreateManagerModal({
                 row is marked.
               </Notice>
             )}
-            {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
-            {reverted && !error && <RevertNotice what="creating the manager" hash={hash} explorer={explorer} />}
-            {receiptError && !error && <ReceiptUnknownNotice hash={hash} explorer={explorer} />}
+            <TxFeedback status={{ error, reverted, receiptError, hash }} what="creating the manager" chainId={chainId} />
             {/* Succeeded, yet no deployment event from the factory in the receipt. Should not happen;
                 if it does, the predicted address is exactly what must NOT be offered in its place. */}
             {isConfirmed && !createdAddress && (

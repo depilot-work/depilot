@@ -12,7 +12,7 @@ import { midOffsetBps, spotOffsetBps } from "@/lib/oracleReference";
 import { MoveRefused, moveDestinations, planMove, type MoveRefusal } from "@/lib/planner/move";
 import { defaultRecenterRange } from "@/lib/planner/recenter";
 import { fmtAmount, fmtPrice, priceAtTick, tickFromSqrtPriceX96 } from "@/lib/format";
-import { friendlyError } from "@/lib/errors";
+import { TxFeedback } from "@/components/ui/TxFeedback";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { poolLiquidityFor } from "@/lib/managerView";
 import type { ManagerPool, PositionView } from "@/lib/types";
@@ -48,7 +48,7 @@ export function MoveModal({
   isOwner: boolean;
   onMoved: () => void;
 }) {
-  const { move, isPending, isConfirming, isConfirmed, error, reset } = useMove(manager, chainId);
+  const { move, isPending, isConfirming, isConfirmed, error, reverted, receiptError, hash, reset } = useMove(manager, chainId);
   const [toPoolId, setToPoolId] = useState<string>("");
   const [lower, setLower] = useState(0);
   const [upper, setUpper] = useState(0);
@@ -362,7 +362,7 @@ export function MoveModal({
 
         {refusal && rangeValid && <Notice tone="danger">{refusalText[refusal]}</Notice>}
 
-        {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
+        <TxFeedback status={{ error, reverted, receiptError, hash }} what="the move" chainId={chainId} />
 
         <button className="btn-accent w-full" disabled={!plan || busy || operatorBlocked} onClick={() => plan && move(plan)}>
           {isPending ? "Confirm in wallet…" : isConfirming ? "Moving…" : "Move liquidity"}
