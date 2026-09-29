@@ -17,7 +17,8 @@ import { CopyButton } from "@/components/CopyButton";
 import { Notice } from "@/components/ui/Notice";
 import { shortAddr } from "@/lib/format";
 import { friendlyError } from "@/lib/errors";
-import { RevertNotice } from "@/components/ui/RevertNotice";
+import { ReceiptUnknownNotice, RevertNotice } from "@/components/ui/RevertNotice";
+import { CHAIN_BY_ID } from "@config/chains";
 
 export default function OperatorsPage(props: { params: Promise<{ chainId: string; address: string }> }) {
   const params = use(props.params);
@@ -30,7 +31,9 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
   const toast = useToast();
 
   const { info, positions, isOwner } = useManagerView(manager, chainId);
-  const { operators, truncated, isLoading, setOperator, isPending, isConfirming, error, reverted } = useOperators(manager, chainId);
+  const { operators, truncated, isLoading, setOperator, hash, isPending, isConfirming, error, reverted, receiptError } =
+    useOperators(manager, chainId);
+  const explorer = CHAIN_BY_ID[chainId]?.blockExplorers?.default?.url;
   const burn = useNftTransfer(manager, chainId);
   const xfer = useNftTransfer(manager, chainId);
 
@@ -157,7 +160,8 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
       </div>
 
       {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
-      {reverted && !error && <RevertNotice what="the operator change" />}
+      {reverted && !error && <RevertNotice what="the operator change" hash={hash} explorer={explorer} />}
+      {receiptError && !error && <ReceiptUnknownNotice hash={hash} explorer={explorer} />}
 
       {/* Both products, not only Volatile. Since task_053 the oracle gates operator *adds* as well as
           swaps, so a Stable manager without one has a dead operator too — and this card was the only

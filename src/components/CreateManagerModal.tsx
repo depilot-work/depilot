@@ -38,7 +38,7 @@ import { CopyButton } from "@/components/CopyButton";
 import { chainShort } from "@config/chainMeta";
 import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
-import { RevertNotice } from "@/components/ui/RevertNotice";
+import { ReceiptUnknownNotice, RevertNotice } from "@/components/ui/RevertNotice";
 import { fmtAprWindow, fmtFeePct, fmtUsd, shortAddr } from "@/lib/format";
 import { nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import type { Product } from "@/lib/product";
@@ -156,7 +156,7 @@ export function CreateManagerModal({
   const encodable = poolsEncodable(product, pools);
   const firstIssue = selected.map((s) => poolIssue(s, product)).find(Boolean);
 
-  const { predictedAddress, create, hash, isPending, isConfirming, isConfirmed, createdAddress, error, reverted } =
+  const { predictedAddress, create, hash, isPending, isConfirming, isConfirmed, createdAddress, error, reverted, receiptError } =
     useCreateManager({ product, owner, chainId, name, pools });
 
   const explorer = CHAIN_BY_ID[chainId]?.blockExplorers?.default?.url;
@@ -481,12 +481,21 @@ export function CreateManagerModal({
             )}
             {error && <Notice tone="danger">{friendlyError(error)}</Notice>}
             {reverted && !error && <RevertNotice what="creating the manager" hash={hash} explorer={explorer} />}
+            {receiptError && !error && <ReceiptUnknownNotice hash={hash} explorer={explorer} />}
+            {/* Succeeded, yet no deployment event from the factory in the receipt. Should not happen;
+                if it does, the predicted address is exactly what must NOT be offered in its place. */}
+            {isConfirmed && !createdAddress && (
+              <Notice tone="warn">
+                The transaction succeeded, but the new manager&apos;s address could not be read from it. Open
+                the transaction to find it, or look under your managers.
+              </Notice>
+            )}
             <div className="flex justify-between pt-1">
               <button className="btn-secondary" onClick={() => setStep(2)}>Back</button>
               <button
                 className="btn-accent"
                 disabled={
-                  isPending || isConfirming || count === 0 || nameTooLong || !encodable || (isStable && ticksLoading)
+                  isPending || isConfirming || isConfirmed || count === 0 || nameTooLong || !encodable || (isStable && ticksLoading)
                 }
                 onClick={deploy}
               >

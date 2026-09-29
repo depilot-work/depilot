@@ -1,5 +1,5 @@
-import type { Address, Hex } from "viem";
-import { decodeEventLog, parseAbiItem } from "viem";
+import type { Address, Hex, Log } from "viem";
+import { decodeEventLog, isAddressEqual, parseAbiItem, parseEventLogs } from "viem";
 import { productFromOracleType, type Product } from "@/lib/product";
 import { scanLogRange, type LogClient } from "@/lib/data/logScan";
 
@@ -27,6 +27,21 @@ const SINGLETON_TOKEN_ID = 1n;
 export const ENVELOP_DEPLOYMENT_EVENT = parseAbiItem(
   "event EnvelopV2Deployment(address indexed proxy, address indexed implementation, uint256 envelopOracleType)",
 );
+
+/**
+ * The manager a create receipt PROVES was deployed: the factory's own `EnvelopV2Deployment(proxy, …)`.
+ *
+ * Not the predicted address. The prediction reads `nonce(owner)` live (cached 30 s), anyone may move
+ * that nonce (the factory's natspec says so), and the predict query can be refetching at the very
+ * moment the receipt lands — so a success screen built on it could copy or open an empty or foreign
+ * clone, and funds sent there would be stuck (audit 2026-09 U5). Only a log emitted by the factory
+ * counts; a log from any other contract in the same transaction is ignored.
+ */
+export function createdManagerFromLogs(logs: readonly Log[], factory: Address): Address | undefined {
+  return parseEventLogs({ abi: [ENVELOP_DEPLOYMENT_EVENT], logs: logs as Log[] }).find((l) =>
+    isAddressEqual(l.address, factory),
+  )?.args.proxy;
+}
 
 // `manager` is the only field consumers need; the rest are what the log scan happens to know. They
 // are optional because the oracle path (lib/data/envelopOracle.ts) may not report them, and an

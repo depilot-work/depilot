@@ -1,10 +1,11 @@
 "use client";
 
-import { useReadContract, useWriteContract, useWaitForTransactionReceipt } from "wagmi";
+import { useReadContract } from "wagmi";
 import type { Address, Hex } from "viem";
 import { LPManagerFactoryAbi } from "@abi/index";
 import { deploymentAddresses } from "@/lib/contracts";
-import type { SupportedChainId } from "@config/chains";
+import { createdManagerFromLogs } from "@/lib/data/managers";
+import { useTxStatus } from "@/hooks/useTxStatus";
 
 // Shared create flow for the universal LPManagerFactory:
 //   nonce(owner) -> predictManagerAddress(impl, owner, nonce, initData) -> createManager(impl, owner, initData)
@@ -19,7 +20,7 @@ export function useCreateManagerBase(params: {
 }) {
   const { impl, owner, chainId, initData } = params;
   const factory = chainId !== undefined ? deploymentAddresses(chainId).factory : undefined;
-  const cid = chainId as SupportedChainId | undefined;
+  const { writeContract, cid, receipt, status } = useTxStatus(chainId);
   const ready = !!factory && !!impl && !!owner;
 
   const nonceQ = useReadContract({
@@ -43,10 +44,8 @@ export function useCreateManagerBase(params: {
     query: { enabled: ready && nonceQ.data !== undefined && !!initData },
   });
 
+  // Preview only — see `createdManagerFromLogs` (lib/data/managers) for why the success screen does not use it.
   const predictedAddress = predictQ.data as Address | undefined;
-
-  const { writeContract, data: hash, isPending, error, reset } = useWriteContract();
-  const receipt = useWaitForTransactionReceipt({ hash, chainId: cid });
 
   function create() {
     if (!factory || !impl || !owner || !initData) return;
@@ -62,17 +61,10 @@ export function useCreateManagerBase(params: {
   return {
     predictedAddress,
     create,
-    reset,
-    hash,
-    isPending,
-    error,
-    isConfirming: receipt.isLoading,
-    // Mined AND succeeded. `receipt.isSuccess` only means a receipt arrived — viem resolves it for a
-    // reverted transaction too — and handing back a `createdAddress` for a create that reverted sends
-    // the user to a manager that was never deployed (task_050).
-    isConfirmed: receipt.data?.status === "success",
-    reverted: receipt.data?.status === "reverted",
-    // The created clone equals the predicted (deterministic) address.
-    createdAddress: receipt.data?.status === "success" ? predictedAddress : undefined,
+    ...status,
+    // Mined AND succeeded (task_050), and read from the factory's deployment event — a reverted create
+    // has no `EnvelopV2Deployment`, so it yields no address either way.
+    createdAddress:
+      status.isConfirmed && receipt.data && factory ? createdManagerFromLogs(receipt.data.logs, factory) : undefined,
   };
 }

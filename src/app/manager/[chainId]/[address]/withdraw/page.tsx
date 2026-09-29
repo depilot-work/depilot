@@ -15,6 +15,7 @@ import { useMode } from "@/mode/ModeProvider";
 import { ManagerNav } from "@/components/ManagerNav";
 import { OptimizeChip } from "@/components/ai/OptimizeChip";
 import { Notice } from "@/components/ui/Notice";
+import { ReceiptUnknownNotice } from "@/components/ui/RevertNotice";
 import { PreviewRow } from "@/components/ui/DataRow";
 import { WithdrawResult } from "@/components/manager/WithdrawResult";
 import { SwapIdleCard } from "@/components/manager/SwapIdleCard";
@@ -406,6 +407,10 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
                   </span>
                 )}
               </Notice>
+            )}
+            {/* Sent, receipt never read: not a revert, so no "nothing moved" — the step may have landed. */}
+            {flow.receiptError && !err && !flow.reverted && (
+              <ReceiptUnknownNotice hash={flow.unconfirmedHash} explorer={explorer} />
             )}
             {sameAsManager && idleUse > 0n && (
               <Notice>Destination is the manager itself — idle stays put; only positions are unwound to idle.</Notice>

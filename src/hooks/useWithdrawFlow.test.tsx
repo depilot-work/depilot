@@ -6,10 +6,17 @@ import type { Address } from "viem";
 // planner that refuses stops the sequence instead of signing something built from stale state.
 const withdraw = vi.fn();
 const withdrawIdleBatch = vi.fn();
-const state = {
-  idle: { isPending: false, isConfirming: false, isConfirmed: false, reverted: false, hash: undefined, error: undefined },
-  pos: { isPending: false, isConfirming: false, isConfirmed: false, reverted: false, hash: undefined, error: undefined },
+type HookState = {
+  isPending: boolean;
+  isConfirming: boolean;
+  isConfirmed: boolean;
+  reverted: boolean;
+  hash?: `0x${string}`;
+  error?: Error;
+  receiptError?: Error;
 };
+const idle0: HookState = { isPending: false, isConfirming: false, isConfirmed: false, reverted: false };
+const state: { idle: HookState; pos: HookState } = { idle: { ...idle0 }, pos: { ...idle0 } };
 
 vi.mock("@/hooks/useWithdraw", () => ({ useWithdraw: () => ({ withdraw, reset: vi.fn(), ...state.pos }) }));
 vi.mock("@/hooks/useWithdrawIdle", () => ({ useWithdrawIdle: () => ({ withdrawIdleBatch, reset: vi.fn(), ...state.idle }) }));
@@ -25,6 +32,8 @@ const TOKEN = "0x3333333333333333333333333333333333333333" as Address;
 const params = { recipient: RECIP, requestedCurrency: TOKEN, amount: 5n, pulls: [], swaps: [] };
 
 beforeEach(() => {
+  state.idle = { ...idle0 };
+  state.pos = { ...idle0 };
   withdraw.mockClear();
   withdrawIdleBatch.mockClear();
 });
@@ -66,5 +75,67 @@ describe("useWithdrawFlow — planning at fire time", () => {
     act(() => result.current.startSteps([{ kind: "idle", plan }], { kind: "idle" }));
     await waitFor(() => expect(result.current.planError).toBe("rpc down"));
     expect(result.current.busy).toBe(false);
+  });
+});
+
+// The other half of R1: once the receipt observer really reports `reverted` (and `receiptError`), the
+// step machine has to let go. Before, neither ever changed, `steps` stayed non-null and the form was
+// "busy" until a reload — the task_050 symptom.
+describe("useWithdrawFlow — a step that does not confirm", () => {
+  const TX = `0x${"aa".repeat(32)}` as const;
+
+  it("aborts on a mined revert and names the transaction", async () => {
+    const { result, rerender } = renderHook(() => useWithdrawFlow(MANAGER, 42161, RECIP));
+    const plan = vi.fn().mockResolvedValue({ params });
+    act(() => result.current.startSteps([{ kind: "positions", plan }], { kind: "positions" }));
+    await waitFor(() => expect(withdraw).toHaveBeenCalled());
+    expect(result.current.busy).toBe(true);
+
+    state.pos = { ...idle0, hash: TX, reverted: true };
+    rerender();
+    await waitFor(() => expect(result.current.busy).toBe(false));
+    expect(result.current.reverted).toBe(true);
+    expect(result.current.revertedHash).toBe(TX);
+    expect(result.current.landed).toEqual([]);
+  });
+
+  it("keeps the step that landed before a later step reverted", async () => {
+    const IDLE_TX = `0x${"bb".repeat(32)}` as const;
+    const { result, rerender } = renderHook(() => useWithdrawFlow(MANAGER, 42161, RECIP));
+    const idlePlan = vi.fn().mockResolvedValue({ items: [{ stable: TOKEN, amount: 1n }], recipient: RECIP });
+    const posPlan = vi.fn().mockResolvedValue({ params });
+    act(() =>
+      result.current.startSteps(
+        [
+          { kind: "idle", plan: idlePlan },
+          { kind: "positions", plan: posPlan },
+        ],
+        { kind: "all" },
+      ),
+    );
+    await waitFor(() => expect(withdrawIdleBatch).toHaveBeenCalled());
+    state.idle = { ...idle0, hash: IDLE_TX, isConfirmed: true };
+    rerender();
+    await waitFor(() => expect(withdraw).toHaveBeenCalled());
+
+    state.pos = { ...idle0, hash: TX, reverted: true };
+    rerender();
+    await waitFor(() => expect(result.current.busy).toBe(false));
+    expect(result.current.landed).toEqual([IDLE_TX]);
+    expect(result.current.revertedHash).toBe(TX);
+  });
+
+  it("aborts when the receipt cannot be read, without calling it a revert", async () => {
+    const { result, rerender } = renderHook(() => useWithdrawFlow(MANAGER, 42161, RECIP));
+    const plan = vi.fn().mockResolvedValue({ params });
+    act(() => result.current.startSteps([{ kind: "positions", plan }], { kind: "positions" }));
+    await waitFor(() => expect(withdraw).toHaveBeenCalled());
+
+    state.pos = { ...idle0, hash: TX, receiptError: new Error("timeout") };
+    rerender();
+    await waitFor(() => expect(result.current.busy).toBe(false));
+    expect(result.current.reverted).toBe(false);
+    expect(result.current.receiptError).toBeInstanceOf(Error);
+    expect(result.current.unconfirmedHash).toBe(TX);
   });
 });

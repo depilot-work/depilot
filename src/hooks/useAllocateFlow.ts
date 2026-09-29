@@ -10,6 +10,7 @@ import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useToast } from "@/components/ui/Toast";
 import { decodeTransferFlows, type Flow } from "@/lib/tx/transfers";
 import { track } from "@/lib/analytics";
+import type { SupportedChainId } from "@config/chains";
 
 export type AllocResultData = { deployed: Flow[]; returned: Flow[] };
 
@@ -26,8 +27,12 @@ export function useAllocateFlow(
 ) {
   const router = useRouter();
   const toast = useToast();
-  const client = usePublicClient();
-  const { allocate, allocateFrom, hash, isPending, isConfirming, isConfirmed, error } = useAllocate(manager, chainId);
+  // The MANAGER's chain, not whichever the wallet is on: the receipt lives where the tx was sent.
+  const client = usePublicClient({ chainId: chainId as SupportedChainId });
+  // The whole status, not a hand-picked few: picking dropped `reverted`, so a mined revert here could
+  // not reach the page even once the receipt observer reported it (audit 2026-09 R1).
+  const { allocate, allocateFrom, ...status } = useAllocate(manager, chainId);
+  const { hash, isConfirmed } = status;
   const [result, setResult] = useState<AllocResultData | null>(null);
 
   // Decode the allocate tx: net deployed (manager→PoolManager) minus residual returned (PoolManager→manager).
@@ -74,5 +79,5 @@ export function useAllocateFlow(
     void buildAllocResult(hash!);
   });
 
-  return { allocate, allocateFrom, isPending, isConfirming, error, result, dismissResult: () => setResult(null) };
+  return { allocate, allocateFrom, ...status, result, dismissResult: () => setResult(null) };
 }
