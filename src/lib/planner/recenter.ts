@@ -1,9 +1,10 @@
 import type { Hex } from "viem";
 import type { PositionView } from "@/lib/types";
 import { getAmountsForLiquidity, getLiquidityForAmounts, getSqrtRatioAtTick, sqrtPriceAfterSwap } from "./allocate";
-import { marginalPriceMoveBps, minLiquidityForPriceBand, swapPriceLimit } from "./priceBand";
-import { clampPreSwap, maxPreSwapIn } from "./spotGuard";
-import { estimateSwapOut } from "./volatileAllocate";
+import { minLiquidityForPriceBand } from "./priceBand";
+import { clampPreSwap, preSwapLimit } from "./spotGuard";
+import { guardPreSwap, type PreSwapRequest } from "./volatileAllocate";
+import { DEFAULT_SLIPPAGE_BPS } from "./constants";
 
 // VolatileLPManager.recenter param builder: move an open position to a new range (remove → optional
 // rebalancing swap → re-add under the same salt). The re-add is sized from the FREED amounts (the
@@ -143,14 +144,13 @@ export function recenterPreSwap(
   const need1 = value * (1 - r0);
 
   const capped = (zeroForOne: boolean, amount: number) => {
-    const bound = (toleranceBps: number, use?: number) =>
-      maxPreSwapIn({ liquidity: guard.poolLiquidity, sqrtPriceX96: freed.sqrtPriceX96, zeroForOne, toleranceBps, use });
-    const spot = bound(guard.spotToleranceBps ?? 0);
-    // √P moves by the slippage figure, so the price may move by twice it; `use` keeps a margin for the
-    // liquidity the swap crosses into, which the single-tick identity does not model.
-    const priceLimit = bound(marginalPriceMoveBps(guard.priceLimitBps), 0.9);
-    const limits = [spot, priceLimit].filter((l): l is bigint => l !== undefined);
-    const limit = limits.length ? limits.reduce((a, b) => (a < b ? a : b)) : undefined;
+    const limit = preSwapLimit({
+      liquidity: guard.poolLiquidity,
+      sqrtPriceX96: freed.sqrtPriceX96,
+      zeroForOne,
+      priceLimitBps: guard.priceLimitBps,
+      spotToleranceBps: guard.spotToleranceBps,
+    });
     return { zeroForOne, ...clampPreSwap(BigInt(Math.floor(amount)), limit) };
   };
 
@@ -166,26 +166,20 @@ export function planRecenter(
   newTickUpper: number,
   opts: {
     slippageBps?: number;
-    preSwap?: { zeroForOne: boolean; swapAmountIn: bigint; minAmountOut?: bigint };
+    preSwap?: PreSwapRequest;
     // The pool's active liquidity, to aim the floor at the price the pre-swap leaves. Without it the
     // floor assumes the swap may take the price all the way to its own limit.
     poolLiquidity?: bigint;
   } = {},
 ): RecenterParams {
-  const slip = opts.slippageBps ?? 50;
+  const slip = opts.slippageBps ?? DEFAULT_SLIPPAGE_BPS;
   const spot = position.sqrtPriceX96;
-
-  let zeroForOne = false;
-  let swapAmountIn = 0n;
-  let priceLimit = 0n;
-  let minAmountOut = 0n;
-  if (opts.preSwap && opts.preSwap.swapAmountIn > 0n) {
-    zeroForOne = opts.preSwap.zeroForOne;
-    swapAmountIn = opts.preSwap.swapAmountIn;
-    priceLimit = swapPriceLimit(spot, zeroForOne, slip);
-    const out = estimateSwapOut(spot, zeroForOne, swapAmountIn, position.key.fee);
-    minAmountOut = opts.preSwap.minAmountOut ?? (out * (10_000n - BigInt(slip))) / 10_000n;
-  }
+  const { zeroForOne, swapAmountIn, swapPriceLimit: priceLimit, minAmountOut } = guardPreSwap({
+    sqrtPriceX96: spot,
+    feePips: position.key.fee,
+    slippageBps: slip,
+    preSwap: opts.preSwap,
+  });
 
   // The floor models what the contract does (VolatileLPManager._handleRecenter): pull the whole position
   // at the price of the moment, run the swap, re-add the freed deltas at the new range at the price the

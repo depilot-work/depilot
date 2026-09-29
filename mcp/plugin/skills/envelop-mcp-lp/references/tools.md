@@ -104,11 +104,14 @@ Each leg:
 | `amount0Desired`, `amount1Desired` | yes | — (raw base units, strings) |
 | `slippageBps` | no | `policy.defaultSlippageBps` (50) |
 | `salt` | no | Volatile only — override the deterministic range salt to open a second position at the same range |
-| `preSwap` | no | `{ zeroForOne, swapAmountIn }` — goes through the oracle guard |
+| `preSwap` | no | `{ zeroForOne, swapAmountIn }` — goes through the oracle guard. One the pool cannot absorb within the leg's price limit (or, for an operator, the oracle's spot bound) is refused with `pre_swap_too_large` |
 
 **`propose_recenter`** (Volatile only) — `chainId`, `manager`, `salt`, `newTickLower?`, `newTickUpper?`,
 `slippageBps?`, `autoBalance?`, `preSwap?`. Pass **both** ticks or neither: supplying just one silently
-falls back to auto-centering on the live price at the current width.
+falls back to auto-centering on the live price at the current width. `autoBalance` sizes the balancing
+swap under the leg's price limit and, for an operator, under the oracle's spot bound; when it had to cut
+the swap the plan says `swapClamped: true` — the new range is only partly rebalanced, and another
+recenter finishes the job. `propose_move` reports the same flag.
 
 **`propose_move`** (Volatile only) — `chainId`, `manager`, `salt`, `toPoolId`, `tickLower?`,
 `tickUpper?`, `liquidity?`, `toSalt?`, `slippageBps?`, `autoBalance?`, `preSwap?`.

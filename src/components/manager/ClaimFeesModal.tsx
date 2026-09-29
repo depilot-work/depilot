@@ -7,6 +7,7 @@ import { TxFeedback, type TxFeedbackStatus } from "@/components/ui/TxFeedback";
 import { fmtAmount, fmtUsd, stableToUsd } from "@/lib/format";
 import { valueUsd } from "@/lib/pricing/usd";
 import type { PositionView } from "@/lib/types";
+import { DEFAULT_SLIPPAGE_BPS } from "@/lib/planner/constants";
 
 type Mode = "collect" | "reinvest";
 
@@ -49,14 +50,14 @@ export function ClaimFeesModal({
   canReinvest?: boolean; // Volatile has no reinvest — hide the toggle, collect only
 }) {
   const [mode, setMode] = useState<Mode>("collect");
-  const [slippage, setSlippage] = useState("50");
+  const [slippage, setSlippage] = useState(String(DEFAULT_SLIPPAGE_BPS));
 
   // Reset to defaults each time the popup (re)opens.
   /* eslint-disable react-hooks/set-state-in-effect -- resetting the form when the modal reopens is the effect's purpose */
   useEffect(() => {
     if (open) {
       setMode("collect");
-      setSlippage("50");
+      setSlippage(String(DEFAULT_SLIPPAGE_BPS));
     }
   }, [open]);
   /* eslint-enable react-hooks/set-state-in-effect */
@@ -145,7 +146,7 @@ export function ClaimFeesModal({
               className="w-full rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[14px] outline-none placeholder:text-tx3"
               value={slippage}
               onChange={(e) => setSlippage(e.target.value)}
-              placeholder="50"
+              placeholder={String(DEFAULT_SLIPPAGE_BPS)}
             />
             {!slippageValid && <div className="text-[11.5px] text-danger">Enter 0–10000 bps.</div>}
           </div>
@@ -157,7 +158,7 @@ export function ClaimFeesModal({
           <button
             className="btn-accent"
             disabled={confirmDisabled}
-            onClick={() => onConfirm(mode, slippageValid ? slippageBps : 50)}
+            onClick={() => onConfirm(mode, slippageValid ? slippageBps : DEFAULT_SLIPPAGE_BPS)}
           >
             {/* Different waits: the simulation, the wallet has not signed yet, or the chain has not mined
                 yet. One label for both told a user staring at a confirmed wallet prompt to confirm it

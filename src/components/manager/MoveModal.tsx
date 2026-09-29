@@ -16,6 +16,7 @@ import { TxFeedback } from "@/components/ui/TxFeedback";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { poolLiquidityFor } from "@/lib/managerView";
 import type { ManagerPool, PositionView } from "@/lib/types";
+import { DEFAULT_SLIPPAGE_BPS } from "@/lib/planner/constants";
 
 // Move a position into ANOTHER of the manager's pools, in one transaction: free it here, swap what
 // the destination range needs, add it there — all inside one Uniswap v4 unlock.
@@ -52,7 +53,7 @@ export function MoveModal({
   const [toPoolId, setToPoolId] = useState<string>("");
   const [lower, setLower] = useState(0);
   const [upper, setUpper] = useState(0);
-  const [slippage, setSlippage] = useState("50");
+  const [slippage, setSlippage] = useState(String(DEFAULT_SLIPPAGE_BPS));
 
   // Pools that share a currency with the position, and of those the ones it would carry something into
   // right now. They differ when the position is out of range: all of it sits in one currency, and a pool
@@ -78,7 +79,7 @@ export function MoveModal({
     if (!open) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot seed when the modal opens
     setToPoolId(destinations[0] ? poolIdOf(destinations[0].key).toLowerCase() : "");
-    setSlippage("50");
+    setSlippage(String(DEFAULT_SLIPPAGE_BPS));
     reset();
   }, [open, position?.salt]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -127,7 +128,7 @@ export function MoveModal({
           // capping theirs would just leave the new position unbalanced for no reason.
           spotToleranceBps: isOwner ? undefined : ref.maxSpotDeviationBps,
         },
-        { slippageBps: Number(slippage) || 50, autoBalance: true },
+        { slippageBps: Number(slippage) || DEFAULT_SLIPPAGE_BPS, autoBalance: true },
       );
       return { plan };
     } catch (e) {
@@ -269,7 +270,7 @@ export function MoveModal({
                   inputMode="numeric"
                   className="num w-24 rounded-[9px] border border-line2 bg-bg p-1.5"
                   value={slippage}
-                  placeholder="50"
+                  placeholder={String(DEFAULT_SLIPPAGE_BPS)}
                   onChange={(e) => setSlippage(e.target.value)}
                 />
               </label>
@@ -309,6 +310,14 @@ export function MoveModal({
                   />
                 ) : (
                   <Row k="Balancing swap" v="none (already balanced)" />
+                )}
+                {plan.swapClamped && (
+                  <p className="pt-1 text-[11.5px] text-tx3">
+                    Capped: a larger swap would move the destination pool past its own price limit
+                    {isOwner ? "" : " or the price the oracle accepts for the add that follows it"}, and the
+                    whole move would revert. The new position is only partly rebalanced; the unused side stays
+                    on the manager as idle.
+                  </p>
                 )}
                 <p className="pt-1 text-[11.5px] text-tx3">
                   The position is closed and re-opened inside one transaction, so nothing sits idle in

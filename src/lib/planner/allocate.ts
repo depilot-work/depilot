@@ -1,6 +1,7 @@
 import { encodeAbiParameters, keccak256, type Hex } from "viem";
 import type { PoolKey, PositionView } from "@/lib/types";
 import { minLiquidityForPriceBand, swapPriceLimit } from "./priceBand";
+import { DEFAULT_SLIPPAGE_BPS } from "./constants";
 
 // Client-side liquidity math, ported from Uniswap v4 TickMath + LiquidityAmounts, so the
 // allocate form can size `minLiquidity` (the on-chain slippage floor) from the user's desired
@@ -185,7 +186,7 @@ export type PlanInput = {
   sqrtPriceX96: bigint; // live pool price (StateView.getSlot0, or the lens's PoolInfo)
   amount0Desired: bigint;
   amount1Desired: bigint;
-  slippageBps?: number; // price tolerance: the floor is L at the live price ± this many bps; default 50
+  slippageBps?: number; // price tolerance: the floor is L at the live price ± this many bps; default DEFAULT_SLIPPAGE_BPS
 };
 
 // Estimated liquidity for the desired amounts at the live price. Undefined range ⇒ 0n: the amount of
@@ -214,7 +215,7 @@ export { swapPriceLimit };
 // so every top-up and reinvest into a known range reverted MinLiquidityNotMet on routine USDC/USDT
 // noise (the audit's R2).
 export function planAllocLeg(p: PlanInput): AllocLeg {
-  const bps = p.slippageBps ?? 50;
+  const bps = p.slippageBps ?? DEFAULT_SLIPPAGE_BPS;
   const minLiquidity = minLiquidityForPriceBand((sq) => estimateLiquidity({ ...p, sqrtPriceX96: sq }), [p.sqrtPriceX96], bps);
   return {
     poolId: poolIdOf(p.key),
@@ -234,7 +235,7 @@ export function planAllocLeg(p: PlanInput): AllocLeg {
 export function planReinvestLeg(
   p: Pick<PositionView, "key" | "tickLower" | "tickUpper" | "sqrtPriceX96" | "fees0" | "fees1">,
   protocolFeeBps: number,
-  slippageBps = 50,
+  slippageBps = DEFAULT_SLIPPAGE_BPS,
 ): AllocLeg {
   const cut = 10_000n - BigInt(protocolFeeBps);
   return planAllocLeg({

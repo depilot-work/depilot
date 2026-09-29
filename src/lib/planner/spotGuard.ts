@@ -9,6 +9,8 @@
 // The maths is the v4 identity for a swap inside one tick: for token1 in, √P moves by amountIn / L; for
 // token0 in, 1/√P does. Inverting either gives the input that moves the price by a target fraction.
 
+import { marginalPriceMoveBps } from "./priceBand";
+
 const Q96 = 2n ** 96n;
 
 /** Basis points as a fraction, e.g. 50 -> 0.005. */
@@ -62,4 +64,37 @@ export function clampPreSwap(
 ): { swapAmountIn: bigint; clamped: boolean } {
   if (limit === undefined || swapAmountIn <= limit) return { swapAmountIn, clamped: false };
   return { swapAmountIn: limit, clamped: true };
+}
+
+/**
+ * The two bounds on a balancing pre-swap, in one place (the audit's R4). Recenter, move and the volatile
+ * allocate row each used to assemble them by hand, and each assembled a different subset: the Recenter
+ * modal passed no price limit at all, the allocate row bounded only an operator, MCP never passed the
+ * spot bound — and every path missing one reverted for it in a thin pool.
+ *
+ * `priceLimitBps` — the leg's own `swapPriceLimit`, which scales √P by the slippage figure and so lets the
+ * price move about twice that. Past it the swap partially fills and the manager answers SwapSlippage.
+ * Applies to everyone, so it is required. `use` 0.9 keeps a margin for the liquidity the swap crosses
+ * into, which the single-tick identity does not model.
+ *
+ * `spotToleranceBps` — the oracle spot guard, which runs on the price this very swap produces and is
+ * tighter than the swap's own tolerance. Operators only; the owner is not gated, so the caller passes
+ * undefined for them.
+ *
+ * Undefined when neither bound can be expressed (no liquidity read): the swap is then left alone, the
+ * leg's `swapPriceLimit` and `minAmountOut` still stand, and the simulation is the last word.
+ */
+export function preSwapLimit(guard: {
+  liquidity: bigint | undefined;
+  sqrtPriceX96: bigint;
+  zeroForOne: boolean;
+  priceLimitBps: number;
+  spotToleranceBps?: number;
+}): bigint | undefined {
+  const bound = (toleranceBps: number, use?: number) =>
+    maxPreSwapIn({ liquidity: guard.liquidity, sqrtPriceX96: guard.sqrtPriceX96, zeroForOne: guard.zeroForOne, toleranceBps, use });
+  const limits = [bound(guard.spotToleranceBps ?? 0), bound(marginalPriceMoveBps(guard.priceLimitBps), 0.9)].filter(
+    (l): l is bigint => l !== undefined,
+  );
+  return limits.length ? limits.reduce((a, b) => (a < b ? a : b)) : undefined;
 }

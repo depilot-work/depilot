@@ -14,6 +14,7 @@ import { fmtAmount, fmtPrice, fmtUsd, priceAtTick, tickFromSqrtPriceX96 } from "
 import { valueUsd } from "@/lib/pricing/usd";
 import { TxFeedback } from "@/components/ui/TxFeedback";
 import type { PositionView } from "@/lib/types";
+import { DEFAULT_SLIPPAGE_BPS } from "@/lib/planner/constants";
 
 // Recenter a Volatile position to a new range in one tx (remove → balancing swap → re-add), opened from
 // the position card's "Recenter" button so the position is already chosen. The new range defaults to a
@@ -49,7 +50,7 @@ export function RecenterModal({
   );
   const [lower, setLower] = useState<number>(0);
   const [upper, setUpper] = useState<number>(0);
-  const [slippage, setSlippage] = useState("50");
+  const [slippage, setSlippage] = useState(String(DEFAULT_SLIPPAGE_BPS));
 
   const spacing = position?.key.tickSpacing ?? 60;
   const curTick = position ? tickFromSqrtPriceX96(position.sqrtPriceX96) : 0;
@@ -66,7 +67,7 @@ export function RecenterModal({
   useEffect(() => {
     if (!open) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot reset on open
-    setSlippage("50");
+    setSlippage(String(DEFAULT_SLIPPAGE_BPS));
     reset();
   }, [open, position?.salt]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -95,9 +96,9 @@ export function RecenterModal({
       // The leg's `swapPriceLimit` comes from the same slippage figure, for everyone. Without this bound
       // an owner's rebalance in a thin pool partially filled and the manager answered SwapSlippage —
       // with no pre-simulation on this path, a mined revert (the audit's R4).
-      priceLimitBps: Number(slippage) || 50,
+      priceLimitBps: Number(slippage) || DEFAULT_SLIPPAGE_BPS,
     });
-    const params = planRecenter(position, lower, upper, { slippageBps: Number(slippage) || 50, preSwap, poolLiquidity });
+    const params = planRecenter(position, lower, upper, { slippageBps: Number(slippage) || DEFAULT_SLIPPAGE_BPS, preSwap, poolLiquidity });
     return { params, preSwap };
   }, [position, lower, upper, slippage, poolLiquidity, isOwner, ref.maxSpotDeviationBps]);
 
@@ -179,7 +180,7 @@ export function RecenterModal({
               inputMode="numeric"
               className="num w-24 rounded-[9px] border border-line2 bg-bg p-1.5"
               value={slippage}
-              placeholder="50"
+              placeholder={String(DEFAULT_SLIPPAGE_BPS)}
               onChange={(e) => setSlippage(e.target.value)}
             />
           </label>

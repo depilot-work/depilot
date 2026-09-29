@@ -1,6 +1,8 @@
 import type { PoolKey } from "@/lib/types";
-import { getSqrtRatioAtTick, planAllocLeg, rangeShare0, swapPriceLimit, type AllocLeg } from "./allocate";
+import { getSqrtRatioAtTick, planAllocLeg, rangeShare0, type AllocLeg } from "./allocate";
 import { usdToUnits } from "./units";
+import { guardPreSwap } from "./volatileAllocate";
+import { DEFAULT_SLIPPAGE_BPS } from "./constants";
 
 // Pure leg-sizing for a single Allocate row (extracted from the component for testability).
 // $1-par; split in the proportion the range asks for at the live price (half/half when the range or
@@ -29,7 +31,7 @@ export type AllocRowInput = {
   sym1: string;
   idle0: bigint; // idle balance of currency0 on the manager
   idle1: bigint;
-  slippageBps?: number; // default 50
+  slippageBps?: number; // default DEFAULT_SLIPPAGE_BPS
   // Single-source (allocateFrom) mode: force the pre-swap FROM this side regardless of idle, so the
   // leg consumes only that token (the other side is produced by the swap). 0 = currency0, 1 = currency1.
   forceSwapFrom?: 0 | 1;
@@ -57,7 +59,7 @@ function atDecimals(amount: bigint, from: number, to: number): bigint {
 
 export function buildAllocLeg(p: AllocRowInput): AllocRowResult | null {
   if (p.usd <= 0) return null;
-  const bps = p.slippageBps ?? 50;
+  const bps = p.slippageBps ?? DEFAULT_SLIPPAGE_BPS;
   // The add mints min(L0, L1), so the split follows the range: at the geometric middle of a band
   // that is half/half, anywhere else it is not, and a stable band is fixed at `initialize` while the
   // price drifts. Without a range or a price there is nothing to shape against — half/half.
@@ -122,7 +124,10 @@ export function buildAllocLeg(p: AllocRowInput): AllocRowResult | null {
     slippageBps: bps,
   });
   if (swapAmountIn > 0n) {
-    const derived = p.sqrtPriceX96 ? swapPriceLimit(p.sqrtPriceX96, zeroForOne, bps) : 0n;
+    // Only the limit: a Stable leg has no minAmountOut field for the rest of the shared guard.
+    const derived = p.sqrtPriceX96
+      ? guardPreSwap({ sqrtPriceX96: p.sqrtPriceX96, feePips: p.key.fee, slippageBps: bps, preSwap: { zeroForOne, swapAmountIn } }).swapPriceLimit
+      : 0n;
     const limit = p.swapOverride?.swapPriceLimit ?? derived;
     leg = { ...leg, zeroForOne, swapAmountIn, swapPriceLimit: limit, minLiquidity: 0n };
   }

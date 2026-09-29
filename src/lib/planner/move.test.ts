@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Address, Hex } from "viem";
 import type { PoolKey } from "@/lib/types";
 import { MoveRefused, carriesInto, freedForDestination, moveDestinations, planMove, type MoveSource } from "./move";
-import { getSqrtRatioAtTick } from "./allocate";
+import { getLiquidityForAmounts, getSqrtRatioAtTick, sqrtPriceAfterSwap } from "./allocate";
 import { estimateSwapOut } from "./volatileAllocate";
 
 const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
@@ -328,5 +328,46 @@ describe("moveDestinations", () => {
 
   it("treats an absent pool list as no destinations rather than throwing", () => {
     expect(moveDestinations(undefined, key(500), id)).toEqual([]);
+  });
+});
+
+// The audit's R3. The add is sized by the contract at the price the move's own pre-swap leaves, but
+// the floor used to be measured only around spot — so a move into a thin pool reverted
+// MinLiquidityNotMet on nothing but its own swap. With the destination's liquidity the leg aims the
+// floor at the post-swap price too.
+describe("planMove floors the add at the price its own pre-swap leaves (R3)", () => {
+  const DEST: PoolKey = { ...KEY, fee: 3000 };
+  const [lo, hi] = [-120, 120];
+  const sqrtA = getSqrtRatioAtTick(lo);
+  const sqrtB = getSqrtRatioAtTick(hi);
+  // ~0.2e6 of token0 into 5e7 of liquidity moves the price ~−80 bps: inside the ±100 bps the swap's own
+  // limit allows at 50 bps of √P, and far outside the ±50 bps band the floor used to cover.
+  const thin = 50_000_000n;
+  const preSwap = { zeroForOne: true, swapAmountIn: 200_000n };
+  const pos = source({ amount0: 1_200_000n, amount1: 800_000n });
+  const dest = { key: DEST, tickLower: lo, tickUpper: hi, sqrtPriceX96: AT_PARITY };
+  const afterSwap = sqrtPriceAfterSwap(AT_PARITY, thin, true, (preSwap.swapAmountIn * 997n) / 1000n);
+  const minted = (p: ReturnType<typeof planMove>) =>
+    getLiquidityForAmounts(afterSwap, sqrtA, sqrtB, p.add.amount0Desired, p.add.amount1Desired);
+
+  it("used to demand more than the add mints after the swap", () => {
+    const blind = planMove(pos, dest, { preSwap });
+    expect(minted(blind)).toBeLessThan(blind.add.minLiquidity);
+  });
+
+  it("clears the floor once the destination's liquidity is known", () => {
+    const aimed = planMove(pos, { ...dest, liquidity: thin }, { preSwap });
+    expect(minted(aimed)).toBeGreaterThanOrEqual(aimed.add.minLiquidity);
+    // …and is still a floor, not a waiver.
+    expect(aimed.add.minLiquidity).toBeGreaterThan(0n);
+  });
+
+  it("reports a cut auto-balance instead of sending one the pool cannot absorb", () => {
+    const one = source({ amount0: 2_000_000n, amount1: 0n });
+    const deep = planMove(one, { ...dest, liquidity: 10n ** 15n }, { autoBalance: true });
+    const shallow = planMove(one, { ...dest, liquidity: thin }, { autoBalance: true });
+    expect(deep.swapClamped).toBe(false);
+    expect(shallow.swapClamped).toBe(true);
+    expect(shallow.add.swapAmountIn).toBeLessThan(deep.add.swapAmountIn);
   });
 });

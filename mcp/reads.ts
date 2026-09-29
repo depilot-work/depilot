@@ -220,7 +220,14 @@ export class Reader {
       ...(f1 ? [] : [key.currency1]),
     ];
     const maxMidOffsetBps = "maxMidOffsetBps" in st ? st.maxMidOffsetBps : undefined;
-    if (!f0 || !f1) return { tick: undefined, missing, maxMidOffsetBps, oracle: st.oracle };
+    // The two other bounds an operator's operation is measured against, carried with the reference so
+    // a caller that has one has all three: the spot bound caps an operator's pre-swap (the price after
+    // it is what the add is checked on), the swap bound is what the swap itself executes against.
+    // Absent on the direct-read fallback, which runs against contracts that predate them.
+    const maxSpotDeviationBps = "maxSpotDeviationBps" in st ? st.maxSpotDeviationBps : undefined;
+    const maxDeviationBps = st.maxDeviationBps ?? undefined;
+    const bounds = { maxMidOffsetBps, maxSpotDeviationBps, maxDeviationBps };
+    if (!f0 || !f1) return { tick: undefined, missing, ...bounds, oracle: st.oracle };
 
     const read = async (f: { aggregator: Address; feedDecimals: number; tokenDecimals: number }) => {
       try {
@@ -236,6 +243,6 @@ export class Reader {
       }
     };
     const [p0, p1] = await Promise.all([read(f0), read(f1)]);
-    return { tick: referenceTick(p0, p1), missing, maxMidOffsetBps, oracle: st.oracle };
+    return { tick: referenceTick(p0, p1), missing, ...bounds, oracle: st.oracle };
   }
 }

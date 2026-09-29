@@ -203,8 +203,9 @@ export function VolatileAllocRow({
           )}
           {row.swapClamped && (
             <span className="basis-full text-[11px] text-tx3">
-              The balancing swap is capped at what this pool absorbs within the oracle&apos;s spot bound, so
-              part of the amount stays idle. Allocate again afterwards to deploy the rest.
+              The balancing swap is capped at what this pool absorbs within the swap&apos;s price limit
+              {spotToleranceBps !== undefined ? " and the oracle's spot bound" : ""}, so part of the amount stays
+              idle. Allocate again afterwards to deploy the rest.
             </span>
           )}
         </div>

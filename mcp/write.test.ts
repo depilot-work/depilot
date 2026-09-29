@@ -579,3 +579,114 @@ describe("proposeMove centres an operator's range on the oracle reference", () =
     )).toBe("no-error");
   });
 });
+
+// The audit's R4. Every pre-swap this server builds or accepts is bounded by the leg's own price limit
+// and, for an operator, by the oracle's spot bound — the Recenter modal, the allocate row and this
+// server each used to apply a different subset, and every path missing one reverted for it.
+describe("pre-swaps are bounded the same way on every path", () => {
+  const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
+  const USDT = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address;
+  const SPARE = "0x2222222222222222222222222222222222222222" as Address;
+  const ZERO_ADDR = "0x0000000000000000000000000000000000000000" as Address;
+  const SIGNER = "0x1111111111111111111111111111111111111111" as Address;
+  const OTHER_OWNER = "0x3333333333333333333333333333333333333333" as Address;
+  const pk = (c0: Address, c1: Address) => ({ currency0: c0, currency1: c1, fee: 500, tickSpacing: 10, hooks: ZERO_ADDR });
+  const SOURCE = pk(USDC, USDT);
+  const DEST = pk(USDT, SPARE);
+  // One-sided position, all USDT — the currency the destination trades too — so all of it needs
+  // rebalancing into a range around the price.
+  const POSITION = {
+    salt: SALT, key: SOURCE, tickLower: -100, tickUpper: 100, liquidity: 1_000_000n, openedAt: 0n,
+    sqrtPriceX96: 1n << 96n, amount0: 0n, amount1: 2_000_000n, fees0: 0n, fees1: 0n,
+  };
+
+  function writerFor(opts: { owner: Address; poolLiquidity: bigint; spot?: number }) {
+    const reader = {
+      managerOwner: async () => opts.owner,
+      oracleStatus: async () => ({ maxSpotDeviationBps: opts.spot ?? 0 }),
+      oracleReference: async () => ({
+        tick: 0,
+        missing: [],
+        maxMidOffsetBps: 10,
+        maxSpotDeviationBps: opts.spot,
+        oracle: "0x000000000000000000000000000000000000dead" as Address,
+      }),
+      findPosition: async () => POSITION,
+      portfolio: async () => [],
+      managerConfig: async () => ({ owner: opts.owner, pools: [SOURCE, DEST].map((key) => ({ key, sqrtPriceX96: 1n << 96n, liquidity: opts.poolLiquidity })) }),
+      poolPrice: async () => ({ poolId: poolIdOf(DEST), hasSource: true as const, sqrtPriceX96: 1n << 96n, tick: 0, lpFee: 500, liquidity: opts.poolLiquidity }),
+    };
+    return new Writer(
+      {
+        chain: { id: 42161 },
+        publicClient: { getBlockNumber: async () => 1000n, simulateContract: async () => ({ request: {} }), estimateContractGas: async () => 100_000n },
+        walletClient: { account: { address: SIGNER } },
+      } as never,
+      reader as never,
+      chainCfg,
+      new IntentStore(),
+      new PolicyGuard(chainCfg),
+    );
+  }
+  type Plan = { plan: { swapClamped: boolean; params: { swapAmountIn?: bigint; add?: { swapAmountIn: bigint } } } };
+  const recenter = async (w: Writer) => ((await w.proposeRecenter({ manager: MANAGER, salt: SALT, autoBalance: true })) as unknown as Plan).plan;
+  const move = async (w: Writer) =>
+    ((await w.proposeMove({ manager: MANAGER, salt: SALT, toPoolId: poolIdOf(DEST) as Hex, autoBalance: true })) as unknown as Plan).plan;
+  const reason = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      return "no-error";
+    } catch (e) {
+      return e instanceof PolicyError ? e.reason : `not-a-policy-error: ${String(e)}`;
+    }
+  };
+  // Deep enough that nothing binds; thin enough that the ~1e6 rebalance moves the price by percent.
+  const DEEP = 10n ** 15n;
+  const THIN = 10n ** 8n;
+
+  it("leaves a recenter's swap alone in a deep pool", async () => {
+    expect((await recenter(writerFor({ owner: SIGNER, poolLiquidity: DEEP }))).swapClamped).toBe(false);
+  });
+
+  it("cuts an owner's recenter swap at its own price limit", async () => {
+    const deep = await recenter(writerFor({ owner: SIGNER, poolLiquidity: DEEP }));
+    const thin = await recenter(writerFor({ owner: SIGNER, poolLiquidity: THIN }));
+    expect(thin.swapClamped).toBe(true);
+    expect(thin.params.swapAmountIn!).toBeLessThan(deep.params.swapAmountIn!);
+  });
+
+  it("cuts an operator's recenter swap further, at the oracle's spot bound", async () => {
+    const owner = await recenter(writerFor({ owner: SIGNER, poolLiquidity: THIN, spot: 20 }));
+    const op = await recenter(writerFor({ owner: OTHER_OWNER, poolLiquidity: THIN, spot: 20 }));
+    expect(op.swapClamped).toBe(true);
+    expect(op.params.swapAmountIn!).toBeLessThan(owner.params.swapAmountIn!);
+  });
+
+  it("passes the spot bound to an operator's move", async () => {
+    const owner = await move(writerFor({ owner: SIGNER, poolLiquidity: THIN, spot: 20 }));
+    const op = await move(writerFor({ owner: OTHER_OWNER, poolLiquidity: THIN, spot: 20 }));
+    expect(op.swapClamped).toBe(true);
+    expect(op.params.add!.swapAmountIn).toBeLessThan(owner.params.add!.swapAmountIn);
+  });
+
+  it("refuses an explicit pre-swap the pool cannot absorb, rather than simulating the revert", async () => {
+    const w = writerFor({ owner: SIGNER, poolLiquidity: THIN });
+    const preSwap = { zeroForOne: false, swapAmountIn: 1_000_000n };
+    expect(await reason(() => w.proposeRecenter({ manager: MANAGER, salt: SALT, preSwap }))).toBe("pre_swap_too_large");
+    expect(await reason(() => w.proposeMove({ manager: MANAGER, salt: SALT, toPoolId: poolIdOf(DEST) as Hex, preSwap }))).toBe("pre_swap_too_large");
+    // A small one is taken as given.
+    expect(await reason(() => w.proposeRecenter({ manager: MANAGER, salt: SALT, preSwap: { zeroForOne: false, swapAmountIn: 1_000n } }))).toBe("no-error");
+  });
+
+  it("measures an operator's allocate pre-swap against the spot bound, and the owner's only against the price limit", async () => {
+    const leg = {
+      currency0: DEST.currency0, currency1: DEST.currency1, fee: DEST.fee, tickSpacing: DEST.tickSpacing,
+      amount0Desired: 100_000n, amount1Desired: 100_000n,
+      // ~0.6 % of price in this pool: inside the owner's ~1 % limit, past a 20 bps spot bound.
+      preSwap: { zeroForOne: true, swapAmountIn: 300_000n },
+    };
+    const alloc = (owner: Address) => reason(() => writerFor({ owner, poolLiquidity: THIN, spot: 20 }).proposeAllocate({ manager: MANAGER, legs: [leg] }));
+    expect(await alloc(SIGNER)).toBe("no-error");
+    expect(await alloc(OTHER_OWNER)).toBe("pre_swap_too_large");
+  });
+});

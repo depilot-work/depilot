@@ -121,7 +121,7 @@ function caseFor(name: (typeof NAMES)[number]): Case {
       name: "move",
       fn: "moveLiquidity",
       abi: VolatileLPManagerAbi,
-      fire: () => move.current.move({ fromSalt: SALT, liquidity: 1n, add: V_LEG, idle0: 0n, idle1: 0n }),
+      fire: () => move.current.move({ fromSalt: SALT, liquidity: 1n, add: V_LEG, idle0: 0n, idle1: 0n, swapClamped: false }),
     },
   ];
   return all.find((c) => c.name === name)!;

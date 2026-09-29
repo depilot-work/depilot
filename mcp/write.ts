@@ -13,10 +13,17 @@ import {
   planAllocLeg,
   planReinvestLeg,
   poolIdOf,
-  swapPriceLimit,
   type AllocLeg,
 } from "@/lib/planner/allocate";
-import { freeSaltForRange, planVolatileAllocLeg, positionOnRange, type VolatileAllocLeg } from "@/lib/planner/volatileAllocate";
+import {
+  freeSaltForRange,
+  guardPreSwap,
+  planVolatileAllocLeg,
+  positionOnRange,
+  type VolatileAllocLeg,
+} from "@/lib/planner/volatileAllocate";
+import { maxPreSwapIn, preSwapLimit } from "@/lib/planner/spotGuard";
+import { marginalPriceMoveBps } from "@/lib/planner/priceBand";
 import { MoveRefused, planMove } from "@/lib/planner/move";
 import { sharesCurrency } from "@/lib/planner/currency";
 import { midOffsetBps } from "@/lib/oracleReference";
@@ -178,7 +185,7 @@ export class Writer {
     tickUpper: number;
     tickSpacing: number;
     explicit?: { lower: number; upper: number };
-  }): Promise<{ lower: number; upper: number }> {
+  }): Promise<{ lower: number; upper: number; spotToleranceBps?: number }> {
     const { manager, key, byOwner, curTick, tickLower, tickUpper, tickSpacing, explicit } = args;
     if (byOwner) {
       return explicit ?? defaultRecenterRange(curTick, tickLower, tickUpper, tickSpacing);
@@ -209,7 +216,64 @@ export class Writer {
         );
       }
     }
-    return range;
+    // The spot bound travels with the range: it is the other half of what the oracle measures an
+    // operator's operation against, and the pre-swap has to be sized under it (the audit's R4 — this
+    // server never passed it, so every operator recenter or move with autoBalance in a thin pool
+    // reverted SpotPriceOutOfBounds on its own swap).
+    return { ...range, spotToleranceBps: ref.maxSpotDeviationBps };
+  }
+
+  /**
+   * The spot bound an operator's pre-swap in this manager is measured against, or undefined for the
+   * owner (not gated) and for an oracle that does not report one. Read only when some leg swaps.
+   */
+  private async spotToleranceFor(manager: Address): Promise<number | undefined> {
+    const owner = await this.reader.managerOwner(manager);
+    if (owner.toLowerCase() === this.account.address.toLowerCase()) return undefined;
+    try {
+      const st = await this.reader.oracleStatus(manager);
+      return "maxSpotDeviationBps" in st ? st.maxSpotDeviationBps : undefined;
+    } catch {
+      // Only a pre-check is lost: the simulation still runs the oracle and names SpotPriceOutOfBounds.
+      return undefined;
+    }
+  }
+
+  /**
+   * Refuse a caller-supplied pre-swap that the pool cannot absorb inside its own bounds.
+   *
+   * An agent's explicit `preSwap` is taken as given — the amounts around it were sized for it, so
+   * cutting it silently would leave the add owing a side the swap no longer produces. But one that
+   * takes the price past the leg's `swapPriceLimit`, or (for an operator) past the oracle's spot
+   * bound, reverts SwapSlippage or SpotPriceOutOfBounds. This refuses only what the single-tick model
+   * says reverts outright — bounds at their full width, no margin — and names the size the planners
+   * would pick, which keeps the usual margin for liquidity the swap crosses into.
+   */
+  private requirePreSwapFits(args: {
+    preSwap: { zeroForOne: boolean; swapAmountIn: bigint } | undefined;
+    liquidity: bigint | undefined;
+    sqrtPriceX96: bigint;
+    slippageBps: number;
+    spotToleranceBps?: number;
+  }) {
+    const { preSwap, liquidity, sqrtPriceX96, slippageBps, spotToleranceBps } = args;
+    if (!preSwap || preSwap.swapAmountIn <= 0n) return;
+    const hard = (toleranceBps: number) =>
+      maxPreSwapIn({ liquidity, sqrtPriceX96, zeroForOne: preSwap.zeroForOne, toleranceBps, use: 1 });
+    const priceEdge = hard(marginalPriceMoveBps(slippageBps));
+    const spotEdge = spotToleranceBps !== undefined ? hard(spotToleranceBps) : undefined;
+    const over = [
+      priceEdge !== undefined && preSwap.swapAmountIn > priceEdge ? `its own price limit (${slippageBps} bps of √P)` : undefined,
+      spotEdge !== undefined && preSwap.swapAmountIn > spotEdge ? `the oracle's ${spotToleranceBps} bps spot bound for an operator's add` : undefined,
+    ].filter(Boolean);
+    if (!over.length) return;
+    const fits = preSwapLimit({ liquidity, sqrtPriceX96, zeroForOne: preSwap.zeroForOne, priceLimitBps: slippageBps, spotToleranceBps });
+    throw new PolicyError(
+      "pre_swap_too_large",
+      `A pre-swap of ${preSwap.swapAmountIn} moves this pool (active liquidity ${liquidity}) past ${over.join(" and ")}, so the transaction would revert. Swap at most ${fits ?? 0n} here and deploy the rest in a later operation${
+        spotEdge !== undefined ? "" : ", or raise slippageBps"
+      }.`,
+    );
   }
 
   // ---- propose_allocate (stable & volatile) ----
@@ -240,8 +304,13 @@ export class Writer {
       }
     }
 
+    // Operator or owner decides whether the oracle's spot bound applies to a pre-swap; nobody's leg needs
+    // the answer unless it swaps.
+    const spotToleranceBps = input.legs.some((l) => l.preSwap && l.preSwap.swapAmountIn > 0n)
+      ? await this.spotToleranceFor(input.manager)
+      : undefined;
     const built: BuiltLeg[] = [];
-    for (const li of input.legs) built.push(await this.buildLeg(entry.type, li, open));
+    for (const li of input.legs) built.push(await this.buildLeg(entry.type, li, open, spotToleranceBps));
 
     const legs = built.map((b) => b.leg);
     const functionName = input.from && entry.type === "stable" ? "allocateFrom" : "allocate";
@@ -318,23 +387,35 @@ export class Writer {
           : undefined,
     });
 
+    const slippageBps = input.slippageBps ?? this.cfg.policy.defaultSlippageBps;
     let preSwap = input.preSwap;
+    let swapClamped = false;
     if (!preSwap && input.autoBalance) {
-      preSwap = recenterPreSwap(
+      const auto = recenterPreSwap(
         { amount0: pos.amount0, amount1: pos.amount1, sqrtPriceX96: pos.sqrtPriceX96 },
         range.lower,
         range.upper,
         // The leg's own swapPriceLimit comes from this same slippage figure, and a pre-swap larger than
-        // that bound partially fills — the manager then answers SwapSlippage.
-        {
-          poolLiquidity: price.liquidity,
-          priceLimitBps: input.slippageBps ?? this.cfg.policy.defaultSlippageBps,
-        },
+        // that bound partially fills — the manager then answers SwapSlippage. An operator's is also
+        // checked against the oracle at the price it leaves.
+        { poolLiquidity: price.liquidity, priceLimitBps: slippageBps, spotToleranceBps: range.spotToleranceBps },
       );
+      if (auto) {
+        preSwap = { zeroForOne: auto.zeroForOne, swapAmountIn: auto.swapAmountIn };
+        swapClamped = auto.clamped;
+      }
+    } else {
+      this.requirePreSwapFits({
+        preSwap,
+        liquidity: price.liquidity,
+        sqrtPriceX96: pos.sqrtPriceX96,
+        slippageBps,
+        spotToleranceBps: range.spotToleranceBps,
+      });
     }
 
     const params: RecenterParams = planRecenter(pos, range.lower, range.upper, {
-      slippageBps: input.slippageBps ?? this.cfg.policy.defaultSlippageBps,
+      slippageBps,
       preSwap,
       poolLiquidity: price.liquidity,
     });
@@ -356,6 +437,9 @@ export class Writer {
       salt: pos.salt,
       oldRange: { tickLower: pos.tickLower, tickUpper: pos.tickUpper },
       newRange: { tickLower: params.newTickLower, tickUpper: params.newTickUpper },
+      // The balancing swap was cut to what the pool absorbs inside its bounds: the new range is only
+      // partly rebalanced, and another recenter (or allocate) finishes the job.
+      swapClamped,
       params,
     });
   }
@@ -441,6 +525,13 @@ export class Writer {
     // The planner refuses moves the contract would revert — above all one that carries nothing the
     // destination trades (task_132: an out-of-range position, all in the other currency, reverted
     // `ZeroLiquidity` on chain). Answer that as policy, with the reason, not as an internal error.
+    this.requirePreSwapFits({
+      preSwap: input.preSwap,
+      liquidity: price.liquidity,
+      sqrtPriceX96: price.sqrtPriceX96,
+      slippageBps: input.slippageBps ?? this.cfg.policy.defaultSlippageBps,
+      spotToleranceBps: range.spotToleranceBps,
+    });
     let params: ReturnType<typeof planMove>;
     try {
       params = planMove(
@@ -452,6 +543,7 @@ export class Writer {
           sqrtPriceX96: price.sqrtPriceX96,
           salt: input.toSalt,
           liquidity: price.liquidity,
+          spotToleranceBps: range.spotToleranceBps,
         },
         {
           liquidity: input.liquidity,
@@ -486,6 +578,7 @@ export class Writer {
       from: { salt: pos.salt, poolId: poolIdOf(pos.key), tickLower: pos.tickLower, tickUpper: pos.tickUpper },
       to: { poolId: input.toPoolId, salt: params.add.salt, tickLower: range.lower, tickUpper: range.upper },
       liquidity: params.liquidity,
+      swapClamped: params.swapClamped,
       // What the destination does not trade does not re-deploy: it lands on the manager's balance. The
       // agent has to be able to see that a "move" carried only part of the position.
       idle: { currency0: pos.key.currency0, amount0: params.idle0, currency1: pos.key.currency1, amount1: params.idle1 },
@@ -621,7 +714,12 @@ export class Writer {
 
   // ---- internals ----
 
-  private async buildLeg(type: ManagerType, li: AllocLegInput, open?: readonly PositionView[]): Promise<BuiltLeg> {
+  private async buildLeg(
+    type: ManagerType,
+    li: AllocLegInput,
+    open?: readonly PositionView[],
+    spotToleranceBps?: number,
+  ): Promise<BuiltLeg> {
     // tickSpacing comes straight from the model. Anything that is not a positive integer makes every
     // derived tick NaN, and NaN reaches viem's int24 encoder as BigInt(NaN) — a RangeError thrown
     // from deep inside encoding, with nothing in the message pointing back at the bad input. Reject
@@ -650,6 +748,7 @@ export class Writer {
     const band = rangeAroundTick(li.tickSpacing, price.tick);
     const tickLower = li.tickLower ?? band.tickLower;
     const tickUpper = li.tickUpper ?? band.tickUpper;
+    this.requirePreSwapFits({ preSwap: li.preSwap, liquidity: price.liquidity, sqrtPriceX96: price.sqrtPriceX96, slippageBps, spotToleranceBps });
 
     if (type === "volatile") {
       // No explicit salt ⇒ the leg would derive one from the range, and the manager merges by salt
@@ -672,6 +771,9 @@ export class Writer {
         slippageBps,
         salt: li.salt ?? adopt?.salt ?? freeSaltForRange(open, price.poolId, legLower, legUpper),
         preSwap: li.preSwap,
+        // The floor covers the price the swap leaves as well as spot (the audit's R3): without it an
+        // agent's pre-swap in a thin pool reverted MinLiquidityNotMet on its own price move.
+        poolLiquidity: price.liquidity,
       });
       return { leg, topUp: !!adopt, currency0: li.currency0, currency1: li.currency1, poolId: price.poolId, tickLower: legLower, tickUpper: legUpper, sqrtPriceX96: price.sqrtPriceX96 };
     }
@@ -688,11 +790,13 @@ export class Writer {
       slippageBps,
     });
     if (li.preSwap && li.preSwap.swapAmountIn > 0n) {
+      // The shared guard's limit; a Stable leg has no minAmountOut field for the rest of it.
+      const guard = guardPreSwap({ sqrtPriceX96: price.sqrtPriceX96, feePips: key.fee, slippageBps, preSwap: li.preSwap });
       leg = {
         ...leg,
-        zeroForOne: li.preSwap.zeroForOne,
-        swapAmountIn: li.preSwap.swapAmountIn,
-        swapPriceLimit: swapPriceLimit(price.sqrtPriceX96, li.preSwap.zeroForOne, slippageBps),
+        zeroForOne: guard.zeroForOne,
+        swapAmountIn: guard.swapAmountIn,
+        swapPriceLimit: guard.swapPriceLimit,
         minLiquidity: 0n,
       };
     }

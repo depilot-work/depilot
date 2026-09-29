@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { maxPreSwapIn, clampPreSwap } from "./spotGuard";
+import { maxPreSwapIn, clampPreSwap, preSwapLimit } from "./spotGuard";
 
 const Q96 = 2n ** 96n;
 // A 1:1 pool (price 1, so √P = 1) with 1e12 units of active liquidity — round numbers make the
@@ -57,5 +57,27 @@ describe("clampPreSwap", () => {
 
   it("does nothing when there is no limit to apply", () => {
     expect(clampPreSwap(500n, undefined)).toEqual({ swapAmountIn: 500n, clamped: false });
+  });
+});
+
+describe("preSwapLimit", () => {
+  const args = { liquidity: pool.liquidity, sqrtPriceX96: pool.sqrtPriceX96, zeroForOne: false, priceLimitBps: 50 };
+
+  it("bounds everyone by the swap's own price limit: twice the √P figure, at 90 %", () => {
+    expect(preSwapLimit(args)).toBe(maxPreSwapIn({ ...args, toleranceBps: 100, use: 0.9 }));
+  });
+
+  it("takes the tighter spot bound for an operator", () => {
+    const spot = maxPreSwapIn({ ...args, toleranceBps: 45 })!;
+    expect(preSwapLimit({ ...args, spotToleranceBps: 45 })).toBe(spot);
+    expect(spot).toBeLessThan(preSwapLimit(args)!);
+  });
+
+  it("keeps the price limit when the spot bound is the looser one", () => {
+    expect(preSwapLimit({ ...args, priceLimitBps: 5, spotToleranceBps: 500 })).toBe(maxPreSwapIn({ ...args, toleranceBps: 10, use: 0.9 }));
+  });
+
+  it("returns undefined when nothing can be measured", () => {
+    expect(preSwapLimit({ ...args, liquidity: undefined, spotToleranceBps: 45 })).toBeUndefined();
   });
 });

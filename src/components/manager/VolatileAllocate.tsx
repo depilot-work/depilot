@@ -24,6 +24,7 @@ import { splitIdleAcrossRows, type BudgetRow, type BudgetToken } from "@/lib/pla
 import { fmtUsd } from "@/lib/format";
 import { TxFeedback } from "@/components/ui/TxFeedback";
 import type { ManagerView, PositionView } from "@/lib/types";
+import { DEFAULT_SLIPPAGE_BPS } from "@/lib/planner/constants";
 
 // Volatile allocate — Stable-like per-pool tiles. Each pool renders a Top-up row per existing position
 // plus one editable Open-new row; every filled row is one leg, all batched into a single allocate(legs).
@@ -71,8 +72,8 @@ export function VolatileAllocate({
   const [optimizeRun, setOptimizeRun] = useState(0);
   // Per pool: the value share of currency0 its open-new row's range asks for (reported by the tile).
   const [openShares, setOpenShares] = useState<Record<string, number | undefined>>({});
-  const [slippage, setSlippage] = useState("50");
-  const slippageBps = Number(slippage) || 50;
+  const [slippage, setSlippage] = useState(String(DEFAULT_SLIPPAGE_BPS));
+  const slippageBps = Number(slippage) || DEFAULT_SLIPPAGE_BPS;
 
   const idle = useMemo(() => {
     const m: Record<string, bigint> = {};
@@ -253,7 +254,7 @@ export function VolatileAllocate({
             inputMode="numeric"
             className="num w-20 rounded-[9px] border border-line2 bg-bg p-1.5 text-right"
             value={slippage}
-            placeholder="50"
+            placeholder={String(DEFAULT_SLIPPAGE_BPS)}
             onChange={(e) => {
               clearStale();
               setSlippage(e.target.value);

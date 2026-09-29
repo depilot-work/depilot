@@ -9,6 +9,8 @@ import {
   positionOnRange,
   freeSaltForRange,
   buildVolatileAllocRow,
+  guardPreSwap,
+  sqrtPriceAfterPreSwap,
 } from "./volatileAllocate";
 import { getAmountsForLiquidity, getLiquidityForAmounts, getSqrtRatioAtTick, poolIdOf } from "./allocate";
 import type { PoolKey, PositionView } from "@/lib/types";
@@ -387,9 +389,21 @@ describe("an operator's pre-swap is bounded by the spot guard (task_133)", () =>
   // enough that the price stays inside the range.
   const thin = 5n * 10n ** 15n;
 
-  it("leaves the owner's swap alone", () => {
+  // The owner is not measured against the spot bound, only against the swap's own price limit — about
+  // four times as much room at the default 50 bps, which this swap fits in.
+  it("leaves the owner's swap alone while it fits the swap's own price limit", () => {
     const r = buildVolatileAllocRow({ ...rowBase, idle0: 10n ** 18n, idle1: 0n, poolLiquidity: thin })!;
     expect(r.swapClamped).toBe(false);
+  });
+
+  // The audit's R4: the owner's row used to be bounded by nothing, and in a pool this thin the balancing
+  // swap ran the price a few hundred bps against a ~100 bps limit — SwapSlippage on every attempt.
+  it("cuts the owner's swap too once it would run past its own price limit", () => {
+    const r = buildVolatileAllocRow({ ...rowBase, idle0: 10n ** 18n, idle1: 0n, poolLiquidity: thin / 5n })!;
+    expect(r.swapClamped).toBe(true);
+    const moved = sqrtPriceAfterPreSwap(rowBase.sqrtPriceX96, thin / 5n, rowBase.key.fee, r.leg);
+    // Still above the leg's own limit: the swap completes instead of partially filling.
+    expect(moved).toBeGreaterThan(r.leg.swapPriceLimit);
   });
 
   it("cuts an operator's swap and shrinks the short side to what the cut swap delivers", () => {
@@ -405,5 +419,61 @@ describe("an operator's pre-swap is bounded by the spot guard (task_133)", () =>
   it("does not cut a swap the pool absorbs within the bound", () => {
     const r = buildVolatileAllocRow({ ...rowBase, idle0: 10n ** 18n, idle1: 0n, poolLiquidity: 10n ** 24n, spotToleranceBps: 45 })!;
     expect(r.swapClamped).toBe(false);
+  });
+});
+
+describe("guardPreSwap", () => {
+  it("is all zeros without a swap", () => {
+    expect(guardPreSwap({ sqrtPriceX96: Q96, feePips: 3000, slippageBps: 50 })).toEqual({
+      zeroForOne: false,
+      swapAmountIn: 0n,
+      swapPriceLimit: 0n,
+      minAmountOut: 0n,
+    });
+  });
+
+  it("derives the limit from √P and the floor from the fee-net spot output", () => {
+    const g = guardPreSwap({ sqrtPriceX96: Q96, feePips: 3000, slippageBps: 50, preSwap: { zeroForOne: true, swapAmountIn: 1_000_000n } });
+    expect(g.swapPriceLimit).toBe((Q96 * 9_950n) / 10_000n);
+    expect(g.minAmountOut).toBe((997_000n * 9_950n) / 10_000n);
+  });
+
+  it("keeps a caller's own minAmountOut", () => {
+    const g = guardPreSwap({ sqrtPriceX96: Q96, feePips: 3000, slippageBps: 50, preSwap: { zeroForOne: false, swapAmountIn: 10n, minAmountOut: 7n } });
+    expect(g.minAmountOut).toBe(7n);
+    expect(g.swapPriceLimit).toBe((Q96 * 10_050n) / 10_000n);
+  });
+});
+
+// The audit's R3, at the leg: given the pool's liquidity it aims the floor at the price its own
+// pre-swap leaves, which the contract is where the add is sized.
+describe("planVolatileAllocLeg aims at the post-swap price itself", () => {
+  const leg = { key, tickLower: -120, tickUpper: 120, sqrtPriceX96: Q96, amount0Desired: 800_000n, amount1Desired: 1_190_000n, slippageBps: 50 };
+  const preSwap = { zeroForOne: true, swapAmountIn: 200_000n };
+  const thin = 50_000_000n;
+
+  it("floors what the add mints anywhere in the band around the aim", () => {
+    const l = planVolatileAllocLeg({ ...leg, preSwap, poolLiquidity: thin });
+    const aim = sqrtPriceAfterPreSwap(Q96, thin, key.fee, preSwap);
+    expect(aim).toBeLessThan(Q96);
+    for (const bps of [-50, 0, 50]) {
+      const sq = (aim * BigInt(Math.round(Math.sqrt(1 + bps / 10_000) * 1e12))) / 1_000_000_000_000n;
+      const L = getLiquidityForAmounts(sq, getSqrtRatioAtTick(-120), getSqrtRatioAtTick(120), leg.amount0Desired, leg.amount1Desired);
+      expect(L).toBeGreaterThanOrEqual(l.minLiquidity);
+    }
+  });
+
+  it("is the same as passing the aim explicitly", () => {
+    const aim = sqrtPriceAfterPreSwap(Q96, thin, key.fee, preSwap);
+    expect(planVolatileAllocLeg({ ...leg, preSwap, poolLiquidity: thin }).minLiquidity).toBe(
+      planVolatileAllocLeg({ ...leg, preSwap, sqrtPriceAtAdd: aim }).minLiquidity,
+    );
+  });
+
+  it("changes nothing without a swap or without a liquidity read", () => {
+    const plain = planVolatileAllocLeg(leg).minLiquidity;
+    expect(planVolatileAllocLeg({ ...leg, poolLiquidity: thin }).minLiquidity).toBe(plain);
+    expect(sqrtPriceAfterPreSwap(Q96, undefined, key.fee, preSwap)).toBe(Q96);
+    expect(planVolatileAllocLeg({ ...leg, preSwap }).minLiquidity).toBe(plain);
   });
 });
