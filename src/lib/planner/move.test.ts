@@ -4,6 +4,7 @@ import type { PoolKey } from "@/lib/types";
 import { MoveRefused, carriesInto, freedForDestination, moveDestinations, planMove, type MoveSource } from "./move";
 import { getLiquidityForAmounts, getSqrtRatioAtTick, sqrtPriceAfterSwap } from "./allocate";
 import { estimateSwapOut } from "./volatileAllocate";
+import { COMPOSITION_DRIFT_BPS } from "./constants";
 
 const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
 const FRAX = "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9" as Address;
@@ -94,8 +95,9 @@ describe("planMove", () => {
     const p = planMove(source(), { key: KEY, tickLower: -60, tickUpper: 60, sqrtPriceX96: AT_PARITY });
     expect(p.add.amount0Desired).toBeLessThan(1_000_000n);
     expect(p.add.amount1Desired).toBeLessThan(1_000_000n);
-    // Short by basis points, not by a meaningful slice of the position.
-    expect(p.add.amount0Desired).toBeGreaterThan(990_000n);
+    // Short by exactly the composition-drift margin withdraw holds back for the same stale read
+    // (the audit's U8; it was the 50 bps slippage figure) — basis points, not a slice of the position.
+    expect(p.add.amount0Desired).toBe((1_000_000n * BigInt(10_000 - COMPOSITION_DRIFT_BPS)) / 10_000n);
   });
 
   it("frees a proportional slice on a partial move", () => {
@@ -185,8 +187,7 @@ describe("planMove", () => {
     // A range above the price takes token0 only, so the carried FRAX alone can fill it.
     const p = planMove(source(), { key: SLOT_SHIFTED, tickLower: 60, tickUpper: 120, sqrtPriceX96: AT_PARITY });
     // FRAX (the source's currency1) is the destination's currency0; USDC does not travel.
-    expect(p.add.amount0Desired).toBeGreaterThan(990_000n);
-    expect(p.add.amount0Desired).toBeLessThan(1_000_000n);
+    expect(p.add.amount0Desired).toBe((1_000_000n * BigInt(10_000 - COMPOSITION_DRIFT_BPS)) / 10_000n);
     expect(p.add.amount1Desired).toBe(0n);
     expect(p.idle0).toBe(1_000_000n);
     expect(p.idle1).toBe(0n);

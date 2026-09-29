@@ -1,6 +1,8 @@
 import type { Address, Hex } from "viem";
 import type { PositionView } from "@/lib/types";
 import { poolIdOf, swapPriceLimit } from "./allocate";
+import { COMPOSITION_DRIFT_BPS, poolFeeBps } from "./constants";
+import { estimateSwapOut } from "./volatileAllocate";
 
 // New-stack BaseLPManager.WithdrawToParams: pulls are keyed by POSITION `salt`, swaps by the configured
 // POOL id (salt != poolId for Volatile; equal for Stable). `requestedCurrency` need not be a stable.
@@ -26,28 +28,40 @@ function ceilDiv(a: bigint, b: bigint): bigint {
 // Convert the OTHER side's raw amount into requested-stable raw units at the pool's LIVE price
 // (sqrtPriceX96), not $1 par — so the value reflects what the in-pool swap actually returns. Valuing at
 // $1 par over-states the deliverable when the pool isn't exactly 1:1, causing AmountNotDelivered reverts.
+// It is the spot swap estimate with no fee — selling the other side INTO S — so it is spelled as one;
+// the fee is the haircut's business. The only difference is the 1:1 fallback when there is no price.
 export function otherToStable(otherAmount: bigint, sqrtPriceX96: bigint, sIsCurrency0: boolean): bigint {
   if (sqrtPriceX96 <= 0n) return otherAmount; // no price source → 1:1 fallback
-  const Q192 = 1n << 192n;
-  const priceX192 = sqrtPriceX96 * sqrtPriceX96; // (raw token1 per raw token0) · 2^192
-  // S=currency0 (other=currency1): token0_out = token1_in / price
-  // S=currency1 (other=currency0): token1_out = token0_in · price
-  return sIsCurrency0 ? (otherAmount * Q192) / priceX192 : (otherAmount * priceX192) / Q192;
+  return estimateSwapOut(sqrtPriceX96, !sIsCurrency0, otherAmount, 0);
 }
 
 // Swap price-limit guard for the freed other-side sale (bps off the live price). Default for withdraws.
 export const WITHDRAW_SLIPPAGE_BPS = 25;
+
+/**
+ * The fee share of the haircut when the pool's own fee is smaller, or unknown. It used to be the whole
+ * fee term — a flat 15 bps labelled a 0.3%-pool assumption, which is half a 0.3% fee and a sixth of a
+ * 1% one (the audit's M4). Now each position is charged its own fee, and this stays as the floor so
+ * that no pool — the 1–5 bps stable pools and dynamic-fee pools included — gets a thinner margin
+ * than the one this path has shipped with.
+ */
+const HAIRCUT_FEE_FLOOR_BPS = 15;
+
 // On top of the live-price valuation (otherToStable), the OTHER side is discounted by this haircut
 // before sizing the pull, so that even a fully-drained position (where liquidity caps at L and there's
 // no over-pull room) still delivers at least the requested amount after the freed side is swapped. The
-// haircut must cover the worst executable swap loss: slippage limit + pool fee (~15bps over slippage).
-export function withdrawHaircutBps(slippageBps: number = WITHDRAW_SLIPPAGE_BPS): number {
-  return slippageBps + 15;
+// haircut must cover the worst executable swap loss: slippage limit + the pool's own fee, per key.
+export function withdrawHaircutBps(slippageBps: number = WITHDRAW_SLIPPAGE_BPS, feePips?: number): number {
+  const fee = feePips === undefined ? undefined : poolFeeBps(feePips);
+  return slippageBps + Math.max(HAIRCUT_FEE_FLOOR_BPS, Math.ceil(fee ?? 0));
 }
+/** The haircut of a pool with no more than the floor fee — the figure a caller without a key shows. */
 export const WITHDRAW_HAIRCUT_BPS = withdrawHaircutBps();
 
 // Apply the swap haircut to an already-live-price-valued other side (in requested-stable raw units).
+// Floored at zero: a 100% fee tier is a legal key, and a negative value would subtract from the rest.
 export function haircutOther(otherInS: bigint, haircutBps: number = WITHDRAW_HAIRCUT_BPS): bigint {
+  if (haircutBps >= 10_000) return 0n;
   return (otherInS * (10_000n - BigInt(haircutBps))) / 10_000n;
 }
 
@@ -76,7 +90,7 @@ export function haircutOther(otherInS: bigint, haircutBps: number = WITHDRAW_HAI
  * the other side shrinking — which is bounded separately, by capping each swap at what its own freed
  * side can pay for.
  */
-export const WITHDRAW_DRIFT_BPS = 150;
+export const WITHDRAW_DRIFT_BPS = COMPOSITION_DRIFT_BPS;
 
 /** Discount a deliverable value by the drift margin. */
 export function dampenForDrift(valueInS: bigint, driftBps: number = WITHDRAW_DRIFT_BPS): bigint {
@@ -95,12 +109,11 @@ export function planWithdrawPositions(args: {
   requestedStable: Address;
   amount: bigint;
   recipient: Address;
-  dec: (a: Address) => number;
   slippageBps?: number; // swap price-limit guard; default WITHDRAW_SLIPPAGE_BPS
-  haircutBps?: number; // discount applied to the other side when valuing/sizing; default derives from slippage
+  haircutBps?: number; // discount applied to the other side; default: slippage + each position's own fee
   driftBps?: number; // margin held back from the whole value for staleness; default WITHDRAW_DRIFT_BPS
 }): { params?: WithdrawToParams; error?: string } {
-  const { positions, requestedStable, amount, recipient, dec } = args;
+  const { positions, requestedStable, amount, recipient } = args;
   if (amount <= 0n) return { error: "Enter an amount." };
   // The OTHER side is valued at a haircut before sizing the pull. That haircut IS the safety margin
   // (replacing the old over-pull buffer): for a fully-drained position liquidity caps at L with no
@@ -108,10 +121,8 @@ export function planWithdrawPositions(args: {
   // haircut) still clears the requested amount — no AmountNotDelivered revert. The small over-delivery
   // settles back to the manager as dust. (For a full exit with zero dust, use "Withdraw all".)
   const slip = args.slippageBps ?? WITHDRAW_SLIPPAGE_BPS;
-  const haircut = args.haircutBps ?? withdrawHaircutBps(slip);
   const drift = args.driftBps ?? WITHDRAW_DRIFT_BPS;
   const req = requestedStable.toLowerCase();
-  void dec; // kept for API compatibility; valuation now uses the live pool price, not token decimals
 
   type P = {
     salt: Hex;
@@ -122,6 +133,7 @@ export function planWithdrawPositions(args: {
     sIs0: boolean; // the requested currency is this pool's currency0
     otherZeroForOne: boolean; // selling the OTHER side into the requested stable
     sqrtP: bigint;
+    haircut: number; // this pool's: the swap runs at its fee
     valueInS: bigint; // sAmount + other side at live price, haircut-discounted (deliverable value)
   };
   const ps: P[] = [];
@@ -132,11 +144,12 @@ export function planWithdrawPositions(args: {
     if (!sIs0 && !sIs1) continue;
     const sAmount = sIs0 ? p.amount0 : p.amount1;
     const otherAmount = sIs0 ? p.amount1 : p.amount0;
+    const haircut = args.haircutBps ?? withdrawHaircutBps(slip, p.key.fee);
     const otherInS = haircutOther(otherToStable(otherAmount, p.sqrtPriceX96, sIs0), haircut);
     // The drift margin applies to the WHOLE value, not just the swapped side: when the pool moves the
     // requested side of the position shrinks too, and that is what `amount` is denominated in.
     const valueInS = dampenForDrift(sAmount + otherInS, drift);
-    ps.push({ salt: p.salt, poolId: poolIdOf(p.key), L: p.liquidity, sAmount, otherAmount, sIs0, otherZeroForOne: !sIs0, sqrtP: p.sqrtPriceX96, valueInS });
+    ps.push({ salt: p.salt, poolId: poolIdOf(p.key), L: p.liquidity, sAmount, otherAmount, sIs0, otherZeroForOne: !sIs0, sqrtP: p.sqrtPriceX96, haircut, valueInS });
   }
   if (ps.length === 0) return { error: "No open position holds this stable." };
   ps.sort((a, b) => (a.valueInS < b.valueInS ? 1 : a.valueInS > b.valueInS ? -1 : 0));
@@ -180,7 +193,7 @@ export function planWithdrawPositions(args: {
     // a fee, or revert on the settle transfer when idle is short. Cap the buy at what the freed side
     // affords, haircut and margin included; the amount margin covers the delivery.
     const freedOther = (p.otherAmount * liq) / p.L;
-    const affordable = dampenForDrift(haircutOther(otherToStable(freedOther, p.sqrtP, p.sIs0), haircut), drift);
+    const affordable = dampenForDrift(haircutOther(otherToStable(freedOther, p.sqrtP, p.sIs0), p.haircut), drift);
     if (needFromSwap > affordable) needFromSwap = affordable;
     if (needFromSwap > 0n) {
       // Stays at `slip`. A previous pass widened it to `slip + drift` on the argument that the limit
@@ -234,45 +247,6 @@ export function planCloseAll(args: {
   return { params: { recipient, requestedCurrency: requestedStable, amount, pulls, swaps: [] } };
 }
 
-// Simplified v1 withdraw: pull from ONE position whose pair contains `requestedStable`, no swap.
-// Pulling frees both sides; the requested side pays the recipient, the rest nets back to idle.
-// liquidityToPull is sized so the freed requested side >= amount, with a small buffer for rounding.
-export function planWithdrawSimple(args: {
-  position: PositionView;
-  requestedStable: Address;
-  amount: bigint;
-  recipient: Address;
-  bufferBps?: number;
-}): { params?: WithdrawToParams; error?: string } {
-  const { position, requestedStable, amount, recipient } = args;
-  const buffer = BigInt(args.bufferBps ?? 100);
-  const req = requestedStable.toLowerCase();
-  const isSide0 = position.key.currency0.toLowerCase() === req;
-  const isSide1 = position.key.currency1.toLowerCase() === req;
-  if (!isSide0 && !isSide1) return { error: "Requested stable is not in this position's pair." };
-
-  const sideTotal = isSide0 ? position.amount0 : position.amount1;
-  if (sideTotal === 0n) return { error: "Position holds none of the requested stable at the current price." };
-  if (amount > sideTotal) {
-    return { error: "Amount exceeds this position's principal of that stable. Use a swap or multiple pulls (Advanced)." };
-  }
-  if (position.liquidity === 0n) return { error: "Position has no liquidity." };
-
-  let liq = (ceilDiv(amount * position.liquidity, sideTotal) * (10_000n + buffer)) / 10_000n;
-  if (liq > position.liquidity) liq = position.liquidity;
-  if (liq === 0n) liq = 1n;
-
-  return {
-    params: {
-      recipient,
-      requestedCurrency: requestedStable,
-      amount,
-      pulls: [{ salt: position.salt, liquidityToPull: liq }],
-      swaps: [],
-    },
-  };
-}
-
 // Deliverable value (in requested-stable raw units) of the given positions: the requested side at $1
 // par + the other side converted at the live pool price (otherToStable) then discounted by the withdraw
 // haircut. Mirrors planWithdrawPositions' valuation so Available / MAX reflect what can truly be withdrawn.
@@ -285,18 +259,8 @@ export function valueInRequested(positions: readonly PositionView[], requested: 
     const sAmt = sIs0 ? p.amount0 : p.amount1;
     const otherAmt = sIs0 ? p.amount1 : p.amount0;
     // Same drift margin the planner sizes with, or MAX would offer an amount the plan then refuses.
-    v += dampenForDrift(sAmt + haircutOther(otherToStable(otherAmt, p.sqrtPriceX96, sIs0)));
-  }
-  return v;
-}
-
-// Sum of a stable's raw amount across all positions (both sides).
-export function sumSide(positions: readonly PositionView[], stable: Address): bigint {
-  const s = stable.toLowerCase();
-  let v = 0n;
-  for (const p of positions) {
-    if (p.key.currency0.toLowerCase() === s) v += p.amount0;
-    if (p.key.currency1.toLowerCase() === s) v += p.amount1;
+    // …and the same per-pool haircut.
+    v += dampenForDrift(sAmt + haircutOther(otherToStable(otherAmt, p.sqrtPriceX96, sIs0), withdrawHaircutBps(undefined, p.key.fee)));
   }
   return v;
 }

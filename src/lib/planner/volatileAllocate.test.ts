@@ -5,7 +5,6 @@ import {
   planVolatileAllocLeg,
   saltForRange,
   estimateSwapOut,
-  rangeMatchesPosition,
   positionOnRange,
   freeSaltForRange,
   buildVolatileAllocRow,
@@ -13,7 +12,7 @@ import {
   sqrtPriceAfterPreSwap,
 } from "./volatileAllocate";
 import { getAmountsForLiquidity, getLiquidityForAmounts, getSqrtRatioAtTick, poolIdOf } from "./allocate";
-import type { PoolKey, PositionView } from "@/lib/types";
+import type { PoolKey } from "@/lib/types";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as const;
 const A = "0xaaaa000000000000000000000000000000000000" as const;
@@ -193,17 +192,6 @@ describe("buildVolatileAllocRow (single-USD sizing + balancing pre-swap)", () =>
     expect(r.swapUsd).toBeGreaterThan(0);
     expect(r.used0).toBe(idle0); // deficit side still books its slice, not a phantom need
     expect(r.used1 <= idle1).toBe(true);
-  });
-});
-
-describe("rangeMatchesPosition", () => {
-  const pos = (over: Partial<PositionView> = {}): PositionView =>
-    positionView({ salt: ("0x" + "01".repeat(32)) as `0x${string}`, key, liquidity: 1n, ...over });
-  it("true only for the same pool + range (RangeMismatch guard)", () => {
-    const pid = poolIdOf(key);
-    expect(rangeMatchesPosition(pos(), pid, -60, 60)).toBe(true);
-    expect(rangeMatchesPosition(pos(), pid, -120, 120)).toBe(false);
-    expect(rangeMatchesPosition(pos({ tickUpper: 120 }), pid, -60, 60)).toBe(false);
   });
 });
 

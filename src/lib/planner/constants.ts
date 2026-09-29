@@ -8,3 +8,29 @@
  * `policy.defaultSlippageBps` defaults to the same value.
  */
 export const DEFAULT_SLIPPAGE_BPS = 50;
+
+/**
+ * How far a concentrated position's COMPOSITION may rotate between the read a plan is built from and
+ * the block it mines in — the margin every plan that declares amounts freed from a position holds
+ * back. Composition is the leveraged quantity: it moves several times faster than the price that
+ * drives it (roughly 5× on a ±20% band, more as the band narrows), so this is a fraction of a percent
+ * of price, not 1.5% of it. Sized against the withdraw incident that introduced it — a 1.4% rotation
+ * (task_050, withdraw.ts has the full account). Move used to shade by the 50 bps slippage figure,
+ * which measures price, not composition (the audit's U8).
+ *
+ * What it costs is dust: what is held back stays idle on the manager for the next allocate.
+ */
+export const COMPOSITION_DRIFT_BPS = 150;
+
+/** v4's LPFeeLibrary.DYNAMIC_FEE_FLAG: the key's fee field then carries no fee. */
+export const DYNAMIC_FEE_FLAG = 0x800000;
+
+/**
+ * A pool's LP fee in bps, read off its key — undefined for a dynamic-fee pool, whose key carries a
+ * flag rather than a fee (read literally it is 83 886 bps, which is how a flag turns into a negative
+ * floor).
+ */
+export function poolFeeBps(feePips: number): number | undefined {
+  if (feePips & DYNAMIC_FEE_FLAG) return undefined;
+  return feePips / 100;
+}

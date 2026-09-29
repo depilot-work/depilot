@@ -1,6 +1,7 @@
 import type { Address } from "viem";
 import type { ManagerPool } from "@/lib/types";
 import { poolIdOf, swapPriceLimit } from "./allocate";
+import { poolFeeBps } from "./constants";
 import { haircutOther, otherToStable, WITHDRAW_SLIPPAGE_BPS, type WithdrawToParams } from "./withdraw";
 
 /**
@@ -40,7 +41,7 @@ export type IdleSwapPlan = {
   netExpectedOut: bigint;
   /** The floor written into `amount`: under this, the transaction reverts and nothing moves. */
   minOut: bigint;
-  /** Pool fee in bps, derived from the key rather than assumed (withdrawHaircutBps assumes 0.3%). */
+  /** Pool fee in bps, derived from the key rather than assumed. */
   feeBps: number;
 };
 
@@ -95,10 +96,11 @@ export function planIdleSwap(args: {
   const toIsCurrency0 = !zeroForOne;
   const expectedOut = otherToStable(amountIn, sqrtP, toIsCurrency0);
 
-  // The pool's OWN fee, plus the price-limit slippage. withdrawHaircutBps hardcodes 15 bps on top of
-  // slippage, which is a 0.3%-pool assumption inherited from the withdraw path; a 1% pool would
-  // under-shoot the floor and revert on every attempt.
-  const feeBps = pool.key.fee / 100;
+  // The pool's OWN fee, plus the price-limit slippage. A flat fee assumption under-shoots the floor on
+  // a 1% pool, and the swap reverts on every attempt. A dynamic-fee key carries a flag, not a fee:
+  // read as one it is 83 886 bps and the floor goes negative, so say what is wrong instead.
+  const feeBps = poolFeeBps(pool.key.fee);
+  if (feeBps === undefined) return { error: "That pool's fee is dynamic, so a safe minimum output cannot be set here." };
   // Fee and slippage are subtracted from the SPOT figure once, together — never from a number that
   // already has the fee out of it, or the fee is charged twice in the floor.
   const netExpectedOut = haircutOther(expectedOut, Math.ceil(feeBps));

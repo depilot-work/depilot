@@ -383,12 +383,6 @@ export function buildVolatileAllocRow(p: VolatileRowInput): VolatileRowResult | 
   };
 }
 
-// Client-side pre-check of VolatileLPManager's RangeMismatch rule: topping up an existing salt must
-// reuse the SAME pool + range. True when the leg targets `pos`'s exact (pool, range).
-export function rangeMatchesPosition(pos: PositionView, poolId: Hex, tickLower: number, tickUpper: number): boolean {
-  return poolIdOf(pos.key).toLowerCase() === poolId.toLowerCase() && pos.tickLower === tickLower && pos.tickUpper === tickUpper;
-}
-
 /**
  * How much two tick ranges are the same band: |intersection| / |union|. 0 when disjoint, 1 when equal.
  */

@@ -10,6 +10,7 @@
 // token0 in, 1/√P does. Inverting either gives the input that moves the price by a target fraction.
 
 import { marginalPriceMoveBps } from "./priceBand";
+import { DYNAMIC_FEE_FLAG } from "./constants";
 import { spotOffsetBps, sqrtPriceTick } from "@/lib/oracleReference";
 
 const Q96 = 2n ** 96n;
@@ -178,9 +179,6 @@ export function oracleSwapShortfallBps(a: {
   const outOverFair = a.zeroForOne ? r * s * keep : keep / (r * s);
   return (1 - outOverFair) * 10_000;
 }
-
-/** v4's LPFeeLibrary.DYNAMIC_FEE_FLAG: the key's fee field then carries no fee. */
-const DYNAMIC_FEE_FLAG = 0x800000;
 
 /**
  * The shortfall of an operator's pre-swap when it reaches the oracle's `maxDeviationBps`, else undefined

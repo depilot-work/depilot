@@ -73,6 +73,23 @@ export function getSqrtRatioAtTick(tick: number): bigint {
   return (ratio >> 32n) + (ratio % (1n << 32n) === 0n ? 0n : 1n);
 }
 
+const MAX_TICK = 887272;
+
+/**
+ * TickMath.getTickAtSqrtPrice: the greatest tick whose sqrt ratio is ≤ `sqrtPriceX96` — what the pool
+ * itself stores as `slot0.tick`. The float `log₁.₀₀₀₁` alone lands one tick low on about half of the
+ * exact tick boundaries (the audit's M9), so it only seeds the search and the exact bigint
+ * `getSqrtRatioAtTick` settles it; the seed is never more than a tick off, so this is two or three
+ * evaluations, not a bisection. Callers guard `sqrtPriceX96 > 0`.
+ */
+export function getTickAtSqrtRatio(sqrtPriceX96: bigint): number {
+  const seed = Math.floor((2 * Math.log(Number(sqrtPriceX96) / 2 ** 96)) / Math.log(1.0001));
+  let t = Number.isFinite(seed) ? Math.max(-MAX_TICK, Math.min(MAX_TICK, seed)) : 0;
+  while (t > -MAX_TICK && getSqrtRatioAtTick(t) > sqrtPriceX96) t--;
+  while (t < MAX_TICK && getSqrtRatioAtTick(t + 1) <= sqrtPriceX96) t++;
+  return t;
+}
+
 function getLiquidityForAmount0(sqrtA: bigint, sqrtB: bigint, amount0: bigint): bigint {
   if (sqrtA > sqrtB) [sqrtA, sqrtB] = [sqrtB, sqrtA];
   if (sqrtB === sqrtA) return 0n;

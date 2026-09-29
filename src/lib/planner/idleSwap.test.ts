@@ -69,13 +69,20 @@ describe("planIdleSwap", () => {
   });
 
   it("takes the fee from the pool key rather than assuming 0.3%", () => {
-    // The withdraw path hardcodes slippage + 15 bps, which is a 0.3%-pool assumption. A 0.05% pool
-    // must not be discounted by a fee it does not charge, and a 1% pool must not under-shoot.
+    // A flat fee assumption (the withdraw path's old +15 bps) is wrong both ways: a 0.05% pool must
+    // not be discounted by a fee it does not charge, and a 1% pool must not under-shoot.
     const { plan: cheap } = plan({ pools: [pool(USDC, USDT, 500)] });
     const { plan: dear } = plan({ pools: [pool(USDC, USDT, 10_000)] });
     expect(cheap!.feeBps).toBe(5);
     expect(dear!.feeBps).toBe(100);
     expect(dear!.minOut).toBeLessThan(cheap!.minOut);
+  });
+
+  it("refuses a dynamic-fee pool instead of reading its flag as a fee", () => {
+    // 0x800000 / 100 = 83 886 bps: the floor went negative and the plan said "too small to swap".
+    const { plan: p, error } = plan({ pools: [pool(USDC, USDT, 0x800000)] });
+    expect(p).toBeUndefined();
+    expect(error).toMatch(/dynamic/);
   });
 
   it("bounds the price as well as the output", () => {

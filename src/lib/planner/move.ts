@@ -4,7 +4,7 @@ import { estimateSwapOut, planVolatileAllocLeg, type PreSwapRequest, type Volati
 import { getLiquidityForAmounts, getSqrtRatioAtTick } from "./allocate";
 import { recenterPreSwap } from "./recenter";
 import { sharesCurrency, slotOf } from "./currency";
-import { DEFAULT_SLIPPAGE_BPS } from "./constants";
+import { COMPOSITION_DRIFT_BPS, DEFAULT_SLIPPAGE_BPS } from "./constants";
 
 // VolatileLPManager.moveLiquidity param builder: free a position in one pool and re-deploy it in
 // another, in one transaction.
@@ -96,12 +96,14 @@ export function freedForDestination(
  * makes the add owe more than it can settle and the whole unlock reverts; declaring less leaves the
  * difference sitting idle on the manager, which the next allocate picks up.
  *
- * Between a revert and a few basis points of idle, idle wins — so the declared amounts are shaded down.
- * 50 bps, the same figure the other planners use for slippage floors.
+ * Between a revert and a few basis points of idle, idle wins — so the declared amounts are shaded down,
+ * by the composition-drift margin withdraw holds back for the same stale read (constants.ts). It used
+ * to be the 50 bps slippage figure, which measures price; what moves under a stale plan is the mix of
+ * the source position, and on a narrow range that moves several times faster (the audit's U8). A
+ * short-shaded side does not revert here, it quietly settles out of idle (H-6) — or reverts when idle
+ * is short.
  */
-const FREED_MARGIN_BPS = 50n;
-
-const shade = (v: bigint) => (v * (10_000n - FREED_MARGIN_BPS)) / 10_000n;
+const shade = (v: bigint) => (v * (10_000n - BigInt(COMPOSITION_DRIFT_BPS))) / 10_000n;
 
 /**
  * Why `planMove` refused. The UI and the MCP server word it differently — one knows the symbols, the
