@@ -3,6 +3,7 @@ import { formatUnits, type Address, type Hex } from "viem";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { splitIdleAcrossRows, type BudgetRow, type BudgetToken } from "@/lib/planner/idleBudget";
 import { optimizeVolatileAllocate } from "@/lib/planner/optimizeVolatileAllocate";
+import { weightsFor } from "@/lib/planner/waterfill";
 import { buildVolatileAllocRow } from "@/lib/planner/volatileAllocate";
 import { deriveVolatileAllocationPlan, type VolatileRowState } from "@/lib/planner/volatileAllocPlan";
 
@@ -46,7 +47,20 @@ function runOptimizeAndPlan(fixture = { pools: POOLS, idle }) {
 
   const optPools = POOLS.map((p) => {
     const id = poolIdOf(p.key) as Hex;
-    return { poolId: id, rowId: `${id}:new`, currency0: p.c0, currency1: p.c1, liquidity: p.liq, inRange: true };
+    const [a0, a1] = [p.c0.toLowerCase(), p.c1.toLowerCase()];
+    return {
+      poolId: id,
+      rowId: `${id}:new`,
+      currency0: p.c0,
+      currency1: p.c1,
+      liquidity: p.liq,
+      inRange: true,
+      // As the page passes them (task_148): depth, not raw L, across ETH/USDC and WBTC/USDC.
+      dec0: DEC[a0],
+      dec1: DEC[a1],
+      price0: PX[a0],
+      price1: PX[a1],
+    };
   });
   const amounts = optimizeVolatileAllocate({ pools: optPools, idleUsd, hasLiquidity: true });
 
@@ -113,6 +127,27 @@ describe("volatile Optimize produces a fundable batch", () => {
     const { plan } = runOptimizeAndPlan();
     // Pre-fix this was 382122285 against an idle of 335.
     expect(plan.consumed[WBTC.toLowerCase()]).toBeLessThan(1000n);
+  });
+
+  // task_048 left this open: on raw L the ETH pools took 99.9998% of the weight only because
+  // ETH(18)/USDC(6) L reads ~10⁶× WBTC(8)/USDC(6) L. In USD depth (L·√(p0·p1/10^(d0+d1))) the WBTC
+  // 0.05% pool is deeper than ETH 0.05%, and the two WBTC pools carry ~42% between them.
+  it("weighs ETH/USDC and WBTC/USDC by USD depth, not raw L", () => {
+    const opt = POOLS.map((p) => ({
+      currency0: p.c0,
+      currency1: p.c1,
+      liquidity: p.liq,
+      dec0: DEC[p.c0.toLowerCase()],
+      dec1: DEC[p.c1.toLowerCase()],
+      price0: PX[p.c0.toLowerCase()],
+      price1: PX[p.c1.toLowerCase()],
+    }));
+    const raw = weightsFor(opt.map(({ currency0, currency1, liquidity }) => ({ currency0, currency1, liquidity })), true);
+    expect(raw[1] + raw[2]).toBeLessThan(1e-5);
+    const w = weightsFor(opt, true);
+    expect(w[1] + w[2]).toBeGreaterThan(0.4);
+    expect(w[1]).toBeGreaterThan(w[0]);
+    expect(w.reduce((s, x) => s + x, 0)).toBeCloseTo(1, 12);
   });
 
   // Review regression: the greedy split that preceded the max-flow one stranded an exclusive bucket

@@ -15,6 +15,10 @@ export type OptimizePool = {
   // False when the live price is outside the pool's configured tick range — a two-sided deposit
   // isn't possible there, so Optimize skips it (default true when unknown).
   inRange?: boolean;
+  // Token decimals, so pools of different pairs weigh by depth rather than by raw L (task_148; see
+  // WeightedPool). Prices are $1-par here, so decimals are the whole normalisation.
+  dec0?: number;
+  dec1?: number;
 };
 
 export type OptimizeInput = {

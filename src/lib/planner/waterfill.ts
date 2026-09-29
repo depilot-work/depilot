@@ -29,6 +29,15 @@ export type WeightedPool = {
   // must draw each bucket at the same rate or Optimize over-fills the side the range needs less of
   // and the row blocks on its own plan (task_124).
   share0?: number;
+  // What makes `liquidity` comparable across pairs (task_148). L is sqrt(x·y) in raw base units, so it
+  // grows as √10^(dec0+dec1) and with the tokens' unit prices: DAI/USDC reads ~10⁶× the L of USDC/USDT
+  // at the same depth, and ETH/USDC outweighed WBTC/USDC by 10⁶ for the same reason (task_048).
+  // Decimals are applied only when every pool carries them, prices only when every pool carries both —
+  // a half-normalised set would rank the pools that have them against raw L of the rest.
+  dec0?: number;
+  dec1?: number;
+  price0?: number; // USD per whole token; Stable passes none and stays $1-par
+  price1?: number;
 };
 
 export const tokensOf = (p: WeightedPool): [string, string] => [
@@ -36,19 +45,39 @@ export const tokensOf = (p: WeightedPool): [string, string] => [
   p.currency1.toLowerCase(),
 ];
 
-// Liquidity-proportional weights (relative magnitudes; not normalized). Falls back to equal weights
-// when there is no liquidity source or every eligible pool has zero liquidity. Uses a plain
-// Number(liq)/Number(total) ratio: bigint pre-scaling truncated any pool whose liquidity share fell
-// below the scale (e.g. SCALE=1e6 zeroed a pool at 2.8e-7 of the total, dropping it entirely), and
-// float precision is irrelevant for a ratio we only compare relatively.
+// Depth-proportional weights (relative magnitudes; not normalized). Falls back to equal weights when
+// there is no liquidity source or every eligible pool has zero liquidity. Uses a plain Number ratio:
+// bigint pre-scaling truncated any pool whose share fell below the scale (e.g. SCALE=1e6 zeroed a pool
+// at 2.8e-7 of the total, dropping it entirely), and float precision is irrelevant for a ratio we only
+// compare relatively.
+//
+// The depth of a pool is the USD value of its active liquidity's virtual reserves. With x·y = L² in base
+// units, the whole-token reserves in USD multiply to L²·p0·p1 / 10^(dec0+dec1), and at the live price
+// they are equal, so each is L·√(p0·p1 / 10^(dec0+dec1)). That is independent of the spot price and of
+// the range, which is why a plain factor on L is enough. Without prices it reduces to the audit's minimum
+// (L / 10^((dec0+dec1)/2), exact for $1-par stables); without decimals it is the old raw L.
 export function weightsFor(pools: readonly WeightedPool[], hasLiquidity: boolean): number[] {
-  const total = pools.reduce((s, p) => s + (p.liquidity > 0n ? p.liquidity : 0n), 0n);
-  if (!hasLiquidity || total === 0n) {
+  const raw = pools.map((p) => (p.liquidity > 0n ? Number(p.liquidity) : 0));
+  const total = raw.reduce((s, x) => s + x, 0);
+  if (!hasLiquidity || total === 0) {
     const w = pools.length > 0 ? 1 / pools.length : 0;
     return pools.map(() => w);
   }
-  const t = Number(total);
-  return pools.map((p) => Number(p.liquidity > 0n ? p.liquidity : 0n) / t);
+  const scaled = raw.map((l, i) => l * depthScale(pools, i));
+  const t = scaled.reduce((s, x) => s + x, 0);
+  return scaled.map((x) => x / t);
+}
+
+const usable = (x: number | undefined): x is number => x !== undefined && Number.isFinite(x);
+const priced = (x: number | undefined): x is number => usable(x) && x > 0;
+
+/** The factor that turns pool i's L into USD depth, given what the whole set carries. */
+export function depthScale(pools: readonly WeightedPool[], i: number): number {
+  const p = pools[i];
+  let scale = 1;
+  if (pools.every((q) => usable(q.dec0) && usable(q.dec1))) scale /= Math.sqrt(10 ** (p.dec0! + p.dec1!));
+  if (pools.every((q) => priced(q.price0) && priced(q.price1))) scale *= Math.sqrt(p.price0! * p.price1!);
+  return scale;
 }
 
 /**

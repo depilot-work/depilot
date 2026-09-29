@@ -182,6 +182,9 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
         liquidity: poolState[id]?.liquidity ?? 0n,
         inRange: !outOfRange.has(poolIdOf(pc.key)),
         share0,
+        // L is in base units; decimals make pairs comparable (task_148).
+        dec0: get(pc.key.currency0).decimals,
+        dec1: get(pc.key.currency1).decimals,
       };
     });
     const result = optimizeAllocate({ pools: optPools, idleUsd, source, hasLiquidity });

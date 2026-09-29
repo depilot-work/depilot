@@ -198,6 +198,12 @@ export function VolatileAllocate({
         liquidity: liquidity[id.toLowerCase()] ?? 0n,
         inRange: true, // open-new range is seeded around the live price → always in range
         share0: openShares[id],
+        // L is in base units of two priced tokens; these turn it into USD depth so pairs compare
+        // (task_148). A missing price drops the price factor for every pool, not just this one.
+        dec0: get(pc.key.currency0).decimals,
+        dec1: get(pc.key.currency1).decimals,
+        price0: priceGet(pc.key.currency0),
+        price1: priceGet(pc.key.currency1),
       };
     });
     const result = optimizeVolatileAllocate({ pools: optPools, idleUsd, hasLiquidity });
