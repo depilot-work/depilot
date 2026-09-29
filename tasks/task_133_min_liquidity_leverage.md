@@ -132,12 +132,13 @@ maxDeviationBps = 100 · maxSpotDeviationBps = 45 · maxMidOffsetBps = 10
    `PoolUninitialized`. Значит сообщение либо не доезжает (ревёрт на симуляции кошелька, до нашего
    обработчика), либо теряется в этом флоу. Выяснить где, и добавить `MinLiquidityNotMet` подсказку
    «поднимите допуск или расширьте диапазон» с посчитанным плечом. Единственная отсутствующая ошибка —
-   `TickNotMultipleOfSpacing(int24,int24)` (`0x630f5748`), добавить заодно.
+   `TickNotMultipleOfSpacing(int24,int24)` (`0x717fa13e`), добавить заодно.
 
-   Справочно, селекторы: `MinLiquidityNotMet` `0x62f1fc06`, `SwapSlippage` `0x056146b3`, `SwapMinOut`
-   `0x8b0fdc10`, `SpotPriceOutOfBounds` `0x5281bdfd`, `PositionOffReference` `0x318c8b85`,
-   `OperatorSwapUnverified` `0xb004e50e`, `OperatorSwapGuardRequired` `0x2bdadde7`, `OperatorOpsPerTx`
-   `0x28229ddc`, `RangeMismatch` `0x0f4f7c25`, `PoolUninitialized` `0x18a94001`.
+   Справочно, селекторы (сверено с живым ревёртом на проде): `MinLiquidityNotMet` `0x6b98ff58`,
+   `SwapSlippage` `0x5b0a1294`, `SwapMinOut` `0xecd196b3`, `SpotPriceOutOfBounds` `0x165145bb`,
+   `PositionOffReference` `0x4060b71c`, `OperatorSwapUnverified` `0x76779f2e`,
+   `OperatorSwapGuardRequired` `0x79c7bae8`, `OperatorOpsPerTx` `0x9d4f7301`, `RangeMismatch`
+   `0x088f72cc`, `PoolUninitialized` `0xd8863677`, `TickNotMultipleOfSpacing` `0x717fa13e`.
 
 ## Как проверить
 
