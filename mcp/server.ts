@@ -109,7 +109,13 @@ async function main() {
     } catch (err) {
       if (err instanceof PolicyError) return fail({ error: err.message, reason: err.reason });
       if (err instanceof SimulateError)
-        return fail({ error: err.friendly, reason: "simulation_reverted", errorName: err.errorName });
+        return fail({
+          error: err.friendly,
+          reason: "simulation_reverted",
+          errorName: err.errorName,
+          selector: err.selector,
+          revertReason: err.reason,
+        });
       return fail({ error: (err as Error).message ?? String(err), reason: "internal_error" });
     }
   };

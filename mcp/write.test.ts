@@ -1,9 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import type { Abi, Address, Hex } from "viem";
+import {
+  ContractFunctionExecutionError,
+  ContractFunctionRevertedError,
+  encodeErrorResult,
+  type Abi,
+  type Address,
+  type Hex,
+} from "viem";
+import { VolatileLPManagerAbi } from "@abi/index";
 import type { ChainConfig } from "./config.js";
 import { computeIntentId, IntentStore, type Intent } from "./intents.js";
 import { PolicyError, PolicyGuard } from "./policy.js";
-import { Writer } from "./write.js";
+import { decodeRevert, SimulateError, Writer } from "./write.js";
 import { poolIdOf } from "@/lib/planner/allocate";
 
 // execute() is the only place in this server that spends real money, and its ordering is the whole
@@ -277,6 +285,70 @@ describe("execute — the refusals that DO mean nothing happened", () => {
     const { writer, store, intent } = harness();
     await reasonOf(() => writer.execute(intent.id, "allocate"));
     expect(store.get(intent.id)?.broadcast).toBeUndefined();
+  });
+});
+
+// Audit 2026-09, U1. simulateContract decodes against the manager's ABI, which does not carry the
+// oracle's, PositionMath's or v4 core's errors — so the agent got `errorName: undefined` and "try
+// again" on exactly the reverts the skill says never to retry. The errors below are built the way viem
+// builds them, against the ABI the server really passes.
+function simulationRevert(data: Hex) {
+  const abi = VolatileLPManagerAbi as Abi;
+  const revert = new ContractFunctionRevertedError({ abi, data, functionName: "allocate" });
+  return new ContractFunctionExecutionError(revert, { abi, functionName: "allocate", contractAddress: MANAGER, args: [] });
+}
+const ERROR_STRING = [{ type: "error", name: "Error", inputs: [{ type: "string" }] }] as const;
+
+describe("decodeRevert names what the manager ABI does not", () => {
+  it("re-decodes the oracle's SpotPriceOutOfBounds", () => {
+    const data = encodeErrorResult({
+      abi: [{ type: "error", name: "SpotPriceOutOfBounds", inputs: [{ type: "uint256" }, { type: "uint256" }] }],
+      errorName: "SpotPriceOutOfBounds",
+      args: [1n, 2n],
+    });
+    const out = decodeRevert(simulationRevert(data));
+    expect(out.errorName).toBe("SpotPriceOutOfBounds");
+    expect(out.selector).toBe(data.slice(0, 10));
+    expect(out.friendly).toMatch(/oracle reference/);
+  });
+
+  it("still names the manager's own errors", () => {
+    const data = encodeErrorResult({ abi: VolatileLPManagerAbi, errorName: "MinLiquidityNotMet", args: [1n, 2n] });
+    expect(decodeRevert(simulationRevert(data)).errorName).toBe("MinLiquidityNotMet");
+  });
+
+  // It used to come back as `errorName: "Error"`, with the reason itself lost.
+  it("puts Error(string) in reason, not errorName", () => {
+    const data = encodeErrorResult({ abi: ERROR_STRING, errorName: "Error", args: ["STF"] });
+    const out = decodeRevert(simulationRevert(data));
+    expect(out.errorName).toBeUndefined();
+    expect(out.reason).toBe("STF");
+  });
+
+  it("keeps the selector of what nothing can name", () => {
+    const out = decodeRevert(simulationRevert("0xdeadbeef"));
+    expect(out.errorName).toBeUndefined();
+    expect(out.selector).toBe("0xdeadbeef");
+  });
+
+  // An empty revert used to surface viem's message as the errorName.
+  it("a revert with no data has no errorName", () => {
+    const out = decodeRevert(simulationRevert("0x"));
+    expect(out.errorName).toBeUndefined();
+  });
+
+  it("execute raises SimulateError carrying the name and selector", async () => {
+    const data = encodeErrorResult({
+      abi: [{ type: "error", name: "SpotPriceOutOfBounds", inputs: [{ type: "uint256" }, { type: "uint256" }] }],
+      errorName: "SpotPriceOutOfBounds",
+      args: [1n, 2n],
+    });
+    const { writer, intent, clients, writeContract } = harness();
+    clients.publicClient.simulateContract.mockRejectedValueOnce(simulationRevert(data));
+    const err = await writer.execute(intent.id).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SimulateError);
+    expect(err).toMatchObject({ errorName: "SpotPriceOutOfBounds", selector: data.slice(0, 10) });
+    expect(writeContract).not.toHaveBeenCalled();
   });
 });
 

@@ -1,34 +1,27 @@
 "use client";
 
 import { useState } from "react";
-import { BaseError, decodeErrorResult, type Abi, type Address, type Hex } from "viem";
+import { BaseError, type Address, type Hex } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
-import { ChainlinkPriceOracleAbi, VolatileLPManagerAbi } from "@abi/index";
 import type { SupportedChainId } from "@config/chains";
+import { decodeRevertData } from "@/lib/revertAbi";
 
-// What a revert is decoded against: the manager's own errors plus the oracle's, which an operator's add
-// reverts with from inside the manager (`SpotPriceOutOfBounds`, `PositionOffReference`).
-// `TickNotMultipleOfSpacing` is thrown by the PositionMath library and so is missing from the manager's
-// generated ABI; without it here a bad range would surface as a bare selector (0x717fa13e).
-const REVERT_ABI: Abi = [
-  ...VolatileLPManagerAbi,
-  ...ChainlinkPriceOracleAbi.filter((x) => x.type === "error"),
-  { type: "error", name: "TickNotMultipleOfSpacing", inputs: [{ type: "int24" }, { type: "int24" }] },
-];
-
-/** A failed call, with a custom error decoded to its name so `friendlyError` can match it. */
+/**
+ * A failed call, with its revert named so `friendlyError` can match it.
+ *
+ * Decoded against `REVERT_ABI` (src/lib/revertAbi.ts) — the manager's errors plus the oracle's, the
+ * PositionMath library's and v4 core's, all of which a manager call can revert with. The original error
+ * stays as `cause`, so the decoded args (`MinLiquidityNotMet(got, min)`) are not thrown away.
+ */
 export function preflightError(e: unknown): unknown {
   const data =
     e instanceof BaseError
       ? (e.walk((x) => typeof (x as { data?: unknown }).data === "string") as { data?: Hex } | null)?.data
       : undefined;
-  if (!data) return e;
-  try {
-    const { errorName } = decodeErrorResult({ abi: REVERT_ABI, data });
-    return new Error(`The transaction would revert: ${errorName}`);
-  } catch {
-    return e;
-  }
+  const { errorName, reason } = decodeRevertData(data);
+  const what = errorName ?? reason;
+  if (!what) return e;
+  return new Error(`The transaction would revert: ${what}`, { cause: e });
 }
 
 /**

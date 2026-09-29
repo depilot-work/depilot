@@ -8,6 +8,7 @@ import {
 } from "viem";
 import { StableLPManagerAbi, VolatileLPManagerAbi } from "@abi/index";
 import { friendlyError } from "@/lib/errors";
+import { decodeRevertData, type DecodedRevert } from "@/lib/revertAbi";
 import {
   planAllocLeg,
   planReinvestLeg,
@@ -37,10 +38,14 @@ const ZERO: Address = "0x0000000000000000000000000000000000000000";
 
 // Raised when an on-chain simulation reverts. Carries the decoded custom-error name (e.g.
 // OperatorSwapGuardRequired, MinLiquidityNotMet) so the agent gets a machine-readable cause, not a stack.
+// `selector` survives when nothing could name it, and `reason` carries `Error(string)` / `Panic` text —
+// both are what a human needs to triage a revert this server has no copy for.
 export class SimulateError extends Error {
   constructor(
     public errorName: string | undefined,
     public friendly: string,
+    public selector?: Hex,
+    public reason?: string,
   ) {
     super(friendly);
     this.name = "SimulateError";
@@ -49,15 +54,25 @@ export class SimulateError extends Error {
 
 // Pull the decoded custom-error name out of a viem revert (it lives on the nested
 // ContractFunctionRevertedError, not the top-level message — see src/lib/errors.ts task_017).
-function decodeRevert(err: unknown): { errorName?: string; friendly: string } {
-  let errorName: string | undefined;
+//
+// `simulateContract` decodes against the manager's ABI (kept there for its typing), which lacks the
+// oracle's, PositionMath's and v4 core's errors — the very reverts the skill says never to retry. When
+// viem could not name the data it leaves `data` undefined and the bytes on `raw`; decode those again
+// against the shared REVERT_ABI so the agent and the dApp name the same revert the same way.
+export function decodeRevert(err: unknown): { errorName?: string; selector?: Hex; reason?: string; friendly: string } {
+  let decoded: DecodedRevert = {};
   if (err instanceof BaseError) {
     const revert = err.walk((e) => e instanceof ContractFunctionRevertedError);
     if (revert instanceof ContractFunctionRevertedError) {
-      errorName = revert.data?.errorName ?? (typeof revert.reason === "string" ? revert.reason : undefined);
+      decoded = decodeRevertData(revert.raw);
+      // A revert with no data (`revert()`, or a node that strips it): viem's own message is all there is.
+      if (!decoded.errorName && !decoded.reason && typeof revert.reason === "string") decoded.reason = revert.reason;
     }
   }
-  return { errorName, friendly: friendlyError(err) };
+  const { errorName } = decoded;
+  // friendlyError reads names out of the error tree; a name found only by re-decoding is not in it.
+  const friendly = friendlyError(errorName || decoded.reason ? new Error(`${errorName ?? decoded.reason}`, { cause: err }) : err);
+  return { ...decoded, friendly };
 }
 
 // One allocate leg as the agent supplies it. Amounts are RAW base units (bigint); get_manager_config
@@ -696,8 +711,8 @@ export class Writer {
         account,
       });
     } catch (err) {
-      const { errorName, friendly } = decodeRevert(err);
-      throw new SimulateError(errorName, friendly);
+      const { errorName, friendly, selector, reason } = decodeRevert(err);
+      throw new SimulateError(errorName, friendly, selector, reason);
     }
     let gas: bigint | undefined;
     try {

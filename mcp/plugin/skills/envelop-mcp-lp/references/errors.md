@@ -4,7 +4,8 @@ Every tool failure comes back as `isError` with a JSON body in one of three shap
 
 ```jsonc
 { "error": "<message>", "reason": "<one of the policy reasons below>" }       // refused before any RPC
-{ "error": "<human copy>", "reason": "simulation_reverted", "errorName": "…" } // the chain refused it
+{ "error": "<human copy>", "reason": "simulation_reverted", "errorName": "…",  // the chain refused it
+  "selector": "0x…", "revertReason": "…" }
 { "error": "<message>", "reason": "internal_error" }                          // config / RPC / keystore
 ```
 
@@ -13,6 +14,16 @@ Every tool failure comes back as `isError` with a JSON body in one of three shap
 On `simulation_reverted`, **`errorName` is the authoritative signal**: it is the decoded custom error from
 the contract. `error` is human copy for the same thing and is deliberately generic for protocol
 invariants nobody can act on. Quote `errorName` to the human, then act on the table below.
+
+The server decodes a revert against every error a manager call can surface — the manager's own, the
+oracle's, the PositionMath library's and Uniswap v4 core's — so `errorName` is missing only when none of
+them matches. Then:
+
+- `selector` is the revert's first four bytes. Quote it verbatim; it is how a human looks the error up.
+- `revertReason` carries an `Error(string)` message (a token's `"STF"`, `"transfer amount exceeds
+  balance"`) or a `Panic(0x..)` description. Neither is a custom error, so neither goes in `errorName`.
+- Neither present: the call reverted with no data at all — or the server predates these two fields (they
+  arrived after `@envelop/mcp-lp` 1.3.1). Either way, report `error` verbatim and stop.
 
 ## Policy reasons — refused locally, no gas spent
 
@@ -48,6 +59,14 @@ invariants nobody can act on. Quote `errorName` to the human, then act on the ta
 | `OperatorSwapUnverified` | The oracle is wired but a currency of the pair has no feed, or the feed is stale | The owner adds/refreshes feeds for **both** currencies |
 | `PriceOutOfBounds` | The pool price deviates from the oracle beyond `maxDeviationBps` | Nobody — this is the guard working. **Never retry in a loop.** Report it and stop |
 
+### The oracle's checks on an operator's add (any `allocate`, `recenter`, `move` or `reinvest`)
+
+| errorName | Meaning | What to do |
+|---|---|---|
+| `SpotPriceOutOfBounds` | The pool's spot price has drifted from the oracle reference past the spot bound, so an operator may not add liquidity | Nobody can fix it from here. **Never retry in a loop.** Wait for pool and feeds to converge, or tell the human the owner can act (the owner is not gated) |
+| `PositionOffReference` | The range's midpoint is too far from the oracle reference | Omit `tickLower`/`tickUpper` so the server centres the range on the reference; see the policy reasons at the end of this file |
+| `OperatorOpsPerTx` | More than one operator action in one transaction | Send each operation on its own |
+
 Call `oracle_status` **before** proposing anything with a pre-swap; it returns the wired oracle and
 `maxDeviationBps` (`null` if the read failed).
 
@@ -57,6 +76,9 @@ Call `oracle_status` **before** proposing anything with a pre-swap; it returns t
 |---|---|
 | `MinLiquidityNotMet`, `PoolLiquidityBelowMin` | Price moved past the slippage bound — re-propose (fresh price) or raise `slippageBps` |
 | `SwapSlippage`, `SwapMinOut` | The pre-swap hit its price limit — smaller `swapAmountIn`, or wider slippage |
+| `PriceLimitAlreadyExceeded` | Uniswap v4's own check: the pool had already moved past the pre-swap's price limit before it started. Re-propose at the fresh price; if the pool is far from the reference, report that instead of retrying |
+| `TickNotMultipleOfSpacing`, `InvalidTickRange`, `TickOutOfRange` | The range is malformed: a bound off the pool's `tickSpacing`, lower ≥ upper, or a bound past the usable ticks. Fix the ticks, or omit them and let the server build the range |
+| `CurrencyNotSettled` | Uniswap v4: the unlock left a token unpaid — the amounts didn't balance. Re-propose with fresh amounts; if it repeats, report it verbatim |
 | `NotDeposited` | The manager doesn't hold enough of that stable — the human deposits first |
 | `RangeMismatch` | Topping up an existing position needs its **exact** range from `list_positions` |
 | `SaltCollision` | A position with that range already exists — top it up, or choose another range |
@@ -65,7 +87,8 @@ Call `oracle_status` **before** proposing anything with a pre-swap; it returns t
 | `UnmanagedStable` | That currency isn't one of the manager's managed stables |
 | `DeltaExceedsLiquidity` | Pulling more liquidity than the position holds |
 | `ZeroAmount`, `ZeroDelta`, `ZeroLiquidity` | The amounts round to nothing on-chain — size up |
-| `NotAuthorized`, `Unauthorized` | The operator isn't authorized on that manager — owner runs `setOperator(addr, true)` on that chain |
+| `NotAuthorized`, `NotOwnerNFT` | The operator isn't authorized on that manager — owner runs `setOperator(addr, true)` on that chain |
+| `OwnableUnauthorizedAccount` | An owner-only function of the oracle or the factory. No operator can pass it — report it to the human |
 
 Anything else (`ReentrancyGuardReentrantCall`, `NotPoolManager`, `UnknownOp`, `FailedCall`, …) is a
 protocol invariant: it means the call was malformed, not that the human did something wrong. Report the
