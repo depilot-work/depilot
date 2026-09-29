@@ -26,7 +26,7 @@ import { maxPreSwapIn, preSwapLimit } from "@/lib/planner/spotGuard";
 import { marginalPriceMoveBps } from "@/lib/planner/priceBand";
 import { MoveRefused, planMove } from "@/lib/planner/move";
 import { sharesCurrency } from "@/lib/planner/currency";
-import { midOffsetBps } from "@/lib/oracleReference";
+import { rangeOffReference, spotOffsetBps } from "@/lib/oracleReference";
 import {
   defaultRecenterRange,
   planRecenter,
@@ -100,6 +100,11 @@ export interface AllocLegInput {
   preSwap?: { zeroForOne: boolean; swapAmountIn: bigint };
 }
 
+/** Who is acting, and for an operator the oracle reference their operation is measured against. */
+type OperatorContext =
+  | { byOwner: true; ref?: undefined }
+  | { byOwner: false; ref: Awaited<ReturnType<Reader["oracleReference"]>> };
+
 type BuiltLeg = {
   leg: AllocLeg | VolatileAllocLeg;
   /** The leg lands on a position that already exists (volatile: adopted by range). */
@@ -166,8 +171,38 @@ export class Writer {
     return this.signer().account!;
   }
 
+  /** The signer holds the manager NFT. Whoever holds it is not measured against the oracle at all. */
+  private async signerOwns(manager: Address): Promise<boolean> {
+    // One way to decide it for every operation. `managerConfig().owner` is the same `ownerOf(1)`, but
+    // allocate has no reason to pay for the whole config, and two readings that can disagree after a
+    // transfer mid-session are one too many (the audit's M5).
+    const owner = await this.reader.managerOwner(manager);
+    return owner.toLowerCase() === this.account.address.toLowerCase();
+  }
+
   /**
-   * The range an operation should be built around, and the refusals that belong before a simulation.
+   * Who is acting in `key`, and — for an operator — the oracle reference their operation is measured
+   * against. Every operator path (allocate, recenter, move) starts here, so the refusal for a pool the
+   * oracle cannot price is the same on all three: `checkOp` answers "no opinion" there, which an
+   * operator's call reads as a refusal, and nothing the operator does in that pool can succeed until the
+   * owner wires a feed. Allocate used to skip it and simulated an anonymous revert (the audit's R5).
+   *
+   * `byOwner` is taken when the caller already knows it — a batch reads the owner once, not per leg.
+   */
+  private async operatorContext(manager: Address, key: PoolKey, byOwner?: boolean): Promise<OperatorContext> {
+    if (byOwner ?? (await this.signerOwns(manager))) return { byOwner: true };
+    const ref = await this.reader.oracleReference(manager, key);
+    if (ref.missing.length) {
+      throw new PolicyError(
+        "operator_no_oracle_feed",
+        `The manager's price oracle (${ref.oracle}) has no feed for ${ref.missing.join(" and ")}, so it returns no opinion for this pool and an operator's swap or add fails closed. The manager's owner sets one with setFeed; until then only the owner can operate in this pool.`,
+      );
+    }
+    return { byOwner: false, ref };
+  }
+
+  /**
+   * The range an operation should be built around, and the refusal that belongs before a simulation.
    *
    * The owner is not measured against the oracle at all, so their range stays centred on the pool —
    * the price they are actually going to trade at. An operator's is measured: since task_054 the
@@ -175,68 +210,87 @@ export class Writer {
    * `maxMidOffsetBps`. Centring an operator's range on the pool tick therefore produces a range the
    * contract refuses exactly when the pool has drifted, which is when a recenter or a move is wanted —
    * the dApp has centred on the reference since task_091 and this server did not.
+   *
+   * `explicit` may name one bound only (allocate lets the agent pin either); the other comes from the
+   * default. Either way the result is the caller's, so the refusal points at their ticks.
    */
-  private async rangeFor(args: {
-    manager: Address;
-    key: PoolKey;
-    byOwner: boolean;
-    curTick: number;
-    tickLower: number;
-    tickUpper: number;
-    tickSpacing: number;
-    explicit?: { lower: number; upper: number };
-  }): Promise<{ lower: number; upper: number; spotToleranceBps?: number }> {
-    const { manager, key, byOwner, curTick, tickLower, tickUpper, tickSpacing, explicit } = args;
-    if (byOwner) {
-      return explicit ?? defaultRecenterRange(curTick, tickLower, tickUpper, tickSpacing);
-    }
+  private rangeFor(
+    ctx: OperatorContext,
+    args: {
+      curTick: number;
+      tickLower: number;
+      tickUpper: number;
+      tickSpacing: number;
+      explicit?: { lower?: number; upper?: number };
+    },
+  ): { lower: number; upper: number; spotToleranceBps?: number } {
+    const { curTick, tickLower, tickUpper, tickSpacing, explicit } = args;
+    const def = defaultRecenterRange(curTick, tickLower, tickUpper, tickSpacing, ctx.ref?.tick);
+    const range = { lower: explicit?.lower ?? def.lower, upper: explicit?.upper ?? def.upper };
+    if (ctx.byOwner) return range;
 
-    const ref = await this.reader.oracleReference(manager, key);
-    // No feed is not a weaker reference, it is none: `checkOp` answers "no opinion", which an
-    // operator's call reads as a refusal. Nothing the operator does in this pool can succeed until the
-    // owner wires a feed, so say that instead of simulating a revert.
-    if (ref.missing.length) {
-      throw new PolicyError(
-        "operator_no_oracle_feed",
-        `The manager's price oracle (${ref.oracle}) has no feed for ${ref.missing.join(" and ")}, so it returns no opinion for this pool and an operator's swap or add fails closed. The manager's owner sets one with setFeed; until then only the owner can operate in this pool.`,
-      );
-    }
-
-    const range = explicit ?? defaultRecenterRange(curTick, tickLower, tickUpper, tickSpacing, ref.tick);
-    if (ref.tick !== undefined && ref.maxMidOffsetBps !== undefined) {
-      const off = midOffsetBps(range.lower, range.upper, ref.tick);
-      if (off > ref.maxMidOffsetBps) {
-        throw new PolicyError(
-          "operator_range_off_reference",
-          `The range ${range.lower}…${range.upper} has its midpoint ${off.toFixed(1)} bps from the oracle reference (tick ${ref.tick}); an operator's range may sit at most ${ref.maxMidOffsetBps} bps from it. ${
-            explicit
-              ? "Omit tickLower/tickUpper to have the range centred on the reference."
-              : `The pool's tick spacing is ${tickSpacing}, so a range's midpoint can only land on a multiple of half of it; this is the closest one to the reference and it is still outside the bound. Nothing this operator can build in this pool passes while the reference sits where it does — the owner is not measured against it.`
-          }`,
-        );
-      }
-    }
+    this.requireOnReference(ctx, range.lower, range.upper, explicit ? "explicit" : "default", tickSpacing);
     // The spot bound travels with the range: it is the other half of what the oracle measures an
     // operator's operation against, and the pre-swap has to be sized under it (the audit's R4 — this
     // server never passed it, so every operator recenter or move with autoBalance in a thin pool
     // reverted SpotPriceOutOfBounds on its own swap).
-    return { ...range, spotToleranceBps: ref.maxSpotDeviationBps };
+    return { ...range, spotToleranceBps: ctx.ref.maxSpotDeviationBps };
   }
 
   /**
-   * The spot bound an operator's pre-swap in this manager is measured against, or undefined for the
-   * owner (not gated) and for an oracle that does not report one. Read only when some leg swaps.
+   * Refuse an operator's add whose range the manager will reject `PositionOffReference`. The contract
+   * checks the range of every add — a top-up included, since it re-adds on the position's existing
+   * ticks — so a position that drifted off the reference cannot be topped up by an operator until it
+   * is recentered. `why` only picks the advice: what the agent can change differs in each case.
    */
-  private async spotToleranceFor(manager: Address): Promise<number | undefined> {
-    const owner = await this.reader.managerOwner(manager);
-    if (owner.toLowerCase() === this.account.address.toLowerCase()) return undefined;
-    try {
-      const st = await this.reader.oracleStatus(manager);
-      return "maxSpotDeviationBps" in st ? st.maxSpotDeviationBps : undefined;
-    } catch {
-      // Only a pre-check is lost: the simulation still runs the oracle and names SpotPriceOutOfBounds.
-      return undefined;
-    }
+  private requireOnReference(
+    ctx: OperatorContext,
+    lower: number,
+    upper: number,
+    why: "explicit" | "default" | "position",
+    tickSpacing: number,
+  ) {
+    if (ctx.byOwner) return;
+    const { ref } = ctx;
+    const off = rangeOffReference(lower, upper, ref);
+    if (off === undefined) return;
+    const advice = {
+      explicit: "Omit tickLower/tickUpper to have the range centred on the reference.",
+      default: `The pool's tick spacing is ${tickSpacing}, so a range's midpoint can only land on a multiple of half of it; this is the closest one to the reference and it is still outside the bound. Nothing this operator can build in this pool passes while the reference sits where it does — the owner is not measured against it.`,
+      position:
+        "This is an existing position's range — the leg tops it up, and an operator's top-up is measured like any other add. Recenter it first (propose_recenter centres it on the reference), then allocate onto it.",
+    }[why];
+    throw new PolicyError(
+      why === "position" ? "operator_position_off_reference" : "operator_range_off_reference",
+      `The range ${lower}…${upper} has its midpoint ${off.toFixed(1)} bps from the oracle reference (tick ${ref.tick}); an operator's range may sit at most ${ref.maxMidOffsetBps} bps from it. ${advice}`,
+    );
+  }
+
+  /**
+   * Refuse an operator's add into a pool trading past the oracle's spot bound, unless the leg's own
+   * pre-swap pushes back toward the reference.
+   *
+   * The manager checks spot on every operator add — Stable's `_addLiquidity` and Volatile's `checkOp`
+   * alike — at the price AFTER any pre-swap in the same call. With no swap, or one that pushes further
+   * away, the answer is a revert whatever the range and the amount (task_133), so say it before the
+   * gas. A swap toward the reference may bring the pool back inside; the simulation judges that.
+   */
+  private requireSpotOnReference(
+    ctx: OperatorContext,
+    poolTick: number,
+    preSwap: { zeroForOne: boolean; swapAmountIn: bigint } | undefined,
+  ) {
+    if (ctx.byOwner) return;
+    const { tick, maxSpotDeviationBps } = ctx.ref;
+    if (tick === undefined || maxSpotDeviationBps === undefined) return;
+    const off = spotOffsetBps(poolTick, tick);
+    if (Math.abs(off) <= maxSpotDeviationBps) return;
+    // Above the reference the price has to come down, which token0 in does; below, token1 in.
+    if (preSwap && preSwap.swapAmountIn > 0n && preSwap.zeroForOne === off > 0) return;
+    throw new PolicyError(
+      "operator_spot_off_reference",
+      `This pool trades ${Math.abs(off).toFixed(1)} bps ${off > 0 ? "above" : "below"} the oracle reference (tick ${tick}), and an operator may add only within ${maxSpotDeviationBps} bps of it — the manager reverts SpotPriceOutOfBounds whatever the range or the amount. Wait for the pool and the feeds to converge, or pre-swap toward the reference; the manager's owner is not gated.`,
+    );
   }
 
   /**
@@ -304,13 +358,11 @@ export class Writer {
       }
     }
 
-    // Operator or owner decides whether the oracle's spot bound applies to a pre-swap; nobody's leg needs
-    // the answer unless it swaps.
-    const spotToleranceBps = input.legs.some((l) => l.preSwap && l.preSwap.swapAmountIn > 0n)
-      ? await this.spotToleranceFor(input.manager)
-      : undefined;
+    // Owner or operator, read once for the batch: it decides whether each leg's range is centred on the
+    // pool or on the oracle reference, and whether the oracle's bounds apply to it at all.
+    const byOwner = await this.signerOwns(input.manager);
     const built: BuiltLeg[] = [];
-    for (const li of input.legs) built.push(await this.buildLeg(entry.type, li, open, spotToleranceBps));
+    for (const li of input.legs) built.push(await this.buildLeg(input.manager, entry.type, li, byOwner, open));
 
     const legs = built.map((b) => b.leg);
     const functionName = input.from && entry.type === "stable" ? "allocateFrom" : "allocate";
@@ -372,11 +424,7 @@ export class Writer {
     const spacing = pos.key.tickSpacing;
     const price = await this.reader.poolPrice(pos.key);
     const curTick = price.hasSource ? price.tick : Math.round((pos.tickLower + pos.tickUpper) / 2);
-    const owner = await this.reader.managerOwner(input.manager);
-    const range = await this.rangeFor({
-      manager: input.manager,
-      key: pos.key,
-      byOwner: owner.toLowerCase() === this.account.address.toLowerCase(),
+    const range = this.rangeFor(await this.operatorContext(input.manager, pos.key), {
       curTick,
       tickLower: pos.tickLower,
       tickUpper: pos.tickUpper,
@@ -508,10 +556,7 @@ export class Writer {
     // Same width, re-centred on the destination — on its price for the owner, on the oracle's reference
     // for an operator. Keeping the width is the closest analogue to what recenter does, and it carries a
     // deliberate choice across the move.
-    const range = await this.rangeFor({
-      manager: input.manager,
-      key: target.key,
-      byOwner: cfg.owner.toLowerCase() === this.account.address.toLowerCase(),
+    const range = this.rangeFor(await this.operatorContext(input.manager, target.key), {
       curTick: price.tick,
       tickLower: pos.tickLower,
       tickUpper: pos.tickUpper,
@@ -715,10 +760,11 @@ export class Writer {
   // ---- internals ----
 
   private async buildLeg(
+    manager: Address,
     type: ManagerType,
     li: AllocLegInput,
+    byOwner: boolean,
     open?: readonly PositionView[],
-    spotToleranceBps?: number,
   ): Promise<BuiltLeg> {
     // tickSpacing comes straight from the model. Anything that is not a positive integer makes every
     // derived tick NaN, and NaN reaches viem's int24 encoder as BigInt(NaN) — a RangeError thrown
@@ -745,9 +791,32 @@ export class Writer {
       );
     }
     const slippageBps = li.slippageBps ?? this.cfg.policy.defaultSlippageBps;
+    // An operator's add is measured against the oracle on both products: the spot price on every add,
+    // and on Volatile the range's midpoint as well. The owner's is not measured at all.
+    const ctx = await this.operatorContext(manager, key, byOwner);
+    this.requireSpotOnReference(ctx, price.tick, li.preSwap);
+    const spotToleranceBps = ctx.ref?.maxSpotDeviationBps;
+    // The owner's default band sits on the pool — the price they trade at. An operator's volatile band
+    // is centred on the reference instead (the audit's R5): an even count of spacings puts the midpoint
+    // on a multiple of the spacing next to the POOL tick, up to half a spacing — 30 ticks at spacing 60,
+    // three times Arbitrum's 10 bps bound — off even when pool and reference agree, so the default range
+    // was refused by the manager's `PositionOffReference`. Same builder, same width (200 spacings, give
+    // or take the one the half-grid costs) as recenter and move. A Stable leg's ticks only size the
+    // floor estimate — the manager mints at its fixed range — so they stay on the pool.
     const band = rangeAroundTick(li.tickSpacing, price.tick);
-    const tickLower = li.tickLower ?? band.tickLower;
-    const tickUpper = li.tickUpper ?? band.tickUpper;
+    const pinned = li.tickLower !== undefined || li.tickUpper !== undefined;
+    const range =
+      type === "volatile" && !ctx.byOwner
+        ? this.rangeFor(ctx, {
+            curTick: price.tick,
+            tickLower: 0,
+            tickUpper: 200 * li.tickSpacing,
+            tickSpacing: li.tickSpacing,
+            explicit: pinned ? { lower: li.tickLower, upper: li.tickUpper } : undefined,
+          })
+        : { lower: li.tickLower ?? band.tickLower, upper: li.tickUpper ?? band.tickUpper };
+    const tickLower = range.lower;
+    const tickUpper = range.upper;
     this.requirePreSwapFits({ preSwap: li.preSwap, liquidity: price.liquidity, sqrtPriceX96: price.sqrtPriceX96, slippageBps, spotToleranceBps });
 
     if (type === "volatile") {
@@ -758,9 +827,13 @@ export class Writer {
       // the leg reverts RangeMismatch and takes the whole batch with it). Adopt what is on the range;
       // failing that, take a salt nothing holds. An explicit salt from the agent is left alone.
       // Ticks come from the adopted position — a top-up may not move the range.
-      const adopt = li.salt ? undefined : positionOnRange(open, price.poolId, tickLower, tickUpper, { exact: li.tickLower !== undefined || li.tickUpper !== undefined });
+      const adopt = li.salt ? undefined : positionOnRange(open, price.poolId, tickLower, tickUpper, { exact: pinned });
       const legLower = adopt?.tickLower ?? tickLower;
       const legUpper = adopt?.tickUpper ?? tickUpper;
+      // Adoption matches by overlap, so it can land on a position that has drifted off the reference
+      // since it was opened — its band still overlaps the reference-centred one. The top-up re-adds on
+      // THAT range, which the manager measures like any other operator add.
+      if (adopt) this.requireOnReference(ctx, legLower, legUpper, "position", li.tickSpacing);
       const leg = planVolatileAllocLeg({
         key,
         tickLower: legLower,

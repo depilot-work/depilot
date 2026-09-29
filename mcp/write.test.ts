@@ -690,3 +690,149 @@ describe("pre-swaps are bounded the same way on every path", () => {
     expect(await alloc(OTHER_OWNER)).toBe("pre_swap_too_large");
   });
 });
+
+// The audit's R5. An operator's allocate built its default band around the pool tick, and an even count
+// of spacings put the midpoint on a multiple of the spacing next to it — up to half a spacing, 30 ticks
+// at spacing 60, from even a reference the pool agrees with. The manager answered PositionOffReference
+// to the very range this server picked. Allocate now shares recenter's and move's operator context.
+describe("proposeAllocate centres an operator's new range on the oracle reference", () => {
+  const USDC = "0xaf88d065e77c8cc2239327c5edb3a432268e5831" as Address;
+  const WETH = "0x82af49447d8a07e3bd95bd0d56f35241523fbab1" as Address;
+  const ZERO_ADDR = "0x0000000000000000000000000000000000000000" as Address;
+  const SIGNER = "0x1111111111111111111111111111111111111111" as Address;
+  const OTHER_OWNER = "0x3333333333333333333333333333333333333333" as Address;
+  const STABLE_MGR = "0x4444444444444444444444444444444444444444" as Address;
+  const SPACING = 60;
+  const KEY = { currency0: USDC, currency1: WETH, fee: 3000, tickSpacing: SPACING, hooks: ZERO_ADDR };
+  const cfg: ChainConfig = {
+    ...chainCfg,
+    managers: [
+      { address: MANAGER, type: "volatile" },
+      { address: STABLE_MGR, type: "stable" },
+    ],
+  };
+
+  function writerFor(opts: {
+    owner: Address;
+    poolTick: number;
+    ref?: { tick?: number; missing?: Address[]; maxMidOffsetBps?: number; maxSpotDeviationBps?: number };
+    positions?: { salt: Hex; tickLower: number; tickUpper: number }[];
+  }) {
+    const reader = {
+      managerOwner: async () => opts.owner,
+      oracleReference: vi.fn(async () => ({
+        tick: opts.ref?.tick,
+        missing: opts.ref?.missing ?? [],
+        maxMidOffsetBps: opts.ref?.maxMidOffsetBps ?? 10,
+        maxSpotDeviationBps: opts.ref?.maxSpotDeviationBps ?? 50,
+        oracle: "0x000000000000000000000000000000000000dead" as Address,
+      })),
+      portfolio: async () =>
+        (opts.positions ?? []).map((p) => ({
+          ...p, key: KEY, liquidity: 1_000_000n, openedAt: 0n, sqrtPriceX96: 1n << 96n,
+          amount0: 1n, amount1: 1n, fees0: 0n, fees1: 0n,
+        })),
+      poolPrice: async () => ({
+        poolId: poolIdOf(KEY), hasSource: true as const, sqrtPriceX96: 1n << 96n, tick: opts.poolTick, lpFee: 3000, liquidity: 10n ** 18n,
+      }),
+    };
+    const writer = new Writer(
+      {
+        chain: { id: 42161 },
+        publicClient: { getBlockNumber: async () => 1000n, simulateContract: async () => ({ request: {} }), estimateContractGas: async () => 100_000n },
+        walletClient: { account: { address: SIGNER } },
+      } as never,
+      reader as never,
+      cfg,
+      new IntentStore(),
+      new PolicyGuard(cfg),
+    );
+    return { writer, reader };
+  }
+  const leg = (extra: Partial<Parameters<Writer["proposeAllocate"]>[0]["legs"][number]> = {}) => ({
+    currency0: USDC, currency1: WETH, fee: 3000, tickSpacing: SPACING, amount0Desired: 1_000_000n, amount1Desired: 1_000_000n, ...extra,
+  });
+  type Plan = { plan: { legs: { tickLower: number; tickUpper: number; topUp?: boolean }[] } };
+  const allocate = async (w: Writer, l = leg(), manager = MANAGER) =>
+    ((await w.proposeAllocate({ manager, legs: [l] })) as unknown as Plan).plan.legs[0];
+  const reason = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      return "no-error";
+    } catch (e) {
+      return e instanceof PolicyError ? e.reason : `not-a-policy-error: ${String(e)}`;
+    }
+  };
+
+  // Pool and reference agree to the tick, and the tick sits half a spacing off the grid: the old
+  // even-count band had its midpoint 30 ticks (≈30 bps) away and was refused.
+  it("puts the midpoint on the reference even when the pool agrees with it off the grid", async () => {
+    const { writer } = writerFor({ owner: OTHER_OWNER, poolTick: 30, ref: { tick: 30 } });
+    const l = await allocate(writer);
+    expect((l.tickLower + l.tickUpper) / 2).toBe(30);
+    expect(Math.abs(l.tickLower % SPACING)).toBe(0);
+    expect(Math.abs(l.tickUpper % SPACING)).toBe(0);
+  });
+
+  // Inside the spot bound, so the add is allowed at all; the range still follows the reference.
+  it("centres on the reference, not the pool, when the two disagree", async () => {
+    const { writer } = writerFor({ owner: OTHER_OWNER, poolTick: 0, ref: { tick: 150, maxSpotDeviationBps: 200 } });
+    const l = await allocate(writer);
+    expect((l.tickLower + l.tickUpper) / 2).toBe(150);
+  });
+
+  it("leaves the owner's band on the pool and never reads the oracle for it", async () => {
+    const { writer, reader } = writerFor({ owner: SIGNER, poolTick: 30, ref: { tick: 5000 } });
+    const l = await allocate(writer);
+    expect(l).toMatchObject({ tickLower: 60 - 100 * SPACING, tickUpper: 60 + 100 * SPACING });
+    expect(reader.oracleReference).not.toHaveBeenCalled();
+  });
+
+  it("refuses an operator's allocate into a pool the oracle has no feed for", async () => {
+    const { writer } = writerFor({ owner: OTHER_OWNER, poolTick: 0, ref: { missing: [WETH] } });
+    expect(await reason(() => allocate(writer))).toBe("operator_no_oracle_feed");
+  });
+
+  it("refuses caller ticks whose midpoint is past the bound", async () => {
+    const { writer } = writerFor({ owner: OTHER_OWNER, poolTick: 0, ref: { tick: 0 } });
+    expect(await reason(() => allocate(writer, leg({ tickLower: 600, tickUpper: 1200 })))).toBe("operator_range_off_reference");
+  });
+
+  // Adoption matches by overlap, so it can pick a position that drifted off the reference since it
+  // opened. The top-up keeps that position's range, and the manager measures it like any other add.
+  it("refuses to top up an adopted position that sits off the reference, and points at recenter", async () => {
+    // ±100 spacings shifted by 5 spacings: overlap 0.95 with the reference-centred band, midpoint 300
+    // ticks (≈3 %) from the reference.
+    const drifted = { salt: SALT, tickLower: -5700, tickUpper: 6300 };
+    const { writer } = writerFor({ owner: OTHER_OWNER, poolTick: 0, ref: { tick: 0 }, positions: [drifted] });
+    expect(await reason(() => allocate(writer))).toBe("operator_position_off_reference");
+    // The owner is not measured, so the same adoption is a normal top-up.
+    const owner = writerFor({ owner: SIGNER, poolTick: 0, ref: { tick: 0 }, positions: [drifted] });
+    expect(await allocate(owner.writer)).toMatchObject({ topUp: true, tickLower: -5700, tickUpper: 6300 });
+  });
+
+  it("tops up an adopted position that does sit on the reference", async () => {
+    const onRef = { salt: SALT, tickLower: -6000, tickUpper: 6000 };
+    const { writer } = writerFor({ owner: OTHER_OWNER, poolTick: 0, ref: { tick: 0 }, positions: [onRef] });
+    expect(await allocate(writer)).toMatchObject({ topUp: true, tickLower: -6000, tickUpper: 6000 });
+  });
+
+  // The spot check runs on every operator add, Stable's included (StableLPManager._addLiquidity).
+  it("refuses an operator's add into a pool trading past the spot bound, on both products", async () => {
+    const off = { owner: OTHER_OWNER, poolTick: 100, ref: { tick: 0, maxSpotDeviationBps: 50 } };
+    expect(await reason(() => allocate(writerFor(off).writer))).toBe("operator_spot_off_reference");
+    expect(await reason(() => allocate(writerFor(off).writer, leg(), STABLE_MGR))).toBe("operator_spot_off_reference");
+    // The owner is not gated.
+    expect(await reason(() => allocate(writerFor({ ...off, owner: SIGNER }).writer, leg(), STABLE_MGR))).toBe("no-error");
+  });
+
+  // The manager measures spot after the leg's own swap, so a swap back toward the reference may bring
+  // the pool inside the bound; that is the simulation's call. One pushing further away is not.
+  it("lets a pre-swap toward the reference through to the simulation, and refuses one away from it", async () => {
+    const off = { owner: OTHER_OWNER, poolTick: 100, ref: { tick: 0, maxSpotDeviationBps: 50 } };
+    const toward = leg({ preSwap: { zeroForOne: true, swapAmountIn: 1_000n } }); // token0 in lowers the price
+    const away = leg({ preSwap: { zeroForOne: false, swapAmountIn: 1_000n } });
+    expect(await reason(() => allocate(writerFor(off).writer, toward, STABLE_MGR))).toBe("no-error");
+    expect(await reason(() => allocate(writerFor(off).writer, away, STABLE_MGR))).toBe("operator_spot_off_reference");
+  });
+});

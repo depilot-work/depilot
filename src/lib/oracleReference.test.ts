@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { referenceTick, midOffsetBps, spotOffsetBps } from "./oracleReference";
+import { referenceTick, midOffsetBps, spotOffsetBps, rangeOffReference } from "./oracleReference";
 import { priceAtTick } from "./format";
 
 const usdc = { answer: 100_000_000n, feedDecimals: 8, tokenDecimals: 6 }; // $1.00
@@ -72,5 +72,19 @@ describe("spotOffsetBps", () => {
     expect(spotOffsetBps(60, 0)).toBeLessThan(61);
     expect(spotOffsetBps(-60, 0)).toBeLessThan(-59);
     expect(spotOffsetBps(-60, 0)).toBeGreaterThan(-61);
+  });
+});
+
+describe("rangeOffReference", () => {
+  it("names the offset only when it is past the bound", () => {
+    expect(rangeOffReference(-600, 600, { tick: 0, maxMidOffsetBps: 10 })).toBeUndefined();
+    // Midpoint 30 ticks off — the even-count pool band at spacing 60 — is three times a 10 bps bound.
+    expect(rangeOffReference(-5970, 6030, { tick: 0, maxMidOffsetBps: 10 })).toBeCloseTo(30, 0);
+  });
+
+  // Nothing to measure against is not a refusal: an owner, an unreadable feed, an older oracle.
+  it("says nothing without a reference or a bound", () => {
+    expect(rangeOffReference(0, 6000, { tick: undefined, maxMidOffsetBps: 10 })).toBeUndefined();
+    expect(rangeOffReference(0, 6000, { tick: 0, maxMidOffsetBps: undefined })).toBeUndefined();
   });
 });

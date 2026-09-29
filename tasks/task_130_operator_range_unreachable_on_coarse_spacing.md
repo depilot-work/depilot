@@ -97,10 +97,14 @@ change to `snap`, which `planMove`/`planRecenter` also use for other purposes.
 
 ## Where it is used
 
-`defaultRecenterRange` feeds `rangeFor` in `mcp/write.ts`, which serves `propose_recenter`,
-`propose_move` and the volatile `propose_allocate` default band — so one fix covers all three.
-The UI reaches the same builder through `useRecenter` / `useMove`, but the owner path there is not
-gated, which is why this has never shown up on screen.
+`defaultRecenterRange` feeds `rangeFor` in `mcp/write.ts`, which serves `propose_recenter` and
+`propose_move`. The UI reaches the same builder through `useRecenter` / `useMove`, but the owner path
+there is not gated, which is why this has never shown up on screen.
+
+> **Поправка (task_142, аудит 2026-09-tx R5).** Раньше здесь было написано, что `rangeFor` обслуживает
+> и дефолтный диапазон volatile `propose_allocate`. Это было неверно: allocate брал `rangeAroundTick`
+> вокруг тика пула и в `defaultRecenterRange` не заходил, как и `VolatilePoolTile` в dApp. С task_142
+> оба allocate-пути для оператора идут через этот же построитель (ширина 200 spacing'ов).
 
 ## Not in scope
 

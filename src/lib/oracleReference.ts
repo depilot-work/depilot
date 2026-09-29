@@ -61,3 +61,20 @@ export function midOffsetBps(tickLower: number, tickUpper: number, reference: nu
 export function spotOffsetBps(poolTick: number, reference: number): number {
   return (1.0001 ** (poolTick - reference) - 1) * 10_000;
 }
+
+/**
+ * How far past the operator's bound a range's midpoint sits, in bps of price — undefined when it is
+ * within the bound, or when there is no reference or no bound to measure against (an owner, a feed
+ * that cannot be read, an oracle that predates `maxMidOffsetBps`). The manager applies this to every
+ * operator add, a top-up included: it re-adds on the position's own ticks, so a position that drifted
+ * off the reference cannot be topped up by an operator until it is recentered.
+ */
+export function rangeOffReference(
+  tickLower: number,
+  tickUpper: number,
+  ref: { tick?: number; maxMidOffsetBps?: number },
+): number | undefined {
+  if (ref.tick === undefined || ref.maxMidOffsetBps === undefined) return undefined;
+  const off = midOffsetBps(tickLower, tickUpper, ref.tick);
+  return off > ref.maxMidOffsetBps ? off : undefined;
+}

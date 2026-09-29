@@ -100,7 +100,7 @@ Each leg:
 |---|---|---|
 | `currency0`, `currency1`, `fee`, `tickSpacing` | yes | — |
 | `hooks` | no | zero address |
-| `tickLower`, `tickUpper` | no | a band of ±`tickSpacing * 100` around the spacing-snapped live tick |
+| `tickLower`, `tickUpper` | no | a band of ±`tickSpacing * 100` around the spacing-snapped live tick. For an **operator** on a Volatile manager the band is centred on the oracle reference instead (the manager measures an operator's range midpoint against it) and may be one spacing wider to reach it |
 | `amount0Desired`, `amount1Desired` | yes | — (raw base units, strings) |
 | `slippageBps` | no | `policy.defaultSlippageBps` (50) |
 | `salt` | no | Volatile only — override the deterministic range salt to open a second position at the same range |
