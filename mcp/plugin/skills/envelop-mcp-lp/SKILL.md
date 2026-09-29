@@ -2,7 +2,7 @@
 name: envelop-mcp-lp
 description: Use for Envelop unisafe (unisafe.envelop.is) Uniswap v4 LP managers — both explaining the product to someone meeting it for the first time (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through the two MCP servers — envelop-mcp-lp (local, holds the operator key; allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and envelop-lp-insight (hosted, no key; position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it) — or installing and connecting either. Trigger on "unisafe", "manager NFT", "what is a manager", "recenter", "allocate", "move liquidity", "claim fees", "reinvest", "LP position", "position history", "which pool pays best", or any envelop-mcp-lp / envelop-lp-insight tool call.
 metadata:
-  version: 4.3.5
+  version: 4.3.6
   audience: agents operating live on-chain LP positions
   server: envelop-mcp-lp (@envelop/mcp-lp)
   package: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
@@ -96,16 +96,16 @@ propose_<op>(chainId, …)  →  show the human the decoded plan  →  execute_<
 
 - **Never** invent an `intentId`. It comes from a `propose_*` response, and it already knows its chain —
   `execute_*` takes no `chainId`.
-- A proposed intent expires after `intentTtlBlocks` blocks (default 200; `get_status` reports the live
-  value). On fast chains that is seconds — Arbitrum ≈ 0.25 s/block. **Call `execute_*` immediately after
+- A proposed intent expires after `intentTtlBlocks` blocks (default 200, a chain may override it;
+  `get_status` reports each chain's live value). On fast chains that is seconds — Arbitrum ≈ 0.25 s/block. **Call `execute_*` immediately after
   the human approves**; don't interleave other tool calls or long reasoning, or the intent expires.
 - Intents live only in this process: a server restart, a client reconnect, or any `use_wallet` drops
   every pending one. Re-propose, never retry an old id.
 - **If `execute_*` fails, do not assume nothing happened.** A failure thrown after the transaction
   reached a node still spends money. The server marks such an id spent and answers a retry with
   `intent_already_broadcast` plus the tx hash when it has one — treat that as "go check the chain",
-  never as "try again". Only `intent_expired`, `intent_not_found` and the policy refusals mean the
-  transaction definitely did not happen.
+  never as "try again". Only `intent_expired`, `intent_not_found`, `simulation_reverted`, `send_reverted`
+  and the policy refusals mean the transaction definitely did not happen.
 - `execute_*` re-simulates at the current block and re-checks policy before broadcasting, so an expired or
   now-reverting plan is refused, not blind-fired.
 - Every failure comes back as JSON with a machine `reason` — read it and correct, don't retry verbatim.

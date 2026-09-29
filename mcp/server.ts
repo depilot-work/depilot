@@ -111,7 +111,7 @@ async function main() {
       if (err instanceof SimulateError)
         return fail({
           error: err.friendly,
-          reason: "simulation_reverted",
+          reason: err.code,
           errorName: err.errorName,
           selector: err.selector,
           revertReason: err.reason,
@@ -584,7 +584,9 @@ async function main() {
       handle(async ({ intentId }) => {
         const rt = requireWallet();
         const intent = rt.store.get(intentId);
-        if (!intent) throw new Error(`No proposed intent ${intentId}. Propose again.`);
+        // The documented reason, not an internal_error: the id is unknown to this process (never
+        // proposed here, already consumed, or dropped by a restart), and re-proposing is the answer.
+        if (!intent) throw new PolicyError("intent_not_found", `No proposed intent ${intentId}. Propose again.`);
         const chain = await rt.get(intent.chainId);
         return { chainId: intent.chainId, ...(await chain.writer.execute(intentId, op)) };
       }),

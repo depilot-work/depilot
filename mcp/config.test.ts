@@ -86,6 +86,22 @@ describe("loadConfig", () => {
     expect(() => loadConfig([])).toThrow(/No chains configured/);
   });
 
+  // U11: one block count is ~50 s on Arbitrum and ~40 min on Ethereum, so a chain can size its own.
+  it("lets a chain override the global intent TTL and leaves the others on it", () => {
+    process.env.MCP_CONFIG = tmpConfig({
+      intentTtlBlocks: 150,
+      chains: { "1": { managers: [], intentTtlBlocks: 10 }, "42161": { managers: [] } },
+    });
+    const cfg = loadConfig([])!;
+    expect(cfg.chains[1].intentTtlBlocks).toBe(10);
+    expect(cfg.chains[42161].intentTtlBlocks).toBe(150);
+    expect(cfg.intentTtlBlocks).toBe(150);
+  });
+
+  it("refuses a non-positive per-chain TTL", () => {
+    expect(validateConfigDraft({ chains: { "1": { intentTtlBlocks: 0 } } }).ok).toBe(false);
+  });
+
   it("accepts the legacy single-chain shape", () => {
     process.env.MCP_CONFIG = tmpConfig({ chainId: 42161, rpcUrl: "https://rpc.example.com/k", managers: [] });
     expect(loadConfig([])!.chains[42161].chainId).toBe(42161);

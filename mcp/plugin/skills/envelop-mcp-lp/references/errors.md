@@ -5,11 +5,16 @@ Every tool failure comes back as `isError` with a JSON body in one of three shap
 ```jsonc
 { "error": "<message>", "reason": "<one of the policy reasons below>" }       // refused before any RPC
 { "error": "<human copy>", "reason": "simulation_reverted", "errorName": "…",  // the chain refused it
-  "selector": "0x…", "revertReason": "…" }
+  "selector": "0x…", "revertReason": "…" }                                   // (or "send_reverted")
 { "error": "<message>", "reason": "internal_error" }                          // config / RPC / keystore
 ```
 
 `reason: "policy"` does **not** exist — if you were told it does, that guidance is stale.
+
+`send_reverted` is the same revert caught one step later, in `execute_*`'s own gas estimate just before
+signing: the state moved after the re-simulation. **Nothing was sent** and the intent is dropped — treat
+it like `simulation_reverted` (read `errorName`), and re-propose only if the table below says retrying
+can help.
 
 On `simulation_reverted`, **`errorName` is the authoritative signal**: it is the decoded custom error from
 the contract. `error` is human copy for the same thing and is deliberately generic for protocol
@@ -47,9 +52,9 @@ them matches. Then:
 | `invalid_tick_spacing` | A leg's `tickSpacing` is not a positive integer | Do not guess it. Read the pool's real spacing from `get_manager_config` or `list_positions` and re-propose |
 | `pre_swap_too_large` | An explicit `preSwap` would move the pool past the leg's own price limit (about twice `slippageBps` of price) or, for an operator, past the oracle's spot bound — the transaction would revert `SwapSlippage` or `SpotPriceOutOfBounds` | Swap at most the amount the message names and deploy the rest in a later operation. On `recenter`/`move`, `autoBalance` sizes the swap for you and reports a cut one as `swapClamped` |
 | `positions_unavailable` | A volatile `allocate` could not read the manager's open positions | The read decides whether a leg opens a position or tops up the one already on that range, so it cannot be skipped. Retry; if it keeps failing, pass an explicit `salt` per leg (from `list_positions` to top up, or a fresh one to open) |
-| `intent_not_found` | Unknown or already-consumed `intentId` | Re-propose. Intents are single-use and process-local |
+| `intent_not_found` | Unknown or already-consumed `intentId`, or one dropped by `send_reverted` | Re-propose. Intents are single-use and process-local |
 | `intent_op_mismatch` | `execute_allocate` on a `recenter` intent (or similar) | Call the `execute_*` that matches the intent's `op` |
-| `intent_expired` | More than `intentTtlBlocks` blocks since the proposal | Re-propose and execute immediately — see the TTL note in SKILL.md |
+| `intent_expired` | More than `intentTtlBlocks` blocks (that chain's, see `get_status`) since the proposal | Re-propose and execute immediately — see the TTL note in SKILL.md |
 | `intent_already_broadcast` | An earlier `execute_*` on this id already handed the transaction to a node — the response failed, not the send | **Stop.** The message carries the tx hash when one is known. Check that transaction: if it landed, the operation is done and re-doing it spends real money twice. Never re-execute this id, and do not re-propose until you know |
 
 ## Simulation reverts — read `errorName`

@@ -70,6 +70,10 @@ const ChainSchema = z.object({
   addresses: AddressOverrideSchema.optional(),
   // Display-only, for chains this build has no metadata for.
   nativeSymbol: z.string().optional(),
+  // Overrides the global intentTtlBlocks for this chain. One block count means very different times:
+  // 200 blocks is ~50 s on Arbitrum (an intent expired while a human was still reading the plan) and
+  // ~40 min on Ethereum (the audit's U11). Size it to the chain's block time.
+  intentTtlBlocks: z.number().int().positive().optional(),
 });
 
 const ConfigSchema = z.object({
@@ -207,7 +211,7 @@ export function loadConfig(argv?: readonly string[]): McpConfig | null {
     if (!Number.isInteger(chainId) || chainId <= 0) {
       throw new Error(`Invalid chain key "${key}" in ${path}: expected a numeric chain id.`);
     }
-    chains[chainId] = { chainId, ...chain, policy: data.policy, intentTtlBlocks: data.intentTtlBlocks };
+    chains[chainId] = { chainId, ...chain, policy: data.policy, intentTtlBlocks: chain.intentTtlBlocks ?? data.intentTtlBlocks };
   }
   if (Object.keys(chains).length === 0) {
     throw new Error(`No chains configured in ${path}. Add a "chains" entry (see the README) or run setup_from_manager_url.`);

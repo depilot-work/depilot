@@ -124,6 +124,8 @@ export class Runtime {
       chainId: number;
       name?: string;
       execute: boolean;
+      /** The TTL this chain's intents get — the global value unless the chain overrides it. */
+      intentTtlBlocks: number;
       managers: OperatorStatus[];
       balance?: WalletBalance;
       error?: string;
@@ -138,6 +140,7 @@ export class Runtime {
             chainId,
             name: runtime.clients.chain.name,
             execute: chain.execute,
+            intentTtlBlocks: chain.intentTtlBlocks,
             managers: runtime.authStatus,
             balance: await this.balance(chainId),
           };
@@ -145,6 +148,7 @@ export class Runtime {
           return {
             chainId,
             execute: chain.execute,
+            intentTtlBlocks: chain.intentTtlBlocks,
             managers: [],
             // This one goes out inside an ok() envelope, so it does not pass through fail()'s redactor.
             error: redactUrls((e as Error).message),

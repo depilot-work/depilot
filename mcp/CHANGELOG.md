@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — execute answers what it knows
+
+- `execute_*` on an unknown id answers `intent_not_found`, as documented, instead of `internal_error`.
+- A revert in the send's own gas estimate is `send_reverted` with the decoded `errorName`, and the id is
+  dropped: nothing reached a node. It used to stay marked broadcast with no hash, and the retry sent
+  the agent to check a transaction that never existed. Every other send failure keeps the marker.
+- `execute_*` re-simulates without a separate gas estimate; the send's own estimate is the last check.
+- A proposal whose gas estimate failed says so in `warnings`. The TTL counts from the block read
+  before the simulation, not after it.
+- `chains.<id>.intentTtlBlocks` overrides the global TTL for one chain; `get_status` reports it per chain.
+- `maxAmountPerTx`: recenter counts the principal without adding the swap that sells part of it, and
+  move counts the principal the source frees instead of the destination's add plus its swap. A full
+  move and a recenter of the same position now weigh the same. Skill 4.3.6.
+
 ## 1.3.1 — the docs stop promising an update that does not happen
 
 The skill and the README said the Claude Code plugin "updates itself". Claude Code auto-updates only

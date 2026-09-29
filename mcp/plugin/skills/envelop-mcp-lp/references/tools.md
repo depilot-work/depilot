@@ -88,6 +88,8 @@ history — are exactly the ones that moved to the hosted service, where an inde
 
 All five return: `intentId`, `op`, `manager`, `managerType`, `functionName`, `estimatedGas`,
 `createdBlock`, `ttlBlocks`, `executeEnabled`, a decoded `plan`, `spendByToken`, and a `next` line.
+`warnings` appears when the simulation passed but the gas estimate did not come back (`estimatedGas` is
+then `null`); `execute_*` estimates again before sending and refuses with `send_reverted` if that reverts.
 Show the human the `plan` before executing.
 
 **`propose_allocate`** — `chainId`, `manager`, `legs[]` (1…`maxLegsPerCall`, default max 8),
@@ -153,15 +155,16 @@ somewhere else.
 | Operation | What is counted |
 |---|---|
 | `allocate` | the deposit per side, plus any pre-swap input |
-| `recenter` | the position's whole principal, plus any rebalancing swap |
-| `move` | what is declared into the destination, plus any pre-swap |
+| `recenter` | the position's whole principal (the rebalancing swap sells part of it, so it is not added again) |
+| `move` | the principal the source position frees — the same measure as recenter, so a full move and a recenter of one position weigh the same |
 | `claim_fees`, `reinvest` | the accrued fees being collected or compounded |
 
 ## Execute
 
 `execute_allocate` / `execute_recenter` / `execute_move` / `execute_claim_fees` / `execute_reinvest` — a single param,
 `intentId`. Re-simulates at the current block, re-checks the manager whitelist, chain, amount caps and
-rate limit, then broadcasts.
+rate limit, then broadcasts. A revert in the send's own gas estimate (the state moved after the
+re-simulation) comes back as `send_reverted`: nothing was sent and the id is dropped, so re-propose.
 
 Returns `{ chainId, op, manager, txHash, status, blockNumber, gasUsed, events }`. `status: "reverted"`
 means it landed and failed; `status: "pending"` means the receipt didn't arrive within 120 s — report the

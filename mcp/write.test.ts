@@ -1,9 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
+  BaseError,
   ContractFunctionExecutionError,
   ContractFunctionRevertedError,
+  createWalletClient,
+  custom,
   encodeErrorResult,
+  EstimateGasExecutionError,
   type Abi,
+  type Account,
   type Address,
   type Hex,
 } from "viem";
@@ -11,7 +16,9 @@ import { VolatileLPManagerAbi } from "@abi/index";
 import type { ChainConfig } from "./config.js";
 import { computeIntentId, IntentStore, type Intent } from "./intents.js";
 import { PolicyError, PolicyGuard } from "./policy.js";
-import { decodeRevert, explicitRange, SimulateError, Writer } from "./write.js";
+import { privateKeyToAccount } from "viem/accounts";
+import { arbitrum } from "viem/chains";
+import { decodeRevert, explicitRange, sentNothing, SimulateError, Writer } from "./write.js";
 import { estimateLiquidity, getSqrtRatioAtTick, poolIdOf } from "@/lib/planner/allocate";
 
 // execute() is the only place in this server that spends real money, and its ordering is the whole
@@ -155,6 +162,165 @@ describe("execute — a failure AFTER the transaction reached the node", () => {
     });
     await expect(writer.execute(intent.id)).rejects.toThrow();
     expect(store.get(intent.id)?.broadcast?.at).toBeTypeOf("number");
+  });
+});
+
+// The audit's U2, M7 and M10. Every other test here stubs writeContract; the send-time revert has to go
+// through viem's real local-account path, because what makes it safe to drop the id is WHERE viem
+// raises it: in the gas estimate, before the signed bytes go anywhere.
+describe("execute — a revert before anything was sent", () => {
+  const KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80" as Hex;
+  const revertData = encodeErrorResult({ abi: VolatileLPManagerAbi as Abi, errorName: "MinLiquidityNotMet", args: [1n, 2n] });
+
+  function realWallet(onEstimate: () => unknown, onSend: () => unknown = () => HASH) {
+    const methods: string[] = [];
+    const transport = custom(
+      {
+        async request({ method }: { method: string }) {
+          methods.push(method);
+          switch (method) {
+            case "eth_chainId":
+              return "0xa4b1";
+            case "eth_getTransactionCount":
+              return "0x1";
+            case "eth_getBlockByNumber":
+              return { number: "0x10", baseFeePerGas: "0x1", timestamp: "0x1", hash: `0x${"cd".repeat(32)}`, transactions: [] };
+            case "eth_maxPriorityFeePerGas":
+            case "eth_gasPrice":
+              return "0x1";
+            case "eth_estimateGas":
+              return onEstimate();
+            case "eth_sendRawTransaction":
+              return onSend();
+            default:
+              throw new Error(`unexpected ${method}`);
+          }
+        },
+      },
+      { retryCount: 0 },
+    );
+    const account = privateKeyToAccount(KEY);
+    return { wallet: createWalletClient({ account, chain: arbitrum, transport }), methods };
+  }
+
+  function withWallet(wallet: ReturnType<typeof realWallet>["wallet"]) {
+    const h = harness();
+    (h.clients as { walletClient: unknown }).walletClient = wallet;
+    return h;
+  }
+
+  it("answers send_reverted with the decoded name, sends nothing and drops the id", async () => {
+    const { wallet, methods } = realWallet(() => {
+      throw { code: 3, message: "execution reverted", data: revertData };
+    });
+    const { writer, store, intent } = withWallet(wallet);
+    const err = await writer.execute(intent.id).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SimulateError);
+    expect((err as SimulateError).code).toBe("send_reverted");
+    expect((err as SimulateError).errorName).toBe("MinLiquidityNotMet");
+    expect(methods).not.toContain("eth_sendRawTransaction");
+    // Not left marked broadcast: a retry must not send the agent to look for a transaction that
+    // never existed. The id is gone, so the answer is the one that means "re-propose".
+    expect(store.get(intent.id)).toBeUndefined();
+    expect(await reasonOf(() => writer.execute(intent.id))).toBe("intent_not_found");
+  });
+
+  it("keeps the broadcast marker when the failure came after the estimate", async () => {
+    // The node answered the signed transaction with an error that viem turns into a revert. Nothing
+    // proves it is not in a mempool somewhere, so the id stays spent.
+    const { wallet, methods } = realWallet(
+      () => "0x5208",
+      () => {
+        throw { code: -32603, message: "execution reverted", data: revertData };
+      },
+    );
+    const { writer, intent } = withWallet(wallet);
+    const err = await writer.execute(intent.id).catch((e: unknown) => e);
+    expect(err).not.toBeInstanceOf(SimulateError);
+    expect(methods).toContain("eth_sendRawTransaction");
+    expect(await reasonOf(() => writer.execute(intent.id))).toBe("intent_already_broadcast");
+  });
+
+  it("re-simulates without a second gas estimate; writeContract's own is the last check", async () => {
+    const { writer, intent, clients } = harness();
+    await writer.execute(intent.id);
+    expect(clients.publicClient.simulateContract).toHaveBeenCalledTimes(1);
+    expect(clients.publicClient.estimateContractGas).not.toHaveBeenCalled();
+  });
+
+  it("a failing re-simulation sends nothing, marks nothing and counts nothing", async () => {
+    const { writer, store, policy, intent, writeContract, clients } = harness();
+    clients.publicClient.simulateContract.mockRejectedValueOnce(simulationRevert(revertData));
+    const err = await writer.execute(intent.id).catch((e: unknown) => e);
+    expect((err as SimulateError).code).toBe("simulation_reverted");
+    expect(writeContract).not.toHaveBeenCalled();
+    expect(store.get(intent.id)?.broadcast).toBeUndefined();
+    // The rate limit was only checked, not spent: the whole budget is still there.
+    for (let i = 0; i < chainCfg.policy.maxOpsPerHour; i++) {
+      expect(() => policy.requireRateLimit(Date.now())).not.toThrow();
+      policy.recordOp(Date.now());
+    }
+    expect(() => policy.requireRateLimit(Date.now())).toThrow(PolicyError);
+  });
+});
+
+describe("sentNothing", () => {
+  const estimateRevert = () =>
+    new EstimateGasExecutionError(new BaseError("execution reverted"), { account: privateKeyToAccount(`0x${"01".repeat(32)}`) });
+
+  it("holds only for a local account whose gas estimate failed", () => {
+    const local = { type: "local" } as Account;
+    expect(sentNothing(estimateRevert(), local)).toBe(true);
+    expect(sentNothing(new ContractFunctionExecutionError(estimateRevert(), { abi: [], functionName: "x" }), local)).toBe(true);
+    // A revert-shaped error by itself is not proof: viem builds one from any internal RPC error.
+    expect(sentNothing(simulationRevert("0x"), local)).toBe(false);
+    expect(sentNothing(new Error("socket hang up"), local)).toBe(false);
+    // Through eth_sendTransaction the node estimates, and may already hold the transaction.
+    expect(sentNothing(estimateRevert(), { type: "json-rpc" } as Account)).toBe(false);
+  });
+});
+
+describe("finalize", () => {
+  function proposer(estimate: () => Promise<bigint>) {
+    const calls: string[] = [];
+    const publicClient = {
+      getBlockNumber: vi.fn(async () => (calls.push("block"), 1000n)),
+      simulateContract: vi.fn(async () => (calls.push("simulate"), { request: {} })),
+      estimateContractGas: vi.fn(estimate),
+    };
+    const reader = {
+      findPosition: async () => ({
+        salt: SALT,
+        key: { currency0: MANAGER, currency1: MANAGER, fee: 500, tickSpacing: 10, hooks: MANAGER },
+        tickLower: 0, tickUpper: 10, liquidity: 1n, openedAt: 0n, sqrtPriceX96: 1n << 96n,
+        amount0: 0n, amount1: 0n, fees0: 5n, fees1: 7n,
+      }),
+    };
+    const writer = new Writer(
+      { chain: { id: 42161 }, publicClient, walletClient: { account: { address: "0x1111111111111111111111111111111111111111" } } } as never,
+      reader as never,
+      chainCfg,
+      new IntentStore(),
+      new PolicyGuard(chainCfg),
+    );
+    return { writer, calls };
+  }
+
+  it("stamps the intent with the block read before the simulation", async () => {
+    const { writer, calls } = proposer(async () => 1n);
+    await writer.proposeClaimFees({ manager: MANAGER, salt: SALT });
+    expect(calls).toEqual(["block", "simulate"]);
+  });
+
+  it("warns when the simulation passed but the gas estimate did not", async () => {
+    const { writer } = proposer(async () => {
+      throw new Error("estimate capped");
+    });
+    const out = (await writer.proposeClaimFees({ manager: MANAGER, salt: SALT })) as { estimatedGas: unknown; warnings?: string[] };
+    expect(out.estimatedGas).toBeNull();
+    expect(out.warnings?.[0]).toMatch(/Gas estimate failed/);
+    const fine = (await proposer(async () => 1n).writer.proposeClaimFees({ manager: MANAGER, salt: SALT })) as { warnings?: string[] };
+    expect(fine.warnings).toBeUndefined();
   });
 });
 
@@ -406,7 +572,8 @@ describe("proposeMove refuses what cannot be funded", () => {
         };
       },
       async managerConfig() {
-        return { pools: opts.pools.map((key) => ({ key, sqrtPriceX96: 1n << 96n, liquidity: 10n ** 12n })) };
+        // The real config carries the owner; a harness without it hid any read of cfg.owner (M10).
+        return { owner: opts.owner ?? SIGNER, pools: opts.pools.map((key) => ({ key, sqrtPriceX96: 1n << 96n, liquidity: 10n ** 12n })) };
       },
       async poolPrice() {
         return opts.hasSource === false
@@ -697,6 +864,30 @@ describe("pre-swaps are bounded the same way on every path", () => {
     const alloc = (owner: Address) => reason(() => writerFor({ owner, poolLiquidity: THIN, spot: 20 }).proposeAllocate({ manager: MANAGER, legs: [leg] }));
     expect(await alloc(SIGNER)).toBe("no-error");
     expect(await alloc(OTHER_OWNER)).toBe("pre_swap_too_large");
+  });
+
+  // The audit's M6. Recenter counted the principal AND the swap that sells part of it; move counted the
+  // haircut add in the destination's slots plus its swap. The cap measures principal in motion, and a
+  // full move and a recenter of one position move the same principal.
+  it("weighs a recenter and a full move of the same position the same under the cap", async () => {
+    type Spent = { spendByToken: Record<string, string> };
+    const w = writerFor({ owner: SIGNER, poolLiquidity: DEEP });
+    const rec = (await w.proposeRecenter({ manager: MANAGER, salt: SALT, autoBalance: true })) as unknown as Spent & Plan;
+    const mov = (await w.proposeMove({ manager: MANAGER, salt: SALT, toPoolId: poolIdOf(DEST) as Hex, autoBalance: true })) as unknown as Spent & Plan;
+    // Both did swap — otherwise the double count this pins would not have shown.
+    expect(rec.plan.params.swapAmountIn!).toBeGreaterThan(0n);
+    expect(mov.plan.params.add!.swapAmountIn).toBeGreaterThan(0n);
+    const principal = { [USDC.toLowerCase()]: "0", [USDT.toLowerCase()]: "2000000" };
+    expect(rec.spendByToken).toEqual(principal);
+    expect(mov.spendByToken).toEqual(principal);
+  });
+
+  it("counts a partial move as the share of principal it frees", async () => {
+    const w = writerFor({ owner: SIGNER, poolLiquidity: DEEP });
+    const mov = (await w.proposeMove({ manager: MANAGER, salt: SALT, toPoolId: poolIdOf(DEST) as Hex, liquidity: 250_000n, autoBalance: true })) as unknown as {
+      spendByToken: Record<string, string>;
+    };
+    expect(mov.spendByToken[USDT.toLowerCase()]).toBe("500000");
   });
 });
 

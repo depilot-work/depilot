@@ -1,7 +1,9 @@
 import {
   BaseError,
   ContractFunctionRevertedError,
+  EstimateGasExecutionError,
   parseEventLogs,
+  type Account,
   type Abi,
   type Address,
   type Hex,
@@ -47,12 +49,17 @@ const ZERO: Address = "0x0000000000000000000000000000000000000000";
 // OperatorSwapGuardRequired, MinLiquidityNotMet) so the agent gets a machine-readable cause, not a stack.
 // `selector` survives when nothing could name it, and `reason` carries `Error(string)` / `Panic` text —
 // both are what a human needs to triage a revert this server has no copy for.
+//
+// `code` tells the two places a revert is caught apart: `simulation_reverted` from a propose_* or the
+// execute re-simulation, `send_reverted` from the gas estimate inside the send itself. Both are raised
+// before any transaction existed; after send_reverted the intent is dropped, so the answer is re-propose.
 export class SimulateError extends Error {
   constructor(
     public errorName: string | undefined,
     public friendly: string,
     public selector?: Hex,
     public reason?: string,
+    public code: "simulation_reverted" | "send_reverted" = "simulation_reverted",
   ) {
     super(friendly);
     this.name = "SimulateError";
@@ -85,6 +92,20 @@ export function decodeRevert(err: unknown): { errorName?: string; selector?: Hex
 // v4's TickMath bounds; a tick past them reverts inside the pool, not in anything that names it.
 const MIN_TICK = -887272;
 const MAX_TICK = 887272;
+
+/**
+ * True only when a failed send provably never reached a node: the account signs locally (so viem
+ * estimates gas BEFORE sendRawTransaction) and the failure is that estimate's. A JSON-RPC account
+ * would send through eth_sendTransaction, where the node estimates, and nothing about the error then
+ * says whether it kept the transaction.
+ */
+export function sentNothing(err: unknown, account: Account): boolean {
+  return (
+    account.type === "local" &&
+    err instanceof BaseError &&
+    err.walk((e) => e instanceof EstimateGasExecutionError) instanceof EstimateGasExecutionError
+  );
+}
 
 /**
  * The caller's range, validated — or `undefined` when they named none (the audit's U10).
@@ -501,8 +522,10 @@ export class Writer {
       poolLiquidity: price.liquidity,
     });
 
-    // The whole principal of the position changes range, and any pre-swap sells part of one side. That
-    // is what the per-transaction cap should be measuring — see sumSpendByToken.
+    // The whole principal of the position changes range — that is what the per-transaction cap measures
+    // (see sumSpendByToken). The balancing swap sells part of that same principal, so adding
+    // swapAmountIn on top counted the sold side twice and made a recenter stricter under the cap than
+    // the equivalent move (the audit's M6).
     const spend = sumSpendByToken([
       {
         currency0: pos.key.currency0,
@@ -510,7 +533,7 @@ export class Writer {
         amount0: pos.amount0,
         amount1: pos.amount1,
         zeroForOne: params.zeroForOne,
-        swapAmountIn: params.swapAmountIn,
+        swapAmountIn: 0n,
       },
     ]);
 
@@ -638,14 +661,19 @@ export class Writer {
       throw e;
     }
 
+    // What moves is the principal the source frees — the same measure as recenter, so a full move and a
+    // recenter of one position weigh the same under the cap (the audit's M6). The add used to be
+    // counted instead: its amounts are already cut by the slippage haircut and relabelled to the
+    // destination's currencies, the pre-swap then double-counted the side it sells, and whatever the
+    // destination does not trade (idle) was not counted at all although it leaves the position too.
     const spend = sumSpendByToken([
       {
-        currency0: target.key.currency0,
-        currency1: target.key.currency1,
-        amount0: params.add.amount0Desired,
-        amount1: params.add.amount1Desired,
-        zeroForOne: params.add.zeroForOne,
-        swapAmountIn: params.add.swapAmountIn,
+        currency0: pos.key.currency0,
+        currency1: pos.key.currency1,
+        amount0: (pos.amount0 * params.liquidity) / pos.liquidity,
+        amount1: (pos.amount1 * params.liquidity) / pos.liquidity,
+        zeroForOne: false,
+        swapAmountIn: 0n,
       },
     ]);
 
@@ -752,7 +780,9 @@ export class Writer {
     const spend = new Map(Object.entries(intent.spendByToken).map(([k, v]) => [k, BigInt(v)] as const));
     this.policy.requireAmountsWithinCap(spend);
     this.policy.requireRateLimit(Date.now());
-    await this.simulate(intent.manager, intent.abi, intent.functionName, intent.args);
+    // No gas estimate here: writeContract below estimates on its own, and that estimate is the last
+    // check before the send. A third round trip under the per-chain lock bought nothing (the audit's M7).
+    await this.simulate(intent.manager, intent.abi, intent.functionName, intent.args, { estimate: false });
 
     // Both of these happen BEFORE the send, and that ordering is the whole point. If the send throws
     // after the node accepted the transaction, the op is still counted against the ops/hour budget and
@@ -761,14 +791,31 @@ export class Writer {
     this.policy.recordOp(Date.now());
     intent.broadcast = { at: Date.now() };
 
-    const hash = await signer.writeContract({
-      address: intent.manager,
-      abi: intent.abi,
-      functionName: intent.functionName,
-      args: intent.args as unknown[],
-      chain: this.clients.chain,
-      account: this.account,
-    });
+    let hash: Hex;
+    try {
+      hash = await signer.writeContract({
+        address: intent.manager,
+        abi: intent.abi,
+        functionName: intent.functionName,
+        args: intent.args as unknown[],
+        chain: this.clients.chain,
+        account: this.account,
+      });
+    } catch (err) {
+      // The one failure that PROVES nothing left this process: a local account signs itself, so viem
+      // estimates gas first and only then hands the signed bytes to the node. A revert in that estimate
+      // (the state moved between the re-simulation above and here) never reached sendRawTransaction.
+      // Leaving such an id marked broadcast sent the agent to "check a transaction" that does not
+      // exist (the audit's U2), so answer it as the revert it is and drop the id. Anything else keeps
+      // the marker: a ContractFunctionRevertedError alone is not proof, viem builds one from any
+      // internal RPC error, including one raised after the node took the transaction.
+      if (sentNothing(err, this.account)) {
+        this.store.delete(intent.id);
+        const { errorName, friendly, selector, reason } = decodeRevert(err);
+        throw new SimulateError(errorName, friendly, selector, reason, "send_reverted");
+      }
+      throw err;
+    }
     intent.broadcast.hash = hash;
     this.store.delete(intent.id);
 
@@ -920,7 +967,15 @@ export class Writer {
   }
 
   // Simulate (eth_call) + gas estimate. Throws SimulateError with the decoded custom-error name on revert.
-  private async simulate(manager: Address, abi: Abi, functionName: string, args: readonly unknown[]) {
+  // A failed estimate after a clean simulation is not a revert (a node that caps estimates, a flaky
+  // provider), so it is reported as a missing number, not thrown; `estimate: false` skips it outright.
+  private async simulate(
+    manager: Address,
+    abi: Abi,
+    functionName: string,
+    args: readonly unknown[],
+    { estimate = true }: { estimate?: boolean } = {},
+  ) {
     // Outside the try: a missing wallet is a policy answer, not a revert to decode into "Something went wrong".
     const account = this.account;
     try {
@@ -936,6 +991,7 @@ export class Writer {
       throw new SimulateError(errorName, friendly, selector, reason);
     }
     let gas: bigint | undefined;
+    if (!estimate) return { gas };
     try {
       gas = await this.clients.publicClient.estimateContractGas({
         address: manager,
@@ -961,8 +1017,10 @@ export class Writer {
     plan: Record<string, unknown>,
   ) {
     const abi = this.abiFor(entry.type);
-    const { gas } = await this.simulate(entry.address, abi, functionName, args);
+    // The block is read BEFORE the simulation, so the TTL counts from a block no later than the state
+    // that was simulated — read after, a slow simulation quietly lengthened the intent's life (U11).
     const createdBlock = await this.clients.publicClient.getBlockNumber();
+    const { gas } = await this.simulate(entry.address, abi, functionName, args);
     const id = computeIntentId({
       chainId: this.cfg.chainId,
       manager: entry.address,
@@ -993,6 +1051,11 @@ export class Writer {
       managerType: entry.type,
       functionName,
       estimatedGas: gas ?? null,
+      // The simulation passed but the estimate did not come back. Say so rather than hand over a bare
+      // null: execute estimates again before sending, and a revert there is answered as send_reverted.
+      ...(gas === undefined
+        ? { warnings: ["Gas estimate failed although the simulation passed; execute will estimate again before sending."] }
+        : {}),
       simulated: true,
       createdBlock,
       ttlBlocks: this.cfg.intentTtlBlocks,
