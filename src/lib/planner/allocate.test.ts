@@ -10,6 +10,7 @@ import {
   type PlanInput,
 } from "./allocate";
 import { shiftSqrtPrice } from "./priceBand";
+import { DEFAULT_STABLE_FLOOR_BPS } from "./constants";
 import type { PoolKey, PositionView } from "@/lib/types";
 
 const Q96 = 1n << 96n;
@@ -123,11 +124,11 @@ describe("planAllocLeg", () => {
   };
 
   // These two used to pin "est × (1 − slippage)" — the floor the audit's R2 showed reverting on one tick
-  // of drift. The floor is now L at the edges of the price band, which on this ±10-tick range (±0.1 %)
-  // means past the range's edge for 50 bps: what the amounts mint there, one-sided.
-  it("minLiquidity = L at the live price ± 50 bps of price by default, less 1 bp of rounding", () => {
+  // of drift — and then "± 50 bps of price", the swap figure, which let an owner's add through 50 bps
+  // off spot (review of task_140). The band is now its own, DEFAULT_STABLE_FLOOR_BPS.
+  it("minLiquidity = L at the live price ± DEFAULT_STABLE_FLOOR_BPS of price by default, less 1 bp of rounding", () => {
     const leg = planAllocLeg(input);
-    const edges = [-50, 50].map((bps) =>
+    const edges = [-DEFAULT_STABLE_FLOOR_BPS, DEFAULT_STABLE_FLOOR_BPS].map((bps) =>
       estimateLiquidity({ ...input, sqrtPriceX96: shiftSqrtPrice(input.sqrtPriceX96, bps) }),
     );
     const worst = edges.reduce((a, b) => (a < b ? a : b));
@@ -135,11 +136,23 @@ describe("planAllocLeg", () => {
     expect(leg.minLiquidity).toBeLessThan(estimateLiquidity(input));
   });
 
-  it("honours a custom slippageBps", () => {
+  it("honours a custom floorBps", () => {
     const wide = { ...input, tickLower: -1000, tickUpper: 1000 };
-    const tight = planAllocLeg({ ...wide, slippageBps: 10 }).minLiquidity;
-    const loose = planAllocLeg({ ...wide, slippageBps: 200 }).minLiquidity;
+    const tight = planAllocLeg({ ...wide, floorBps: 10 }).minLiquidity;
+    const loose = planAllocLeg({ ...wide, floorBps: 200 }).minLiquidity;
     expect(loose).toBeLessThan(tight);
+  });
+
+  // For the owner a Stable add has no oracle gate, so this floor is its only price guard. The review's
+  // measurements on ±100 ticks: the old floor held ~99.5 % of the estimate, the 50 bps band 66.5 %.
+  it("holds a ±100-tick add close to its estimate: a sandwich gets a few bps, not fifty", () => {
+    const hundred = { ...input, tickLower: -100, tickUpper: 100 };
+    const est = estimateLiquidity(hundred);
+    const floor = planAllocLeg(hundred).minLiquidity;
+    expect(floor * 100n).toBeGreaterThan(est * 95n);
+    // 30 bps off spot mints below the floor — the add reverts rather than fills at a pushed price.
+    const pushed = estimateLiquidity({ ...hundred, sqrtPriceX96: shiftSqrtPrice(hundred.sqrtPriceX96, 30) });
+    expect(pushed).toBeLessThan(floor);
   });
 
   it("carries no floor when the range is unknown, and still encodes the deposit", () => {
@@ -197,7 +210,7 @@ describe("planReinvestLeg", () => {
     expect(hi).toBeLessThan(lo);
   });
 
-  it("minLiquidity floor falls as slippage widens", () => {
+  it("minLiquidity floor falls as the price tolerance widens", () => {
     // ±10 ticks is narrower than 50 bps of price, so both tolerances reach past the range and floor at
     // the same one-sided L; a range wider than the band is where the figure shows.
     const wide = { ...pos, tickLower: -1000, tickUpper: 1000 };
@@ -229,7 +242,7 @@ describe("Stable minLiquidity tolerates slippage of price, not of L (task_140)",
     for (const [tl, tu, at] of [[-10, 10, 0], [-100, 100, 0], [-100, 100, 80], [-500, 500, -300], [0, 200, 190]] as const) {
       const sq = getSqrtRatioAtTick(at);
       for (const slip of [5, 10, 50, 100]) {
-        const leg = planAllocLeg({ key: key(USDC, USDT), tickLower: tl, tickUpper: tu, sqrtPriceX96: sq, amount0Desired: 3_000_000n, amount1Desired: 2_000_000n, slippageBps: slip });
+        const leg = planAllocLeg({ key: key(USDC, USDT), tickLower: tl, tickUpper: tu, sqrtPriceX96: sq, amount0Desired: 3_000_000n, amount1Desired: 2_000_000n, floorBps: slip });
         for (const bps of [-slip, -slip / 2, -slip / 5, 0, slip / 5, slip / 2, slip]) {
           expect(liqAt(shiftSqrtPrice(sq, bps), tl, tu, 3_000_000n, 2_000_000n)).toBeGreaterThanOrEqual(leg.minLiquidity);
         }

@@ -19,7 +19,7 @@ import { PolicyError, PolicyGuard } from "./policy.js";
 import { privateKeyToAccount } from "viem/accounts";
 import { arbitrum } from "viem/chains";
 import { decodeRevert, explicitRange, sentNothing, SimulateError, Writer } from "./write.js";
-import { estimateLiquidity, getSqrtRatioAtTick, poolIdOf } from "@/lib/planner/allocate";
+import { estimateLiquidity, getSqrtRatioAtTick, planAllocLeg, poolIdOf } from "@/lib/planner/allocate";
 import { ARB_USDC, ARB_USDT, ARB_WBTC, ARB_WETH } from "@/test/fixtures";
 
 // execute() is the only place in this server that spends real money, and its ordering is the whole
@@ -868,9 +868,9 @@ describe("pre-swaps are bounded the same way on every path", () => {
   });
 
   // The audit's M6. Recenter counted the principal AND the swap that sells part of it; move counted the
-  // haircut add in the destination's slots plus its swap. The cap measures principal in motion, and a
-  // full move and a recenter of one position move the same principal.
-  it("weighs a recenter and a full move of the same position the same under the cap", async () => {
+  // haircut add in the destination's slots plus its swap. The cap measures principal in motion, so a
+  // full move weighs at least what a recenter of the same position does — never less on any token.
+  it("weighs a full move at least as much as a recenter of the same position", async () => {
     type Spent = { spendByToken: Record<string, string> };
     const w = writerFor({ owner: SIGNER, poolLiquidity: DEEP });
     const rec = (await w.proposeRecenter({ manager: MANAGER, salt: SALT, autoBalance: true })) as unknown as Spent & Plan;
@@ -880,7 +880,26 @@ describe("pre-swaps are bounded the same way on every path", () => {
     expect(mov.plan.params.add!.swapAmountIn).toBeGreaterThan(0n);
     const principal = { [USDC.toLowerCase()]: "0", [USDT.toLowerCase()]: "2000000" };
     expect(rec.spendByToken).toEqual(principal);
-    expect(mov.spendByToken).toEqual(principal);
+    // The carried side is the principal, not principal plus the swap that sells part of it.
+    expect(mov.spendByToken[USDT.toLowerCase()]).toBe("2000000");
+    expect(mov.spendByToken[USDC.toLowerCase()]).toBe("0");
+  });
+
+  // Review of M6: measuring only the source principal named only the source pool's currencies, so a
+  // cap on a token the destination alone trades — what the pre-swap buys and the add deploys — was
+  // silently skipped. SPARE is that token here.
+  it("counts the destination-only token a move buys, so a cap on it still applies", async () => {
+    const w = writerFor({ owner: SIGNER, poolLiquidity: DEEP });
+    const mov = (await w.proposeMove({ manager: MANAGER, salt: SALT, toPoolId: poolIdOf(DEST) as Hex, autoBalance: true })) as unknown as {
+      spendByToken: Record<string, string>;
+      plan: Plan["plan"] & { params: { add: { amount1Desired: bigint } } };
+    };
+    const bought = BigInt(mov.spendByToken[SPARE.toLowerCase()] ?? "0");
+    expect(bought).toBeGreaterThan(0n);
+    expect(bought).toBe(mov.plan.params.add.amount1Desired);
+    const guard = new PolicyGuard({ ...chainCfg, policy: { ...chainCfg.policy, maxAmountPerTx: { [SPARE.toLowerCase()]: "1" } } });
+    const spend = new Map(Object.entries(mov.spendByToken).map(([k, v]) => [k, BigInt(v)] as const));
+    expect(() => guard.requireAmountsWithinCap(spend)).toThrow(PolicyError);
   });
 
   it("counts a partial move as the share of principal it frees", async () => {
@@ -1167,6 +1186,17 @@ describe("proposeAllocate sizes a Stable leg on the pool's fixed range", () => {
     const l = await allocate(writerFor(REAL).writer);
     expect(l.minLiquidity).toBeGreaterThan(0n);
     expect(l.minLiquidity).toBeLessThanOrEqual(minted);
+  });
+
+  // Review of task_140: the agent's slippageBps (policy default 50) is a swap figure. Read as the floor's
+  // band it let an owner's add through 50 bps off spot — and the owner's Stable add has no oracle gate.
+  it("sizes the floor on the tight Stable band, not on the swap slippage, and never looser", async () => {
+    const at = (floorBps: number) => planAllocLeg({ ...amounts, ...REAL, floorBps }).minLiquidity;
+    expect((await allocate(writerFor(REAL).writer)).minLiquidity).toBe(at(5));
+    // A caller can tighten it…
+    expect((await allocate(writerFor(REAL).writer, leg({ slippageBps: 2 }))).minLiquidity).toBe(at(2));
+    // …but a larger swap figure does not loosen it.
+    expect((await allocate(writerFor(REAL).writer, leg({ slippageBps: 200 }))).minLiquidity).toBe(at(5));
   });
 
   it("shows the range the manager will mint at in the plan", async () => {

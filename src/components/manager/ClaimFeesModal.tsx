@@ -7,14 +7,15 @@ import { TxFeedback, type TxFeedbackStatus } from "@/components/ui/TxFeedback";
 import { fmtAmount, fmtUsd, stableToUsd } from "@/lib/format";
 import { valueUsd } from "@/lib/pricing/usd";
 import type { PositionView } from "@/lib/types";
-import { DEFAULT_SLIPPAGE_BPS } from "@/lib/planner/constants";
+import { DEFAULT_STABLE_FLOOR_BPS } from "@/lib/planner/constants";
 
 type Mode = "collect" | "reinvest";
 
 // Claim popup: "Collect fees" opens this instead of firing a tx directly. A toggle picks between
 // harvesting fees to the manager balance (claimFees) and compounding them back into the position
-// (reinvest) — no separate reinvest button. The slippage field (reinvest minLiquidity floor) is
-// Advanced-only; retail uses the default 50 bps.
+// (reinvest) — no separate reinvest button. The price-tolerance field (reinvest minLiquidity floor) is
+// Advanced-only; retail uses DEFAULT_STABLE_FLOOR_BPS — tight on purpose, since for the owner that floor
+// is the reinvest's only price guard (constants.ts).
 //
 // The write's outcome is drawn HERE, not on the page: the popup is a full-screen overlay, and the
 // page's error line sat underneath it — a rejection in the wallet or a mined revert was invisible for
@@ -50,14 +51,14 @@ export function ClaimFeesModal({
   canReinvest?: boolean; // Volatile has no reinvest — hide the toggle, collect only
 }) {
   const [mode, setMode] = useState<Mode>("collect");
-  const [slippage, setSlippage] = useState(String(DEFAULT_SLIPPAGE_BPS));
+  const [slippage, setSlippage] = useState(String(DEFAULT_STABLE_FLOOR_BPS));
 
   // Reset to defaults each time the popup (re)opens.
   /* eslint-disable react-hooks/set-state-in-effect -- resetting the form when the modal reopens is the effect's purpose */
   useEffect(() => {
     if (open) {
       setMode("collect");
-      setSlippage(String(DEFAULT_SLIPPAGE_BPS));
+      setSlippage(String(DEFAULT_STABLE_FLOOR_BPS));
     }
   }, [open]);
   /* eslint-enable react-hooks/set-state-in-effect */
@@ -146,7 +147,7 @@ export function ClaimFeesModal({
               className="w-full rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[14px] outline-none placeholder:text-tx3"
               value={slippage}
               onChange={(e) => setSlippage(e.target.value)}
-              placeholder={String(DEFAULT_SLIPPAGE_BPS)}
+              placeholder={String(DEFAULT_STABLE_FLOOR_BPS)}
             />
             {!slippageValid && <div className="text-[11.5px] text-danger">Enter 0–10000 bps.</div>}
           </div>
@@ -158,7 +159,7 @@ export function ClaimFeesModal({
           <button
             className="btn-accent"
             disabled={confirmDisabled}
-            onClick={() => onConfirm(mode, slippageValid ? slippageBps : DEFAULT_SLIPPAGE_BPS)}
+            onClick={() => onConfirm(mode, slippageValid ? slippageBps : DEFAULT_STABLE_FLOOR_BPS)}
           >
             {/* Different waits: the simulation, the wallet has not signed yet, or the chain has not mined
                 yet. One label for both told a user staring at a confirmed wallet prompt to confirm it

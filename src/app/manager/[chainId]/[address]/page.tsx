@@ -87,11 +87,11 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
     refetch();
   });
 
-  function confirmClaim(mode: "collect" | "reinvest", slippageBps: number) {
+  function confirmClaim(mode: "collect" | "reinvest", floorBps: number) {
     if (!claimTarget) return;
     // Volatile has no reinvest — always collect. Stable can reinvest.
     if (!isVol && mode === "reinvest") {
-      fees.reinvest(planReinvestLeg(claimTarget, info?.protocolFeeBps ?? 0, slippageBps));
+      fees.reinvest(planReinvestLeg(claimTarget, info?.protocolFeeBps ?? 0, floorBps));
     } else {
       fees.claimFees(claimTarget.salt);
     }

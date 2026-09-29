@@ -7,6 +7,7 @@ import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { buildAllocLeg, type AllocSwapOverride } from "@/lib/planner/allocateRow";
 import { fmtAmount, fmtAprWindow, fmtUsd, shortAddr, stableToUsd } from "@/lib/format";
 import type { RowState } from "@/lib/planner/allocatePlan";
+import { DEFAULT_SLIPPAGE_BPS, DEFAULT_STABLE_FLOOR_BPS } from "@/lib/planner/constants";
 import type { PoolApr } from "@/lib/data/poolApr";
 import type { ManagerPool } from "@/lib/types";
 
@@ -58,7 +59,9 @@ export function AllocRow({
 
   // Advanced overrides (hidden by default). Reset with the row on source switch (key remount).
   const [showAdv, setShowAdv] = useState(false);
-  const [slippageBps, setSlippageBps] = useState(50);
+  const [slippageBps, setSlippageBps] = useState(DEFAULT_SLIPPAGE_BPS);
+  // Separate from the swap figure: for the owner the floor is the add's only price guard (constants.ts).
+  const [floorBps, setFloorBps] = useState(DEFAULT_STABLE_FLOOR_BPS);
   const [manualSwap, setManualSwap] = useState(false);
   const [swapDir, setSwapDir] = useState<0 | 1>(0); // 0 = token0→token1, 1 = token1→token0
   const [swapAmtStr, setSwapAmtStr] = useState("");
@@ -89,10 +92,11 @@ export function AllocRow({
         idle0,
         idle1,
         slippageBps,
+        floorBps,
         forceSwapFrom,
         swapOverride,
       }),
-    [usd, idle0, idle1, sqrtPriceX96, forceSwapFrom, slippageBps, swapOverride], // eslint-disable-line react-hooks/exhaustive-deps
+    [usd, idle0, idle1, sqrtPriceX96, forceSwapFrom, slippageBps, floorBps, swapOverride], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   useEffect(() => {
@@ -197,23 +201,40 @@ export function AllocRow({
         </button>
         {showAdv && (
           <div className="mt-2.5 space-y-3">
+            {rangeKnown && (
+              <div className="flex items-center gap-2">
+                {/* The floor reads this as a move of price since task_140 (the audit's R2). Its own figure,
+                    not the swap's: for the owner it is the add's only price guard. */}
+                <span className="w-28 text-[11.5px] text-tx3">Price tolerance</span>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  aria-label="Price tolerance (bps)"
+                  className="num w-20 rounded-[9px] border border-line2 bg-bg px-2.5 py-1.5 text-right text-[12.5px] outline-none"
+                  value={floorBps}
+                  onChange={(e) => setFloorBps(Math.max(0, Number(e.target.value) || 0))}
+                />
+                <span className="text-[11.5px] text-tx3">bps · add without a swap</span>
+              </div>
+            )}
             <div className="flex items-center gap-2">
-              {/* The floor reads this as a move of price since task_140 (the audit's R2), like Volatile's. */}
-              <span className="w-28 text-[11.5px] text-tx3">Price tolerance</span>
+              <span className="w-28 text-[11.5px] text-tx3">Swap slippage</span>
               <input
                 type="number"
                 min={0}
                 step={1}
+                aria-label="Swap slippage (bps)"
                 className="num w-20 rounded-[9px] border border-line2 bg-bg px-2.5 py-1.5 text-right text-[12.5px] outline-none"
                 value={slippageBps}
                 onChange={(e) => setSlippageBps(Math.max(0, Number(e.target.value) || 0))}
               />
-              <span className="text-[11.5px] text-tx3">bps</span>
+              <span className="text-[11.5px] text-tx3">bps · pre-swap price limit</span>
             </div>
             {!rangeKnown && (
               <p className="text-[11px] text-tx3">
                 No minimum-liquidity floor is sent with this leg: the range this manager holds its position
-                at isn&apos;t readable on-chain, so there is nothing to size the floor against. The tolerance
+                at isn&apos;t readable on-chain, so there is nothing to size the floor against. Swap slippage
                 still bounds the pre-swap price.
               </p>
             )}

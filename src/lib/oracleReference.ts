@@ -153,17 +153,26 @@ export function pairFeeds(status: OracleStatusView | undefined, currency0: strin
 }
 
 /**
- * Whether the oracle will refuse to judge on this answer because of its age — the same three tests as
- * the contract's `_read`: no timestamp, a timestamp in the future, or one older than the heartbeat.
- * `now` is CHAIN time (a block timestamp): the contract measures against `block.timestamp`, and a
- * browser clock a minute off would flip the verdict near the edge. Unknown `now` ⇒ not judged.
+ * Whether the oracle will refuse to judge on this answer because of its age — the contract's `_read`
+ * tests: no timestamp, or one older than the heartbeat. `now` is CHAIN time (a block timestamp): the
+ * contract measures against `block.timestamp`, and a browser clock a minute off would flip the verdict
+ * near the edge. Unknown `now` ⇒ not judged.
+ *
+ * The contract's third test, a timestamp in the future, is deliberately NOT copied. On chain it reads
+ * the round in the block it compares against, so it never fires on a live feed. Here the block comes
+ * from a separate read — a parallel `getBlock` that a lagging node behind a load-balanced RPC may
+ * answer, or a separately cached `useBlock` query — and a round written between the two reads lands
+ * "in the future" of it. That round is the freshest there is; calling it stale refused the operator
+ * exactly when the feed had just updated (review of the audit's U6 fix).
  *
  * Not modelled: an answer pinned at the aggregator's circuit breaker and a sequencer that is down or
  * inside its grace period. Both also make the oracle decline, and the simulation still names them.
  */
 export function feedStale(round: FeedRound, heartbeat: number, now: bigint | undefined): boolean {
   if (now === undefined) return false;
-  return round.updatedAt === 0n || round.updatedAt > now || now - round.updatedAt > BigInt(heartbeat);
+  if (round.updatedAt === 0n) return true;
+  // A round newer than our `now` is fresher than the block we happened to read — see above.
+  return round.updatedAt < now && now - round.updatedAt > BigInt(heartbeat);
 }
 
 export type OracleReference = {

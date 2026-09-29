@@ -110,3 +110,22 @@ export function sumSpendByToken(
   }
   return spend;
 }
+
+/**
+ * Per-token maximum over several measures of one transaction. Used where the same capital is visible
+ * in two shapes — a move frees principal in the source pool's currencies and adds it in the
+ * destination's — and each shape names tokens the other does not. A sum would count the carried side
+ * twice; picking one measure would drop the other's tokens, and a cap on a token that only one of them
+ * names would silently not apply.
+ */
+export function maxSpendByToken(...measures: Map<string, bigint>[]): Map<string, bigint> {
+  const out = new Map<string, bigint>();
+  for (const m of measures) {
+    for (const [token, v] of m) {
+      const k = token.toLowerCase();
+      const prev = out.get(k);
+      if (prev === undefined || v > prev) out.set(k, v);
+    }
+  }
+  return out;
+}

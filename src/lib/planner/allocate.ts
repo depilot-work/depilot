@@ -1,7 +1,7 @@
 import { encodeAbiParameters, keccak256, type Hex } from "viem";
 import type { PoolKey, PositionView } from "@/lib/types";
 import { minLiquidityForPriceBand, swapPriceLimit } from "./priceBand";
-import { DEFAULT_SLIPPAGE_BPS } from "./constants";
+import { DEFAULT_STABLE_FLOOR_BPS } from "./constants";
 
 // Client-side liquidity math, ported from Uniswap v4 TickMath + LiquidityAmounts, so the
 // allocate form can size `minLiquidity` (the on-chain slippage floor) from the user's desired
@@ -203,7 +203,9 @@ export type PlanInput = {
   sqrtPriceX96: bigint; // live pool price (StateView.getSlot0, or the lens's PoolInfo)
   amount0Desired: bigint;
   amount1Desired: bigint;
-  slippageBps?: number; // price tolerance: the floor is L at the live price ± this many bps; default DEFAULT_SLIPPAGE_BPS
+  // Price tolerance of the floor: L at the live price ± this many bps of price. Its own figure, not the
+  // swap slippage — see DEFAULT_STABLE_FLOOR_BPS (the default) for why it has to be much tighter.
+  floorBps?: number;
 };
 
 // Estimated liquidity for the desired amounts at the live price. Undefined range ⇒ 0n: the amount of
@@ -230,9 +232,10 @@ export { swapPriceLimit };
 // same band the volatile leg has had since task_133. It used to be "L × (1 − slippage)", and a stable
 // band is narrow enough that L is levered ~100× on price: on ±100 ticks one tick of drift cost ~1 % of L,
 // so every top-up and reinvest into a known range reverted MinLiquidityNotMet on routine USDC/USDT
-// noise (the audit's R2).
+// noise (the audit's R2). The band is `floorBps`, not the swap slippage: for the owner this floor is
+// the add's only price guard, and 50 bps of price was room for a sandwich (DEFAULT_STABLE_FLOOR_BPS).
 export function planAllocLeg(p: PlanInput): AllocLeg {
-  const bps = p.slippageBps ?? DEFAULT_SLIPPAGE_BPS;
+  const bps = p.floorBps ?? DEFAULT_STABLE_FLOOR_BPS;
   const minLiquidity = minLiquidityForPriceBand((sq) => estimateLiquidity({ ...p, sqrtPriceX96: sq }), [p.sqrtPriceX96], bps);
   return {
     poolId: poolIdOf(p.key),
@@ -252,7 +255,7 @@ export function planAllocLeg(p: PlanInput): AllocLeg {
 export function planReinvestLeg(
   p: Pick<PositionView, "key" | "tickLower" | "tickUpper" | "sqrtPriceX96" | "fees0" | "fees1">,
   protocolFeeBps: number,
-  slippageBps = DEFAULT_SLIPPAGE_BPS,
+  floorBps = DEFAULT_STABLE_FLOOR_BPS,
 ): AllocLeg {
   const cut = 10_000n - BigInt(protocolFeeBps);
   return planAllocLeg({
@@ -262,6 +265,6 @@ export function planReinvestLeg(
     sqrtPriceX96: p.sqrtPriceX96,
     amount0Desired: (p.fees0 * cut) / 10_000n,
     amount1Desired: (p.fees1 * cut) / 10_000n,
-    slippageBps,
+    floorBps,
   });
 }

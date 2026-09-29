@@ -31,7 +31,8 @@ export type AllocRowInput = {
   sym1: string;
   idle0: bigint; // idle balance of currency0 on the manager
   idle1: bigint;
-  slippageBps?: number; // default DEFAULT_SLIPPAGE_BPS
+  slippageBps?: number; // bounds the pre-swap (swapPriceLimit); default DEFAULT_SLIPPAGE_BPS
+  floorBps?: number; // price tolerance of the no-swap minLiquidity floor; default DEFAULT_STABLE_FLOOR_BPS
   // Single-source (allocateFrom) mode: force the pre-swap FROM this side regardless of idle, so the
   // leg consumes only that token (the other side is produced by the swap). 0 = currency0, 1 = currency1.
   forceSwapFrom?: 0 | 1;
@@ -176,7 +177,7 @@ export function buildAllocLeg(p: AllocRowInput): AllocRowResult | null {
     sqrtPriceX96: p.sqrtPriceX96,
     amount0Desired: lp0,
     amount1Desired: lp1,
-    slippageBps: bps,
+    floorBps: p.floorBps,
   });
   if (swapAmountIn > 0n) {
     // Only the limit: a Stable leg has no minAmountOut field for the rest of the shared guard.

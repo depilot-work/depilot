@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { Address } from "viem";
 import type { ChainConfig } from "./config.js";
-import { PolicyError, PolicyGuard, sumSpendByToken } from "./policy.js";
+import { maxSpendByToken, PolicyError, PolicyGuard, sumSpendByToken } from "./policy.js";
 
 // The guard between the model and gas. Everything here is default-deny: the questions are whether it
 // refuses what it should, and — just as important — whether it refuses with a `reason` the agent can
@@ -169,5 +169,20 @@ describe("sumSpendByToken", () => {
   it("keys everything lower-cased, matching the config", () => {
     const spend = sumSpendByToken([leg()]);
     expect([...spend.keys()].every((k) => k === k.toLowerCase())).toBe(true);
+  });
+});
+
+describe("maxSpendByToken", () => {
+  // A move is seen twice — freed in the source pool's currencies, added in the destination's. Summing
+  // would count the carried token twice; picking one side would drop the other's tokens from the cap.
+  it("keeps every token either measure names, at the larger figure", () => {
+    const DAI = "0x6B175474E89094C44Da98b954EedeAC495271d0F" as Address;
+    const source = new Map([[USDC.toLowerCase(), 100n], [WETH.toLowerCase(), 5n]]);
+    const dest = new Map([[WETH.toLowerCase(), 7n], [DAI, 40n]]);
+    const out = maxSpendByToken(source, dest);
+    expect(out.get(USDC.toLowerCase())).toBe(100n);
+    expect(out.get(WETH.toLowerCase())).toBe(7n);
+    expect(out.get(DAI.toLowerCase())).toBe(40n);
+    expect(out.size).toBe(3);
   });
 });

@@ -108,7 +108,7 @@ Each leg:
 | `hooks` | no | zero address |
 | `tickLower`, `tickUpper` | no | **Volatile:** a band of ±`tickSpacing * 100` around the spacing-snapped live tick. For an **operator** the band is centred on the oracle reference instead (the manager measures an operator's range midpoint against it) and may be one spacing wider to reach it. Both or neither, ordered, multiples of `tickSpacing` — else `invalid_range`. **Stable:** omit them. The manager mints at the range fixed for the pool at creation, which the plan's `tickLower`/`tickUpper` show; other ticks are refused with `stable_range_fixed`. When no read could name that range the plan shows `null` and the leg carries no `minLiquidity` floor |
 | `amount0Desired`, `amount1Desired` | yes | — (raw base units, strings) |
-| `slippageBps` | no | `policy.defaultSlippageBps` (50) |
+| `slippageBps` | no | `policy.defaultSlippageBps` (50). **Stable:** bounds the pre-swap only; the no-swap `minLiquidity` floor tolerates at most 5 bps of price (a smaller `slippageBps` tightens it, a larger one does not loosen it) — for the owner that floor is the add's only price guard |
 | `salt` | no | Volatile only — override the deterministic range salt to open a second position at the same range |
 | `preSwap` | no | `{ zeroForOne, swapAmountIn }` — goes through the oracle guard. One the pool cannot absorb within the leg's price limit (or, for an operator, the oracle's spot bound) is refused with `pre_swap_too_large` |
 
@@ -148,7 +148,7 @@ what `recenter` is for.
 
 **`propose_claim_fees`** — `chainId`, `manager`, `salt`. No swap, no oracle needed.
 
-**`propose_reinvest`** (Stable only) — `chainId`, `manager`, `salt`, `slippageBps?`.
+**`propose_reinvest`** (Stable only) — `chainId`, `manager`, `salt`, `slippageBps?` (the floor's price band, capped at 5 bps as on a Stable allocate leg).
 
 `spendByToken` populates for **every** operation, and `policy.maxAmountPerTx` therefore bites on all of
 them. What it measures is **how much moves in one transaction**, not how much leaves the manager — an

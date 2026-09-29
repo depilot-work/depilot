@@ -10,6 +10,17 @@
 export const DEFAULT_SLIPPAGE_BPS = 50;
 
 /**
+ * The price tolerance of a Stable add's `minLiquidity` floor — kept apart from the swap slippage above.
+ * The owner's Stable add has no oracle gate (StableLPManager `_guardSwap` returns early for the owner),
+ * so on an owner's top-up or reinvest this floor is the ONLY price guard: whatever band it tolerates is
+ * the room a sandwich gets. Reusing the 50 bps swap figure let the add through 50 bps off spot, where
+ * the old "L × (1 − 50 bps)" floor had held it to ~0.5 bps on a ±100-tick range (review of task_140).
+ * 5 bps still clears the few ticks of USDC/USDT noise that reverted every top-up (the audit's R2): on a
+ * ±100-tick range the floor sits ~3 % under the estimate instead of a third.
+ */
+export const DEFAULT_STABLE_FLOOR_BPS = 5;
+
+/**
  * How far a concentrated position's COMPOSITION may rotate between the read a plan is built from and
  * the block it mines in — the margin every plan that declares amounts freed from a position holds
  * back. Composition is the leveraged quantity: it moves several times faster than the price that

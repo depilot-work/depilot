@@ -140,14 +140,16 @@ describe("sqrtPriceTick", () => {
   });
 });
 
-describe("feedStale — the oracle's own three tests", () => {
+describe("feedStale — the oracle's age tests, as far as a separate block read can see them", () => {
   const now = 1_000_000n;
   it.each([
     ["fresh", { answer: 1n, updatedAt: now - 3600n }, false],
     ["exactly one heartbeat old", { answer: 1n, updatedAt: now - 3600n }, false],
     ["past the heartbeat", { answer: 1n, updatedAt: now - 3601n }, true],
     ["no timestamp", { answer: 1n, updatedAt: 0n }, true],
-    ["a timestamp in the future", { answer: 1n, updatedAt: now + 1n }, true],
+    // Used to pin `true`, copying the contract. Our block is read apart from the round, so a round
+    // written between the two reads is "in the future" of it while being the freshest there is.
+    ["a round newer than the block we read", { answer: 1n, updatedAt: now + 12n }, false],
   ])("%s", (_name, round, stale) => {
     expect(feedStale(round, 3600, now)).toBe(stale);
   });

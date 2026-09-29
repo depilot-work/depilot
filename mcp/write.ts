@@ -27,6 +27,7 @@ import {
 import { maxPreSwapIn, preSwapLimit, swapOverOracleBudget } from "@/lib/planner/spotGuard";
 import { marginalPriceMoveBps } from "@/lib/planner/priceBand";
 import { MoveRefused, planMove } from "@/lib/planner/move";
+import { DEFAULT_STABLE_FLOOR_BPS } from "@/lib/planner/constants";
 import { sharesCurrency } from "@/lib/planner/currency";
 import { rangeOffReference, spotOffsetBps, sqrtPriceTick } from "@/lib/oracleReference";
 import {
@@ -39,7 +40,7 @@ import { rangeAroundTick, usableSpacing } from "./ticks.js";
 import type { PoolKey, PositionView } from "@/lib/types";
 import type { Clients } from "./chain.js";
 import type { ChainConfig, ManagerEntry, ManagerType } from "./config.js";
-import { PolicyError, PolicyGuard, sumSpendByToken } from "./policy.js";
+import { maxSpendByToken, PolicyError, PolicyGuard, sumSpendByToken } from "./policy.js";
 import { Reader } from "./reads.js";
 import { computeIntentId, IntentStore, type Intent } from "./intents.js";
 
@@ -174,6 +175,14 @@ type BuiltLeg = {
   /** swapWarning's text for this leg, when it has one. */
   warning?: string;
 };
+
+// The price tolerance of a Stable add's minLiquidity floor. The agent's `slippageBps` (policy default 50)
+// is a swap figure; read as the floor's band it let an owner's add through 50 bps off spot, and the
+// owner's Stable add has no oracle gate, so that floor is its only price guard (review of task_140).
+// A caller may tighten the floor with a smaller figure, never loosen it past DEFAULT_STABLE_FLOOR_BPS.
+function stableFloorBps(slippageBps: number): number {
+  return Math.min(slippageBps, DEFAULT_STABLE_FLOOR_BPS);
+}
 
 export class Writer {
   constructor(
@@ -740,12 +749,13 @@ export class Writer {
       throw e;
     }
 
-    // What moves is the principal the source frees — the same measure as recenter, so a full move and a
-    // recenter of one position weigh the same under the cap (the audit's M6). The add used to be
-    // counted instead: its amounts are already cut by the slippage haircut and relabelled to the
-    // destination's currencies, the pre-swap then double-counted the side it sells, and whatever the
-    // destination does not trade (idle) was not counted at all although it leaves the position too.
-    const spend = sumSpendByToken([
+    // Two measures, per-token maximum. What moves is the principal the source frees — the same measure
+    // as recenter, so a full move never weighs less than a recenter of the same position (the audit's
+    // M6), and whatever the destination does not trade (idle) counts too, since it leaves the position.
+    // But that measure names only the SOURCE pool's currencies: a token the destination alone trades is
+    // what the pre-swap buys and the add deploys, and a cap on it would be skipped (review of M6). So the
+    // destination's add plus its pre-swap input is taken as well, and the larger figure wins per token.
+    const principal = sumSpendByToken([
       {
         currency0: pos.key.currency0,
         currency1: pos.key.currency1,
@@ -755,6 +765,17 @@ export class Writer {
         swapAmountIn: 0n,
       },
     ]);
+    const deployed = sumSpendByToken([
+      {
+        currency0: target.key.currency0,
+        currency1: target.key.currency1,
+        amount0: params.add.amount0Desired,
+        amount1: params.add.amount1Desired,
+        zeroForOne: params.add.zeroForOne,
+        swapAmountIn: params.add.swapAmountIn,
+      },
+    ]);
+    const spend = maxSpendByToken(principal, deployed);
 
     return this.finalize(entry, "move", "moveLiquidity", [params.fromSalt, params.liquidity, params.add], spend, {
       from: { salt: pos.salt, poolId: poolIdOf(pos.key), tickLower: pos.tickLower, tickUpper: pos.tickUpper },
@@ -809,7 +830,7 @@ export class Writer {
     const pos = await this.reader.findPosition(input.manager, input.salt);
     if (!pos) throw new PolicyError("position_not_found", `No open position with salt ${input.salt}.`);
     const cfg = await this.reader.managerConfig(input.manager);
-    const leg = planReinvestLeg(pos, cfg.protocolFeeBps, input.slippageBps ?? this.cfg.policy.defaultSlippageBps);
+    const leg = planReinvestLeg(pos, cfg.protocolFeeBps, stableFloorBps(input.slippageBps ?? this.cfg.policy.defaultSlippageBps));
     const spend = sumSpendByToken([
       {
         currency0: pos.key.currency0,
@@ -1064,7 +1085,7 @@ export class Writer {
       sqrtPriceX96: price.sqrtPriceX96,
       amount0Desired: li.amount0Desired,
       amount1Desired: li.amount1Desired,
-      slippageBps,
+      floorBps: stableFloorBps(slippageBps),
     });
     if (li.preSwap && li.preSwap.swapAmountIn > 0n) {
       // The shared guard's limit; a Stable leg has no minAmountOut field for the rest of it.

@@ -82,7 +82,7 @@ Call `oracle_status` **before** proposing anything with a pre-swap; it returns t
 
 | errorName | What to change |
 |---|---|
-| `MinLiquidityNotMet`, `PoolLiquidityBelowMin` | Price moved past the slippage bound — re-propose (fresh price) or raise `slippageBps` |
+| `MinLiquidityNotMet`, `PoolLiquidityBelowMin` | Price moved past the slippage bound — re-propose (fresh price) or raise `slippageBps`. On a Stable leg or reinvest the band is capped at 5 bps and raising does not loosen it: re-propose at the fresh price |
 | `SwapSlippage`, `SwapMinOut` | The pre-swap hit its price limit — smaller `swapAmountIn`, or wider slippage |
 | `PriceLimitAlreadyExceeded` | Uniswap v4's own check: the pool had already moved past the pre-swap's price limit before it started. Re-propose at the fresh price; if the pool is far from the reference, report that instead of retrying |
 | `TickNotMultipleOfSpacing`, `InvalidTickRange`, `TickOutOfRange` | The range is malformed: a bound off the pool's `tickSpacing`, lower ≥ upper, or a bound past the usable ticks. Fix the ticks, or omit them and let the server build the range |
