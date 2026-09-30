@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — execute answers what it knows
+## 1.4.0 — reverts named, execute answers what it knows, operator guards shared with the app
 
 - `execute_*` on an unknown id answers `intent_not_found`, as documented, instead of `internal_error`.
 - A revert in the send's own gas estimate is `send_reverted` with the decoded `errorName`, and the id is
