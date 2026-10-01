@@ -16,7 +16,7 @@ import { fmtAmount, fmtPrice, fmtUsd, priceAtTick, tickFromSqrtPriceX96 } from "
 import { valueUsd } from "@/lib/pricing/usd";
 import { TxFeedback } from "@/components/ui/TxFeedback";
 import type { PositionView } from "@/lib/types";
-import { DEFAULT_SLIPPAGE_BPS } from "@/lib/planner/constants";
+import { DEFAULT_SLIPPAGE_BPS, clampToleranceBps } from "@/lib/planner/constants";
 
 // Recenter a Volatile position to a new range in one tx (remove → balancing swap → re-add), opened from
 // the position card's "Recenter" button so the position is already chosen. The new range defaults to a
@@ -88,6 +88,8 @@ export function RecenterModal({
     onClose();
   });
 
+  // Clamped, not taken as typed: a figure past 10 000 bps crashed the planner in render (task_154).
+  const slippageBps = clampToleranceBps(Number(slippage)) || DEFAULT_SLIPPAGE_BPS;
   const preview = useMemo(() => {
     if (!position || lower >= upper) return undefined;
     const preSwap = recenterPreSwap(position, lower, upper, {
@@ -100,11 +102,11 @@ export function RecenterModal({
       // The leg's `swapPriceLimit` comes from the same slippage figure, for everyone. Without this bound
       // an owner's rebalance in a thin pool partially filled and the manager answered SwapSlippage —
       // with no pre-simulation on this path, a mined revert (the audit's R4).
-      priceLimitBps: Number(slippage) || DEFAULT_SLIPPAGE_BPS,
+      priceLimitBps: slippageBps,
     });
-    const params = planRecenter(position, lower, upper, { slippageBps: Number(slippage) || DEFAULT_SLIPPAGE_BPS, preSwap, poolLiquidity });
+    const params = planRecenter(position, lower, upper, { slippageBps: slippageBps, preSwap, poolLiquidity });
     return { params, preSwap };
-  }, [position, lower, upper, slippage, poolLiquidity, isOwner, ref.maxSpotDeviationBps, ref.tickExact]);
+  }, [position, lower, upper, slippageBps, poolLiquidity, isOwner, ref.maxSpotDeviationBps, ref.tickExact]);
 
   if (!position) return null;
 
@@ -154,7 +156,7 @@ export function RecenterModal({
         maxDeviationBps: ref.maxDeviationBps,
         swap,
         liquidity: poolLiquidity,
-        slippageBps: Number(slippage) || DEFAULT_SLIPPAGE_BPS,
+        slippageBps: slippageBps,
       });
   const fromT = swap ? (swap.zeroForOne ? t0 : t1) : undefined;
   const toT = swap ? (swap.zeroForOne ? t1 : t0) : undefined;

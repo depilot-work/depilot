@@ -4,11 +4,11 @@ import { stablecoinsFor } from "@config/stablecoins";
 import { NATIVE_ADDRESS } from "@/lib/types";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { verifyPoolKey } from "./poolKey";
-import { pricedTvlUsd, type TvlRejectReason } from "./tvlSanity";
+import { priceOf, pricedTvlUsd, type TvlRejectReason } from "./tvlSanity";
 // feeAprPct is re-exported below with the SCALAR signature (feeAprFromDaily) for the discovery
 // modules, so the array form must arrive under a different local name — the audit (2026-08, 1.2)
 // found two copies of this formula precisely because the same name meant two things.
-import { feeAprFromDaily, feeAprLast24h, feeAprPct as feeAprOverDays } from "@/lib/valuation";
+import { feeAprFromDaily, feeAprLast24h, feeAprWindowAvg } from "@/lib/valuation";
 
 // A hookless pool candidate the create-flow can turn into a PoolConfig.
 export type PoolCandidate = {
@@ -200,7 +200,12 @@ const indexedAtOf = (meta: SubgraphMeta | undefined): number | undefined => {
  */
 export const MAX_LP_FEE = 100_000;
 
-const MAX_PLAUSIBLE_TVL_USD = 10_000_000_000;
+/**
+ * No pool the product lists holds ten billion dollars; a figure above it is a mispriced token, ours or
+ * the index's. The shelf's query stops the index's figure here, and since task_155 the pool page
+ * refuses OUR figure above it too — as `implausible`, the way it refuses a negative balance.
+ */
+export const MAX_PLAUSIBLE_TVL_USD = 10_000_000_000;
 /**
  * How many rows the shelf reads from the subgraph before judging them. The window is still ordered by
  * the index's own `totalValueLockedUSD` — the only order it can give — and on Ethereum 37 of the
@@ -387,10 +392,12 @@ export async function fetchHooklessPoolsIndexed(
     const d = days.get(p.poolId as string) ?? [];
     p.aprPct = feeAprLast24h(d, p.tvlUsd ?? 0, indexedAt);
     p.aprWindowDays = d.length ? 1 : undefined;
-    // The real window, not the 14 we asked for: a pool that has existed for three days returns
-    // three points, and that is exactly when the caller most needs to know the figure is thin.
-    p.aprAvgPct = d.length ? feeAprOverDays(d, p.tvlUsd ?? 0) : undefined;
-    p.aprAvgWindowDays = d.length || undefined;
+    // The real window, not the 14 we asked for: a pool that has existed for three days is averaged
+    // over three, and that is exactly when the caller most needs to know the figure is thin. Calendar
+    // days, not rows — a quiet pool's last 14 rows can be a year old (task_156).
+    const avg = feeAprWindowAvg(d, p.tvlUsd ?? 0, indexedAt);
+    p.aprAvgPct = avg?.pct;
+    p.aprAvgWindowDays = avg?.windowDays;
   }
   return { pools: kept, indexedAt, rejected };
 }
@@ -442,7 +449,18 @@ export async function fetchNegativeTvlPoolIds(chainId: number, ids: string[]): P
 }
 
 // Rich single-pool stats for the pool card (revert.finance-style), straight from the V4 subgraph.
-export type PoolDay = { date: number; volumeUsd: number; feesUsd: number; tvlUsd: number };
+export type PoolDay = {
+  date: number;
+  volumeUsd: number;
+  feesUsd: number;
+  /**
+   * The index's own USD figure for the day — there are no daily token amounts to price it by our
+   * rule. Absent when the index's CURRENT figure disagrees with ours (task_155): an index that prices
+   * a token from a thin pool today did so yesterday too, and printed beside our TVL its "$3.19B" rows
+   * read as history.
+   */
+  tvlUsd?: number;
+};
 export type PoolStats = {
   poolId: Hex;
   currency0: Address;
@@ -464,7 +482,14 @@ export type PoolStats = {
   tick: number;
   token0Price: number; // token1 per token0
   token1Price: number;
-  tvlUsd: number;
+  /**
+   * Token amounts × our price map, by the shelf's rule (task_126/155) — not the index's
+   * `totalValueLockedUSD`, which priced RYY from a thin pool at $3.19B on 0.000015 USDC. Absent when
+   * either token has no price: "no price = no number", and `unpriced` names the token(s).
+   */
+  tvlUsd?: number;
+  /** Symbols of the tokens our price map does not know — why `tvlUsd` is absent. */
+  unpriced?: string[];
   tvlToken0: number;
   tvlToken1: number;
   volumeUsd: number;
@@ -483,11 +508,17 @@ export type PoolStats = {
  * gateway card — but `cachedPoolLoader` keeps it out of the per-CHAIN failure memory: one pool's bad
  * books say nothing about its neighbours, whose figures on the same index are fine.
  */
+export type PoolStatsRejectReason = "impossible-balance" | "implausible";
+
 export class PoolStatsRejected extends Error {
-  readonly reason: "impossible-balance";
+  /**
+   * `impossible-balance` — a negative token amount (task_125); `implausible` — our own valuation of
+   * the amounts is above MAX_PLAUSIBLE_TVL_USD (task_155), a token mispriced somewhere.
+   */
+  readonly reason: PoolStatsRejectReason;
   /** Which fields were impossible, with their values — for the log line, not for the reader. */
   readonly detail: string;
-  constructor(reason: "impossible-balance", detail: string) {
+  constructor(reason: PoolStatsRejectReason, detail: string) {
     super(`${reason}: ${detail}`);
     this.name = "PoolStatsRejected";
     this.reason = reason;
@@ -506,13 +537,38 @@ export class PoolStatsRejected extends Error {
  * ranges that cannot be done, and amount × price does not help when the amount is the broken part.
  */
 export function impossibleBalance(tvl: { tvlUsd: number; tvlToken0: number; tvlToken1: number }): string | undefined {
-  const bad = (["tvlUsd", "tvlToken0", "tvlToken1"] as const).filter((k) => tvl[k] < 0);
+  // `!(x >= 0)` and not `x < 0`: a NaN from a malformed field is not a balance either (as in pricedTvlUsd).
+  const bad = (["tvlUsd", "tvlToken0", "tvlToken1"] as const).filter((k) => !(tvl[k] >= 0));
   return bad.length ? bad.map((k) => `${k} ${tvl[k]}`).join(", ") : undefined;
 }
 
+/**
+ * Whether the index's USD figures for a pool can stand beside ours: its current TVL within a factor of
+ * two of our valuation of the same amounts. The day rows carry only the index's USD, so this is the
+ * one check they can get (task_155) — an index that disagrees today priced the same token yesterday.
+ */
+function indexUsdAgrees(ours: number | undefined, index: number): boolean {
+  if (ours === undefined || !(index >= 0)) return false;
+  if (ours === 0 || index === 0) return ours === index;
+  const ratio = index / ours;
+  return ratio >= 0.5 && ratio <= 2;
+}
+
+/**
+ * What `fetchPool` values the pool's token amounts with. The map /api/prices serves (one cache entry
+ * with the shelf — lib/server/tokenPrices.ts); passed in rather than imported because this module is
+ * also bundled for the browser, and the price cache is server-only.
+ */
+export type FetchPoolOpts = { prices: Record<string, number> | Promise<Record<string, number>> };
+
 // Fetch one pool's full stats by poolId. Returns null when no subgraph is configured for the chain.
-// Throws `PoolStatsRejected` when the index's balance for the pool is impossible (see above).
-export async function fetchPool(chainId: number, poolId: string): Promise<PoolStats | null> {
+// Throws `PoolStatsRejected` when the index's balance for the pool is impossible, or our valuation of
+// it implausible (see above).
+export async function fetchPool(chainId: number, poolId: string, opts: FetchPoolOpts): Promise<PoolStats | null> {
+  // Settled now or never awaited (an early null below): a rejected map must not surface as an
+  // unhandled rejection. The awaited copy further down still throws.
+  const pricesP = Promise.resolve(opts.prices);
+  pricesP.catch(() => {});
   const url = v4SubgraphUrl(chainId);
   if (!url) return null;
 
@@ -550,13 +606,26 @@ export async function fetchPool(chainId: number, poolId: string): Promise<PoolSt
   // does not keeps its reported tickSpacing and no fee — the page prints nothing sooner than 0.0625 %.
   const key = verifyPoolKey(p.id, currency0, currency1, Number(p.feeTier), Number(p.tickSpacing), p.hooks as Address);
 
-  const tvl = {
-    tvlUsd: Number(p.totalValueLockedUSD),
-    tvlToken0: Number(p.totalValueLockedToken0),
-    tvlToken1: Number(p.totalValueLockedToken1),
-  };
-  const impossible = impossibleBalance(tvl);
+  const indexTvlUsd = Number(p.totalValueLockedUSD);
+  const tvlToken0 = Number(p.totalValueLockedToken0);
+  const tvlToken1 = Number(p.totalValueLockedToken1);
+  // The index's own USD sum is still checked here: below zero it is the same broken books (task_125).
+  const impossible = impossibleBalance({ tvlUsd: indexTvlUsd, tvlToken0, tvlToken1 });
   if (impossible) throw new PoolStatsRejected("impossible-balance", impossible);
+
+  // Valued like a shelf row (task_155): the shelf has refused the index's USD since task_126, and the
+  // page that one click away printed it — "TVL $3.19B" on a pool holding 0.000015 USDC.
+  const prices = await pricesP;
+  const priced = pricedTvlUsd({ chainId, prices, currency0, currency1, amount0: tvlToken0, amount1: tvlToken1 });
+  const tvlUsd = "tvlUsd" in priced ? priced.tvlUsd : undefined;
+  if (tvlUsd !== undefined && tvlUsd > MAX_PLAUSIBLE_TVL_USD) {
+    throw new PoolStatsRejected("implausible", `tvlUsd ${tvlUsd} (index ${indexTvlUsd})`);
+  }
+  const unpriced = [
+    priceOf(chainId, prices, currency0) === undefined ? p.token0.symbol : undefined,
+    priceOf(chainId, prices, currency1) === undefined ? p.token1.symbol : undefined,
+  ].filter((x): x is string => !!x);
+  const dayTvlTrusted = indexUsdAgrees(tvlUsd, indexTvlUsd);
 
   return {
     poolId: p.id as Hex,
@@ -573,7 +642,10 @@ export async function fetchPool(chainId: number, poolId: string): Promise<PoolSt
     tick: Number(p.tick),
     token0Price: Number(p.token0Price),
     token1Price: Number(p.token1Price),
-    ...tvl,
+    tvlUsd,
+    ...(unpriced.length ? { unpriced } : {}),
+    tvlToken0,
+    tvlToken1,
     volumeUsd: Number(p.volumeUSD),
     feesUsd: Number(p.feesUSD),
     txCount: Number(p.txCount),
@@ -582,7 +654,7 @@ export async function fetchPool(chainId: number, poolId: string): Promise<PoolSt
       date: Number(d.date),
       volumeUsd: Number(d.volumeUSD),
       feesUsd: Number(d.feesUSD),
-      tvlUsd: Number(d.tvlUSD),
+      ...(dayTvlTrusted ? { tvlUsd: Number(d.tvlUSD) } : {}),
     })),
     indexedAt: indexedAtOf(json.data?._meta),
   };

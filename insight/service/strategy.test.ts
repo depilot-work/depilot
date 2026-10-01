@@ -23,7 +23,7 @@ const POOL_HIGH = poolIdOf(key(3000));
 
 // `Omit` before `Partial`: intersecting `Partial<PoolStats>` with a narrower `days` element type gives
 // every fixture day the full `PoolDay` shape, and the file stops typechecking.
-function stats(over: Omit<Partial<PoolStats>, "days"> & { fee: number; tvlUsd: number; days: { feesUsd: number }[] }): PoolStats {
+function stats(over: Omit<Partial<PoolStats>, "days"> & { fee: number; tvlUsd: number | undefined; days: { feesUsd: number }[] }): PoolStats {
   return {
     poolId: "0x" as Hex,
     currency0: C0,
@@ -90,6 +90,19 @@ describe("rankPools", () => {
     });
     expect(r.ranked).toHaveLength(1);
     expect(r.unranked).toEqual([{ poolId: POOL_HIGH, reason: "no pool statistics source for this chain" }]);
+  });
+
+  // task_155: the index's own USD TVL is no longer taken; a pool our prices cannot value is not ranked.
+  it("does not rank a pool whose TVL could not be valued, and says which token had no price", async () => {
+    const r = await rankPools(42161, MANAGER, {
+      lens: lensWith([500, 3000]),
+      async stats(_chainId, poolId) {
+        if (poolId === POOL_LOW) return stats({ fee: 500, tvlUsd: undefined, unpriced: ["RYY"], days: [{ feesUsd: 0 }, { feesUsd: 100 }] });
+        return stats({ fee: 3000, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 500 }] });
+      },
+    });
+    expect(r.ranked.map((p) => p.fee)).toEqual([3000]);
+    expect(r.unranked).toEqual([{ poolId: POOL_LOW, reason: "TVL not valued: no USD price for RYY" }]);
   });
 
   it("does not let one pool's failure lose the rest of the ranking", async () => {

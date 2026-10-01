@@ -18,7 +18,7 @@ import { TxFeedback } from "@/components/ui/TxFeedback";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { poolLiquidityFor } from "@/lib/managerView";
 import type { ManagerPool, PositionView } from "@/lib/types";
-import { DEFAULT_SLIPPAGE_BPS } from "@/lib/planner/constants";
+import { DEFAULT_SLIPPAGE_BPS, clampToleranceBps } from "@/lib/planner/constants";
 
 // Move a position into ANOTHER of the manager's pools, in one transaction: free it here, swap what
 // the destination range needs, add it there — all inside one Uniswap v4 unlock.
@@ -115,7 +115,9 @@ export function MoveModal({
     onClose();
   });
 
-  const planned = useMemo((): { plan?: ReturnType<typeof planMove>; refusal?: MoveRefusal } => {
+  // Clamped, not taken as typed: a figure past 10 000 bps crashed the planner in render (task_154).
+  const slippageBps = clampToleranceBps(Number(slippage)) || DEFAULT_SLIPPAGE_BPS;
+  const planned = useMemo((): { plan?: ReturnType<typeof planMove>; refusal?: MoveRefusal; failure?: string } => {
     if (!position || !destination?.sqrtPriceX96 || lower >= upper) return {};
     try {
       const plan = planMove(
@@ -132,18 +134,20 @@ export function MoveModal({
           // Measured from the reference, so the budget counts where the pool already sits (R9).
           spotReferenceTick: isOwner ? undefined : ref.tickExact,
         },
-        { slippageBps: Number(slippage) || DEFAULT_SLIPPAGE_BPS, autoBalance: true },
+        { slippageBps: slippageBps, autoBalance: true },
       );
       return { plan };
     } catch (e) {
       // The planner refuses impossible moves (nothing to move, nothing carried into this pool, a
       // balancing swap larger than the position frees, a range the carried side cannot fill). That is a
-      // disabled button with the reason below, not a thrown render.
-      return { refusal: e instanceof MoveRefused ? e.reason : "zero-liquidity" };
+      // disabled button with the reason below, not a thrown render. Anything else is a fault, not a
+      // refusal: it is shown as what it is instead of being passed off as "zero liquidity" (task_154).
+      if (e instanceof MoveRefused) return { refusal: e.reason };
+      return { failure: e instanceof Error ? e.message : String(e) };
     }
-  }, [position, destination, lower, upper, slippage, pools, isOwner, ref.maxSpotDeviationBps, ref.tickExact]);
+  }, [position, destination, lower, upper, slippageBps, pools, isOwner, ref.maxSpotDeviationBps, ref.tickExact]);
 
-  const { plan, refusal } = planned;
+  const { plan, refusal, failure } = planned;
 
   if (!position) return null;
 
@@ -185,7 +189,7 @@ export function MoveModal({
           maxDeviationBps: ref.maxDeviationBps,
           swap,
           liquidity: poolLiquidityFor(pools, destination.key),
-          slippageBps: Number(slippage) || DEFAULT_SLIPPAGE_BPS,
+          slippageBps: slippageBps,
         });
   const swapFrom = swap ? (swap.zeroForOne ? to0 : to1) : undefined;
   const swapTo = swap ? (swap.zeroForOne ? to1 : to0) : undefined;
@@ -393,6 +397,7 @@ export function MoveModal({
         )}
 
         {refusal && rangeValid && <Notice tone="danger">{refusalText[refusal]}</Notice>}
+        {failure && rangeValid && <Notice tone="danger">Couldn&apos;t plan this move: {failure}</Notice>}
 
         <TxFeedback status={{ error, reverted, receiptError, hash }} what="the move" chainId={chainId} />
 

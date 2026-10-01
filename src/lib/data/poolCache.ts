@@ -80,11 +80,23 @@ export type CacheWrapper = <T>(
  */
 export function cachedPoolLoader(
   cache: CacheWrapper,
-  opts: { keyPrefix: string; revalidate: number; now?: () => number; log?: (line: string) => void },
-  fetchImpl: (chainId: number, poolId: string) => Promise<PoolStats | null> = fetchPool,
+  opts: {
+    keyPrefix: string;
+    revalidate: number;
+    now?: () => number;
+    log?: (line: string) => void;
+    /**
+     * The chain's token → USD map `fetchPool` values the pool by (task_155) — `tokenPricesUsd` at the
+     * call sites, passed in because this module stays free of `next/cache`. Without it only the
+     * chain's allowlisted stables are priced, and every other pool's TVL is "—".
+     */
+    prices?: (chainId: number) => Promise<Record<string, number>>;
+  },
+  fetchImpl?: (chainId: number, poolId: string) => Promise<PoolStats | null>,
 ): (chainId: number, poolId: string) => Promise<PoolStats | null> {
   const now = opts.now ?? Date.now;
   const log = opts.log ?? logHealthLine;
+  const load = fetchImpl ?? ((c: number, id: string) => fetchPool(c, id, { prices: opts.prices ? opts.prices(c) : {} }));
   return async (chainId, poolId) => {
     const id = poolId.toLowerCase();
     const wire = await cache<WirePoolStats | RejectedWire | null>(
@@ -95,11 +107,12 @@ export function cachedPoolLoader(
         const started = now();
         if (recent && started - recent.at <= POOL_ERROR_TTL_MS) throw recent.error;
         try {
-          const p = await fetchImpl(chainId, id);
+          const p = await load(chainId, id);
           return p ? toWirePool(p) : null;
         } catch (e) {
-          // An impossible balance is an ANSWER, not an outage (task_125): the index is up, and its
-          // other pools are fine. So it stays out of the per-chain memory above and is returned —
+          // An impossible balance — or an implausible valuation (task_155) — is an ANSWER, not an
+          // outage (task_125): the index is up, and its other pools are fine. So it stays out of the
+          // per-chain memory above and is returned —
           // cached for the full `revalidate` like any answer, which is also what keeps the log line
           // to one per cache fill — and turned back into the throw `loadPoolView` expects below.
           if (e instanceof PoolStatsRejected) {

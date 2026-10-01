@@ -224,6 +224,12 @@ describe("feeHistoryUnavailableCopy", () => {
     expect(copy).toMatch(/from the explore gateway/);
     expect(copy).not.toMatch(/not answering/);
   });
+
+  it("names an implausible valuation as a mispriced token (task_155)", () => {
+    const copy = feeHistoryUnavailableCopy(true, true, "implausible");
+    expect(copy).toMatch(/implausible TVL at current token prices/);
+    expect(copy).not.toMatch(/not answering|negative token amount/);
+  });
 });
 
 describe("fmtDayTvl (task_125)", () => {
@@ -232,6 +238,8 @@ describe("fmtDayTvl (task_125)", () => {
     expect(fmtDayTvl(Number.NaN)).toBe("—");
     expect(fmtDayTvl(0)).toBe("$0.00");
     expect(fmtDayTvl(50_200_000)).toBe("$50.20M");
+    // Dropped by fetchPool when the index's USD disagrees with ours (task_155).
+    expect(fmtDayTvl(undefined)).toBe("—");
   });
 });
 
@@ -257,5 +265,6 @@ describe("poolUnavailableCopy (task_116)", () => {
   it("says the index answered wrong, not that it is down, on an impossible balance (task_125)", () => {
     expect(poolUnavailableCopy(true, "impossible-balance")).toContain("impossible balance");
     expect(poolUnavailableCopy(true, "impossible-balance")).not.toContain("not answering");
+    expect(poolUnavailableCopy(true, "implausible")).toContain("implausible TVL");
   });
 });

@@ -7,7 +7,7 @@ import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { buildAllocLeg, type AllocSwapOverride } from "@/lib/planner/allocateRow";
 import { fmtAmount, fmtAprWindow, fmtUsd, shortAddr, stableToUsd } from "@/lib/format";
 import type { RowState } from "@/lib/planner/allocatePlan";
-import { DEFAULT_SLIPPAGE_BPS, DEFAULT_STABLE_FLOOR_BPS } from "@/lib/planner/constants";
+import { DEFAULT_SLIPPAGE_BPS, DEFAULT_STABLE_FLOOR_BPS, MAX_TOLERANCE_BPS, clampToleranceBps } from "@/lib/planner/constants";
 import type { PoolApr } from "@/lib/data/poolApr";
 import type { ManagerPool } from "@/lib/types";
 
@@ -209,11 +209,12 @@ export function AllocRow({
                 <input
                   type="number"
                   min={0}
+                  max={MAX_TOLERANCE_BPS}
                   step={1}
                   aria-label="Price tolerance (bps)"
                   className="num w-20 rounded-[9px] border border-line2 bg-bg px-2.5 py-1.5 text-right text-[12.5px] outline-none"
                   value={floorBps}
-                  onChange={(e) => setFloorBps(Math.max(0, Number(e.target.value) || 0))}
+                  onChange={(e) => setFloorBps(clampToleranceBps(Number(e.target.value)))}
                 />
                 <span className="text-[11.5px] text-tx3">bps · add without a swap</span>
               </div>
@@ -223,11 +224,12 @@ export function AllocRow({
               <input
                 type="number"
                 min={0}
+                max={MAX_TOLERANCE_BPS}
                 step={1}
                 aria-label="Swap slippage (bps)"
                 className="num w-20 rounded-[9px] border border-line2 bg-bg px-2.5 py-1.5 text-right text-[12.5px] outline-none"
                 value={slippageBps}
-                onChange={(e) => setSlippageBps(Math.max(0, Number(e.target.value) || 0))}
+                onChange={(e) => setSlippageBps(clampToleranceBps(Number(e.target.value)))}
               />
               <span className="text-[11.5px] text-tx3">bps · pre-swap price limit</span>
             </div>

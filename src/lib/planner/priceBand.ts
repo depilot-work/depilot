@@ -14,9 +14,16 @@
 const ROUNDING_BPS = 1n;
 const SQRT_SCALE = 1_000_000_000n;
 
+// The deepest a band may reach down: a price −100 % away is zero and √(negative) is NaN, which
+// `BigInt` throws on — inside a render's useMemo, so one "15000" typed into Advanced took the whole
+// manager route down (task_154). Past it the band already reaches a hundredth of the price; the
+// floor there is as good as zero, which is what the user asked for.
+const MAX_DOWN_BPS = 9_999;
+
 /** √P for a price moved by `bps` (signed): √(P·(1 + bps/1e4)) = √P · √(1 + bps/1e4). */
 export function shiftSqrtPrice(sqrtPriceX96: bigint, bps: number): bigint {
-  const factor = BigInt(Math.round(Math.sqrt(1 + bps / 10_000) * Number(SQRT_SCALE)));
+  const b = Number.isFinite(bps) ? Math.max(bps, -MAX_DOWN_BPS) : 0;
+  const factor = BigInt(Math.round(Math.sqrt(1 + b / 10_000) * Number(SQRT_SCALE)));
   return (sqrtPriceX96 * factor) / SQRT_SCALE;
 }
 

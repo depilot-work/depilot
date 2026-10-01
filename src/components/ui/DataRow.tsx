@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 
-/** Boxed label/value stat tile (used in position & pool detail grids). */
-export function Stat({ label, value }: { label: string; value: string }) {
+/** Boxed label/value stat tile (used in position & pool detail grids). `note` says why a value is "—". */
+export function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <div className="panel p-3">
       <div className="text-xs text-muted">{label}</div>
       <div className="num mt-1 text-lg text-fg">{value}</div>
+      {note && <div className="mt-0.5 text-[11px] text-muted">{note}</div>}
     </div>
   );
 }
