@@ -1,6 +1,7 @@
 import type { Address, Hex } from "viem";
 import { feeAprLast24h } from "@/lib/valuation";
 import { fetchPool, rangeAroundTick, type PoolStats } from "@/lib/data/pools";
+import { fetchGatewayTokenPrices } from "@/lib/data/gatewayPrices";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { sharesCurrency } from "@/lib/planner/currency";
 import type { ManagerConfig, PoolKey, PositionView } from "@/lib/types";
@@ -74,7 +75,12 @@ export async function rankPools(
   manager: Address,
   deps: { lens: LensReader; stats?: PoolStatsFetcher },
 ): Promise<Ranking> {
-  const fetchStats = deps.stats ?? fetchPool;
+  // The pool's TVL by the app's own price map, as the shelf and the pool page value it (task_155) —
+  // one gateway request per ranking, made only if a pool actually needs it. Not the index's USD figure:
+  // a $3.19B TVL on a dust pool ranks it by a fee APR of nothing.
+  let prices: Promise<Record<string, number>> | undefined;
+  const fetchStats =
+    deps.stats ?? ((c: number, id: string) => fetchPool(c, id, { prices: (prices ??= fetchGatewayTokenPrices(c)) }));
   const config = await deps.lens.managerConfig(chainId, manager);
 
   const ranked: RankedPool[] = [];
@@ -92,6 +98,11 @@ export async function rankPools(
     if (!stats) {
       // Usually "this chain has no analytics subgraph configured" rather than anything about the pool.
       unranked.push({ poolId, reason: "no pool statistics source for this chain" });
+      continue;
+    }
+    if (stats.tvlUsd === undefined) {
+      // A pool we cannot value has no APR base; ranking it on the index's opinion is what task_155 removed.
+      unranked.push({ poolId, reason: `TVL not valued: no USD price for ${stats.unpriced?.join(", ") || "a token"}` });
       continue;
     }
     const feeApr = feeAprLast24h(stats.days, stats.tvlUsd, stats.indexedAt);

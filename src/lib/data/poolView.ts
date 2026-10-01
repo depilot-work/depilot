@@ -148,6 +148,10 @@ export function feeHistoryUnavailableCopy(indexConfigured: boolean, indexFailed:
   // "Not answering" would send the reader to wait for a recovery that is not coming.
   if (reason === "impossible-balance")
     return "The index reports an impossible balance for this pool (a negative token amount), so its figures and fee history are not shown. TVL and APR above are from the explore gateway, which reports only the last 24 hours.";
+  // The fourth (task_155): the amounts are sane, and valued at our prices they come to more than any
+  // real pool holds — a token is mispriced, and the index's own USD history is no better.
+  if (reason === "implausible")
+    return "This pool's holdings value to an implausible TVL at current token prices (a token is mispriced), so its figures and fee history are not shown. TVL and APR above are from the explore gateway, which reports only the last 24 hours.";
   if (!indexConfigured) return `Fee history is unavailable for this chain: it has no V4 analytics index, and ${tail}`;
   return `Fee history is temporarily unavailable: this chain's V4 analytics index is ${indexFailed ? "not answering" : "not available right now"}, and ${tail}`;
 }
@@ -161,6 +165,8 @@ export function feeHistoryUnavailableCopy(indexConfigured: boolean, indexFailed:
 export function poolUnavailableCopy(indexConfigured: boolean, reason?: PoolView["reason"]): string {
   if (reason === "impossible-balance")
     return "This pool cannot be shown: the index reports an impossible balance for it (a negative token amount), and no other source lists it.";
+  if (reason === "implausible")
+    return "This pool cannot be shown: its holdings value to an implausible TVL at current token prices, and no other source lists it.";
   return indexConfigured
     ? "This pool cannot be shown right now: the chain's V4 analytics index is not answering, and no other source lists it. Try again in a minute."
     : "This pool cannot be shown: the chain has no V4 analytics index, and no other source lists it.";
@@ -170,10 +176,11 @@ export function poolUnavailableCopy(indexConfigured: boolean, reason?: PoolView[
  * One day's TVL in the pool page's history table. A negative day is the same accounting error
  * `fetchPool` refuses at the pool level (task_125), surfacing in a row the pool-level check does not
  * cover — the current balance can be sane while an older day's is not. "—" is "we do not know", which
- * is true; "−$51.5T" would be a well-formatted wrong number.
+ * is true; "−$51.5T" would be a well-formatted wrong number. Absent is the same "—": `fetchPool`
+ * drops the day figures of an index whose current USD disagrees with our valuation (task_155).
  */
-export function fmtDayTvl(tvlUsd: number): string {
-  return Number.isFinite(tvlUsd) && tvlUsd >= 0 ? fmtUsd(tvlUsd) : "—";
+export function fmtDayTvl(tvlUsd: number | undefined): string {
+  return tvlUsd !== undefined && Number.isFinite(tvlUsd) && tvlUsd >= 0 ? fmtUsd(tvlUsd) : "—";
 }
 
 /** How old the index may be before the pool page says so (seconds). Two hours: a live index is seconds behind. */

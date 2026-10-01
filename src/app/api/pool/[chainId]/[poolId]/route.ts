@@ -4,6 +4,7 @@ import { fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
 import { loadPoolView } from "@/lib/data/poolView";
 import { cachedPoolLoader, toWirePool, type WirePoolStats } from "@/lib/data/poolCache";
 import { parseChainId } from "@/lib/server/chainRoute";
+import { tokenPricesUsd } from "@/lib/server/tokenPrices";
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 
 // Server-side single-pool stats (V4 subgraph). Keeps THEGRAPH_API_KEY off the client. Cached ~5 min
@@ -74,7 +75,8 @@ export async function GET(
     view = await loadPoolView(chainId, poolId, {
       // Кэш и конвертация `bigint` -> строка склеены в `cachedPoolLoader` и разъехаться не могут:
       // порознь они уже разъезжались (task_074), и стоило это молчаливо неработающего кэша.
-      loadPool: cachedPoolLoader(unstable_cache, { keyPrefix: "pool", revalidate }),
+      // TVL by our prices, like the shelf and the page (task_155).
+      loadPool: cachedPoolLoader(unstable_cache, { keyPrefix: "pool", revalidate, prices: (c) => tokenPricesUsd(c).catch(() => ({})) }),
       loadGatewayAprs: cachedGatewayAprs,
     });
   } catch (e) {

@@ -130,7 +130,7 @@ export function feeAprFromDaily(dailyFeesUsd: number, tvlUsd?: number): number |
 }
 
 /** Annualised fee APR (%) from a series of recent daily fee figures. */
-export function feeAprPct(days: readonly { feesUsd: number }[] | undefined, tvlUsd: number): number | undefined {
+export function feeAprPct(days: readonly { feesUsd: number }[] | undefined, tvlUsd: number | undefined): number | undefined {
   return feeAprFromDaily(avgDailyFees(days), tvlUsd);
 }
 
@@ -145,7 +145,8 @@ export function feeAprPct(days: readonly { feesUsd: number }[] | undefined, tvlU
  */
 export function feeAprLast24h(
   days: readonly { feesUsd: number; date?: number }[] | undefined,
-  tvlUsd: number,
+  /** Undefined when the pool's TVL could not be valued (task_155): no base, no APR. */
+  tvlUsd: number | undefined,
   /**
    * When the data was indexed (unix seconds; defaults to now). "The last complete day" is a
    * statement about the INDEX, not about the array: on a frozen index `days[0]` is yesterday and

@@ -14,6 +14,7 @@ import { discoverPools } from "@/lib/data/discover";
 import { fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
 import { loadPoolView, type PoolFacts, type PoolView, feeHistoryUnavailableCopy, fmtDayTvl, indexAgeNotice, poolUnavailableCopy } from "@/lib/data/poolView";
 import { cachedPoolLoader } from "@/lib/data/poolCache";
+import { tokenPricesUsd } from "@/lib/server/tokenPrices";
 import type { PoolApr } from "@/lib/data/poolApr";
 import { e2ePoolView } from "@/lib/server/e2ePoolPage";
 
@@ -40,7 +41,13 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
     // Кэш и конвертация `bigint` -> строка живут одной функцией (task_074): `unstable_cache` пишет
     // запись через `JSON.stringify`, а `PoolStats.liquidity` — `bigint`, на котором тот бросает.
     // Здесь это уже ломалось — молча, потому что ответ оставался корректным, а не наполнялся кэш.
-    loadPool: cachedPoolLoader(unstable_cache, { keyPrefix: "page-pool", revalidate: 300 }),
+    // TVL by our prices, like the shelf (task_155); the map is the shelf's own cache entry. A map
+    // that cannot be had prices only the allowlisted stables — "—" elsewhere, not the index's figure.
+    loadPool: cachedPoolLoader(unstable_cache, {
+      keyPrefix: "page-pool",
+      revalidate: 300,
+      prices: (c) => tokenPricesUsd(c).catch(() => ({})),
+    }),
     loadGatewayAprs: (c) =>
       unstable_cache(() => fetchGatewayPoolAprs(c), ["gateway-aprs", String(c)], {
         revalidate: POOLS_REVALIDATE_SECONDS,
@@ -60,7 +67,7 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
       <BackButton />
       <h1 className="text-lg font-semibold">Pool</h1>
       {view.pool ? (
-        <PoolCard chainId={chainId} pool={view.pool} />
+        <PoolCard chainId={chainId} pool={view.pool} apr={view.apr} />
       ) : view.facts ? (
         <PartialPoolCard
           chainId={chainId}
@@ -181,7 +188,7 @@ function PartialPoolCard({
   );
 }
 
-function PoolCard({ chainId, pool }: { chainId: number; pool: PoolStats }) {
+function PoolCard({ chainId, pool, apr }: { chainId: number; pool: PoolStats; apr?: PoolApr }) {
   const explorer = SUPPORTED_CHAINS.find((c) => c.id === chainId)?.blockExplorers?.default?.url;
 
   // Headline: the last COMPLETE day, the same figure resolvePoolApr serves the manager screens
@@ -189,7 +196,9 @@ function PoolCard({ chainId, pool }: { chainId: number; pool: PoolStats }) {
   // `pool.tvlUsd` is never negative here: `fetchPool` refuses such a record (task_125), so both APRs
   // below divide by a TVL the page is willing to print — they used to go "—" on a negative
   // denominator without saying why, and the day rows' own TVL is not a denominator of either.
-  const feeApr = feeAprLast24h(pool.days, pool.tvlUsd, pool.indexedAt);
+  // It is absent when a token has no price (task_155): then the headline is the gateway's, if it has
+  // one, and "—" otherwise — never fees over the index's opinion of the TVL.
+  const feeApr = feeAprLast24h(pool.days, pool.tvlUsd, pool.indexedAt) ?? (pool.tvlUsd === undefined && apr?.source === "gateway" ? apr.pct : undefined);
   // And the fortnight beside it, in the detail grid: one day of fees annualised is a jumpy number,
   // and the fee-bar chart below is exactly the evidence for how jumpy this pool's is.
   const feeAprAvg = feeAprPct(pool.days, pool.tvlUsd);
@@ -226,7 +235,11 @@ function PoolCard({ chainId, pool }: { chainId: number; pool: PoolStats }) {
 
       {/* Key stats */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="TVL" value={fmtUsd(pool.tvlUsd)} />
+        <Stat
+          label="TVL"
+          value={pool.tvlUsd !== undefined ? fmtUsd(pool.tvlUsd) : "—"}
+          note={pool.tvlUsd === undefined && pool.unpriced?.length ? `no price for ${pool.unpriced.join(", ")}` : undefined}
+        />
         <Stat label="Fee APR" value={feeApr !== undefined ? `${feeApr.toFixed(2)}%${aprWindowSuffix(1)}` : "—"} />
         <Stat label="Volume (all)" value={fmtUsd(pool.volumeUsd)} />
         <Stat label="Fees (all)" value={fmtUsd(pool.feesUsd)} />

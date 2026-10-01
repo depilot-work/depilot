@@ -59,6 +59,12 @@ describe("resolvePoolApr", () => {
     expect(apr).toEqual({ pct: 4.11, windowDays: 1, source: "gateway" });
   });
 
+  // task_155: a token without a price leaves the pool's TVL unvalued — no base for the subgraph's fees.
+  it("falls back when the subgraph answered but its TVL could not be valued", async () => {
+    const apr = await resolvePoolApr(ARBITRUM, POOL_ID, { tvlUsd: undefined, days: days(14) }, gateway(4.11));
+    expect(apr).toEqual({ pct: 4.11, windowDays: 1, source: "gateway" });
+  });
+
   it("stays undefined when the gateway has no row for this pool", async () => {
     expect(await resolvePoolApr(ARBITRUM, POOL_ID, null, async () => ({}))).toBeUndefined();
   });

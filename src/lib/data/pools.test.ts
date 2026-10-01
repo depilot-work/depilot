@@ -515,13 +515,15 @@ describe("impossibleBalance (task_125)", () => {
     expect(impossibleBalance({ tvlUsd: 0, tvlToken0: 0, tvlToken1: 0 })).toBeUndefined();
     expect(impossibleBalance({ tvlUsd: 1, tvlToken0: 1, tvlToken1: 1 })).toBeUndefined();
     expect(impossibleBalance({ tvlUsd: -1, tvlToken0: 1, tvlToken1: -2 })).toBe("tvlUsd -1, tvlToken1 -2");
+    // NaN from a malformed field is not a balance (task_155, as pricedTvlUsd already held).
+    expect(impossibleBalance({ tvlUsd: 1, tvlToken0: Number.NaN, tvlToken1: 1 })).toBe("tvlToken0 NaN");
   });
 });
 
 describe("fetchPool", () => {
   it("returns null when no subgraph key is configured", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "");
-    expect(await fetchPool(130, "0xpool")).toBeNull();
+    expect(await fetchPool(130, "0xpool", { prices: PRICES })).toBeNull();
   });
 
   it("maps a full pool incl. bigint liquidity, tick, and day data; normalizes zero→native", async () => {
@@ -550,8 +552,10 @@ describe("fetchPool", () => {
         },
       },
     });
-    const p = await fetchPool(130, "0xPOOL");
+    // Native ETH is priced as the chain's WETH, as on the shelf; 500 ETH × 1 + 499 USDC ≈ the index's 999.
+    const p = await fetchPool(130, "0xPOOL", { prices: { ...PRICES, "0x4200000000000000000000000000000000000006": 1 } });
     expect(p?.liquidity).toBe(123456789012345n);
+    expect(p?.tvlUsd).toBe(999);
     expect(p?.tick).toBe(-276324);
     expect(p?.currency0).toBe(NATIVE_ADDRESS);
     expect(p?.days).toEqual([{ date: 1700000000, volumeUsd: 100, feesUsd: 1, tvlUsd: 999 }]);
@@ -560,13 +564,13 @@ describe("fetchPool", () => {
   it("returns null when the pool is absent", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     mockFetch({ data: { pool: null } });
-    expect(await fetchPool(130, "0xpool")).toBeNull();
+    expect(await fetchPool(130, "0xpool", { prices: PRICES })).toBeNull();
   });
 
   it("returns null for a non-V4 pool id (address-length) — V4-only", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     mockFetch({ data: { pool: { id: USDC, token0: {}, token1: {} } } });
-    expect(await fetchPool(130, USDC)).toBeNull();
+    expect(await fetchPool(130, USDC, { prices: PRICES })).toBeNull();
   });
 
   // The pool page and the shelf must name one fee for one pool (task_122). Arbitrum's subgraph
@@ -607,7 +611,7 @@ describe("fetchPool", () => {
         },
       },
     });
-    const err = await fetchPool(1, POOL_ID).catch((e: unknown) => e);
+    const err = await fetchPool(1, POOL_ID, { prices: PRICES }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(PoolStatsRejected);
     expect((err as PoolStatsRejected).reason).toBe("impossible-balance");
     expect((err as PoolStatsRejected).detail).toBe("tvlUsd -51535231691181.54, tvlToken0 -51535292681436.4");
@@ -625,24 +629,75 @@ describe("fetchPool", () => {
         },
       },
     });
-    await expect(fetchPool(1, POOL_ID)).rejects.toThrow(/^impossible-balance: tvlToken0 -5630/);
+    await expect(fetchPool(1, POOL_ID, { prices: PRICES })).rejects.toThrow(/^impossible-balance: tvlToken0 -5630/);
+  });
+
+  // task_155: the page took `totalValueLockedUSD` as is while the shelf had refused it since task_126.
+  // USDC/RYY on Base, 2026-10-01: 0.000015 USDC beside 3.19B RYY, which the index priced at $1.
+  const RYY = "0x00000000000000000000000000000000000000aa";
+  const ryyRow = (over: Record<string, unknown> = {}) => ({
+    ...poolRow(POOL_ID, "100", "1"),
+    totalValueLockedUSD: "3193715395.8147745",
+    totalValueLockedToken0: "0.000015",
+    totalValueLockedToken1: "3193715395.81458",
+    token1: { id: RYY, symbol: "RYY", decimals: "18" },
+    poolDayData: [{ date: 1_700_000_000, volumeUSD: "0", feesUSD: "0", tvlUSD: "3193715395.81" }],
+    ...over,
+  });
+
+  it("values TVL by our prices, and leaves it out — naming the token — when one has none", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    mockFetch({ data: { pool: ryyRow() } });
+    const p = await fetchPool(8453, POOL_ID, { prices: PRICES });
+    expect(p?.tvlUsd).toBeUndefined();
+    expect(p?.unpriced).toEqual(["RYY"]);
+    // The index's day figures go with its current one: no "$3.19B" rows under a "—" headline.
+    expect(p?.days[0]).not.toHaveProperty("tvlUsd");
+  });
+
+  it("refuses our own valuation above the plausibility ceiling as implausible", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    mockFetch({ data: { pool: ryyRow() } });
+    const err = await fetchPool(8453, POOL_ID, { prices: { ...PRICES, [RYY]: 4 } }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PoolStatsRejected);
+    expect((err as PoolStatsRejected).reason).toBe("implausible");
+  });
+
+  it("keeps the index's day TVL only where its current figure agrees with ours", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "k");
+    const sane = { totalValueLockedUSD: "1000", totalValueLockedToken0: "500", totalValueLockedToken1: "500" };
+    const days = [{ date: 1_700_000_000, volumeUSD: "0", feesUSD: "1", tvlUSD: "990" }];
+    mockFetch({ data: { pool: { ...poolRow(POOL_ID, "100", "1"), ...sane, poolDayData: days } } });
+    const ok = await fetchPool(130, POOL_ID, { prices: PRICES });
+    expect(ok?.tvlUsd).toBe(1000);
+    expect(ok?.days[0].tvlUsd).toBe(990);
+    // UPD/USDC on Arbitrum: the index's $101M against our $12k — its day rows are no better.
+    mockFetch({ data: { pool: { ...poolRow(POOL_ID, "100", "1"), ...sane, totalValueLockedUSD: "101065856", poolDayData: days } } });
+    const off = await fetchPool(130, POOL_ID, { prices: PRICES });
+    expect(off?.tvlUsd).toBe(1000);
+    expect(off?.days[0].tvlUsd).toBeUndefined();
+  });
+
+  it("does not leak a rejected price map when it returns before needing it", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "");
+    expect(await fetchPool(130, POOL_ID, { prices: Promise.reject(new Error("gateway down")) })).toBeNull();
   });
 
   it("recovers the PoolKey fee when feeTier is an effective fee (625 → 500/10)", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     const id = poolIdOf({ currency0: USDC, currency1: USDT, fee: 500, tickSpacing: 10, hooks: ZERO });
     mockFetch({ data: { pool: poolRow(id, "625", "10") } });
-    expect(await fetchPool(42161, id)).toMatchObject({ fee: 500, tickSpacing: 10 });
+    expect(await fetchPool(42161, id, { prices: PRICES })).toMatchObject({ fee: 500, tickSpacing: 10 });
   });
 
   it("carries the index's own clock as indexedAt, and asks for it (task_121)", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     const fn = mockFetch({ data: { _meta: { block: { number: 51511018, timestamp: 1789811383 } }, pool: poolRow(POOL_ID, "100", "1") } });
-    const p = await fetchPool(130, POOL_ID);
+    const p = await fetchPool(130, POOL_ID, { prices: PRICES });
     expect(p?.indexedAt).toBe(1789811383);
     expect(lastBody(fn)).toContain("_meta { block { number timestamp } }");
     mockFetch({ data: { pool: poolRow(POOL_ID, "100", "1") } });
-    expect((await fetchPool(130, POOL_ID))?.indexedAt).toBeUndefined();
+    expect((await fetchPool(130, POOL_ID, { prices: PRICES }))?.indexedAt).toBeUndefined();
   });
 
   it("gives the gateway a budget: a request that never answers is aborted (task_116)", async () => {
@@ -652,14 +707,14 @@ describe("fetchPool", () => {
       return { ok: true, status: 200, json: async () => ({ data: { pool: null } }) } as unknown as Response;
     });
     vi.stubGlobal("fetch", fn);
-    await fetchPool(1, POOL_ID);
+    await fetchPool(1, POOL_ID, { prices: PRICES });
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
   it("keeps a verified feeTier as is", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     mockFetch({ data: { pool: poolRow(POOL_ID, "100", "1") } });
-    expect(await fetchPool(130, POOL_ID)).toMatchObject({ fee: 100, tickSpacing: 1 });
+    expect(await fetchPool(130, POOL_ID, { prices: PRICES })).toMatchObject({ fee: 100, tickSpacing: 1 });
   });
 
   it("verifies a hooked pool against its own hooks address, and leaves fee out when nothing reproduces the id", async () => {
@@ -667,11 +722,11 @@ describe("fetchPool", () => {
     const hooks = "0x00000000000000000000000000000000000000c0" as Address;
     const hooked = poolIdOf({ currency0: USDC, currency1: USDT, fee: 3000, tickSpacing: 60, hooks });
     mockFetch({ data: { pool: poolRow(hooked, "3000", "60", hooks) } });
-    expect(await fetchPool(130, hooked)).toMatchObject({ fee: 3000, tickSpacing: 60 });
+    expect(await fetchPool(130, hooked, { prices: PRICES })).toMatchObject({ fee: 3000, tickSpacing: 60 });
 
     // An effective fee on a hooked pool: recovery only searches hookless keys, so the fee is unknown.
     mockFetch({ data: { pool: poolRow(hooked, "3499", "60", hooks) } });
-    const p = await fetchPool(130, hooked);
+    const p = await fetchPool(130, hooked, { prices: PRICES });
     expect(p?.fee).toBeUndefined();
     expect(p?.tickSpacing).toBe(60);
   });

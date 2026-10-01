@@ -34,7 +34,8 @@ export type PoolApr = {
 export async function resolvePoolApr(
   chainId: number,
   poolId: string,
-  pool: { tvlUsd: number; days: readonly { feesUsd: number; date?: number }[]; indexedAt?: number } | null | undefined,
+  // `tvlUsd` absent: a token without a price (task_155) — no base for a subgraph APR, so the gateway's.
+  pool: { tvlUsd?: number; days: readonly { feesUsd: number; date?: number }[]; indexedAt?: number } | null | undefined,
   loadGatewayAprs: (chainId: number) => Promise<Record<string, { aprPct?: number }>>,
 ): Promise<PoolApr | undefined> {
   // Subgraph first where it answered. The headline is one day so that every chain states the same
