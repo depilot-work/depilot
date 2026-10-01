@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { positionView } from "@/test/fixtures";
 import type { Address } from "viem";
 import type { PositionView } from "@/lib/types";
-import { avgDailyFees, feeAprFromDaily, feeAprLast24h, feeAprPct, idleUsd, poolSharePct, positionsTvl, unpricedTokens, withPoolSpotPrices } from "@/lib/valuation";
+import { avgDailyFees, feeAprFromDaily, feeAprLast24h, feeAprPct, feeAprWindowAvg, idleUsd, poolSharePct, positionsTvl, unpricedTokens, withPoolSpotPrices } from "@/lib/valuation";
 
 const A = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as Address;
 const B = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" as Address;
@@ -204,5 +204,53 @@ describe("feeAprLast24h — the last complete day by the index's clock (task_121
     expect(feeAprLast24h([{ feesUsd: 5 }, { feesUsd: 7 }], TVL)).toBeCloseTo(feeAprFromDaily(7, TVL)!, 9);
     expect(feeAprLast24h([{ feesUsd: 5 }], TVL)).toBeCloseTo(feeAprFromDaily(5, TVL)!, 9);
     expect(feeAprLast24h([], TVL)).toBeUndefined();
+  });
+});
+
+// task_156: the index writes no row for a day without a swap, so rows are not days. USDC/USD₮0 fee 50
+// on Unichain had not traded since 2025-08-12; on 2026-10-01 its "last 14 rows" were July–August 2025.
+describe("pool APR by calendar days, not rows (task_156)", () => {
+  const DAY = 86_400;
+  const NOW = 1_790_812_683; // 2026-10-01 02:38:03Z — the fresh index's clock
+  const TODAY = Math.floor(NOW / DAY) * DAY;
+  const TVL = 1_042;
+  const yearAgo = TODAY - 415 * DAY; // 2025-08-12
+  const quiet = Array.from({ length: 14 }, (_, i) => ({ date: yearAgo - i * DAY, feesUsd: 2 }));
+
+  it("a pool quiet for a year pays 0 on both figures, over a full 14-day window", () => {
+    expect(feeAprLast24h(quiet, TVL, NOW)).toBe(0);
+    expect(feeAprWindowAvg(quiet, TVL, NOW)).toEqual({ pct: 0, windowDays: 14 });
+  });
+
+  it("a day missing before the newest complete row means the last day paid nothing", () => {
+    // Newest row two days back: yesterday had no row.
+    expect(feeAprLast24h([{ date: TODAY - 2 * DAY, feesUsd: 5 }], TVL, NOW)).toBe(0);
+    // Yesterday's row is the last complete day, as before.
+    expect(feeAprLast24h([{ date: TODAY - DAY, feesUsd: 5 }], TVL, NOW)).toBeCloseTo(feeAprFromDaily(5, TVL)!, 9);
+    // No TVL to divide by stays "no number", not 0.
+    expect(feeAprLast24h(quiet, 0, NOW)).toBeUndefined();
+  });
+
+  it("a 3-day hole in the window is three zero days: the mean divides by 14, not 11", () => {
+    // 14 rows asked for, 14 returned: today and the 10 days before it, then a hole of three, then
+    // three rows from before the window that must not count.
+    const rows = [
+      ...Array.from({ length: 11 }, (_, i) => ({ date: TODAY - i * DAY, feesUsd: 14 })),
+      ...Array.from({ length: 3 }, (_, i) => ({ date: TODAY - (14 + i) * DAY, feesUsd: 1_000 })),
+    ];
+    const avg = feeAprWindowAvg(rows, TVL, NOW)!;
+    expect(avg.windowDays).toBe(14);
+    expect(avg.pct).toBeCloseTo(feeAprFromDaily((11 * 14) / 14, TVL)!, 9);
+  });
+
+  it("a pool younger than the window is averaged over the days it has existed", () => {
+    // Fewer rows than asked for: the oldest is the pool's first day. Five days old, a quiet day inside.
+    const rows = [0, 1, 3, 4].map((i) => ({ date: TODAY - i * DAY, feesUsd: 10 }));
+    expect(feeAprWindowAvg(rows, TVL, NOW)).toEqual({ pct: feeAprFromDaily(40 / 5, TVL), windowDays: 5 });
+  });
+
+  it("keeps the row-mean for rows without dates, and says nothing without rows", () => {
+    expect(feeAprWindowAvg([{ feesUsd: 1 }, { feesUsd: 3 }], 365)).toEqual({ pct: feeAprPct([{ feesUsd: 1 }, { feesUsd: 3 }], 365), windowDays: 2 });
+    expect(feeAprWindowAvg([], TVL, NOW)).toBeUndefined();
   });
 });

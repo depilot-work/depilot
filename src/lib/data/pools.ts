@@ -8,7 +8,7 @@ import { priceOf, pricedTvlUsd, type TvlRejectReason } from "./tvlSanity";
 // feeAprPct is re-exported below with the SCALAR signature (feeAprFromDaily) for the discovery
 // modules, so the array form must arrive under a different local name — the audit (2026-08, 1.2)
 // found two copies of this formula precisely because the same name meant two things.
-import { feeAprFromDaily, feeAprLast24h, feeAprPct as feeAprOverDays } from "@/lib/valuation";
+import { feeAprFromDaily, feeAprLast24h, feeAprWindowAvg } from "@/lib/valuation";
 
 // A hookless pool candidate the create-flow can turn into a PoolConfig.
 export type PoolCandidate = {
@@ -392,10 +392,12 @@ export async function fetchHooklessPoolsIndexed(
     const d = days.get(p.poolId as string) ?? [];
     p.aprPct = feeAprLast24h(d, p.tvlUsd ?? 0, indexedAt);
     p.aprWindowDays = d.length ? 1 : undefined;
-    // The real window, not the 14 we asked for: a pool that has existed for three days returns
-    // three points, and that is exactly when the caller most needs to know the figure is thin.
-    p.aprAvgPct = d.length ? feeAprOverDays(d, p.tvlUsd ?? 0) : undefined;
-    p.aprAvgWindowDays = d.length || undefined;
+    // The real window, not the 14 we asked for: a pool that has existed for three days is averaged
+    // over three, and that is exactly when the caller most needs to know the figure is thin. Calendar
+    // days, not rows — a quiet pool's last 14 rows can be a year old (task_156).
+    const avg = feeAprWindowAvg(d, p.tvlUsd ?? 0, indexedAt);
+    p.aprAvgPct = avg?.pct;
+    p.aprAvgWindowDays = avg?.windowDays;
   }
   return { pools: kept, indexedAt, rejected };
 }

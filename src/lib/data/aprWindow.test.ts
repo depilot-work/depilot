@@ -35,7 +35,10 @@ const UNICHAIN = 130; // has a V4 analytics subgraph configured
 const DAYS_USD = [17, 100, 90, 110, 100, 100, 95, 105, 100, 100, 100, 100, 100, 100];
 const TVL = 1_000_000;
 
-function mockSubgraph() {
+function mockSubgraph(
+  dayRows: { feesUSD: string; date?: string }[] = DAYS_USD.map((feesUSD) => ({ feesUSD: String(feesUSD) })),
+  indexedAt?: number,
+) {
   vi.stubEnv("THEGRAPH_API_KEY", "k");
   vi.stubGlobal(
     "fetch",
@@ -43,6 +46,7 @@ function mockSubgraph() {
       ok: true,
       json: async () => ({
         data: {
+          ...(indexedAt ? { _meta: { block: { number: 1, timestamp: indexedAt } } } : {}),
           pools: [
             {
               id: POOL_ID,
@@ -55,7 +59,7 @@ function mockSubgraph() {
               totalValueLockedToken1: String(TVL / 2),
               token0: { id: USDC, symbol: "USDC", decimals: "6" },
               token1: { id: USDT, symbol: "USDT", decimals: "6" },
-              poolDayData: DAYS_USD.map((feesUSD) => ({ feesUSD: String(feesUSD) })),
+              poolDayData: dayRows,
             },
           ],
         },
@@ -81,6 +85,22 @@ describe("fee APR window, across surfaces", () => {
     expect(candidate.aprAvgWindowDays).toBe(apr!.avgWindowDays);
   });
 
+  // task_156: by calendar days on every surface. A pool quiet for a year returns its last 14 rows from
+  // 2025; both the wizard and the position card must say 0 / 0 over 14 days, not that year-old mean.
+  it("the wizard and the position card agree on a pool whose rows are a year old", async () => {
+    const NOW = 1_790_812_683; // 2026-10-01
+    const rows = DAYS_USD.map((fees, i) => ({ date: NOW - (415 + i) * 86_400, feesUsd: fees }));
+    mockSubgraph(
+      rows.map((r) => ({ date: String(r.date), feesUSD: String(r.feesUsd) })),
+      NOW,
+    );
+    const [candidate] = await fetchHooklessPools(UNICHAIN, { stableOnly: true, prices: { [USDC]: 1, [USDT]: 1 } });
+    const apr = await resolvePoolApr(UNICHAIN, POOL_ID, { tvlUsd: TVL, days: rows, indexedAt: NOW }, async () => ({}));
+
+    expect([candidate.aprPct, candidate.aprAvgPct, candidate.aprAvgWindowDays]).toEqual([0, 0, 14]);
+    expect([apr!.pct, apr!.avgPct, apr!.avgWindowDays]).toEqual([0, 0, 14]);
+  });
+
   it("that number is the last complete day, not today and not the mean", async () => {
     mockSubgraph();
     const [candidate] = await fetchHooklessPools(UNICHAIN, { stableOnly: true, prices: { [USDC]: 1, [USDT]: 1 } });
@@ -101,5 +121,7 @@ describe("fee APR window, across surfaces", () => {
     // The third argument is the index's clock (task_121); the helper and its first two inputs are the invariant.
     expect(src).toMatch(/const feeApr = feeAprLast24h\(pool\.days, pool\.tvlUsd, pool\.indexedAt\)/);
     expect(src).toMatch(/aprWindowSuffix\(1\)/);
+    // And the fortnight by the same calendar helper as the shelf and resolvePoolApr (task_156).
+    expect(src).toMatch(/feeAprWindowAvg\(pool\.days, pool\.tvlUsd, pool\.indexedAt\)/);
   });
 });

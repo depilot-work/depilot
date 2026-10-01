@@ -109,6 +109,9 @@ export function withPoolSpotPrices(
   return (a: Address) => resolvePriceUsd(price(a), derived.get(a.toLowerCase()));
 }
 
+const DAY = 86_400;
+const dated = (d: { date?: number }) => Number.isFinite(d.date);
+
 /** Mean daily fees across a pool's recent days (0 when there is no history). */
 export function avgDailyFees(days: readonly { feesUsd: number }[] | undefined): number {
   return days && days.length ? days.reduce((s, d) => s + d.feesUsd, 0) / days.length : 0;
@@ -157,12 +160,49 @@ export function feeAprLast24h(
   indexedAt: number = Date.now() / 1000,
 ): number | undefined {
   if (!days?.length) return undefined;
-  const dated = (d: { date?: number }) => Number.isFinite(d.date);
-  const complete = days.find((d) => dated(d) && (d.date as number) + 86_400 <= indexedAt);
+  const complete = days.find((d) => dated(d) && (d.date as number) + DAY <= indexedAt);
+  // The index writes no row for a day without a swap, so the newest complete ROW is not always the
+  // last complete DAY. A fresh index over a pool that went quiet answered with August 2025 under a
+  // "24h" label (task_156). Older than the day before the index's own today means the last day had
+  // no row — it paid nothing, and that is the answer.
+  if (complete && (complete.date as number) < indexedAt - 2 * DAY) return feeAprFromDaily(0, tvlUsd);
   // No complete day by the index's own clock: a one-row pool, or rows without dates — the
   // positional rule, as before task_121.
   const day = complete ?? (dated(days[0]) ? days[0] : (days[1] ?? days[0]));
   return feeAprFromDaily(day.feesUsd, tvlUsd);
+}
+
+/** How many calendar days the fortnight figure covers — what both `poolDayData(first: 14)` queries ask for. */
+export const FEE_AVG_WINDOW_DAYS = 14;
+
+/**
+ * The fortnight fee APR (%) beside the 24h headline, over CALENDAR days up to the index's clock — the
+ * one helper the shelf, the pool page and resolvePoolApr all call (task_156).
+ *
+ * It used to be the mean of whatever rows came back. The index writes no row for a quiet day, so
+ * "the last 14 rows" of a pool idle since August 2025 were July–August 2025 — "14d avg 5.61 %", the
+ * best on the Unichain shelf, for a pool that had paid nothing for a year. Now rows outside the window
+ * are dropped, a day without a row counts as zero, and the divisor is the days in the window the pool
+ * existed: all 14, unless the index returned fewer rows than asked and the oldest one — the pool's
+ * first day — falls inside it. The window includes the index's today, as the 14-row figure always did.
+ *
+ * `windowDays` is that divisor, for the "Nd avg" label. Rows without dates (older fixtures) keep the
+ * row-mean, over their count.
+ */
+export function feeAprWindowAvg(
+  days: readonly { feesUsd: number; date?: number }[] | undefined,
+  tvlUsd: number | undefined,
+  /** The index's clock (unix seconds; defaults to now) — as for feeAprLast24h. */
+  indexedAt: number = Date.now() / 1000,
+): { pct: number | undefined; windowDays: number } | undefined {
+  if (!days?.length) return undefined;
+  if (!days.every(dated)) return { pct: feeAprPct(days, tvlUsd), windowDays: days.length };
+  const today = Math.floor(indexedAt / DAY) * DAY;
+  let start = today - (FEE_AVG_WINDOW_DAYS - 1) * DAY;
+  if (days.length < FEE_AVG_WINDOW_DAYS) start = Math.max(start, Math.min(...days.map((d) => d.date as number)));
+  const windowDays = Math.max(1, Math.round((today - start) / DAY) + 1);
+  const fees = days.reduce((sum, d) => ((d.date as number) >= start && (d.date as number) <= today ? sum + d.feesUsd : sum), 0);
+  return { pct: feeAprFromDaily(fees / windowDays, tvlUsd), windowDays };
 }
 
 // Scale the numerator before dividing: liquidity routinely exceeds 2^53, so Number(a)/Number(b) would

@@ -8,7 +8,7 @@ import { SUPPORTED_CHAINS } from "@config/chains";
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 import { V4_SUBGRAPH_IDS } from "@config/subgraphs";
 import { aprWindowSuffix, fmtDate, fmtUsd, shortAddr } from "@/lib/format";
-import { feeAprLast24h, feeAprPct } from "@/lib/valuation";
+import { feeAprLast24h, feeAprWindowAvg } from "@/lib/valuation";
 import { type PoolStats } from "@/lib/data/pools";
 import { discoverPools } from "@/lib/data/discover";
 import { fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
@@ -200,8 +200,9 @@ function PoolCard({ chainId, pool, apr }: { chainId: number; pool: PoolStats; ap
   // one, and "—" otherwise — never fees over the index's opinion of the TVL.
   const feeApr = feeAprLast24h(pool.days, pool.tvlUsd, pool.indexedAt) ?? (pool.tvlUsd === undefined && apr?.source === "gateway" ? apr.pct : undefined);
   // And the fortnight beside it, in the detail grid: one day of fees annualised is a jumpy number,
-  // and the fee-bar chart below is exactly the evidence for how jumpy this pool's is.
-  const feeAprAvg = feeAprPct(pool.days, pool.tvlUsd);
+  // and the fee-bar chart below is exactly the evidence for how jumpy this pool's is. Calendar days
+  // to the index's clock, by the helper the shelf and resolvePoolApr use (task_156).
+  const feeAprAvg = feeAprWindowAvg(pool.days, pool.tvlUsd, pool.indexedAt);
   // When the index is not today's, every number on this card is as old as it — say so once, above
   // the figures, instead of letting a frozen index's yesterday read as "24h".
   const indexNotice = indexAgeNotice(pool.indexedAt);
@@ -251,8 +252,8 @@ function PoolCard({ chainId, pool, apr }: { chainId: number; pool: PoolStats; ap
         <Field label={`TVL ${pool.symbol1}`} value={`${pool.tvlToken1.toLocaleString(undefined, { maximumFractionDigits: 2 })}`} />
         <Field label="Price" value={`${pool.token0Price.toFixed(6)} ${pool.symbol1}/${pool.symbol0}`} />
         <Field
-          label={`Fee APR · ${pool.days.length}d avg`}
-          value={feeAprAvg !== undefined ? `${feeAprAvg.toFixed(2)}%` : "—"}
+          label={`Fee APR · ${feeAprAvg?.windowDays ?? pool.days.length}d avg`}
+          value={feeAprAvg?.pct !== undefined ? `${feeAprAvg.pct.toFixed(2)}%` : "—"}
         />
         <Field label="Current tick" value={String(pool.tick)} />
         <Field label="Tick spacing" value={String(pool.tickSpacing)} />

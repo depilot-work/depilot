@@ -1,4 +1,4 @@
-import { feeAprLast24h, feeAprPct } from "@/lib/valuation";
+import { feeAprLast24h, feeAprWindowAvg } from "@/lib/valuation";
 import { GATEWAY_CHAINS } from "@config/discovery";
 
 // Which source answered, over how long, and — where the source has daily history — the smoothed
@@ -16,9 +16,12 @@ export type PoolApr = {
   pct: number;
   windowDays: number;
   source: "subgraph" | "gateway";
-  /** Mean over the whole loaded window. Absent on the gateway, which has no per-day history at all. */
+  /**
+   * Mean over the 14 calendar days to the index's clock (task_156). Absent on the gateway, which has
+   * no per-day history at all.
+   */
   avgPct?: number;
-  /** How many days `avgPct` covers — the real count, not the 14 we asked for. */
+  /** How many calendar days `avgPct` covers — fewer than 14 only for a pool younger than that. */
   avgWindowDays?: number;
 };
 
@@ -43,12 +46,13 @@ export async function resolvePoolApr(
   if (pool?.days.length) {
     const pct = feeAprLast24h(pool.days, pool.tvlUsd, pool.indexedAt);
     if (pct !== undefined) {
+      const avg = feeAprWindowAvg(pool.days, pool.tvlUsd, pool.indexedAt);
       return {
         pct,
         windowDays: 1,
         source: "subgraph",
-        avgPct: feeAprPct(pool.days, pool.tvlUsd),
-        avgWindowDays: pool.days.length,
+        avgPct: avg?.pct,
+        avgWindowDays: avg?.windowDays,
       };
     }
   }
