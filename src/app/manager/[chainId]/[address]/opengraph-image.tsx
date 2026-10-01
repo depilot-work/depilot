@@ -1,4 +1,5 @@
 import { ImageResponse } from "next/og";
+import { isAddress } from "viem";
 import { getManagerMeta } from "@/lib/server/managerMeta";
 import { shortAddr } from "@/lib/format";
 import { APP_NAME } from "@config/app";
@@ -12,8 +13,13 @@ export default async function Image(props: { params: Promise<{ chainId: string; 
   const params = await props.params;
   const chainId = Number(params.chainId);
   const meta = await getManagerMeta(chainId, params.address);
-  const title = meta.name || "Stablecoin LP Manager";
-  const sub = `${meta.chainName ?? `chain ${chainId}`} · ${shortAddr(params.address)}`;
+  // Defence in depth (task_153, GHSA-vcvr-r3jv-pc5j: RCE in Node `ImageResponse` from attacker-controlled
+  // content). This public route renders `name()` of ANY contract at the address in the URL. Print it only
+  // for a manager our descriptor answered for (`stats` present), cut to printable characters and a
+  // bounded length; print the address only when it is one. Patched `next` is the fix — this is the
+  // second wall, so a future renderer bug cannot be reached with a contract name either.
+  const title = (meta.stats && printable(meta.name)) || "Stablecoin LP Manager";
+  const sub = `${meta.chainName ?? `chain ${chainId}`}${isAddress(params.address) ? ` · ${shortAddr(params.address)}` : ""}`;
   // Portfolio figures straight from the NFT metadata attributes (null → keep the static tagline).
   //
   // "Est. APR" used to be the third tile and was dropped in task_075. It came from the descriptor's
@@ -97,4 +103,9 @@ export default async function Image(props: { params: Promise<{ chainId: string; 
     ),
     { ...size },
   );
+}
+
+/** Letters, digits, punctuation and spaces only (no controls, no markup), at most 80 characters. */
+function printable(s: string | null | undefined): string {
+  return (s ?? "").replace(/[^\p{L}\p{N}\p{P}\p{Zs}]/gu, "").replace(/[<>]/g, "").trim().slice(0, 80);
 }
