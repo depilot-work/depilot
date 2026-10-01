@@ -24,7 +24,7 @@ import { splitIdleAcrossRows, type BudgetRow, type BudgetToken } from "@/lib/pla
 import { fmtUsd } from "@/lib/format";
 import { TxFeedback } from "@/components/ui/TxFeedback";
 import type { ManagerView, PositionView } from "@/lib/types";
-import { DEFAULT_SLIPPAGE_BPS } from "@/lib/planner/constants";
+import { DEFAULT_SLIPPAGE_BPS, clampToleranceBps } from "@/lib/planner/constants";
 
 // Volatile allocate — Stable-like per-pool tiles. Each pool renders a Top-up row per existing position
 // plus one editable Open-new row; every filled row is one leg, all batched into a single allocate(legs).
@@ -73,7 +73,9 @@ export function VolatileAllocate({
   // Per pool: the value share of currency0 its open-new row's range asks for (reported by the tile).
   const [openShares, setOpenShares] = useState<Record<string, number | undefined>>({});
   const [slippage, setSlippage] = useState(String(DEFAULT_SLIPPAGE_BPS));
-  const slippageBps = Number(slippage) || DEFAULT_SLIPPAGE_BPS;
+  // Clamped, not taken as typed: a figure past 10 000 bps crashed the planners in render, and a
+  // negative one put the swap limit on the wrong side of the price (task_154).
+  const slippageBps = clampToleranceBps(Number(slippage)) || DEFAULT_SLIPPAGE_BPS;
 
   const idle = useMemo(() => {
     const m: Record<string, bigint> = {};

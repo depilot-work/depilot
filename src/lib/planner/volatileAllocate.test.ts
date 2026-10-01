@@ -100,6 +100,11 @@ describe("buildVolatileAllocRow (single-USD sizing + balancing pre-swap)", () =>
     price1: 1,
   };
 
+  // task_154: a slippage past 10 000 bps used to throw out of the row's render.
+  it("takes a slippage past 10 000 bps without throwing", () => {
+    expect(() => buildVolatileAllocRow({ ...rowBase, idle0: 10n ** 18n, idle1: 0n, slippageBps: 15_000 })).not.toThrow();
+  });
+
   it("returns null without a USD amount or a price", () => {
     expect(buildVolatileAllocRow({ ...rowBase, usd: 0, idle0: 0n, idle1: 0n })).toBeNull();
     expect(buildVolatileAllocRow({ ...rowBase, price0: undefined, idle0: 10n ** 18n, idle1: 0n })).toBeNull();

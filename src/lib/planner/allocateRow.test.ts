@@ -33,6 +33,12 @@ describe("buildAllocLeg", () => {
     expect(buildAllocLeg(base({ floorBps: 50 }))!.leg.minLiquidity).toBeLessThan(tight);
   });
 
+  // task_154: "15000" in Advanced used to throw out of the row's render (√ of a negative price).
+  it("takes a floor tolerance past 10 000 bps without throwing", () => {
+    expect(() => buildAllocLeg(base({ floorBps: 15_000 }))).not.toThrow();
+    expect(buildAllocLeg(base({ floorBps: 15_000 }))!.leg.minLiquidity).toBeGreaterThanOrEqual(0n);
+  });
+
   it("usd <= 0 → null", () => {
     expect(buildAllocLeg(base({ usd: 0 }))).toBeNull();
     expect(buildAllocLeg(base({ usd: -5 }))).toBeNull();

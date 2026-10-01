@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 import { positionView } from "@/test/fixtures";
 import { planRecenter, recenterPreSwap } from "./recenter";
 import { getAmountsForLiquidity, getLiquidityForAmounts, getSqrtRatioAtTick, sqrtPriceAfterSwap } from "./allocate";
-import { marginalPriceMoveBps, shiftSqrtPrice, swapPriceLimit } from "./priceBand";
+import { marginalPriceMoveBps, minLiquidityForPriceBand, shiftSqrtPrice, swapPriceLimit } from "./priceBand";
+import { MAX_TOLERANCE_BPS, clampToleranceBps } from "./constants";
 import type { PoolKey, PositionView } from "@/lib/types";
 
 const ZERO = "0x0000000000000000000000000000000000000000" as const;
@@ -132,5 +133,33 @@ describe("marginalPriceMoveBps", () => {
       // (1 + s)² = 1 + 2s + s²: the doubling is exact up to the square term.
       expect(Math.abs(priceMoveBps - marginalPriceMoveBps(s))).toBeLessThanOrEqual((s * s) / 10_000 + 1e-6);
     }
+  });
+});
+
+// task_154: a tolerance past 10 000 bps reaches below a zero price; √ of it was NaN and `BigInt` threw
+// in the modal's render, taking the whole manager route down.
+describe("a tolerance past a 100 % price move", () => {
+  it("shiftSqrtPrice stops at a hundredth of the price instead of throwing", () => {
+    expect(shiftSqrtPrice(Q96, -15_000)).toBe(shiftSqrtPrice(Q96, -9_999));
+    expect(shiftSqrtPrice(Q96, -15_000)).toBeGreaterThan(0n);
+    expect(shiftSqrtPrice(Q96, Number.NaN)).toBe(Q96);
+  });
+
+  it("minLiquidityForPriceBand and planRecenter take 15 000 bps", () => {
+    const est = (sq: bigint) => getLiquidityForAmounts(sq, sqrt(-600), sqrt(600), 10n ** 18n, 10n ** 18n);
+    expect(() => minLiquidityForPriceBand(est, [Q96], 10_001)).not.toThrow();
+    expect(minLiquidityForPriceBand(est, [Q96], 15_000)).toBeGreaterThanOrEqual(0n);
+    const position = pos({ tickLower: -200, tickUpper: 200, sqrtPriceX96: Q96 });
+    expect(() => planRecenter(position, -400, 400, { slippageBps: 15_000 })).not.toThrow();
+  });
+});
+
+describe("clampToleranceBps", () => {
+  it("holds a typed figure to [0, MAX_TOLERANCE_BPS]", () => {
+    expect(clampToleranceBps(50)).toBe(50);
+    expect(clampToleranceBps(15_000)).toBe(MAX_TOLERANCE_BPS);
+    // A negative figure put the Volatile swap limit on the wrong side of the price.
+    expect(clampToleranceBps(-50)).toBe(0);
+    expect(clampToleranceBps(Number("abc"))).toBe(0);
   });
 });

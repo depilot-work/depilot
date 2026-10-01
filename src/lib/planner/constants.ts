@@ -21,6 +21,23 @@ export const DEFAULT_SLIPPAGE_BPS = 50;
 export const DEFAULT_STABLE_FLOOR_BPS = 5;
 
 /**
+ * The ceiling of every price tolerance / slippage field in the forms — the same 1000 bps SwapIdleCard
+ * already held its field to. A tolerance is a guard: 10 % of price is far past any honest use of it,
+ * and past 10 000 bps the band's lower edge is a negative price (task_154).
+ */
+export const MAX_TOLERANCE_BPS = 1_000;
+
+/**
+ * A typed tolerance as the planners may take it: non-finite → 0, negative → 0 (a negative figure put
+ * the Volatile swap limit on the wrong side of the price), above MAX_TOLERANCE_BPS → the ceiling.
+ * Callers keep their own `|| DEFAULT_…` for the empty / zero field.
+ */
+export function clampToleranceBps(bps: number): number {
+  if (!Number.isFinite(bps)) return 0;
+  return Math.min(MAX_TOLERANCE_BPS, Math.max(0, bps));
+}
+
+/**
  * How far a concentrated position's COMPOSITION may rotate between the read a plan is built from and
  * the block it mines in — the margin every plan that declares amounts freed from a position holds
  * back. Composition is the leveraged quantity: it moves several times faster than the price that
