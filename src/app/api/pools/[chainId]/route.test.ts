@@ -49,3 +49,29 @@ describe("/api/pools when the gateway backfill fails", () => {
     expect((await call()).pools).toHaveLength(9);
   });
 });
+
+describe("/api/pools when the gateway stands in for the subgraph (task_158)", () => {
+  it("logs why, with the subgraph's outcome, even though the shelf is not empty", async () => {
+    next.result = {
+      source: "gateway",
+      pools: [row("0x20", 209e3, "gateway")],
+      tried: ["subgraph", "explore"],
+      probes: [
+        { source: "subgraph", outcome: "error", ms: 5002, detail: "TimeoutError" },
+        { source: "explore", outcome: "ok", ms: 900 },
+      ],
+    } satisfies DiscoveryResult;
+    const body = await (await GET(new Request("http://x/api/pools/8453"), { params: Promise.resolve({ chainId: "8453" }) })).json();
+    expect(body.pools).toHaveLength(1);
+    const line = health.lines.map((l) => JSON.parse(l)).find((e) => e.evt === "discovery.subgraph.fallback");
+    expect(line).toMatchObject({ chainId: 8453, key: "stable-pools,8453", kept: 1 });
+    expect(line.tried[0]).toMatchObject({ source: "subgraph", outcome: "error", detail: "TimeoutError" });
+  });
+
+  it("stays quiet when the subgraph answered", async () => {
+    next.result = result([...sub, ...backfill]);
+    await call();
+    expect(health.lines.some((l) => JSON.parse(l).evt === "discovery.subgraph.fallback")).toBe(false);
+  });
+});
+

@@ -89,6 +89,23 @@ function cachedDiscover(chainId: number, stableOnly: boolean) {
           }),
         );
       }
+      // The subgraph failed or came back empty and the gateway stood in. Until task_158 the reason was
+      // only logged when the stand-in was empty too, so the Base shelf sat on the gateway for days —
+      // 1 pair instead of 8 — with nothing in any log saying why.
+      const sub = probes.find((p) => p.source === "subgraph");
+      if (wire.source === "gateway" && wire.pools.length > 0 && sub && sub.outcome !== "ok") {
+        logHealthLine(
+          JSON.stringify({
+            evt: "discovery.subgraph.fallback",
+            t: Date.now(),
+            chainId,
+            key,
+            kept: wire.pools.length,
+            tried: probes,
+            version: process.env.APP_COMMIT || "dev",
+          }),
+        );
+      }
       if (wire.pools.length === 0) {
         logHealthLine(
           JSON.stringify({

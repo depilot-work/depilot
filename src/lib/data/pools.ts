@@ -215,6 +215,15 @@ export const MAX_PLAUSIBLE_TVL_USD = 10_000_000_000;
 export const SUBGRAPH_WINDOW = 200;
 const SUBGRAPH_TIMEOUT_MS = 5_000;
 /**
+ * The shelf's window query only, per chain, where five seconds is not enough. Base's indexer answers
+ * `_meta` in 0.2 s but every `pools` selection with the stable filter in 4.5–11 s (median ≈ 5.5 s,
+ * measured 2026-10-07 over 30 runs — with and without a TVL floor, a 50- or 200-row window, any order):
+ * not the query of task_126, the indexer. At 5 s the Base shelf fell to the gateway on most cycles and
+ * showed 1 pair instead of 8 (task_158). Ten seconds catches the bulk; the probe-facing cost is a cold
+ * cache after a deploy, which already shows `discovery:8453` red for a minute.
+ */
+export const SUBGRAPH_WINDOW_TIMEOUT_MS: Record<number, number> = { 8453: 10_000 };
+/**
  * Budget for one pool's stats. A live subgraph answers in 0.2–0.3 s on every chain; a gateway with
  * `bad indexers` tries each indexer in turn and answers after 9–11 s, and until task_116 `fetchPool`
  * waited for all of it — on every visit, since a thrown loader is never cached. Three seconds is ten
@@ -248,12 +257,12 @@ export async function fetchHooklessPools(chainId: number, opts: HooklessPoolsOpt
 // cold discovery eight in total, and the first deploy of task_106 showed exactly that — the unserved
 // mainnet subgraph hung for the full ten, the gateway answered in one, and discovery:1 reported a
 // TimeoutError on the first request.
-async function subgraphData<T>(url: string, query: string): Promise<T> {
+async function subgraphData<T>(url: string, query: string, timeoutMs = SUBGRAPH_TIMEOUT_MS): Promise<T> {
   const res = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ query }),
-    signal: AbortSignal.timeout(SUBGRAPH_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw new Error(`subgraph ${res.status}`);
   const json = await res.json();
@@ -311,7 +320,11 @@ export async function fetchHooklessPoolsIndexed(
       token1 { id symbol decimals }
     }
   }`;
-  const data = await subgraphData<{ pools?: SubgraphPool[]; _meta?: SubgraphMeta }>(url, query);
+  const data = await subgraphData<{ pools?: SubgraphPool[]; _meta?: SubgraphMeta }>(
+    url,
+    query,
+    SUBGRAPH_WINDOW_TIMEOUT_MS[chainId] ?? SUBGRAPH_TIMEOUT_MS,
+  );
   const prices = await opts.prices;
 
   // V4-only: keep pools whose id is a bytes32 poolId. The V4 subgraph returns only V4 pools, but this
