@@ -3,6 +3,8 @@
 Находка: `qa-workspace` `quality/findings/2026-10-01-ethereum-stable-shelf-caches-a-partial-answer-when-the-backfill-times-out.md` (S3).
 Ветка: `task/157-backfill-failure-keeps-last-rows`.
 
+**Статус:** done (2026-10-07)
+
 ## Симптом
 
 С 06:40:21Z 2026-10-01 `/api/pools/1` (стейбл-витрина Ethereum, мастер Stable) отдаёт **2 пула вместо 9**:
@@ -69,3 +71,23 @@ stdout `unisafe_prod` (`d6c07ca0`):
 3. Прод, 24 ч после деплоя: в `health.ndjson` видны `discovery.tvl.backfill.failed` (если были);
    `curl -sS https://unisafe.envelop.is/api/pools/1 | jq '.pools|length'` ≥ 9 на каждом daily.
 4. `npm run lint && npm run typecheck && npm run coverage && npm run build`.
+
+## Решение (2026-10-07)
+
+Выбран вариант «подмешать», а не «отказаться от ревалидации». Отказ оставлял бы в `unstable_cache` старый
+ответ целиком — без свежих сабграфных строк — и гонял бы discovery на каждом запросе, пока шлюз лежит;
+подмешивание обновляет сабграфные строки по расписанию, а подушка не беднеет автоматически.
+
+* `discover.ts`: `negativeTvlBackfill` возвращает `{ pools, failed? }`; `discoverPools` кладёт причину в
+  `backfillFailed` (вне провода, как `probes`). Новая `carryBackfill(pools, previous, first)` — строки
+  `source: "gateway"` прошлого снимка, только если тот был **сабграфным** (целая витрина-фолбэк шлюза —
+  другой ответ, не дозаливка), только `poolId`, которых нет на витрине; сортировка по TVL, срез `first`.
+* `api/pools/[chainId]/route.ts`: при `backfillFailed` — `carryBackfill(wire.pools, await lastGood.get(key))`
+  до кэша и подушки; `logHealthLine` `discovery.tvl.backfill.failed` с `key`, `reason`, `carried`, `kept`
+  (stdout-строка из `discover.ts` осталась).
+* `BACKFILL_WAIT_MS` не тронут (п.4).
+* Тесты: `carryBackfill` — перенос по TVL, без дублей и без старых сабграфных строк, ничего без снимка и
+  из гейтвей-фолбэка, срез `first`; `discover.test` — `backfillFailed` при 502 шлюза; новый
+  `route.test.ts` — 9 строк → отказ дозаливки → снова 9, запись в `health.ndjson` `carried: 7`, второй
+  отказ подряд — всё ещё 9 (подушка не обеднела). На старом роуте тест падает с 2 строками.
+

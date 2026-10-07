@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { unstable_cache } from "next/cache";
 import { parseChainId } from "@/lib/server/chainRoute";
-import { discoverPools, type DiscoveryProbe, type DiscoveryResult } from "@/lib/data/discover";
+import { carryBackfill, discoverPools, type DiscoveryProbe, type DiscoveryResult } from "@/lib/data/discover";
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 import { logHealthLine } from "@/lib/server/healthLog";
 import { Cushion } from "@/lib/server/cushion";
@@ -24,7 +24,7 @@ import { Cushion } from "@/lib/server/cushion";
 //     and on 2026-09-08 a deploy during a gateway outage emptied it for 35 minutes of blank Base
 //     (task_115). It is now a Cushion: memory over a JSON file in SNAPSHOT_DIR that a new process
 //     reads on its first miss.
-const lastGood = new Cushion<Omit<DiscoveryResult, "probes"> & { updatedAt: number }>();
+const lastGood = new Cushion<Omit<DiscoveryResult, "probes" | "backfillFailed"> & { updatedAt: number }>();
 
 class EmptyDiscovery extends Error {
   // Carries the upstreams that were queried, so the "nothing found" answer can name where we looked
@@ -70,7 +70,42 @@ function cachedDiscover(chainId: number, stableOnly: boolean) {
       // the duty's checklist read, and its shape does not change. What changes is that a "no pools"
       // line now says how each source answered — `{source:"subgraph",outcome:"error",ms:5002,
       // detail:"TimeoutError"}` instead of the bare name (task_120).
-      const { probes, ...wire } = r;
+      const { probes, backfillFailed, ...wire } = r;
+      // The gateway backfill timed out: put back the rows it delivered last cycle rather than cache, for
+      // the whole hour, a shelf that lost them — and then overwrite the cushion with it (task_157). In the
+      // durable log, not only stdout: stdout dies with every deploy.
+      if (backfillFailed !== undefined) {
+        const carry = carryBackfill(wire.pools, await lastGood.get(key));
+        wire.pools = carry.pools;
+        logHealthLine(
+          JSON.stringify({
+            evt: "discovery.tvl.backfill.failed",
+            t: Date.now(),
+            key,
+            reason: backfillFailed,
+            carried: carry.carried,
+            kept: wire.pools.length,
+            version: process.env.APP_COMMIT || "dev",
+          }),
+        );
+      }
+      // The subgraph failed or came back empty and the gateway stood in. Until task_158 the reason was
+      // only logged when the stand-in was empty too, so the Base shelf sat on the gateway for days —
+      // 1 pair instead of 8 — with nothing in any log saying why.
+      const sub = probes.find((p) => p.source === "subgraph");
+      if (wire.source === "gateway" && wire.pools.length > 0 && sub && sub.outcome !== "ok") {
+        logHealthLine(
+          JSON.stringify({
+            evt: "discovery.subgraph.fallback",
+            t: Date.now(),
+            chainId,
+            key,
+            kept: wire.pools.length,
+            tried: probes,
+            version: process.env.APP_COMMIT || "dev",
+          }),
+        );
+      }
       if (wire.pools.length === 0) {
         logHealthLine(
           JSON.stringify({
