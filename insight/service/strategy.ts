@@ -70,6 +70,30 @@ export type LensReader = {
 /** Injected so tests do not need a subgraph; the real one is `fetchPool`. */
 export type PoolStatsFetcher = (chainId: number, poolId: string) => Promise<PoolStats | null>;
 
+/**
+ * How long a ranking waits for the gateway's price map. ExploreStats is ~1 s on a good hour and ten on
+ * a bad one; past this the pools are valued with no map, as the app does when /api/prices fails.
+ */
+export const RANK_PRICES_TIMEOUT_MS = 5_000;
+
+/**
+ * The gateway price map, or `{}` when the gateway refuses or hangs. Taken bare, a gateway 5xx sent every
+ * pool of the manager to `unranked` ("stats lookup failed: explore gateway 5xx") although the subgraph
+ * had answered, and a hung gateway hung the ranking (hygiene 35.1). The app reads the same map with
+ * `tokenPricesUsd(c).catch(() => ({}))`.
+ */
+export function rankingPrices(
+  chainId: number,
+  fetchPrices: (chainId: number) => Promise<Record<string, number>> = fetchGatewayTokenPrices,
+  timeoutMs = RANK_PRICES_TIMEOUT_MS,
+): Promise<Record<string, number>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<Record<string, number>>((resolve) => {
+    timer = setTimeout(() => resolve({}), timeoutMs);
+  });
+  return Promise.race([fetchPrices(chainId).catch(() => ({})), expired]).finally(() => clearTimeout(timer));
+}
+
 export async function rankPools(
   chainId: number,
   manager: Address,
@@ -80,7 +104,7 @@ export async function rankPools(
   // a $3.19B TVL on a dust pool ranks it by a fee APR of nothing.
   let prices: Promise<Record<string, number>> | undefined;
   const fetchStats =
-    deps.stats ?? ((c: number, id: string) => fetchPool(c, id, { prices: (prices ??= fetchGatewayTokenPrices(c)) }));
+    deps.stats ?? ((c: number, id: string) => fetchPool(c, id, { prices: (prices ??= rankingPrices(c)) }));
   const config = await deps.lens.managerConfig(chainId, manager);
 
   const ranked: RankedPool[] = [];
