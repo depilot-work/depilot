@@ -3,7 +3,7 @@ import type { Address, Hex } from "viem";
 import type { PoolStats } from "@/lib/data/pools";
 import type { ManagerConfig, PositionView } from "@/lib/types";
 import { poolIdOf } from "@/lib/planner/allocate";
-import { rankPools, suggestMove, type LensReader } from "./strategy.js";
+import { rankPools, rankingPrices, suggestMove, type LensReader } from "./strategy.js";
 
 const MANAGER = "0x60723973abf3bbc2ce7eb4400b728390d55e264b" as Address;
 const SALT = "0x8cd1b9d44aab4ea964a3b0510b67bbdb61db84c3e733feb8ff6b7275c0a1559f" as Hex;
@@ -227,3 +227,17 @@ describe("suggestMove", () => {
     });
   });
 });
+
+// hygiene 35.1: a refused or hung gateway price map must not take the whole ranking with it.
+describe("rankingPrices", () => {
+  it("passes the gateway's map through", async () => {
+    await expect(rankingPrices(42161, async () => ({ "0xa": 1 }))).resolves.toEqual({ "0xa": 1 });
+  });
+  it("answers an empty map when the gateway refuses", async () => {
+    await expect(rankingPrices(42161, async () => Promise.reject(new Error("explore gateway 502")))).resolves.toEqual({});
+  });
+  it("answers an empty map when the gateway hangs past the budget", async () => {
+    await expect(rankingPrices(42161, () => new Promise(() => {}), 20)).resolves.toEqual({});
+  });
+});
+

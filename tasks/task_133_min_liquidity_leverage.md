@@ -1,6 +1,6 @@
 # task_133 — `minLiquidity` терпит ±5 bps цены: волатильный allocate ревертит на собственном пре-свопе
 
-**Статус:** in review · **Ветка:** `task/133-min-liquidity-leverage` · **Severity:** S2 (операция не
+**Статус:** done (2026-09-29, merge `2e1d3b5`) · **Ветка:** `task/133-min-liquidity-leverage` · **Severity:** S2 (операция не
 проходит, причина нечитаема) · **Заведена:** 2026-09-29, по жалобе на ревертящийся allocate
 
 ## Симптом

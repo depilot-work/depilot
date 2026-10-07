@@ -1,6 +1,6 @@
 # task_125 — Страница пула печатает отрицательный TVL сабграфа как есть: «TVL $-51535231691181.54»
 
-**Статус:** in review (2026-09-28, MR в master) · **Приоритет:** S3 (контур качества, `quality/findings/2026-09-22-pool-page-prints-a-negative-trillion-tvl.md`) · **Ветка:** `task/125-pool-page-negative-tvl-guard`
+**Статус:** done (2026-09-28, merge `0f85978`) · **Приоритет:** S3 (контур качества, `quality/findings/2026-09-22-pool-page-prints-a-negative-trillion-tvl.md`) · **Ветка:** `task/125-pool-page-negative-tvl-guard`
 **Связано:** task_126 (та же цифра прячет пулы с витрины — фикс там на стороне discovery), task_066/116 (фолбэк страницы на карточку шлюза и память отказа), task_122 (страница уже умеет не печатать поле, которому не верит — комиссию), task_121 (`indexedAt`).
 
 ## Симптом

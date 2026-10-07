@@ -1,6 +1,6 @@
 # task_081 — `discovery:<chain>` наблюдает только Stable-витрину; волатильная половина не покрыта ничем
 
-**Статус:** open
+**Статус:** done (2026-09-16, `d86bbd7`)
 **Приоритет:** S3 (домен A — прод и инфраструктура)
 **Ветка:** `task/081-discovery-probe-volatile-half`
 **Находка:** `qa-workspace/quality/findings/2026-08-26-discovery-probe-watches-only-the-stable-half.md`

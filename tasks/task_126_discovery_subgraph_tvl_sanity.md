@@ -1,6 +1,6 @@
 # task_126 — Discovery берёт `totalValueLockedUSD` сабграфа за истину: витрины Ethereum потеряли настоящие пулы и показывают пулы на «$1 млрд», которых нет
 
-**Статус:** in review (2026-09-28, MR с ветки, не в master) · **Приоритет:** S2 (контур качества, `quality/findings/2026-09-22-ethereum-shelves-from-the-live-subgraph-list-artefacts-and-lose-the-real-pools.md`) · **Ветка:** `task/126-discovery-subgraph-tvl-sanity` · **Перенумерована** 2026-09-25 из task_124: номер занят продуктовой линией (volatile allocate)
+**Статус:** done (2026-09-29, merge `c718d5a`) · **Приоритет:** S2 (контур качества, `quality/findings/2026-09-22-ethereum-shelves-from-the-live-subgraph-list-artefacts-and-lose-the-real-pools.md`) · **Ветка:** `task/126-discovery-subgraph-tvl-sanity` · **Перенумерована** 2026-09-25 из task_124: номер занят продуктовой линией (volatile allocate)
 **Связано:** task_106 (сабграф Ethereum/Arbitrum, потолок $10B — §3 предсказал этот остаток), task_119 (потолок комиссии — режет после окна), task_105/122 (эффективная комиссия), task_078/041 (цена токена без источника), task_121 (`indexedAt`).
 
 ## Симптом
