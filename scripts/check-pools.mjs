@@ -8,8 +8,10 @@
 //
 // Non-empty is not enough: on 2026-09-22 every chain was green while the Ethereum volatile shelf
 // opened with USDC/1xUSDC at "$1 000 049 998" — a token no price source knows (task_126). So the
-// first row is judged too: it must be priced by the product's own /api/prices/<chain>, and it must
-// not claim more than $500M, which no hookless V4 pool holds.
+// first row is judged too: at least one side must be priced by the product's own /api/prices/<chain>
+// — the shelf values a pair by its priced side since task_126, so USDC/OUSD with no OUSD price is a
+// real $10M pool, not a defect — and it must not claim more than $500M, which no hookless V4 pool
+// holds (that is what catches 1xUSDC, whose USDC side is priced).
 //
 // Deliberately NOT wired into CI: it talks to Uniswap's explore gateway, which flaps (Base has been
 // observed serving 94 V4 pools and then 0 within the hour). Run it before a release, or on a timer
@@ -23,9 +25,9 @@ const CASES = [
   { chainId: 1, name: "Ethereum", stable: "pools", volatile: "pools" },
   { chainId: 130, name: "Unichain", stable: "pools", volatile: "pools" },
   { chainId: 42161, name: "Arbitrum", stable: "pools", volatile: "pools" },
-  // Base's only stable/stable V4 pools are hook-managed, so a hookless-only product has nothing to
-  // offer there. Volatile depends on an upstream that intermittently returns no V4 at all.
-  { chainId: 8453, name: "Base", stable: "empty", volatile: "pools" },
+  // Base has hookless stable/stable V4 pools now — 8 on the subgraph (task_158), 1–2 when the shelf
+  // falls to the gateway. Volatile depends on an upstream that intermittently returns no V4 at all.
+  { chainId: 8453, name: "Base", stable: "pools", volatile: "pools" },
   // Testnet: no discovery source at all — the wizard forces the Manual tab.
   { chainId: 1301, name: "Unichain Sepolia", stable: "empty", volatile: "empty" },
 ];
@@ -68,7 +70,7 @@ function firstRowProblem(chainId, row, prices) {
     [row.currency0, row.symbol0],
     [row.currency1, row.symbol1],
   ].filter(([a]) => !priced(a));
-  return unpriced.length ? `first row has no price in /api/prices/${chainId}: ${unpriced.map(([, s]) => s).join(", ")}` : null;
+  return unpriced.length === 2 ? `first row has no price in /api/prices/${chainId}: ${unpriced.map(([, s]) => s).join(", ")}` : null;
 }
 
 function fmtUsd(v) {
