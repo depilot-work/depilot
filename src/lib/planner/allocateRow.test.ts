@@ -39,6 +39,13 @@ describe("buildAllocLeg", () => {
     expect(buildAllocLeg(base({ floorBps: 15_000 }))!.leg.minLiquidity).toBeGreaterThanOrEqual(0n);
   });
 
+  // task_161: a fractional slippage threw out of the row's render (BigInt in swapPriceLimit).
+  it("takes a fractional swap slippage on a pre-swap leg without throwing", () => {
+    const r = buildAllocLeg(base({ idle1: 0n, idle0: 200_000_000n, slippageBps: 12.5 }))!;
+    expect(r.leg.swapAmountIn).toBeGreaterThan(0n);
+    expect(r.leg.swapPriceLimit).toBe((Q96 * (10_000n - 13n)) / 10_000n);
+  });
+
   it("usd <= 0 → null", () => {
     expect(buildAllocLeg(base({ usd: 0 }))).toBeNull();
     expect(buildAllocLeg(base({ usd: -5 }))).toBeNull();

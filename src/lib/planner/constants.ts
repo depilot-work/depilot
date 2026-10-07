@@ -29,12 +29,14 @@ export const MAX_TOLERANCE_BPS = 1_000;
 
 /**
  * A typed tolerance as the planners may take it: non-finite → 0, negative → 0 (a negative figure put
- * the Volatile swap limit on the wrong side of the price), above MAX_TOLERANCE_BPS → the ceiling.
+ * the Volatile swap limit on the wrong side of the price), above MAX_TOLERANCE_BPS → the ceiling, and a
+ * whole number of bps — the planners turn it into a BigInt in render, and `12.5` (or `0.5` from someone
+ * thinking in percent) threw there and took the manager route down (task_161).
  * Callers keep their own `|| DEFAULT_…` for the empty / zero field.
  */
 export function clampToleranceBps(bps: number): number {
   if (!Number.isFinite(bps)) return 0;
-  return Math.min(MAX_TOLERANCE_BPS, Math.max(0, bps));
+  return Math.round(Math.min(MAX_TOLERANCE_BPS, Math.max(0, bps)));
 }
 
 /**

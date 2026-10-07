@@ -32,7 +32,7 @@ export function shiftSqrtPrice(sqrtPriceX96: bigint, bps: number): bigint {
 // limit is an upper bound. Matches the AllocLeg.swapPriceLimit field the manager passes straight into
 // the v4 swap. The bps apply to √P, not to the price — see `marginalPriceMoveBps`.
 export function swapPriceLimit(sqrtPriceX96: bigint, zeroForOne: boolean, sqrtBps: number): bigint {
-  const bps = BigInt(sqrtBps);
+  const bps = BigInt(Math.round(sqrtBps)); // a fractional figure must not throw in render (task_161)
   return zeroForOne ? (sqrtPriceX96 * (10_000n - bps)) / 10_000n : (sqrtPriceX96 * (10_000n + bps)) / 10_000n;
 }
 

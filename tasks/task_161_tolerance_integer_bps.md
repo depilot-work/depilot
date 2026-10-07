@@ -1,6 +1,6 @@
 # task_161 — Дробный допуск роняет экран allocate: `clampToleranceBps` не округляет, `BigInt(12.5)` в рендере
 
-**Статус:** open · **Severity:** S3 · **Источник:** дежурный, weekly 2026-10-05 (`/code-review high` по
+**Статус:** done · **Severity:** S3 · **Источник:** дежурный, weekly 2026-10-05 (`/code-review high` по
 `68a1c50..d6c07ca`) — `qa-workspace/quality/findings/2026-10-05-fractional-tolerance-still-crashes-the-allocate-screen.md`.
 Остаток класса `task_154`.
 
@@ -60,3 +60,16 @@ typed "12.5" -> clampToleranceBps = 12.5
    пре-своп, с `12.5` — не бросают; `swapPriceLimit(sq, true, 12.5)` не бросает.
 2. `npm run lint && npm run typecheck && npm run coverage`.
 3. Вручную: Advanced → «Swap slippage» `0.5` на строке с пре-свопом → экран жив, значение видно целым.
+
+## Решение (2026-10-07)
+
+* `constants.ts`: `clampToleranceBps` округляет после зажатия — `12.5` → 13, `0.5` → 1. Один guard для всех
+  полей допуска (`AllocRow` ×2, `VolatileAllocate`, `RecenterModal`, `MoveModal`).
+* Защита в глубину: `swapPriceLimit` (`priceBand.ts`) и `minAmountOut` пре-свопа (`volatileAllocate.ts`) берут
+  `BigInt(Math.round(…))` — планировщик, позванный мимо поля, тоже не бросает.
+* Поля `RecenterModal`, `MoveModal`, `VolatileAllocate` держат набранную строку; на `onBlur` она заменяется
+  отправляемым значением (`15000` → `1000`, `12.5` → `13`, пусто → дефолт). `AllocRow` и так хранил число.
+* Тесты: `clampToleranceBps(12.5 / 0.5 / 0.4 / 999.7)` → целые; `buildAllocLeg` с пре-свопом и `12.5` — лимит на
+  13 bps; `buildVolatileAllocRow` с `12.5` и `0.5` по обе стороны; `planRecenter` с пре-свопом и `12.5`. Все четыре
+  на коде без фикса падают — в том числе `planRecenter`, т.е. `RecenterModal` с пре-свопом был задет тоже
+  (в находке это стояло «не проверено»).

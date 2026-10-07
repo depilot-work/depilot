@@ -105,6 +105,12 @@ describe("buildVolatileAllocRow (single-USD sizing + balancing pre-swap)", () =>
     expect(() => buildVolatileAllocRow({ ...rowBase, idle0: 10n ** 18n, idle1: 0n, slippageBps: 15_000 })).not.toThrow();
   });
 
+  // task_161: a fractional slippage threw in the pre-swap's BigInt maths.
+  it("takes a fractional slippage without throwing", () => {
+    expect(() => buildVolatileAllocRow({ ...rowBase, idle0: 10n ** 18n, idle1: 0n, slippageBps: 12.5 })).not.toThrow();
+    expect(() => buildVolatileAllocRow({ ...rowBase, idle0: 0n, idle1: 10n ** 10n, slippageBps: 0.5 })).not.toThrow();
+  });
+
   it("returns null without a USD amount or a price", () => {
     expect(buildVolatileAllocRow({ ...rowBase, usd: 0, idle0: 0n, idle1: 0n })).toBeNull();
     expect(buildVolatileAllocRow({ ...rowBase, price0: undefined, idle0: 10n ** 18n, idle1: 0n })).toBeNull();

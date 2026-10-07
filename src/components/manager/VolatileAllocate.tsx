@@ -267,6 +267,7 @@ export function VolatileAllocate({
               clearStale();
               setSlippage(e.target.value);
             }}
+            onBlur={() => setSlippage(String(slippageBps))}
           />
           bps
         </label>

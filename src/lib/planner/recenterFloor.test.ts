@@ -162,4 +162,18 @@ describe("clampToleranceBps", () => {
     expect(clampToleranceBps(-50)).toBe(0);
     expect(clampToleranceBps(Number("abc"))).toBe(0);
   });
+
+  // task_161: the planners turn this into a BigInt in render; 12.5 threw there.
+  it("returns a whole number of bps", () => {
+    expect(clampToleranceBps(12.5)).toBe(13);
+    expect(clampToleranceBps(0.5)).toBe(1);
+    expect(clampToleranceBps(0.4)).toBe(0);
+    expect(Number.isInteger(clampToleranceBps(999.7))).toBe(true);
+  });
+
+  it("lets planRecenter take a fractional figure on a pre-swap without throwing", () => {
+    const position = pos({ tickLower: -200, tickUpper: 200, sqrtPriceX96: Q96 });
+    const preSwap = { zeroForOne: true, swapAmountIn: 1_000_000n };
+    expect(() => planRecenter(position, -400, 400, { slippageBps: 12.5, preSwap })).not.toThrow();
+  });
 });
