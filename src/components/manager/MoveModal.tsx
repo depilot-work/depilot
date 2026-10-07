@@ -297,6 +297,7 @@ export function MoveModal({
                   value={slippage}
                   placeholder={String(DEFAULT_SLIPPAGE_BPS)}
                   onChange={(e) => setSlippage(e.target.value)}
+                  onBlur={() => setSlippage(String(slippageBps))}
                 />
               </label>
             </details>

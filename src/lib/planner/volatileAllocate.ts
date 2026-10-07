@@ -82,7 +82,7 @@ export function guardPreSwap(p: {
     zeroForOne,
     swapAmountIn,
     swapPriceLimit: swapPriceLimit(p.sqrtPriceX96, zeroForOne, p.slippageBps),
-    minAmountOut: p.preSwap.minAmountOut ?? (out * (10_000n - BigInt(p.slippageBps))) / 10_000n,
+    minAmountOut: p.preSwap.minAmountOut ?? (out * (10_000n - BigInt(Math.round(p.slippageBps)))) / 10_000n,
   };
 }
 

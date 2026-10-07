@@ -1,6 +1,6 @@
 # task_162 — Volatile allocate не шлёт `allocate` в GA4: ранний `return` страницы обходит инструментированный хук
 
-**Статус:** open · **Severity:** S3 · **Источник:** дежурный, weekly 2026-10-05 (груминг: `allocate` молчит в GA4
+**Статус:** done · **Severity:** S3 · **Источник:** дежурный, weekly 2026-10-05 (груминг: `allocate` молчит в GA4
 68 суток) — `qa-workspace/quality/findings/2026-10-05-volatile-allocate-is-invisible-to-analytics.md`
 
 ## Симптом
@@ -46,3 +46,20 @@ Volatile-менеджеров интерфейс не шлёт `allocate` воо
 2. `npm run lint && npm run typecheck && npm run coverage`.
 3. После деплоя: Volatile-allocate из UI → событие в GTM Preview / GA4 DebugView, на следующий день — в
    `.seo-ops/daily.mjs` (колонка `allocate`).
+
+## Решение (2026-10-07)
+
+* `src/hooks/useVolatileAllocateFlow.ts` — обёртка над `useVolatileAllocate`, как `useAllocateFlow` у Stable:
+  `allocate(legs, usdTotal)` запоминает `positions = legs.length` и `usd_total = plan.totalDeploy` **в момент
+  отправки**, а на подтверждении (`isConfirmed && hash`) шлёт `track("allocate", { chain_id, positions, usd_total,
+  mode: "volatile" })` и уходит на страницу менеджера. `VolatileAllocate` зовёт его вместо прямого
+  `useVolatileAllocate` + `useOnConfirmed`.
+* п.2: `analytics/config.mjs` пропускает `allocate` с `chain_id/positions/usd_total/mode`; `mode` — свободная
+  строка, правка GTM/GA4 не нужна. Значение `volatile` отличает этот путь от Stable `auto`/`single`.
+* п.3: других обходов нет. `deposit`, `withdraw`, `swap_idle` — общие страницы и компоненты без ветки по продукту.
+  Recenter и move (только Volatile) не инструментированы ни для какого продукта — их нет в `config.mjs`; это
+  отсутствие события, а не обход, и в эту задачу не входит.
+* Тест `useVolatileAllocateFlow.test.tsx`: после подтверждения ровно одно `allocate` с `mode: "volatile"` и цифрами
+  отправленного батча; на чужом подтверждении события нет. Без `track(…)` в хуке тест падает.
+* Проверка в GA4 — после деплоя, по `.seo-ops/daily.mjs` (колонка `allocate`) на первом Volatile-allocate из UI.
+
