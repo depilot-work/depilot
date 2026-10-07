@@ -1,6 +1,6 @@
 # task_159 — запретить встраивание dApp в чужой iframe и убрать `x-powered-by`: прод не отдаёт ни одного заголовка безопасности
 
-**Статус:** open · **Severity:** S3 · **Источник:** дежурный, monthly 2026-10-01 (срез «инфраструктура и деплой») —
+**Статус:** done · **Severity:** S3 · **Источник:** дежурный, monthly 2026-10-01 (срез «инфраструктура и деплой») —
 `qa-workspace/quality/findings/2026-10-01-transaction-screens-can-be-framed-by-any-site.md`
 
 ## Симптом
@@ -78,3 +78,13 @@ Next.js по умолчанию заголовки безопасности не
 4. Ручная проверка в браузере: страница `<iframe src="https://unisafe.envelop.is/app">` с любого другого origin
    показывает пустой фрейм, а в консоли — ошибку `frame-ancestors`.
 5. `visual` в CI зелёный.
+
+## Решение (2026-10-07)
+
+* `next.config.mjs`: `poweredByHeader: false`; первым правилом `headers()` — `/:path*` с
+  `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: strict-origin-when-cross-origin`. Полной CSP и HSTS нет — по п.3 и п.4.
+* `src/lib/nextConfig.test.ts`: у `/:path*` четыре заголовка и нет HSTS; `/skills/:file*` и
+  `/.well-known/agent-skills/index.json` сохранили `Cache-Control` и CORS; `poweredByHeader === false`.
+* Проверка на собранном сервере и на проде — в отчёте мержа (п.2–3 «Как проверить»).
+

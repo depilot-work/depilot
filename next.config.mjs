@@ -1,6 +1,8 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // No `x-powered-by: Next.js` — it tells a scanner which advisories to try and tells a user nothing (task_159).
+  poweredByHeader: false,
   // Self-contained server bundle (.next/standalone) for the minimal production Docker image — enabled
   // ONLY when the Docker builder sets NEXT_STANDALONE=1. A standalone build is not served by
   // `next start` (it 404s every /_next/static chunk → the page never hydrates), which would silently
@@ -26,6 +28,22 @@ const nextConfig = {
   // Deliberately NOT `immutable`: `-latest.zip` and the catalog both change in place.
   async headers() {
     return [
+      {
+        // Nothing embeds this dApp — only the injected wallet connector is wired, no Safe App, and GTM
+        // Preview opens its own window — so no site may frame it: the withdraw/deposit/allocate screens in
+        // an invisible iframe are a clickjacking surface onto a wallet prompt (task_159). Only
+        // frame-ancestors, not a full CSP: a whole policy over GTM, wagmi, Next's inline scripts and five
+        // RPC origins is its own piece of work. No HSTS: the owner left HTTPS enforcement alone on
+        // 2026-09-17 and HSTS is the same decision. Next merges every matching rule, so the rules below
+        // keep their Cache-Control and CORS.
+        source: "/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        ],
+      },
       {
         source: "/.claude-plugin/marketplace.json",
         headers: [
