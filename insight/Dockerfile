@@ -4,7 +4,7 @@
 #
 #   docker build -f insight/Dockerfile -t lp-insight .
 
-FROM node:20-alpine AS builder
+FROM node:24.21.0-alpine AS builder
 WORKDIR /repo
 
 # Root install first: viem lives here (insight/.npmrc keeps it out of the package's own node_modules,
@@ -28,7 +28,7 @@ COPY insight ./insight
 RUN cd insight && node build.mjs
 
 # ---- runner: Node, one bundle, and pg ----
-FROM node:20-alpine AS runner
+FROM node:24.21.0-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=8787

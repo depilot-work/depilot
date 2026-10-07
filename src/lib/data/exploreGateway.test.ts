@@ -220,7 +220,10 @@ describe("resolvePoolKeyParams", () => {
     expect(resolvePoolKeyParams("0x0fb0e40cec3bb23e13abc585958a93c796fbea56955e19a23727a716a0423239", USDC_MAINNET, USDT, 9)).toEqual({ fee: 7, tickSpacing: 1 });
   });
 
-  it("still answers null for a key outside every probe (Base ETH/jUSDC 900100/18000)", () => {
+  // A full key-recovery sweep (~14k keccaks). 0.6 s bare on Node 20 and 24 alike; under v8 coverage
+  // 1.7 s on Node 20 but 5.1 s on Node 24 (V8 13.6 instruments the hot loop far more heavily) — past
+  // vitest's 5 s default. The budget is for the instrumentation, not the code (task_160).
+  it("still answers null for a key outside every probe (Base ETH/jUSDC 900100/18000)", { timeout: 20_000 }, () => {
     expect(
       resolvePoolKeyParams("0x45b5071121b28bd8945d169f63ab834860a741f523c85d8df17032ffd9523ced", NATIVE, "0x944766f715b51967e56afde5f0aa76ceacc9e7f9", 900100),
     ).toBeNull();

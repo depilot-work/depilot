@@ -122,7 +122,7 @@ workflow:
   - ".dockerignore"
   - ".gitlab-ci.yml"
 
-# Lint + typecheck + unit tests + coverage gate + production build. Runs in a node:20 container (the
+# Lint + typecheck + unit tests + coverage gate + production build. Runs in a node:24 container (the
 # v8 coverage provider needs Node >=20 for node:inspector/promises). `--user` keeps the workspace
 # runner-owned so the next checkout's git clean works. No env needed — data-layer tests stub fetch/env
 # themselves.
@@ -176,7 +176,7 @@ test:
       -u "$(id -u):$(id -g)"
       -e HOME=/tmp -e npm_config_cache=/npm-cache -v "$HOME/.cache/npm-unisafe":/npm-cache
       -v "$CI_PROJECT_DIR":/app -w /app
-      node:20-alpine
+      node:24.21.0-alpine
       sh -c "npm ci --prefer-offline --no-audit --fund=false && (cd mcp && npm ci --prefer-offline --no-audit --fund=false) && (cd insight && npm ci --prefer-offline --no-audit --fund=false) && node scripts/audit-gate.mjs && npm run lint && npm run typecheck && npm run coverage && npm run build && (cd mcp && npm run typecheck && npm run selftest && npm run check:skill && npm run build) && (cd insight && npm run typecheck && npm run build)"
   artifacts:
     # Бандл MCP собирается здесь же: сломанный бандл — или секрет, утёкший в него (build.mjs сканирует
@@ -315,7 +315,7 @@ mcp-publish:
       -e CI_SERVER_HOST="$CI_SERVER_HOST" -e CI_PROJECT_ID="$CI_PROJECT_ID" -e CI_JOB_TOKEN="$CI_JOB_TOKEN"
       -e CI_COMMIT_TAG="$CI_COMMIT_TAG"
       -v "$CI_PROJECT_DIR":/app -w /app
-      node:20-alpine
+      node:24.21.0-alpine
       sh -c "npm ci && cd mcp && npm ci && sh ./ci-publish.sh"
 
 deploy:
@@ -407,7 +407,7 @@ pages:
       -u "$(id -u):$(id -g)"
       -e HOME=/tmp
       -v "$CI_PROJECT_DIR":/app -w /app
-      node:20-alpine
+      node:24.21.0-alpine
       node deck/src/build.mjs --check
   pages:
     publish: deck/site

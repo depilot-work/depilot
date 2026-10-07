@@ -334,7 +334,10 @@ describe("fetchHooklessPools", () => {
     expect(lastBody(fn)).not.toContain("token0_in");
   });
 
-  it("recovers the PoolKey when feeTier is an effective fee, and drops a row no key reproduces (task_105)", async () => {
+  // A full key-recovery sweep (~14k keccaks). 0.6 s bare on Node 20 and 24 alike; under v8 coverage
+  // 1.7 s on Node 20 but 5.1 s on Node 24 (V8 13.6 instruments the hot loop far more heavily) — past
+  // vitest's 5 s default. The budget is for the instrumentation, not the code (task_160).
+  it("recovers the PoolKey when feeTier is an effective fee, and drops a row no key reproduces (task_105)", { timeout: 20_000 }, async () => {
     // Both rows are real Base subgraph output (2026-09-13/16). The first is ETH/WOFI: feeTier 10990
     // with tickSpacing 200, while the key that hashes to the id is fee 10000 — an allocation built
     // from the row as reported would revert with UnknownPool. The second, ETH/jUSDC at 900100/18000,
