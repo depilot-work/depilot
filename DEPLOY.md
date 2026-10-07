@@ -5,7 +5,7 @@ the shared host **Traefik** (repo `ai-devops/hetzner-api-server`).
 
 ## How it works
 
-- **`Dockerfile`** — multi-stage Next.js **standalone** production image (non-root, `node:20-alpine`,
+- **`Dockerfile`** — multi-stage Next.js **standalone** production image (non-root, `node:24.21.0-alpine`,
   listens on `:3000`).
 - **`docker-compose.yaml`** — runs the container (`unisafe_prod`) on the external Docker network
   **`hostenv_oracle`** with Traefik labels routing `Host(unisafe.envelop.is)` → port 3000 over

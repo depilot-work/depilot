@@ -1,6 +1,6 @@
-# task_160 — Node 20 → 22 в рантайме прода, `lp-insight` и CI: 20.x не получил июньский и июльский security-релизы
+# task_160 — Node 20 → 24 (задача заводилась как «→ 22», версия выбрана `stack-advisor`) в рантайме прода, `lp-insight` и CI: 20.x не получил июньский и июльский security-релизы
 
-**Статус:** open · **Severity:** S3 · **Источник:** дежурный, monthly 2026-10-01 (срез «инфраструктура и деплой») —
+**Статус:** done · **Severity:** S3 · **Источник:** дежурный, monthly 2026-10-01 (срез «инфраструктура и деплой») —
 `qa-workspace/quality/findings/2026-10-01-prod-runtime-on-eol-node-missed-two-security-releases.md`
 
 ## Симптом
@@ -77,3 +77,30 @@ HTTP/2, permission model и `node:sqlite` нас не касаются.
 3. `/api/health` → `ok`, 21 из 21, `version` нового коммита; `https://unisafe.envelop.is/healthz` → `ok:true`.
 4. `git grep -nE 'node:20|"node20"' -- Dockerfile insight/ .gitlab-ci.yml` → пусто. `mcp/build.mjs` остаётся на
    `node20` намеренно (п.5).
+
+## Решение (2026-10-07)
+
+**Версия — Node 24, не 22** (п.0, `stack-advisor`): у 22 конец поддержки 2027-04-30 — меньше семи месяцев,
+задачу пришлось бы повторять весной; у 24 — 2028-04-30. Security-релизы июня и июля вышли для обеих веток,
+нативных модулей с привязкой к ABI в дереве нет (`better-sqlite3` нет; `keccak`, `bufferutil`, `sharp` — N-API).
+
+**Тег закреплён полностью — `node:24.21.0-alpine`** (последний 24.x, 2026-09-07, включает security-релизы
+24.17.0 и 24.18.1). Раннер — shell, образы кэшируются на боксе, а `docker compose up --build` идёт без `--pull`:
+плавающий `node:24-alpine` остался бы на первом скачанном патче навсегда. Явный тег виден в ревью и
+поднимается коммитом — следить по `nodejs.org/dist/index.json`.
+
+* `Dockerfile`, `insight/Dockerfile` (оба `FROM`), `.gitlab-ci.yml` (`test`, `mcp-publish`, `pages`) —
+  `node:24.21.0-alpine`; `.nvmrc` → `24`; `engines.node` корня и `insight` → `>=24` (и в lockfile-ах);
+  `insight/build.mjs` → `target: "node24"`; README/DEPLOY.
+* `mcp/` — без изменений (п.5): `engines >=20.9`, `target: "node20"`. Отдельной джобы на Node 20 нет:
+  синтаксис держит esbuild-target, а 20 сам EOL.
+* `docs/audit-2026-08.md` §3.4 — done.
+* Два теста полного перебора PoolKey (`exploreGateway.test`, `pools.test`, ~14k keccak): без покрытия 0.6 с
+  на 20 и на 24 одинаково, под v8-покрытием 1.7 с на 20 и **5.1 с на 24** — V8 13.6 тяжелее инструментирует
+  горячий цикл, дефолтный таймаут vitest 5 с. Им дан `timeout: 20_000` с комментарием; на рантайм не влияет.
+* Локально на `v24.21.0`: `npm ci` ×3, `audit-gate`, `lint`, `typecheck`, `coverage` (1814/1814, 96.05 %),
+  `build`, `mcp` typecheck/selftest/check:skill/build, `insight` typecheck/build — зелёные. Оба Docker-образа
+  собраны, `node -v` → `v24.21.0`, `pg` в `insight` загружается, образ приложения отдаёт `/`, `/app`.
+* Проверка на проде (п.2–3) — после деплоя, в отчёте мержа.
+* Дефолт nvm на хосте оставлен 20 (на нём другие проекты); 24 поставлен рядом.
+

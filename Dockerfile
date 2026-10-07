@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Next.js production image — multi-stage standalone build (best practice).
 
-FROM node:20-alpine AS base
+FROM node:24.21.0-alpine AS base
 RUN apk add --no-cache libc6-compat
 ENV NEXT_TELEMETRY_DISABLED=1
 
