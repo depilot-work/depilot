@@ -50,9 +50,15 @@ export type DiscoveryResult = {
    * route's `updatedAt` is when WE took the snapshot; this is when the DATA was true (task_121).
    */
   indexedAt?: number;
+  /**
+   * Set when the subgraph shelf went out without its gateway backfill because the gateway did not
+   * answer in time — the reason, shaped like a probe's `detail`. The route then carries the backfilled
+   * rows of its last good snapshot over (task_157). Off the wire, like `probes`.
+   */
+  backfillFailed?: string;
 };
 
-const DEFAULT_FIRST = 50;
+export const DEFAULT_FIRST = 50;
 const DEFAULT_MIN_TVL_USD = 1_000;
 
 // MAX_LP_FEE lives in pools.ts since task_126 — the subgraph query filters on it too.
@@ -88,12 +94,13 @@ export async function discoverPools(
   const stableOnly = opts.stableOnly ?? true;
   const gatewayAvailable = GATEWAY_CHAINS.has(chainId);
   const probes: DiscoveryProbeOutcome[] = [];
-  const result = (source: DiscoverySource, pools: PoolCandidate[], indexedAt?: number): DiscoveryResult => ({
+  const result = (source: DiscoverySource, pools: PoolCandidate[], indexedAt?: number, backfillFailed?: string): DiscoveryResult => ({
     source,
     pools,
     tried: probes.map((p) => p.source),
     probes,
     ...(indexedAt !== undefined ? { indexedAt } : {}),
+    ...(backfillFailed !== undefined ? { backfillFailed } : {}),
   });
 
   // One upstream, timed and judged. Throws exactly what the upstream threw, after recording it — the
@@ -116,6 +123,7 @@ export async function discoverPools(
   if (v4SubgraphUrl(chainId)) {
     try {
       let indexedAt: number | undefined;
+      let backfillFailed: string | undefined;
       const pools = await probe("subgraph", async () => {
         // Started together: the price map is needed once the rows are in, the gateway list only for
         // the backfill. The empty catches only mark them handled for the case where the subgraph
@@ -126,12 +134,13 @@ export async function discoverPools(
         gateway?.catch(() => {});
         const r = await fetchHooklessPoolsIndexed(chainId, { stableOnly, first, minTvlUsd, prices });
         indexedAt = r.indexedAt;
-        const backfill = await negativeTvlBackfill(chainId, r.pools, r.rejected, gateway, { minTvlUsd, stableOnly });
+        const { pools: backfill, failed } = await negativeTvlBackfill(chainId, r.pools, r.rejected, gateway, { minTvlUsd, stableOnly });
+        backfillFailed = failed;
         const pools = [...r.pools, ...backfill].sort((a, b) => (b.tvlUsd ?? 0) - (a.tvlUsd ?? 0)).slice(0, first);
         logTvlRejected(chainId, r.rejected, backfill, pools.length);
         return pools;
       });
-      if (pools.length > 0 || !gatewayAvailable) return result("subgraph", pools, indexedAt);
+      if (pools.length > 0 || !gatewayAvailable) return result("subgraph", pools, indexedAt, backfillFailed);
     } catch (e) {
       if (!gatewayAvailable) throw e; // no fallback source for this chain
     }
@@ -169,7 +178,8 @@ function withinBudget<T>(p: Promise<T>, ms: number): Promise<T> {
  * rejects them, and the negative ones below the window are never even read (the index orders them
  * last), so they are asked about by id: every gateway pool missing from the shelf. The gateway row
  * carries its own TVL and a key verified against the poolId (task_105) — the same row the fallback
- * would show. On any failure the shelf goes without them; `discovery.tvl.rejected` still names them.
+ * would show. On any failure the shelf goes without them and `failed` says why; `discovery.tvl.rejected`
+ * still names them, and the route carries the last snapshot's backfilled rows over (task_157).
  */
 async function negativeTvlBackfill(
   chainId: number,
@@ -177,8 +187,8 @@ async function negativeTvlBackfill(
   rejected: TvlRejection[],
   gateway: Promise<GatewayPoolStat[]> | undefined,
   opts: { minTvlUsd: number; stableOnly: boolean },
-): Promise<PoolCandidate[]> {
-  if (!gateway) return [];
+): Promise<{ pools: PoolCandidate[]; failed?: string }> {
+  if (!gateway) return { pools: [] };
   const lc = (id: string | undefined) => (id ?? "").toLowerCase();
   const onShelf = new Set(shelf.map((p) => lc(p.poolId)));
   const judged = new Map(rejected.map((r) => [lc(r.poolId), r.reason]));
@@ -190,20 +200,43 @@ async function negativeTvlBackfill(
       .map((p) => lc(p.id));
     const negative = await fetchNegativeTvlPoolIds(chainId, ids.filter((id) => !judged.has(id)));
     const wanted = new Set(ids.filter((id) => judged.get(id) === "negative" || negative.has(id)));
-    if (wanted.size === 0) return [];
-    return gatewayCandidates(chainId, stats, { ...opts, onlyIds: wanted });
+    if (wanted.size === 0) return { pools: [] };
+    return { pools: await gatewayCandidates(chainId, stats, { ...opts, onlyIds: wanted }) };
   } catch (e) {
+    const failed = probeErrorDetail(e);
     console.warn(
       JSON.stringify({
         evt: "discovery.tvl.backfill.failed",
         t: Date.now(),
         chainId,
-        reason: probeErrorDetail(e),
+        reason: failed,
         version: process.env.APP_COMMIT || "dev",
       }),
     );
-    return [];
+    return { pools: [], failed };
   }
+}
+
+/**
+ * The shelf of a cycle whose backfill failed, with the backfilled rows of the last good snapshot put
+ * back (task_157). On Ethereum 7 of the 9 stable rows are backfill: one gateway timeout used to cache a
+ * 2-row shelf for the whole hour and overwrite the cushion with it. Only rows the previous snapshot
+ * got from the gateway on a SUBGRAPH shelf are carried — a whole gateway-fallback shelf is a different
+ * answer, not a backfill — and only pools this shelf does not already hold. Their TVL is a cycle old,
+ * which is better than the pool not being there.
+ */
+export function carryBackfill(
+  pools: PoolCandidate[],
+  previous: { source: DiscoverySource; pools: PoolCandidate[] } | undefined,
+  first: number = DEFAULT_FIRST,
+): { pools: PoolCandidate[]; carried: number } {
+  if (!previous || previous.source !== "subgraph") return { pools, carried: 0 };
+  const lc = (id: string | undefined) => (id ?? "").toLowerCase();
+  const onShelf = new Set(pools.map((p) => lc(p.poolId)));
+  const carried = previous.pools.filter((p) => p.source === "gateway" && p.poolId && !onShelf.has(lc(p.poolId)));
+  if (carried.length === 0) return { pools, carried: 0 };
+  const merged = [...pools, ...carried].sort((a, b) => (b.tvlUsd ?? 0) - (a.tvlUsd ?? 0)).slice(0, first);
+  return { pools: merged, carried: merged.filter((p) => carried.includes(p)).length };
 }
 
 /**

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { discoverPools, MAX_LP_FEE } from "./discover";
+import { carryBackfill, discoverPools, MAX_LP_FEE } from "./discover";
+import type { PoolCandidate } from "./pools";
 import { poolIdOf } from "@/lib/planner/allocate";
 
 // The price map discovery values subgraph rows with (task_126) — /api/prices' cache in production,
@@ -440,6 +441,40 @@ describe("discoverPools values the subgraph shelf itself (task_126)", () => {
     expect(r.pools.map((p) => p.poolId)).toEqual([ETH_LINK]);
     const failed = warn.mock.calls.map((c) => JSON.parse(String(c[0]))).filter((e) => e.evt === "discovery.tvl.backfill.failed");
     expect(failed).toEqual([expect.objectContaining({ chainId: 1, reason: "explore gateway 502" })]);
+    // …and hands the reason to the route, which carries last cycle's backfilled rows over (task_157).
+    expect(r.backfillFailed).toBe("explore gateway 502");
     warn.mockRestore();
+  });
+});
+
+describe("carryBackfill (task_157)", () => {
+  const row = (id: string, tvlUsd: number, source: "subgraph" | "gateway"): PoolCandidate =>
+    ({ poolId: id as `0x${string}`, currency0: USDC, currency1: USDT0, fee: 100, tickSpacing: 1, hooks: USDC, tvlUsd, source }) as PoolCandidate;
+  const sub2 = [row("0x01", 100e6, "subgraph"), row("0x02", 2_783, "subgraph")];
+  const gw = [row("0x10", 50e6, "gateway"), row("0x11", 6.7e6, "gateway"), row("0x12", 4e6, "gateway")];
+
+  it("puts the last subgraph snapshot's gateway rows back, by TVL", () => {
+    const r = carryBackfill(sub2, { source: "subgraph", pools: [...sub2, ...gw] });
+    expect(r.carried).toBe(3);
+    expect(r.pools.map((p) => p.poolId)).toEqual(["0x01", "0x10", "0x11", "0x12", "0x02"]);
+  });
+
+  it("does not duplicate a pool the shelf already holds, nor carry the old subgraph rows", () => {
+    const shelf = [...sub2, row("0x10", 49e6, "subgraph")];
+    const r = carryBackfill(shelf, { source: "subgraph", pools: [row("0x03", 1e6, "subgraph"), ...gw] });
+    expect(r.carried).toBe(2);
+    expect(r.pools.filter((p) => p.poolId === "0x10")).toHaveLength(1);
+    expect(r.pools.some((p) => p.poolId === "0x03")).toBe(false);
+  });
+
+  it("carries nothing without a snapshot, or from a whole gateway-fallback shelf", () => {
+    expect(carryBackfill(sub2, undefined)).toEqual({ pools: sub2, carried: 0 });
+    expect(carryBackfill(sub2, { source: "gateway", pools: gw })).toEqual({ pools: sub2, carried: 0 });
+  });
+
+  it("holds the shelf to `first`", () => {
+    const r = carryBackfill(sub2, { source: "subgraph", pools: gw }, 3);
+    expect(r.pools).toHaveLength(3);
+    expect(r.carried).toBe(2);
   });
 });
