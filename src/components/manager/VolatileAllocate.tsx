@@ -13,8 +13,7 @@ import { usePortfolio } from "@/hooks/usePortfolio";
 import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
 import { usePricesUsd } from "@/hooks/usePricesUsd";
 import { withPoolSpotPrices } from "@/lib/valuation";
-import { useVolatileAllocate } from "@/hooks/useVolatileAllocate";
-import { useOnConfirmed } from "@/hooks/useOnConfirmed";
+import { useVolatileAllocateFlow } from "@/hooks/useVolatileAllocateFlow";
 import { useToast } from "@/components/ui/Toast";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { usePoolAprs } from "@/hooks/usePoolAprs";
@@ -146,9 +145,9 @@ export function VolatileAllocate({
   const plan = deriveVolatileAllocationPlan({ rows, tokens, idle });
   const over = plan.over;
 
-  const tx = useVolatileAllocate(manager, chainId);
-  const { allocate, isPending, isSimulating, isConfirming, isConfirmed, hash, error, reverted, reset } = tx;
-  useOnConfirmed(isConfirmed, () => router.push(base));
+  // Sends the `allocate` analytics event on confirmation, then leaves for the manager page (task_162).
+  const tx = useVolatileAllocateFlow(manager, chainId, () => router.push(base));
+  const { allocate, isPending, isSimulating, isConfirming, hash, error, reverted, reset } = tx;
   const busy = isPending || isConfirming;
   const submittable = plan.legs.length > 0 && over.length === 0 && plan.dupSalts.length === 0 && !busy;
 
@@ -337,7 +336,7 @@ export function VolatileAllocate({
             <div className="num text-[15px] font-semibold">{fmtUsd(plan.totalSwap)}</div>
           </div>
         </div>
-        <button className="btn-accent ml-auto" disabled={!submittable} onClick={() => allocate(plan.legs)}>
+        <button className="btn-accent ml-auto" disabled={!submittable} onClick={() => allocate(plan.legs, plan.totalDeploy)}>
           {isSimulating
             ? "Checking…"
             : isPending
