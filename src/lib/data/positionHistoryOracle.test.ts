@@ -94,6 +94,20 @@ describe("toOraclePositions", () => {
     expect(p.events).toEqual([{ kind: "fees", time: 2, fees0: "1", fees1: "2" }]);
   });
 
+  it("maps a move with its direction, counterpart and liquidity, and drops one without a direction (task_165)", () => {
+    const other = "0x" + "bb".repeat(32);
+    const [p] = toOraclePositions([
+      {
+        ...LIVE,
+        events: [
+          { kind: "move", time: 5, direction: "out", counterpart_salt: other, liquidity: "717932" },
+          { kind: "move", time: 6, counterpart_salt: other },
+        ],
+      },
+    ]);
+    expect(p.events).toEqual([{ kind: "move", time: 5, direction: "out", counterpartSalt: other, liquidity: "717932" }]);
+  });
+
   it("drops rows it cannot map", () => {
     expect(
       toOraclePositions([

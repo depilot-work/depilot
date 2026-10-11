@@ -122,6 +122,52 @@ describe("graph history source", () => {
   });
 });
 
+describe("graph history source — moves (task_165)", () => {
+  it("shows a move on both positions: out with the salt it went to, in with the salt it came from", async () => {
+    const OTHER = "0x" + "bb".repeat(32);
+    const s = graphHistorySource({
+      enabled: true,
+      schemaFor,
+      db: fakeDb({
+        cursor: 487_600_000,
+        deltas: [
+          { salt: SALT, pool_id: POOL, block_number: "486482005", block_timestamp: "1784711609", log_index: 11, liquidity_delta: "717932" },
+          { salt: SALT, pool_id: POOL, block_number: "486700000", block_timestamp: "1784900000", log_index: 2, liquidity_delta: "-717932" },
+          { salt: OTHER, pool_id: POOL, block_number: "486700000", block_timestamp: "1784900000", log_index: 4, liquidity_delta: "700000" },
+        ],
+        events: [
+          { salt: SALT, kind: "move_out", block_number: "486700000", log_index: 6, block_timestamp: "1784900000", fees0: null, fees1: null, tick_lower: null, tick_upper: null, counterpart: OTHER, liquidity: "717932" },
+          { salt: OTHER, kind: "move_in", block_number: "486700000", log_index: 6, block_timestamp: "1784900000", fees0: null, fees1: null, tick_lower: null, tick_upper: null, counterpart: SALT, liquidity: "717932" },
+        ],
+      }),
+    });
+    const { data } = await s.fetch({ chainId: 42161, manager: MANAGER });
+    const from = data.find((p) => p.salt === SALT)!;
+    const to = data.find((p) => p.salt === OTHER)!;
+    expect(from.events.map((e) => e.kind)).toEqual(["open", "move"]);
+    expect(from.events[1]).toMatchObject({ kind: "move", direction: "out", counterpartSalt: OTHER, liquidity: "717932", time: 1784900000 });
+    expect(to.events.map((e) => e.kind)).toEqual(["open", "move"]);
+    expect(to.events[1]).toMatchObject({ direction: "in", counterpartSalt: SALT });
+  });
+
+  it("asks liquidity_moved for both sides of the salt filter", async () => {
+    const seen: string[] = [];
+    const db: Queryer = {
+      async query<R extends object>(text: string) {
+        seen.push(text);
+        if (text.includes("cursors")) return { rows: [{ block_num: 487_600_000 }] as unknown as R[] };
+        if (text.includes("manager_deployed")) return { rows: [{ n: "1" }] as unknown as R[] };
+        return { rows: [] as R[] };
+      },
+    };
+    await graphHistorySource({ enabled: true, schemaFor, db }).fetch({ chainId: 42161, manager: MANAGER, salt: SALT as `0x${string}` });
+    const q = seen.find((t) => t.includes("liquidity_moved"))!;
+    expect(q).toContain("from_salt AS salt");
+    expect(q).toContain("SELECT to_salt, 'move_in', from_salt");
+    expect(q).toMatch(/\) m\s+WHERE manager = \$1 AND salt = \$2/);
+  });
+});
+
 describe("graph operators source", () => {
   it("returns only operators whose last word was allowed, and never reports itself partial", async () => {
     const s = graphOperatorsSource({

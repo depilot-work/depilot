@@ -6,6 +6,7 @@ import { resolve } from "../sources/cascade.js";
 import { graphHistorySource, type HistoryQuery, type Queryer } from "../sources/graphHistory.js";
 import { oracleHistorySource } from "../sources/oracleHistory.js";
 import { chainHistorySource } from "../sources/chainHistory.js";
+import { withEntryFrom } from "../sources/entryFill.js";
 import {
   chainOperatorsSource,
   graphOperatorsSource,
@@ -64,20 +65,22 @@ export function makeReads(opts: {
     return !!code && code !== "0x";
   };
 
+  const oracleHistory = oracleHistorySource({ enabled: config.oracle.enabled, baseUrl: config.oracle.baseUrl });
+  const graphHistory = db
+    ? graphHistorySource({
+        enabled: true,
+        schemaFor,
+        db,
+        maxLagBlocksFor: (chainId) => maxLagBlocks(chainId, config.maxIndexLagSeconds),
+        headFor,
+        hasCode,
+      })
+    : undefined;
+
   const historySources = [
-    ...(db
-      ? [
-          graphHistorySource({
-            enabled: true,
-            schemaFor,
-            db,
-            maxLagBlocksFor: (chainId) => maxLagBlocks(chainId, config.maxIndexLagSeconds),
-            headFor,
-            hasCode,
-          }),
-        ]
-      : []),
-    oracleHistorySource({ enabled: config.oracle.enabled, baseUrl: config.oracle.baseUrl }),
+    // The index has no entry basket; the oracle does, for the same salts (task_165).
+    ...(graphHistory ? [config.oracle.enabled ? withEntryFrom(graphHistory, async (q) => (await oracleHistory.fetch(q)).data) : graphHistory] : []),
+    oracleHistory,
     chainHistorySource({ enabled: config.chainScan, clientFor, fromBlockFor }),
   ];
 

@@ -1,5 +1,5 @@
 import type { OraclePosition } from "@/lib/data/positionHistoryOracle";
-import { fetchPositionHistory, type HistoryClient } from "@/lib/data/positionHistory";
+import { fetchPositionHistory, MAX_CHUNKED_SCAN_BLOCKS, type HistoryClient } from "@/lib/data/positionHistory";
 import { SourceUnavailable, type Source } from "./types.js";
 import type { HistoryQuery } from "./graphHistory.js";
 
@@ -23,6 +23,8 @@ export function chainHistorySource(opts: {
   clientFor: (chainId: number) => HistoryClient | undefined;
   /** Factory deployment block per chain: no position predates it, so the scan can start there. */
   fromBlockFor: (chainId: number) => bigint;
+  /** Override for tests; the default is what a chunked scan can cover. */
+  maxSpanBlocks?: bigint;
 }): Source<HistoryQuery, OraclePosition[]> {
   return {
     name: "chain",
@@ -37,7 +39,21 @@ export function chainHistorySource(opts: {
         throw new SourceUnavailable(`no RPC configured for chain ${q.chainId}`, true);
       }
 
-      const h = await fetchPositionHistory(client, q.manager, q.salt, 0n, opts.fromBlockFor(q.chainId));
+      // Decline up front when the span from the factory cannot fit a chunked scan. It always comes back
+      // `truncated` then: on 2026-10-11 every salt checked on 130, 8453 and 42161 did (67 of 67), each
+      // after up to 200 getLogs calls — the factory sits 2.8 M blocks back on Unichain and 27 M on
+      // Arbitrum, against a 2 M cap. Deterministic: asking again will not make the span shorter.
+      const from = opts.fromBlockFor(q.chainId);
+      const head = await client.getBlockNumber();
+      const span = head - from;
+      if (span > (opts.maxSpanBlocks ?? MAX_CHUNKED_SCAN_BLOCKS)) {
+        throw new SourceUnavailable(
+          `a log scan from the factory spans ${span} blocks on chain ${q.chainId}, more than it can cover`,
+          true,
+        );
+      }
+
+      const h = await fetchPositionHistory(client, q.manager, q.salt, 0n, from);
       if (h.truncated) {
         throw new SourceUnavailable("the log scan was throttled and part of the range was skipped", false);
       }
@@ -57,6 +73,9 @@ export function chainHistorySource(opts: {
           ...(e.fees1 !== undefined ? { fees1: e.fees1.toString() } : {}),
           ...(e.tickLower !== undefined ? { tickLower: e.tickLower } : {}),
           ...(e.tickUpper !== undefined ? { tickUpper: e.tickUpper } : {}),
+          ...(e.direction !== undefined ? { direction: e.direction } : {}),
+          ...(e.counterpartSalt !== undefined ? { counterpartSalt: e.counterpartSalt } : {}),
+          ...(e.kind === "move" && e.liquidity !== undefined ? { liquidity: e.liquidity.toString() } : {}),
         })),
       };
       if (h.entry) {

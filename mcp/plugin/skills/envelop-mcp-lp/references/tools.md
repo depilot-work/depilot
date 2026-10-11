@@ -55,7 +55,7 @@ The hosted tools and their parameters:
 
 | Hosted tool | Params | Returns |
 |---|---|---|
-| `insight/get_position_history` | `chainId`, `manager`, `salt?` | `{ source, indexed_to_block, degraded, positions[] }` — every position of the manager, or one by salt: `openedAt`, `poolId`, `lifetimeFees0/1`, `entryAmount0/1` (absent = unknown, never zero), `events[]` |
+| `insight/get_position_history` | `chainId`, `manager`, `salt?` | `{ source, indexed_to_block, degraded, positions[] }` — every position of the manager, or one by salt: `openedAt`, `poolId`, `lifetimeFees0/1`, `entryAmount0/1` (absent = unknown, never zero), `events[]` (`open`, `fees`, `reinvest`, `recenter`, `move`) |
 | `insight/list_operators` | `chainId`, `manager` | `{ source, indexed_to_block, degraded, operators[], partial }` — `partial: true` only on the scan path, and it means a revoked operator may still be listed |
 | `insight/rank_pools` | `chainId`, `manager` | The manager's own pools by fee APR over the last complete day, best first, plus the ones that could not be scored and why |
 | `insight/suggest_move` | `chainId`, `manager`, `salt`, `minGainPct?` (default 1) | The full ranking, a `hold` verdict with its reason, or the numbers for a move: destination pool, ticks, liquidity |
@@ -63,6 +63,13 @@ The hosted tools and their parameters:
 Every hosted answer carries `source` (`graph` = the index, `oracle` = the Envelop history API, `chain` =
 a log scan) and `indexed_to_block`. An index that has not reached the block you care about has not
 answered about that block; `degraded` lists the sources ahead of the answering one and why each declined.
+
+A `move` event (a `propose_move`, on chain `moveLiquidity`) sits on both positions it touched: `direction: "out"` on the one the
+liquidity left, `"in"` on the one it reached, each with `counterpartSalt` and the `liquidity` moved. A
+position whose last event is a full `out` is empty — do not read its fees as still accruing. On a
+`graph` answer the entry amounts come from the Envelop history API for the same salts; when that is slow
+they are absent, not zero. The log scan declines on chains where the factory is too far back to scan
+(Unichain, Base, Arbitrum) and says so in `degraded`.
 
 `insight/suggest_move` returns **numbers, never calldata**. Feed them to `propose_move` below, which
 re-derives every one of them against chain state and puts them through the policy and the oracle guard.

@@ -496,7 +496,7 @@ export function PositionCard({
 
 type Meta = { symbol: string; decimals: number };
 function historyLabel(
-  e: { kind: string; fees0?: bigint; fees1?: bigint; tickLower?: number; tickUpper?: number },
+  e: { kind: string; fees0?: bigint; fees1?: bigint; tickLower?: number; tickUpper?: number; direction?: "in" | "out"; counterpartSalt?: string },
   t0: Meta,
   t1: Meta,
 ): string {
@@ -509,6 +509,10 @@ function historyLabel(
       return "Reinvested fees";
     case "recenter":
       return `Recentered → ticks ${e.tickLower} … ${e.tickUpper}`;
+    case "move": {
+      const other = e.counterpartSalt ? ` ${e.counterpartSalt.slice(0, 10)}…` : "";
+      return e.direction === "out" ? `Moved out to position${other}` : `Moved in from position${other}`;
+    }
     default:
       return e.kind;
   }

@@ -14,9 +14,20 @@ export const FEES_COLLECTED = parseAbiItem("event FeesCollected(bytes32 indexed 
 export const REINVESTED = parseAbiItem("event Reinvested(bytes32 indexed salt, uint128 addedLiquidity)");
 export const RECENTERED = parseAbiItem("event Recentered(bytes32 indexed salt, int24 newTickLower, int24 newTickUpper, uint128 liquidity)");
 export const ALLOCATED = parseAbiItem("event Allocated(uint256 legs)");
+// VolatileLPManager.moveLiquidity (uniswap-smart-wallet task_051). Two salts, both indexed: the one the
+// liquidity left is topics[1], the one it went to is topics[2] (task_165).
+export const LIQUIDITY_MOVED = parseAbiItem(
+  "event LiquidityMoved(bytes32 indexed fromSalt, bytes32 indexed toSalt, uint128 liquidityPulled)",
+);
 
 const MAX_CHUNKS = 200; // safety cap for the chunked fallback (topic-filtered queries usually skip it)
 const CHUNK = 10_000n;
+/**
+ * The most blocks a scan can cover when the provider refuses the full range and it falls back to
+ * chunks. Past this it comes back `truncated`. Exported so a caller that knows its span up front can
+ * decline instead of spending 200 RPC calls to find out (task_165).
+ */
+export const MAX_CHUNKED_SCAN_BLOCKS = BigInt(MAX_CHUNKS) * CHUNK;
 const MAX_OPEN_TXS = 25; // cap on allocate txs decoded for the entry basket
 
 // Structural client (dodges viem's OP-stack PublicClient generic union, per operators.ts/managers.ts).
@@ -32,7 +43,7 @@ export type HistoryClient = {
 // number. On the scan path below they are always set — it uses `block` to look timestamps up and to
 // order the timeline — so the internal array is typed as ScannedEvent to keep that guarantee local.
 export type HistoryEvent = {
-  kind: "open" | "fees" | "reinvest" | "recenter";
+  kind: "open" | "fees" | "reinvest" | "recenter" | "move";
   block?: bigint;
   time?: number; // unix seconds (block timestamp)
   tx?: Hex;
@@ -43,6 +54,10 @@ export type HistoryEvent = {
   tickLower?: number;
   tickUpper?: number;
   liquidity?: bigint;
+  /** `move` only: whether liquidity left this position (`out`) or arrived in it (`in`). */
+  direction?: "in" | "out";
+  /** `move` only: the salt on the other side of the move. */
+  counterpartSalt?: Hex;
 };
 
 type ScannedEvent = HistoryEvent & { block: bigint };
@@ -126,7 +141,7 @@ function scanAllEvents(client: HistoryClient, manager: Address, from: bigint, la
     (lo, hi) =>
       client.getLogs({
         address: manager,
-        events: [FEES_COLLECTED, REINVESTED, RECENTERED, ALLOCATED],
+        events: [FEES_COLLECTED, REINVESTED, RECENTERED, ALLOCATED, LIQUIDITY_MOVED],
         fromBlock: lo,
         toBlock: hi,
       }),
@@ -190,10 +205,36 @@ export async function fetchPositionHistory(
     });
   }
 
+  // A move names two salts, so it is matched on either side rather than through forSalt. Without it a
+  // position emptied by a move read as alive with its last fees, and one opened by a move had no
+  // beginning (task_165).
+  for (const l of byTopic(LIQUIDITY_MOVED)) {
+    const from = l.topics[1]?.toLowerCase();
+    const to = l.topics[2]?.toLowerCase();
+    if (from !== saltTopic && to !== saltTopic) continue;
+    const d = safeDecode(l, LIQUIDITY_MOVED);
+    if (!d) continue;
+    const a = d.args as { fromSalt: Hex; toSalt: Hex; liquidityPulled: bigint };
+    const out = from === saltTopic;
+    events.push({
+      kind: "move",
+      block: l.blockNumber,
+      tx: l.transactionHash,
+      direction: out ? "out" : "in",
+      counterpartSalt: (out ? a.toSalt : a.fromSalt).toLowerCase() as Hex,
+      liquidity: a.liquidityPulled,
+    });
+  }
+
   // Entry basket: sum the allocate-leg desired amounts for this salt across the position's allocate
   // txs. Allocated carries no salt (the event holds only the leg count), so it is not salt-filtered
   // here — the calldata decode below is what attributes legs to this position.
-  const allocLogs = byTopic(ALLOCATED);
+  // A move INTO this salt opens or tops it up the way an allocate does, with its add leg in the
+  // moveLiquidity calldata, so those transactions join the basket (task_165).
+  const moveInLogs = byTopic(LIQUIDITY_MOVED).filter((l) => l.topics[2]?.toLowerCase() === saltTopic);
+  const allocLogs = [...byTopic(ALLOCATED), ...moveInLogs].sort((a, b) =>
+    a.blockNumber === b.blockNumber ? 0 : a.blockNumber < b.blockNumber ? -1 : 1,
+  );
   const txHashes = [...new Set(allocLogs.map((l) => l.transactionHash))].slice(0, MAX_OPEN_TXS);
   if (allocLogs.length > MAX_OPEN_TXS) truncated = true;
   // Up to MAX_OPEN_TXS (25) receipts with no data dependency between them — fetch concurrently, then
@@ -232,7 +273,11 @@ export async function fetchPositionHistory(
     times.set(b, Number(timestamp));
   });
   events.forEach((e) => (e.time = times.get(e.block.toString())));
-  events.sort((a, b) => (a.block === b.block ? 0 : a.block < b.block ? -1 : 1));
+  // Within one block the opening marker goes first: a move-in opens the position in the same
+  // transaction that the move itself is logged in.
+  events.sort((a, b) =>
+    a.block === b.block ? (a.kind === "open" ? -1 : b.kind === "open" ? 1 : 0) : a.block < b.block ? -1 : 1,
+  );
 
   return { events, entry, lifetimeFees0, lifetimeFees1, truncated };
 }
@@ -262,9 +307,14 @@ type DecodedLeg = { salt: Hex; amount0Desired: bigint; amount1Desired: bigint };
 function decodeAllocateLegs(input: Hex): DecodedLeg[] {
   try {
     const { functionName, args } = decodeFunctionData({ abi: VolatileLPManagerAbi, data: input });
-    if (functionName !== "allocate") return [];
-    const legs = args?.[0] as readonly DecodedLeg[] | undefined;
-    return legs ? legs.map((l) => ({ salt: l.salt, amount0Desired: l.amount0Desired, amount1Desired: l.amount1Desired })) : [];
+    // moveLiquidity(fromSalt, liquidity, add): its third argument is one allocate leg.
+    const legs =
+      functionName === "allocate"
+        ? (args?.[0] as readonly DecodedLeg[] | undefined)
+        : functionName === "moveLiquidity"
+          ? ([args?.[2]] as readonly DecodedLeg[])
+          : undefined;
+    return legs ? legs.filter(Boolean).map((l) => ({ salt: l.salt, amount0Desired: l.amount0Desired, amount1Desired: l.amount1Desired })) : [];
   } catch {
     return [];
   }

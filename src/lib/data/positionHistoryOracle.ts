@@ -23,13 +23,19 @@ const MAX_PAGES = 5;
 
 /** One event on a position's timeline. Amounts are base-unit decimal strings. */
 export type OracleHistoryEvent = {
-  kind: "open" | "fees" | "reinvest" | "recenter";
-  /** Unix seconds. Absent where the oracle has no block-time feed for the chain (only 1 and 42161 do). */
+  kind: "open" | "fees" | "reinvest" | "recenter" | "move";
+  /** Unix seconds. Absent where the oracle has no block-time feed for the chain (1, 42161, and since 2026-10-11 130 and 8453 have one). */
   time?: number;
   fees0?: string;
   fees1?: string;
   tickLower?: number;
   tickUpper?: number;
+  /** `move` only (task_165): liquidity left this position (`out`) or arrived in it (`in`). */
+  direction?: "in" | "out";
+  /** `move` only: the salt on the other side. */
+  counterpartSalt?: Hex;
+  /** `move` only: the liquidity moved, base-10 string (uint128). */
+  liquidity?: string;
 };
 
 /** One position (one salt) with its whole history. */
@@ -110,7 +116,7 @@ export async function fetchManagerHistory(
   return out;
 }
 
-const KINDS = new Set(["open", "fees", "reinvest", "recenter"]);
+const KINDS = new Set(["open", "fees", "reinvest", "recenter", "move"]);
 // Plain base-10 digits only: no 0x, no sign, no exponent, no decimal point. This is the guard in
 // front of every BigInt() downstream.
 const DECIMAL = /^\d+$/;
@@ -194,6 +200,14 @@ function toHistoryEvents(json: unknown): OracleHistoryEvent[] {
       const tickUpper = int(row.tick_upper);
       if (tickLower !== undefined) event.tickLower = tickLower;
       if (tickUpper !== undefined) event.tickUpper = tickUpper;
+    } else if (kind === "move") {
+      // A move with no direction says nothing usable about this position: skipped, like an unknown kind.
+      if (row.direction !== "in" && row.direction !== "out") continue;
+      event.direction = row.direction;
+      const counterpart = hex32(row.counterpart_salt);
+      if (counterpart !== undefined) event.counterpartSalt = counterpart;
+      const liquidity = amount(row.liquidity);
+      if (liquidity !== undefined) event.liquidity = liquidity;
     }
 
     out.push(event);
