@@ -298,6 +298,21 @@ const SUBGRAPH_PROBE_QUERY =
   "{ _meta { block { number timestamp } } pools(first: 1) { id poolDayData(first: 1) { feesUSD } } }";
 
 /**
+ * Asked alongside, because a gateway whose every indexer refuses attestation answers the entity
+ * query only after trying each of them in turn: 15.6–15.8 s on Ethereum on 2026-10-10, against a 4 s
+ * budget. For three days `subgraph:1` read `TimeoutError` — the same words as a slow indexer — and
+ * held every `/api/health` for the full 4 s (Cloudflare origin p95 ≈ 4 040 ms), while `_meta` alone
+ * said what was wrong in 0.15 s (hygiene п.38, task_167).
+ */
+const SUBGRAPH_META_QUERY = "{ _meta { hasIndexingErrors block { number } } }";
+/**
+ * How long the entity query still gets once `_meta` has said `hasIndexingErrors`. A subgraph can carry
+ * non-fatal indexing errors and serve entities perfectly well; such an answer arrives in well under a
+ * second, so this keeps that case green without making the broken case wait out the whole budget.
+ */
+const INDEXING_ERRORS_GRACE_MS = 1_000;
+
+/**
  * How far behind the chain an index may be before the probe calls it red (seconds).
  *
  * An indexer that has stopped answers fast and without errors, and passes every check above: the
@@ -320,14 +335,39 @@ export async function probeSubgraph(chainId: number, opts: ProbeOptions = {}): P
     const url = v4SubgraphUrl(chainId, env.THEGRAPH_API_KEY);
     if (!url) return { ok: false, detail: "no subgraph url" };
 
-    let res: Response;
-    try {
-      res = await fetchImpl(url, {
+    const post = (query: string, signal: AbortSignal) =>
+      fetchImpl(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ query: SUBGRAPH_PROBE_QUERY }),
-        signal: AbortSignal.timeout(timeoutMs),
+        body: JSON.stringify({ query }),
+        signal,
       });
+    // Both at once: the cheap question cannot slow the real one down, only cut it short.
+    const meta = post(SUBGRAPH_META_QUERY, AbortSignal.timeout(timeoutMs))
+      .then(async (r) => (r.ok ? ((await r.json()) as { data?: { _meta?: { hasIndexingErrors?: boolean; block?: { number?: number } } } }) : undefined))
+      .catch(() => undefined);
+    const cut = new AbortController();
+    const entity = post(SUBGRAPH_PROBE_QUERY, AbortSignal.any([AbortSignal.timeout(timeoutMs), cut.signal]));
+    entity.catch(() => {});
+
+    const m = (await meta)?.data?._meta;
+    if (m?.hasIndexingErrors === true) {
+      const quick = await Promise.race([
+        entity.then(
+          (r) => r,
+          () => undefined,
+        ),
+        new Promise<undefined>((r) => setTimeout(r, INDEXING_ERRORS_GRACE_MS)),
+      ]);
+      if (!quick) {
+        cut.abort();
+        return { ok: false, detail: `indexing errors, indexed to block ${m.block?.number ?? "?"}` };
+      }
+    }
+
+    let res: Response;
+    try {
+      res = await entity;
     } catch (e) {
       // The probe's budget (4 s) is shorter than the gateway's `bad indexers` answer (9–11 s), so for
       // five days it said `TimeoutError` while the pool page, a second later, got the real reason.

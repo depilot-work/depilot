@@ -330,6 +330,46 @@ describe("probeSubgraph", () => {
     expect(sent).toContain("_meta");
   });
 
+  // task_167: Ethereum 2026-10-09…11 — every indexer refused attestation, the entity query took 15.6 s
+  // against a 4 s budget, and the probe said `TimeoutError` while `_meta` knew better in 0.15 s.
+  const byQuery = (meta: unknown, entity: () => Promise<Response>) =>
+    vi.fn(async (_url: string | URL | Request, init?: RequestInit) =>
+      String(init?.body ?? "").includes("hasIndexingErrors") ? jsonResponse(meta) : entity(),
+    );
+  const never = (init?: RequestInit) =>
+    new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+
+  it("names indexing errors instead of waiting out the budget for a TimeoutError", async () => {
+    let entitySignal: AbortSignal | undefined;
+    const fetchImpl = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      if (String(init?.body ?? "").includes("hasIndexingErrors")) {
+        return jsonResponse({ data: { _meta: { hasIndexingErrors: true, block: { number: 26167738 } } } });
+      }
+      entitySignal = init?.signal ?? undefined;
+      return never(init);
+    });
+    const started = Date.now();
+    const out = await probeSubgraph(PROBED, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      env: { THEGRAPH_API_KEY: "deadbeef" },
+      timeoutMs: 4_000,
+    });
+    expect(out).toMatchObject({ ok: false, detail: "indexing errors, indexed to block 26167738" });
+    expect(Date.now() - started).toBeLessThan(2_500);
+    expect(entitySignal?.aborted).toBe(true); // the hanging request is let go, not left running
+  });
+
+  it("stays green when the subgraph has non-fatal indexing errors but serves entities", async () => {
+    const fetchImpl = byQuery({ data: { _meta: { hasIndexingErrors: true, block: { number: 9 } } } }, async () =>
+      jsonResponse({ data: { _meta: { block: { number: 9 } }, pools: [] } }),
+    );
+    const out = await probeSubgraph(PROBED, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      env: { THEGRAPH_API_KEY: "deadbeef" },
+    });
+    expect(out).toMatchObject({ ok: true, detail: "indexed to block 9" });
+  });
+
   it("stays green on an empty subgraph: no pools is a state of the data, not a failure of the source", async () => {
     const fetchImpl = vi.fn(async () => jsonResponse({ data: { _meta: { block: { number: 7 } }, pools: [] } }));
     const out = await probeSubgraph(PROBED, {
