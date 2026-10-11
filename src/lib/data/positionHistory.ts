@@ -17,6 +17,12 @@ export const ALLOCATED = parseAbiItem("event Allocated(uint256 legs)");
 
 const MAX_CHUNKS = 200; // safety cap for the chunked fallback (topic-filtered queries usually skip it)
 const CHUNK = 10_000n;
+/**
+ * The most blocks a scan can cover when the provider refuses the full range and it falls back to
+ * chunks. Past this it comes back `truncated`. Exported so a caller that knows its span up front can
+ * decline instead of spending 200 RPC calls to find out (task_165).
+ */
+export const MAX_CHUNKED_SCAN_BLOCKS = BigInt(MAX_CHUNKS) * CHUNK;
 const MAX_OPEN_TXS = 25; // cap on allocate txs decoded for the entry basket
 
 // Structural client (dodges viem's OP-stack PublicClient generic union, per operators.ts/managers.ts).
