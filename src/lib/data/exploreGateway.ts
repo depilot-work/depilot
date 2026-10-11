@@ -7,7 +7,7 @@ import {
 } from "@config/discovery";
 import { stablecoinsFor } from "@config/stablecoins";
 import { feeAprPct, isV4PoolId, looksStable, type PoolCandidate } from "./pools";
-import { ZERO_HOOKS, resolvePoolKeyParams } from "./poolKey";
+import { ZERO_HOOKS, resolvePoolKeyParams, yieldToLoop } from "./poolKey";
 
 export { resolvePoolKeyParams } from "./poolKey";
 
@@ -66,11 +66,11 @@ export async function fetchGatewayPoolStats(chainId: number): Promise<GatewayPoo
 /// {@link fetchGatewayPools}. `onlyIds` (lowercase poolIds) limits the work to those pools: key
 /// recovery is ~180 keccaks a pool and blocks the event loop for seconds on a whole chain, which the
 /// subgraph shelf's negative-TVL backfill (task_126), needing a handful of rows, must not pay.
-export function gatewayCandidates(
+export async function gatewayCandidates(
   chainId: number,
   pools: GatewayPoolStat[],
   opts: { first?: number; minTvlUsd?: number; stableOnly?: boolean; onlyIds?: ReadonlySet<string> } = {},
-): PoolCandidate[] {
+): Promise<PoolCandidate[]> {
   const allow = stablecoinsFor(chainId);
   const allowSet = allow ? new Set(allow.map((a) => a.toLowerCase())) : null;
   const minTvl = opts.minTvlUsd ?? 0;
@@ -109,6 +109,7 @@ export function gatewayCandidates(
         [d0, d1] = [d1, d0];
       }
       const gatewayFee = Number(p.feeTier ?? 0);
+      await yieldToLoop();
       const key = resolvePoolKeyParams(p.id, c0, c1, gatewayFee);
       if (!key) continue; // no hooks=0 poolId match → hooked or exotic spacing; not usable
       const tvl = p.totalLiquidity?.value;
@@ -296,6 +297,7 @@ export async function fetchTopV4Pools(
         [s0, s1] = [s1, s0];
         [d0, d1] = [d1, d0];
       }
+      await yieldToLoop();
       const key = resolvePoolKeyParams(poolId, c0, c1, Number(p.feeTier ?? 0));
       if (!key) continue; // no hooks=0 poolId match → hooked or exotic spacing; not usable
       out.push({

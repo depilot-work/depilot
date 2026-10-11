@@ -59,6 +59,44 @@ export function resolvePoolKeyParams(
   currency1: Address,
   gatewayFee: number,
 ): { fee: number; tickSpacing: number } | null {
+  const memoKey = `${poolId.toLowerCase()}|${currency0.toLowerCase()}|${currency1.toLowerCase()}|${gatewayFee}`;
+  const known = resolved.get(memoKey);
+  if (known !== undefined) return known;
+  const answer = sweep(poolId, currency0, currency1, gatewayFee);
+  if (resolved.size >= RESOLVED_MAX) resolved.clear();
+  resolved.set(memoKey, answer);
+  return answer;
+}
+
+/**
+ * Answers of {@link resolvePoolKeyParams}, misses included, for the life of the process (task_166).
+ *
+ * A poolId has exactly one preimage, so for the same inputs the answer can never change — and the
+ * sweep is synchronous keccak, up to ~16k hashes for a row that does not reproduce. Every discovery
+ * cycle re-ran it for the same Arbitrum and Base rows: on 2026-10-11, eight shelves revalidating
+ * together stopped the event loop for 4.1–4.3 s per round, which fired every timer in the process that
+ * late — the subgraph window budget among them (`ms` 22 644 against a 10 000 budget, task_164). Now the
+ * sweep runs once per pool per process. `gatewayFee` is part of the key because it decides the bands
+ * searched, and so whether a miss is final.
+ */
+const resolved = new Map<string, { fee: number; tickSpacing: number } | null>();
+/** A few thousand distinct pools exist across the four chains; this only bounds a pathological feed. */
+const RESOLVED_MAX = 50_000;
+
+/**
+ * Hand the event loop back between rows of a sweep. The memo makes every cycle after the first free,
+ * but the first one after a start still hashes every new row: 13.3 s of blocked loop on 2026-10-11 with
+ * eight shelves cold. Yielding per row bounds a stall to the slowest single row (~0.5 s for a full miss)
+ * instead of the sum of all of them, so timers and requests get in between (task_166).
+ */
+export const yieldToLoop = (): Promise<void> => new Promise((r) => setImmediate(r));
+
+function sweep(
+  poolId: string,
+  currency0: Address,
+  currency1: Address,
+  gatewayFee: number,
+): { fee: number; tickSpacing: number } | null {
   const target = poolId.toLowerCase();
   const idOf = (fee: number, ts: number) =>
     keccak256(encodeAbiParameters(POOL_KEY_ABI, [currency0, currency1, fee, ts, ZERO_HOOKS])).toLowerCase();
