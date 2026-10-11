@@ -4,6 +4,7 @@ import { VolatileLPManagerAbi } from "@abi/index";
 import {
   ALLOCATED,
   FEES_COLLECTED,
+  LIQUIDITY_MOVED,
   RECENTERED,
   REINVESTED,
   fetchPositionHistory,
@@ -42,6 +43,13 @@ const recenterLog = (salt: Hex, lower: number, upper: number, blockNumber: bigin
   data: encodeAbiParameters([{ type: "int24" }, { type: "int24" }, { type: "uint128" }], [lower, upper, 5n]),
   blockNumber,
   transactionHash: TX,
+});
+
+const movedLog = (fromSalt: Hex, toSalt: Hex, liquidityPulled: bigint, blockNumber: bigint, transactionHash: Hex = TX): Log => ({
+  topics: encodeEventTopics({ abi: [LIQUIDITY_MOVED], args: { fromSalt, toSalt } }) as Hex[],
+  data: encodeAbiParameters([{ type: "uint128" }], [liquidityPulled]),
+  blockNumber,
+  transactionHash,
 });
 
 const allocatedLog = (blockNumber: bigint, transactionHash: Hex = TX): Log => ({
@@ -133,6 +141,36 @@ describe("fetchPositionHistory — the on-chain fallback", () => {
     expect(h.entry).toEqual({ amount0: 7_274n, amount1: 4_758_831n, block: 9n });
     expect(h.events.map((e) => e.kind)).toEqual(["open", "fees", "reinvest", "recenter"]);
     expect(h.truncated).toBe(false);
+  });
+
+  it("shows a move on both sides, and counts a move-in leg as the opening basket (task_165)", async () => {
+    const moveTx = "0xbb".padEnd(66, "0") as Hex;
+    const leg = {
+      poolId: ("0x" + "22".repeat(32)) as Hex,
+      salt: OTHER_SALT,
+      tickLower: -60,
+      tickUpper: 60,
+      zeroForOne: true,
+      swapAmountIn: 0n,
+      swapPriceLimit: 0n,
+      minAmountOut: 0n,
+      amount0Desired: 3_000n,
+      amount1Desired: 4_000n,
+      minLiquidity: 0n,
+    };
+    const calldata = encodeFunctionData({ abi: VolatileLPManagerAbi, functionName: "moveLiquidity", args: [SALT, 5n, leg] });
+    const logs = [movedLog(SALT, OTHER_SALT, 5n, 20n, moveTx)];
+
+    const from = (await run({ logs, calldata }, SALT)).h;
+    expect(from.events).toEqual([
+      expect.objectContaining({ kind: "move", direction: "out", counterpartSalt: OTHER_SALT.toLowerCase(), liquidity: 5n }),
+    ]);
+    expect(from.entry).toBeUndefined(); // the leg belongs to the destination, not to this salt
+
+    const to = (await run({ logs, calldata }, OTHER_SALT)).h;
+    expect(to.events.map((e) => e.kind)).toEqual(["open", "move"]);
+    expect(to.events[1]).toMatchObject({ direction: "in", counterpartSalt: SALT.toLowerCase() });
+    expect(to.entry).toEqual({ amount0: 3_000n, amount1: 4_000n, block: 20n });
   });
 
   it("keeps Allocated, which carries no salt", async () => {

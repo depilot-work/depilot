@@ -128,6 +128,9 @@ function toHistoryEvent(e: OracleHistoryEvent): HistoryEvent {
   if (e.fees1 !== undefined) out.fees1 = BigInt(e.fees1);
   if (e.tickLower !== undefined) out.tickLower = e.tickLower;
   if (e.tickUpper !== undefined) out.tickUpper = e.tickUpper;
+  if (e.direction !== undefined) out.direction = e.direction;
+  if (e.counterpartSalt !== undefined) out.counterpartSalt = e.counterpartSalt;
+  if (e.liquidity !== undefined) out.liquidity = BigInt(e.liquidity);
   return out;
 }
 

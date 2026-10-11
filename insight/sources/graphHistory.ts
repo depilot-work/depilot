@@ -34,7 +34,7 @@ type DeltaRow = {
 
 type EventRow = {
   salt: string;
-  kind: "fees" | "reinvest" | "recenter";
+  kind: "fees" | "reinvest" | "recenter" | "move_in" | "move_out";
   block_number: string;
   log_index: number;
   block_timestamp: string;
@@ -42,6 +42,9 @@ type EventRow = {
   fees1: string | null;
   tick_lower: number | null;
   tick_upper: number | null;
+  /** move rows only: the salt on the other side, and the liquidity moved. */
+  counterpart: string | null;
+  liquidity: string | null;
 };
 
 export function graphHistorySource(opts: {
@@ -155,16 +158,29 @@ export function graphHistorySource(opts: {
       // is the only total order there is.
       const events = await opts.db.query<EventRow>(
         `SELECT salt, 'fees' AS kind, block_number, log_index, block_timestamp, fees0, fees1,
-                NULL::int AS tick_lower, NULL::int AS tick_upper
+                NULL::int AS tick_lower, NULL::int AS tick_upper,
+                NULL::varchar AS counterpart, NULL::numeric AS liquidity
            FROM ${schema}.fees_collected WHERE manager = $1${saltClause}
           UNION ALL
          SELECT salt, 'reinvest' AS kind, block_number, log_index, block_timestamp,
-                NULL, NULL, NULL::int, NULL::int
+                NULL, NULL, NULL::int, NULL::int, NULL, NULL
            FROM ${schema}.reinvested WHERE manager = $1${saltClause}
           UNION ALL
          SELECT salt, 'recenter' AS kind, block_number, log_index, block_timestamp,
-                NULL, NULL, new_tick_lower, new_tick_upper
+                NULL, NULL, new_tick_lower, new_tick_upper, NULL, NULL
            FROM ${schema}.recentered WHERE manager = $1${saltClause}
+          UNION ALL
+         -- One LiquidityMoved, two rows: the position it left and the one it reached (task_165).
+         SELECT salt, kind, block_number, log_index, block_timestamp,
+                NULL, NULL, NULL::int, NULL::int, counterpart, liquidity_pulled
+           FROM (SELECT from_salt AS salt, 'move_out' AS kind, to_salt AS counterpart,
+                        block_number, log_index, block_timestamp, liquidity_pulled, manager
+                   FROM ${schema}.liquidity_moved
+                 UNION ALL
+                 SELECT to_salt, 'move_in', from_salt,
+                        block_number, log_index, block_timestamp, liquidity_pulled, manager
+                   FROM ${schema}.liquidity_moved) m
+          WHERE manager = $1${saltClause}
           ORDER BY block_number, log_index`,
         params,
       );
@@ -220,7 +236,14 @@ function assemble(q: HistoryQuery, deltas: DeltaRow[], events: EventRow[]): Orac
   for (const e of events) {
     const p = bySalt.get(e.salt);
     if (!p) continue; // an event for a salt with no position rows: nothing to attach it to
-    const ev: OracleHistoryEvent = { kind: e.kind, time: Number(e.block_timestamp) };
+    const move = e.kind === "move_in" || e.kind === "move_out";
+    const kind: OracleHistoryEvent["kind"] = e.kind === "move_in" || e.kind === "move_out" ? "move" : e.kind;
+    const ev: OracleHistoryEvent = { kind, time: Number(e.block_timestamp) };
+    if (move) {
+      ev.direction = e.kind === "move_out" ? "out" : "in";
+      if (e.counterpart !== null) ev.counterpartSalt = e.counterpart as Hex;
+      if (e.liquidity !== null) ev.liquidity = String(e.liquidity);
+    }
     if (e.kind === "fees") {
       ev.fees0 = e.fees0 ?? "0";
       ev.fees1 = e.fees1 ?? "0";

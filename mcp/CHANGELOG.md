@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — skill 4.3.8
+
+- Skill: `insight/get_position_history` documents the `move` event (both positions of a `moveLiquidity`,
+  `direction` in/out, `counterpartSalt`, `liquidity`), entry amounts on index answers, and the log scan
+  declining on Unichain, Base and Arbitrum (stablelp-ui task_165).
+
 ## 1.4.0 — reverts named, execute answers what it knows, operator guards shared with the app
 
 - `execute_*` on an unknown id answers `intent_not_found`, as documented, instead of `internal_error`.

@@ -73,6 +73,9 @@ export function chainHistorySource(opts: {
           ...(e.fees1 !== undefined ? { fees1: e.fees1.toString() } : {}),
           ...(e.tickLower !== undefined ? { tickLower: e.tickLower } : {}),
           ...(e.tickUpper !== undefined ? { tickUpper: e.tickUpper } : {}),
+          ...(e.direction !== undefined ? { direction: e.direction } : {}),
+          ...(e.counterpartSalt !== undefined ? { counterpartSalt: e.counterpartSalt } : {}),
+          ...(e.kind === "move" && e.liquidity !== undefined ? { liquidity: e.liquidity.toString() } : {}),
         })),
       };
       if (h.entry) {
