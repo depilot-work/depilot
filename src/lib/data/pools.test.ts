@@ -442,12 +442,12 @@ describe("fetchHooklessPools", () => {
   });
 
   // task_158: Base's indexer answers any stable window in 4.5–11 s; the window gets ten seconds there.
-  it("gives the window query a per-chain budget: ten seconds on Base, five elsewhere", async () => {
+  it("gives the window query a per-chain budget: fifteen seconds on Base, five elsewhere", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     const timeout = vi.spyOn(AbortSignal, "timeout");
     mockFetch({ data: { _meta: { block: { number: 1, timestamp: 1789811383 } }, pools: [] } });
     await fetchHooklessPoolsIndexed(8453, { stableOnly: true, prices: PRICES });
-    expect(timeout).toHaveBeenLastCalledWith(10_000);
+    expect(timeout).toHaveBeenLastCalledWith(15_000);
     await fetchHooklessPoolsIndexed(1, { stableOnly: true, prices: PRICES });
     expect(timeout).toHaveBeenLastCalledWith(5_000);
     timeout.mockRestore();

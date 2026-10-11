@@ -65,6 +65,17 @@ describe("probeDiscovery — возраст снимка", () => {
     expect(out.detail).toBe("1 pools via gateway, snapshot 1m old");
   });
 
+  it("перенесённую витрину сабграфа (task_164) не краснит, но говорит, с какого времени она перенесена", async () => {
+    const now = () => 1_700_000_000_000;
+    const fetchImpl = vi.fn(async () =>
+      jsonPools({ source: "subgraph", updatedAt: now() - 60_000, carriedFrom: now() - 3 * 3600_000 }),
+    );
+    const out = await probeDiscovery(8453, { fetchImpl: fetchImpl as unknown as typeof fetch, now });
+
+    expect(out).toMatchObject({ ok: true });
+    expect(out.detail).toBe("1 pools via subgraph, carried 180m, snapshot 1m old");
+  });
+
   it("без updatedAt ведёт себя как раньше: отсутствие поля не повод краснеть", async () => {
     const fetchImpl = vi.fn(async () => jsonPools());
     const out = await probeDiscovery(1, { fetchImpl: fetchImpl as unknown as typeof fetch });

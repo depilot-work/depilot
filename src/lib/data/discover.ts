@@ -240,6 +240,37 @@ export function carryBackfill(
 }
 
 /**
+ * How long a subgraph shelf may stand in for a poorer gateway one (task_164). Long enough to bridge the
+ * hours Base's indexer spends past the window budget — 10-08 it missed 22–26 of the day's cycles and
+ * the stable shelf went out as 2 gateway pairs instead of 8 — short enough that a pair that really left
+ * the index does not outlive a working day on the shelf.
+ */
+export const SUBGRAPH_CARRY_MAX_AGE_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * The last subgraph shelf, when this cycle's gateway stand-in is poorer than it (task_164).
+ *
+ * The gateway is a fallback, not a peer: for stable pairs it lists 2 pools on Base where the subgraph
+ * holds 8, 6 on Arbitrum where it holds 11. Caching that for the hour every time the subgraph misses
+ * its budget made the create flow flap between the two shelves. The previous subgraph answer is a
+ * better answer than the gateway's until it is {@link SUBGRAPH_CARRY_MAX_AGE_MS} old, measured from
+ * when the subgraph last actually answered (`carriedFrom`, set on the first carry and kept on the
+ * next ones), not from the last time it was carried. Returns undefined when the fresh shelf should go.
+ */
+export function carrySubgraph<T extends { source: DiscoverySource; pools: PoolCandidate[]; updatedAt: number; carriedFrom?: number }>(
+  fresh: { source: DiscoverySource; pools: PoolCandidate[] },
+  previous: T | undefined,
+  now: number,
+  maxAgeMs: number = SUBGRAPH_CARRY_MAX_AGE_MS,
+): (T & { carriedFrom: number }) | undefined {
+  if (fresh.source !== "gateway" || !previous || previous.source !== "subgraph") return undefined;
+  if (previous.pools.length <= fresh.pools.length) return undefined;
+  const answeredAt = previous.carriedFrom ?? previous.updatedAt;
+  if (now - answeredAt > maxAgeMs) return undefined;
+  return { ...previous, carriedFrom: answeredAt };
+}
+
+/**
  * One `discovery.tvl.rejected` line per reason, shaped like `discovery.fee.rejected`: what the shelf
  * did not show and why. `pools` names the first few, highest in the index's own order, so the duty
  * can tell "a thin meme pool" from "USDT/USDS". For `negative`, `backfilled` counts the ones the

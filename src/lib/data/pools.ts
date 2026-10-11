@@ -221,8 +221,13 @@ const SUBGRAPH_TIMEOUT_MS = 5_000;
  * not the query of task_126, the indexer. At 5 s the Base shelf fell to the gateway on most cycles and
  * showed 1 pair instead of 8 (task_158). Ten seconds catches the bulk; the probe-facing cost is a cold
  * cache after a deploy, which already shows `discovery:8453` red for a minute.
+ *
+ * Fifteen since task_164: by 2026-10-11 the same stable window took 8.3–12.3 s (4 runs) and failed every
+ * cycle at ten, with ms ≈ 10 001 in the log; the volatile one took 23–30 s and is left to the gateway.
+ * The budget only bites on a cold cache — revalidation runs in the background — and a miss no longer
+ * replaces the shelf with a poorer gateway one, so this is about how often the carry gets refreshed.
  */
-export const SUBGRAPH_WINDOW_TIMEOUT_MS: Record<number, number> = { 8453: 10_000 };
+export const SUBGRAPH_WINDOW_TIMEOUT_MS: Record<number, number> = { 8453: 15_000 };
 /**
  * Budget for one pool's stats. A live subgraph answers in 0.2–0.3 s on every chain; a gateway with
  * `bad indexers` tries each indexer in turn and answers after 9–11 s, and until task_116 `fetchPool`

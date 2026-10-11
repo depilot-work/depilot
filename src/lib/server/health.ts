@@ -404,6 +404,7 @@ export async function probeDiscovery(chainId: number, opts: ProbeOptions & { sta
       stale?: boolean;
       updatedAt?: number;
       indexedAt?: number;
+      carriedFrom?: number;
     };
     const count = Array.isArray(body.pools) ? body.pools.length : 0;
     if (count === 0) return { ok: false, detail: `no pools (source ${body.source ?? "?"})` };
@@ -425,7 +426,10 @@ export async function probeDiscovery(chainId: number, opts: ProbeOptions & { sta
     // устройство, — время.
     const ageMin = typeof body.updatedAt === "number" ? Math.round((now() - body.updatedAt) / 60_000) : null;
     const age = ageMin === null ? "" : `, snapshot ${ageMin}m old`;
-    const source = `${count} pools via ${body.source ?? "?"}${body.stale ? " (stale)" : ""}`;
+    // A carried shelf (task_164) is the subgraph's last answer standing in for a poorer gateway one: green,
+    // but it says since when, so «8 pools via subgraph» does not read as «the subgraph answered just now».
+    const carried = typeof body.carriedFrom === "number" ? `, carried ${Math.round((now() - body.carriedFrom) / 60_000)}m` : "";
+    const source = `${count} pools via ${body.source ?? "?"}${body.stale ? " (stale)" : ""}${carried}`;
 
     // Порог — два TTL. Одного мало: ленивая ревалидация по устройству догоняет с опозданием, и запись
     // штатно живёт дольше своего TTL, пока за ней никто не пришёл. Два — первое приближение, уточнять

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { unstable_cache } from "next/cache";
 import { parseChainId } from "@/lib/server/chainRoute";
-import { carryBackfill, discoverPools, type DiscoveryProbe, type DiscoveryResult } from "@/lib/data/discover";
+import { carryBackfill, carrySubgraph, discoverPools, type DiscoveryProbe, type DiscoveryResult } from "@/lib/data/discover";
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 import { logHealthLine } from "@/lib/server/healthLog";
 import { Cushion } from "@/lib/server/cushion";
@@ -24,7 +24,11 @@ import { Cushion } from "@/lib/server/cushion";
 //     and on 2026-09-08 a deploy during a gateway outage emptied it for 35 minutes of blank Base
 //     (task_115). It is now a Cushion: memory over a JSON file in SNAPSHOT_DIR that a new process
 //     reads on its first miss.
-const lastGood = new Cushion<Omit<DiscoveryResult, "probes" | "backfillFailed"> & { updatedAt: number }>();
+//
+// `carriedFrom` is set only on a shelf that is the previous subgraph answer standing in for a poorer
+// gateway one (task_164): when the subgraph last actually answered. `updatedAt` stays the time of this
+// snapshot, because that is what the discovery probe's age check is for — whether revalidation runs.
+const lastGood = new Cushion<Omit<DiscoveryResult, "probes" | "backfillFailed"> & { updatedAt: number; carriedFrom?: number }>();
 
 class EmptyDiscovery extends Error {
   // Carries the upstreams that were queried, so the "nothing found" answer can name where we looked
@@ -92,19 +96,28 @@ function cachedDiscover(chainId: number, stableOnly: boolean) {
       // The subgraph failed or came back empty and the gateway stood in. Until task_158 the reason was
       // only logged when the stand-in was empty too, so the Base shelf sat on the gateway for days —
       // 1 pair instead of 8 — with nothing in any log saying why.
+      //
+      // And then it no longer stands in when it is poorer than the subgraph's last answer (task_164): on
+      // Base the indexer misses its budget most cycles, and each miss cached 2 gateway pairs over 8 for
+      // the hour. `served` tells the duty which of the two went out.
       const sub = probes.find((p) => p.source === "subgraph");
       if (wire.source === "gateway" && wire.pools.length > 0 && sub && sub.outcome !== "ok") {
+        const now = Date.now();
+        const carried = carrySubgraph(wire, await lastGood.get(key), now);
         logHealthLine(
           JSON.stringify({
             evt: "discovery.subgraph.fallback",
-            t: Date.now(),
+            t: now,
             chainId,
             key,
             kept: wire.pools.length,
+            served: carried ? "carried" : "gateway",
+            ...(carried ? { carriedPools: carried.pools.length, carriedAgeMin: Math.round((now - carried.carriedFrom) / 60_000) } : {}),
             tried: probes,
             version: process.env.APP_COMMIT || "dev",
           }),
         );
+        if (carried) return { ...carried, updatedAt: now };
       }
       if (wire.pools.length === 0) {
         logHealthLine(
