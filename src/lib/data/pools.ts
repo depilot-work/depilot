@@ -3,7 +3,7 @@ import { v4SubgraphUrl } from "@config/subgraphs";
 import { stablecoinsFor } from "@config/stablecoins";
 import { NATIVE_ADDRESS } from "@/lib/types";
 import { poolIdOf } from "@/lib/planner/allocate";
-import { verifyPoolKey } from "./poolKey";
+import { verifyPoolKey, yieldToLoop } from "./poolKey";
 import { priceOf, pricedTvlUsd, type TvlRejectReason } from "./tvlSanity";
 // feeAprPct is re-exported below with the SCALAR signature (feeAprFromDaily) for the discovery
 // modules, so the array form must arrive under a different local name — the audit (2026-08, 1.2)
@@ -378,6 +378,7 @@ export async function fetchHooklessPoolsIndexed(
     // with UnknownPool. The poolId is the one field that cannot be wrong, so every row is checked
     // against it and, when it does not reproduce, recovered the same way the gateway rows are.
     // A row that cannot be recovered is dropped: a key the chain will reject is worse than no row.
+    await yieldToLoop();
     const key = verifyPoolKey(p.id, currency0, currency1, Number(p.feeTier), Number(p.tickSpacing));
     if (!key) {
       unresolved++;
