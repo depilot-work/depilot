@@ -1,6 +1,6 @@
 # task_173 — Hosted MCP в официальном MCP Registry (+ rate-limit как предусловие)
 
-**Статус:** in progress · **Severity:** S3 ·
+**Статус:** done (2026-10-14) · **Severity:** S3 ·
 **Ветка:** `task/173-mcp-registry` ·
 **Затрагивает:** `insight/registry-publish.sh` (новый), `.gitlab-ci.yml` (джоба `mcp-registry`, `INSIGHT_URL` в
 `.env` деплоя), позже `public/.well-known/mcp-registry-auth`.
@@ -30,11 +30,21 @@ registry.modelcontextprotocol.io как `is.envelop.unisafe/insight`. Оттуд
   `INSIGHT_URL=http://lp_insight_prod:8787` в `.env` деплоя. Раньше все пользователи шли через Cloudflare с
   одного IP и делили бы один лимит.
 
-## Осталось
+## Итог (2026-10-14)
 
-1. Выложить `INSIGHT_URL` и проверить, что история позиций отвечает. После этого владелец записывает правило
-   (команда через `!`) и проверяет: 429 на серии, остальные пути не задеты.
-2. `envelop-devops`: сгенерировать ключ ed25519, приватный hex положить в `MCP_REGISTRY_KEY` (masked/protected),
-   публичную строку закоммитить в `public/.well-known/mcp-registry-auth`. Проверить, что CF отдаёт её
-   User-Agent'у `mcp-registry/1.0` без challenge.
-3. Мерж — CI публикует, затем проверка: `curl 'https://registry.modelcontextprotocol.io/v0/servers?search=unisafe'`.
+* **Rate-limit.** Правило Cloudflare `6e07e75d4ef24ecd8cdcd4489c71055e` создано владельцем. Проверено: из 150
+  параллельных POST к `/mcp` 114 получили 429 от Cloudflare (`retry-after: 60`), через 75 с снова 200. `/v2` под
+  тем же лимитом; `/`, `/healthz`, `/api/health`, `/healthz/monitor` и история позиций не задеты. Описание и
+  откат — в `DEPLOY.md`, шаг 3.
+* **Ключ.** Владелец сгенерировал его скриптом: приватный hex лежит только в `MCP_REGISTRY_KEY` (masked +
+  protected), публичный — в `public/.well-known/mcp-registry-auth` (`text/plain`, `no-cache`). Реестр читает файл
+  без CF-challenge. Для ротации: удалить переменную, сгенерировать заново, поднять версию insight.
+* **Публикация.** Первая попытка (pipeline 2947556465) упала: `apk add` в контейнере от uid раннера —
+  «Unable to open log: Permission denied». Исправлено: контейнер запускается от root, checkout смонтирован
+  read-only. Pipeline 2947679472 опубликовал `is.envelop.unisafe/insight@0.3.0`, статус `active`, remote
+  `streamable-http https://unisafe.envelop.is/mcp`.
+* **Сайт.** Ссылка на запись реестра есть на `/agents`, в `llms.txt`/`llms-full.txt` и в JSON-LD (`sameAs` у
+  WebAPI); дата `/agents` в sitemap обновлена.
+* **Грабля.** GitLab во время своего окна лимитов 14.10 (15–19 UTC) не создал пайплайн на пуш 74b7fdc. Пайплайн
+  был запущен вручную (`POST /projects/:id/pipeline?ref=master`); у такого пайплайна `rules:changes` всегда
+  истинны.
