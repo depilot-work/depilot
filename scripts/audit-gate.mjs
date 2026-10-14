@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Ворота безопасности зависимостей для CI: падает на high/critical в рантайме, кроме явно принятых.
+// Смотрит три lockfile'а — корень, insight/ и mcp/ (последний с dev, см. DIRS).
 //
 // Почему не голый `npm audit --omit=dev --audit-level=high`: два high остаются принятым риском до
 // миграции на wagmi 3 (мажор, отдельная задача — см. hygiene.md). Голая команда падала бы на них
@@ -30,44 +31,59 @@ const ACCEPTED = {
   },
 };
 
-let report;
-try {
-  // `npm audit` завершается ненулевым кодом при наличии уязвимостей — это не ошибка запуска,
-  // поэтому вывод берём и из успешного, и из неуспешного случая.
-  report = execFileSync("npm", ["audit", "--omit=dev", "--json"], { encoding: "utf8" });
-} catch (e) {
-  report = e.stdout;
-  if (!report) {
-    console.error("audit-gate: не удалось получить отчёт npm audit");
-    process.exit(2);
-  }
-}
+/**
+ * Каталоги, у каждого свой lockfile (task_168). До неё гейт смотрел только корень, и critical
+ * `proxy-addr` и high `@modelcontextprotocol/sdk` в `insight/` неделю лежали при зелёном пайплайне.
+ *
+ * `mcp/` — с dev: его бандл собирает `esbuild` из devDependencies, так что в опубликованный пакет
+ * уходит в том числе то, что npm считает dev. Корень и `insight/` — только рантайм, как раньше.
+ */
+const DIRS = [
+  { dir: ".", omitDev: true },
+  { dir: "insight", omitDev: true },
+  { dir: "mcp", omitDev: false },
+];
 
-const vulns = JSON.parse(report).vulnerabilities ?? {};
 const blocking = [];
 const accepted = [];
 
-for (const [name, v] of Object.entries(vulns)) {
-  if (v.severity !== "high" && v.severity !== "critical") continue;
-  (ACCEPTED[name] ? accepted : blocking).push({ name, severity: v.severity });
+for (const { dir, omitDev } of DIRS) {
+  let report;
+  try {
+    // `npm audit` завершается ненулевым кодом при наличии уязвимостей — это не ошибка запуска,
+    // поэтому вывод берём и из успешного, и из неуспешного случая.
+    report = execFileSync("npm", ["audit", ...(omitDev ? ["--omit=dev"] : []), "--json"], { encoding: "utf8", cwd: dir });
+  } catch (e) {
+    report = e.stdout;
+    if (!report) {
+      console.error(`audit-gate: не удалось получить отчёт npm audit (${dir})`);
+      process.exit(2);
+    }
+  }
+
+  const vulns = JSON.parse(report).vulnerabilities ?? {};
+  for (const [name, v] of Object.entries(vulns)) {
+    if (v.severity !== "high" && v.severity !== "critical") continue;
+    (ACCEPTED[name] ? accepted : blocking).push({ dir, name, severity: v.severity });
+  }
 }
 
-for (const { name, severity } of accepted) {
+for (const { dir, name, severity } of accepted) {
   const a = ACCEPTED[name];
-  console.log(`audit-gate: ПРИНЯТО  ${severity.padEnd(8)} ${name} — ${a.reason}; снимется: ${a.clearedBy}`);
+  console.log(`audit-gate: ПРИНЯТО  ${severity.padEnd(8)} ${name} (${dir}) — ${a.reason}; снимется: ${a.clearedBy}`);
 }
 
 if (blocking.length === 0) {
-  console.log(`audit-gate: непринятых high/critical в рантайме нет (принято: ${accepted.length})`);
+  console.log(`audit-gate: непринятых high/critical нет в ${DIRS.map((d) => d.dir).join(", ")} (принято: ${accepted.length})`);
   process.exit(0);
 }
 
 console.error("");
-for (const { name, severity } of blocking) {
-  console.error(`audit-gate: БЛОКИРУЕТ ${severity.padEnd(8)} ${name}`);
+for (const { dir, name, severity } of blocking) {
+  console.error(`audit-gate: БЛОКИРУЕТ ${severity.padEnd(8)} ${name} (${dir})`);
 }
 console.error("");
-console.error("Разбор: npm audit --omit=dev");
+console.error("Разбор: npm audit --omit=dev в указанном каталоге (в mcp/ — без --omit=dev)");
 console.error("Если это осознанно принимаемый риск — внести в ACCEPTED в scripts/audit-gate.mjs");
 console.error("с причиной и условием снятия, а не понижать порог целиком.");
 process.exit(1);
