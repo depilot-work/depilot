@@ -193,7 +193,18 @@ const index = {
 };
 writeFileSync(join(wellKnown, "index.json"), JSON.stringify(index, null, 2) + "\n");
 
+// The hosted MCP server's card (task_172): the same server.json the official MCP Registry is published
+// from (insight/server.json), at the two well-known paths clients and crawlers probe for one. Generated, not
+// committed, so the card on the site can never drift from what the registry was told.
+const serverJson = readFileSync(join(root, "insight", "server.json"), "utf8");
+const serverCard = JSON.parse(serverJson);
+if (!serverCard.name || !serverCard.remotes?.length) die("insight/server.json: name and remotes are required");
+if (serverCard.description.length > 100) die("insight/server.json: the registry caps description at 100 characters");
+mkdirSync(join(out, ".well-known", "mcp"), { recursive: true });
+writeFileSync(join(out, ".well-known", "mcp", "server.json"), serverJson);
+writeFileSync(join(out, ".well-known", "mcp.json"), serverJson);
+
 console.log(
   `gen-agent-dist: ${SKILL} ${version} → ${out} (${entries.length} zip entries, ${archive.length} B, ` +
-    `sha256 ${sha256.slice(0, 12)}…) + .claude-plugin/marketplace.json + .well-known/agent-skills`,
+    `sha256 ${sha256.slice(0, 12)}…) + .claude-plugin/marketplace.json + .well-known/agent-skills + .well-known/mcp`,
 );
