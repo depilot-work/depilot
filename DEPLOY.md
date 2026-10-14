@@ -42,6 +42,19 @@ The project must have access to the **`envshell-ha`** runner (shared with the ot
   obtained via DNS-01, so this works behind the proxy).
 - The Traefik `CF_DNS_API_TOKEN` already covers the `envelop.is` zone, so the cert for the new
   subdomain issues automatically on first request.
+- **Security → WAF → Rate limiting rules**: `unisafe lp-insight /mcp + /v2: 60 req/60s per IP, block 60s`
+  (id `6e07e75d4ef24ecd8cdcd4489c71055e`, created 2026-10-14). Expression
+  `(http.host eq "unisafe.envelop.is" and (starts_with(http.request.uri.path, "/mcp") or starts_with(http.request.uri.path, "/v2")))`,
+  characteristics IP + colo, 60 requests / 60 s, action block for 60 s. The hosted MCP server is
+  public and keyless, so this is its only abuse guard; site pages, `/healthz*` and `/api/*` are not
+  covered. The zone is on Pro: two rate-limit slots, the other one is the unrelated `Not more then 20k`
+  — don't touch it. Pro has no `ip.src` in the expression, so nothing can be exempted by IP: the app
+  reaches insight over the Docker network (`INSIGHT_URL=http://lp_insight_prod:8787` in the deploy
+  `.env`), never through Cloudflare — keep it that way or the position history shares this limit.
+  Counting is approximate at the edge (a burst may pass a few dozen requests over the limit). Check:
+  ~150 parallel POSTs to `/mcp` give `429` with `server: cloudflare` and `retry-after: 60`; 200 again
+  after ~75 s. Rollback: PATCH `{"enabled":false}` on the rule (ruleset phase
+  `http_ratelimit` of the `envelop.is` zone) — needs a token with Zone → WAF → Edit.
 
 ## Deploy
 

@@ -4,7 +4,7 @@
 # its own. Reason: Cloudflare's Universal SSL covers the apex and one level of subdomain only, so a
 # third-level name like mcp.unisafe.envelop.is gets no edge certificate and fails the TLS handshake
 # at Cloudflare unless the zone buys Advanced Certificate Manager. unisafe.envelop.is is already
-# covered, already proxied, and the parked rate-limit rule is already written for that host.
+# covered and already proxied; its Cloudflare rate-limit rule for /mcp and /v2 is in DEPLOY.md (step 3).
 #
 # The three paths below are the ones this service actually serves, and none of them exist in the
 # Next app on the same host, so there is no prefix stripping and no collision. Keep it that way: if
