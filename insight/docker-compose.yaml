@@ -32,7 +32,7 @@ services:
     image: lp-insight:latest
     container_name: lp_insight_prod
     restart: always
-    # Two files, both 0600 on the host and neither in the image:
+    # Two files, both 0640 on the host (the deploy job reads them as gitlab-runner) and neither in the image:
     #   substreams-sink.env  SINK_DSN — the only credential this service holds. Shared with the sink
     #                        and NOT to be edited for this service: its `sslmode=require` is read here
     #                        the way the sink's libpq-style client reads it (indexDb.ts), so one string
@@ -64,7 +64,7 @@ services:
   # State (open alerts, discovered managers) lives on the named volume; losing it costs one repeated
   # alert and one full factory scan (~3 min on Arbitrum), nothing else.
   #
-  # monitor.env holds TG_TOKEN and TG_CHAT (0600, written by envelop-devops). `required: false`: without
+  # monitor.env holds TG_TOKEN and TG_CHAT (0640 like the others, written by envelop-devops). `required: false`: without
   # it the monitor runs log-only, which must not fail the deploy of lp-insight in the same project.
   # Liveness is published at /healthz/monitor so the site synthetic on the CI box can tell a dead
   # monitor from a quiet one.

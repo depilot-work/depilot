@@ -1,6 +1,6 @@
 # task_170 — Постоянный мониторинг прод-позиций с алертами в Telegram
 
-**Статус:** done (код), ждёт выкладки · **Severity:** S2 (фича эксплуатации) ·
+**Статус:** done, выложено 2026-10-14 (пайплайн #382, синтетика 7335d1d2) · **Severity:** S2 (фича эксплуатации) ·
 **Ветка:** `task/170-position-monitor` ·
 **Затрагивает:** `insight/monitor.ts`, `insight/monitor/*` (новые), `insight/build.mjs`, `insight/Dockerfile`,
 `insight/docker-compose.yaml`, `insight/tsconfig.json`; в `qa-workspace` — `ops/monitoring/unisafe-synthetic.sh` и
@@ -61,7 +61,7 @@ README (проверка живости монитора, ветка `ops/positi
 
 ## Выкладка (envelop-devops)
 
-1. На прод-боксе `/home/devops/hostenv/monitor.env` (0600): `TG_TOKEN`, `TG_CHAT` того же Envelop-WatchDog,
+1. На прод-боксе `/home/devops/hostenv/monitor.env` (0640: compose в джобе deploy читает env_file от gitlab-runner, при 0600 упал бы `up`): `TG_TOKEN`, `TG_CHAT` того же Envelop-WatchDog,
    что у `telegram.env`. Без файла монитор поднимется в log-only режиме (`required: false`).
 2. Мерж в master → джоба `deploy` поднимет `lp_monitor_prod`. Первый цикл займёт около 3 мин.
 3. Проверка: `curl https://unisafe.envelop.is/healthz/monitor` отдаёт 200 и `chains` по 4 сетям; лог
