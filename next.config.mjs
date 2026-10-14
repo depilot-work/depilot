@@ -73,6 +73,16 @@ const nextConfig = {
         ],
       },
       {
+        // MCP Registry HTTP auth for is.envelop.unisafe/* (task_173): the public ed25519 key the
+        // registry fetches at every publish. Extensionless, so name the type; no-cache so a rotated
+        // key is seen at once (the publish job compares the live copy with the repository's).
+        source: "/.well-known/mcp-registry-auth",
+        headers: [
+          { key: "Content-Type", value: "text/plain; charset=utf-8" },
+          { key: "Cache-Control", value: "no-cache" },
+        ],
+      },
+      {
         source: "/.well-known/agent-skills/:file(.+\\.zip)",
         headers: [
           { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
