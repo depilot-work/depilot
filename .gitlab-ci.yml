@@ -338,6 +338,10 @@ deploy:
     - rsync -rlpt --delete --no-o --no-g --exclude='.git' --exclude='node_modules' --exclude='.next' --exclude='.env' --exclude='logs' ./ "$APP_DIR/"
     - cd "$APP_DIR"
     # 2. Materialize the env file from masked CI variables (build args + runtime RPC URLs).
+    #    INSIGHT_URL points the history route at lp-insight over the shared Docker network (task_173):
+    #    through the public URL every user's request left via Cloudflare from this one host IP, and the
+    #    rate limit on /v2 (60/min per IP; the Pro plan cannot exempt an IP) would have throttled them
+    #    all together.
     - |
       cat > .env <<EOF
       APP_COMMIT=${CI_COMMIT_SHORT_SHA}
@@ -354,6 +358,7 @@ deploy:
       BASE_RPC_URL=${BASE_RPC_URL}
       UNICHAIN_RPC_URL=${UNICHAIN_RPC_URL}
       UNICHAIN_SEPOLIA_RPC_URL=${UNICHAIN_SEPOLIA_RPC_URL}
+      INSIGHT_URL=http://lp_insight_prod:8787
       EOF
     - chmod 600 .env
     # 2b. Durable log directory for the sinks above: client error reports (task_058), failing
@@ -381,6 +386,32 @@ deploy:
   environment:
     name: unisafe
     url: https://unisafe.envelop.is
+
+# The hosted MCP server's entry in the official MCP Registry (task_173). After `deploy`, because the
+# registry checks the namespace key against the LIVE site and the remote must already answer. Only when
+# server.json changes, and idempotent anyway (insight/registry-publish.sh). allow_failure: a registry
+# outage must not paint a successful deploy red — but the job stays visible when it fails.
+mcp-registry:
+  stage: mcp
+  tags:
+    - envshell-ha
+  needs: [deploy]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+      changes:
+        paths:
+          - insight/server.json
+          - insight/registry-publish.sh
+          - public/.well-known/mcp-registry-auth
+  allow_failure: true
+  script:
+    - >
+      docker run --rm
+      -u "$(id -u):$(id -g)"
+      -e MCP_REGISTRY_KEY="$MCP_REGISTRY_KEY"
+      -v "$CI_PROJECT_DIR":/app -w /app
+      node:24.21.0-alpine
+      sh -c "apk add --no-cache curl >/dev/null && sh insight/registry-publish.sh"
 
 # The slide deck (deck/) on GitLab Pages — a separate audience and a separate deployment from the app.
 #
