@@ -41,11 +41,17 @@ COPY insight/package.json ./package.json
 RUN npm install --omit=dev --no-audit --no-fund pg@8.13.1 pg-connection-string@2.14.0 && npm cache clean --force
 
 COPY --from=builder /repo/insight/dist/server.mjs ./server.mjs
+# lp-monitor (task_170) runs from this same image with `command: node monitor.mjs` — see docker-compose.
+COPY --from=builder /repo/insight/dist/monitor.mjs ./monitor.mjs
 # The agent skill, served as MCP resources (insight/skill.ts looks for ./skill first). Same files the
 # local server ships; not a copy in the repository, only in the image.
 COPY --from=builder /repo/mcp/plugin/skills/envelop-mcp-lp ./skill
 
-RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 insight
+# /data is the monitor's state directory. Created here, owned by the runtime user, so a fresh named
+# volume mounted over it inherits that ownership — a volume Docker creates for a path missing from the
+# image comes up root-owned, and the monitor could not write its state at all.
+RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 insight \
+  && mkdir -p /data && chown insight:nodejs /data
 USER insight
 EXPOSE 8787
 

@@ -55,3 +55,54 @@ services:
       - traefik.http.routers.lp-insight.tls=true
       - traefik.http.routers.lp-insight.tls.certresolver=leresolver
       - traefik.http.services.lp-insight.loadbalancer.server.port=8787
+
+  # lp-monitor — every production position, alerts to Telegram (task_170). Same image, second entry
+  # point: one build, one deploy, the same RPC env as lp-insight. `build` is repeated on purpose rather
+  # than relying on the image lp-insight builds: with only `image:` here, `up --build` may try to PULL
+  # lp-insight:latest for this service before the other one has built it. The second build is a cache hit.
+  #
+  # State (open alerts, discovered managers) lives on the named volume; losing it costs one repeated
+  # alert and one full factory scan (~3 min on Arbitrum), nothing else.
+  #
+  # monitor.env holds TG_TOKEN and TG_CHAT (0600, written by envelop-devops). `required: false`: without
+  # it the monitor runs log-only, which must not fail the deploy of lp-insight in the same project.
+  # Liveness is published at /healthz/monitor so the site synthetic on the CI box can tell a dead
+  # monitor from a quiet one.
+  lp-monitor:
+    build:
+      context: ..
+      dockerfile: insight/Dockerfile
+    image: lp-insight:latest
+    container_name: lp_monitor_prod
+    command: ["node", "monitor.mjs"]
+    restart: always
+    env_file:
+      - /home/devops/hostenv/insight.env
+      - path: /home/devops/hostenv/monitor.env
+        required: false
+    environment:
+      MONITOR_STATE_FILE: /data/monitor-state.json
+      MONITOR_PORT: "8788"
+    volumes:
+      - lp_monitor_data:/data
+    networks:
+      - hostenv_oracle
+    logging: *short-logging
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8788/healthz/monitor').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 60s
+      timeout: 5s
+      start_period: 15m
+      retries: 3
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=hostenv_oracle
+      - traefik.http.routers.lp-monitor.rule=Host(`unisafe.envelop.is`) && Path(`/healthz/monitor`)
+      - traefik.http.routers.lp-monitor.priority=110
+      - traefik.http.routers.lp-monitor.entrypoints=websecure
+      - traefik.http.routers.lp-monitor.tls=true
+      - traefik.http.routers.lp-monitor.tls.certresolver=leresolver
+      - traefik.http.services.lp-monitor.loadbalancer.server.port=8788
+
+volumes:
+  lp_monitor_data:
