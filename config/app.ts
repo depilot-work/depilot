@@ -43,6 +43,12 @@ export const PLUGIN_UPDATE = "claude plugin marketplace update envelop\nclaude p
 // It goes on the page as copyable text, which is also the form an agent quotes back.
 export const MCP_HTTP_URL = `${SITE_URL}/mcp`;
 export const AGENTS_URL = `${SITE_URL}/agents`;
+// The hosted server's entry in the official MCP Registry (task_173), published by the CI job
+// `mcp-registry` from insight/server.json. The registry has no web page per server; this API URL is
+// the canonical, stable address of the record (always the latest version).
+export const MCP_REGISTRY_NAME = "is.envelop.unisafe/insight";
+export const MCP_REGISTRY_URL =
+  "https://registry.modelcontextprotocol.io/v0.1/servers/is.envelop.unisafe%2Finsight/versions/latest";
 
 // One-paragraph product description (≤ ~160 chars sweet spot) — used for <meta description>, OG, JSON-LD.
 export const APP_DESCRIPTION =

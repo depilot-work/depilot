@@ -6,6 +6,8 @@ import {
   AGENTS_URL,
   MCP_DOCS_URL,
   MCP_HTTP_URL,
+  MCP_REGISTRY_NAME,
+  MCP_REGISTRY_URL,
   PLUGIN_MARKETPLACE_URL,
   PLUGIN_UPDATE,
   SKILL_INSTALL,
@@ -112,6 +114,13 @@ export default function AgentsPage() {
           Every answer says which source served it and how current that source is: an index built from the
           chain with Substreams, the Envelop history service behind it, and a log scan last. An empty answer
           is an answer; a source that cannot answer says so instead of returning nothing.
+        </p>
+        <p className="mt-2 max-w-[720px] text-[12.5px] leading-relaxed text-tx3">
+          Listed in the official MCP Registry as{" "}
+          <a href={MCP_REGISTRY_URL} className="num text-accent underline underline-offset-2">
+            {MCP_REGISTRY_NAME}
+          </a>
+          , so MCP clients and catalogs that read the registry find it by name.
         </p>
       </section>
 

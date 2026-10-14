@@ -5,6 +5,7 @@ import {
   ENVELOP_URL,
   MCP_DOCS_URL,
   MCP_HTTP_URL,
+  MCP_REGISTRY_URL,
   PLUGIN_MARKETPLACE_URL,
   SITE_URL,
   SKILL_ZIP_URL,
@@ -105,6 +106,7 @@ export function agentsGraphSchema() {
           "Read-only Model Context Protocol server for unisafe Uniswap v4 LP managers: position history and realised fees, authorised operators, which of a manager's pools pays best, and whether moving a position is worth it. Streamable HTTP, no install, no API key; it holds no key and cannot sign a transaction.",
         url: MCP_HTTP_URL,
         documentation: MCP_DOCS_URL,
+        sameAs: [MCP_REGISTRY_URL],
         provider: { "@id": `${SITE_URL}#organization` },
         isAccessibleForFree: true,
         potentialAction: {

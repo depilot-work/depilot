@@ -6,7 +6,7 @@ import { AGENTS_URL, SITE_URL } from "@config/app";
 // date in the same commit that changes the page.
 const CONTENT_UPDATED = {
   landing: "2026-09-25",
-  agents: "2026-09-26",
+  agents: "2026-10-14",
   llms: "2026-10-14",
 } as const;
 

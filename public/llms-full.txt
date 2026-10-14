@@ -111,5 +111,6 @@ A: Each Manager is a singleton NFT. Transferring the NFT transfers control of al
 - Envelop (team): https://envelop.is
 - Claude Code plugin marketplace: https://unisafe.envelop.is/.claude-plugin/marketplace.json
 - Hosted MCP server (read and strategy, no install, no keys): https://unisafe.envelop.is/mcp
+- The same server in the official MCP Registry, as is.envelop.unisafe/insight: https://registry.modelcontextprotocol.io/v0.1/servers/is.envelop.unisafe%2Finsight/versions/latest
 - Agent skill zip (claude.ai / Claude Desktop upload): https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip
 - Skill and MCP server docs: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp

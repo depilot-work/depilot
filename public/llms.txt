@@ -40,6 +40,7 @@ The split is deliberate: the half that reasons has no key, and the half that has
 - [Envelop](https://envelop.is): the team behind unisafe.
 - [Full description](https://unisafe.envelop.is/llms-full.txt): extended overview and FAQ.
 - [Hosted MCP server](https://unisafe.envelop.is/mcp): read and strategy tools over HTTP — history, operators, pool ranking, move suggestions. No install, no keys.
+- [MCP Registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/is.envelop.unisafe%2Finsight/versions/latest): the hosted server in the official MCP Registry as `is.envelop.unisafe/insight`.
 - [Plugin marketplace](https://unisafe.envelop.is/.claude-plugin/marketplace.json): Claude Code catalog for the unisafe plugin.
 - [Agent skill zip](https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip): the skill folder, for agents that install from a file.
 - [Skill and server docs](https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp): setup, tools and the safety model.
