@@ -12,6 +12,7 @@ import { rankPools, suggestMove, type ContractClient } from "./service/strategy.
 import { indexedToBlock } from "./sources/graphHistory.js";
 import { NoSourceAnswered } from "./sources/types.js";
 import { SCHEME, SKILL_FILES, SKILL_TITLES, instructions, readSkillFile, skillDir } from "./skill.js";
+import { makeUsage } from "./usage.js";
 
 /**
  * One process, two surfaces over the same reads: MCP over HTTP for an agent, plain REST for the
@@ -30,6 +31,16 @@ const index = config.index ? openIndexDb(config.index.dsn, { caFile: config.inde
 const clients = makeClients();
 const reads = makeReads({ config, db: index, clients });
 const lens = makeLens(clients as unknown as Map<number, ContractClient>);
+// Call counts for the hosted server (task_171): on the shared volume when there is one, so a deploy does
+// not reset the week the duty report compares against.
+const usage = makeUsage({ file: process.env.INSIGHT_USAGE_FILE?.trim() || "/data/insight-usage.json" });
+setInterval(() => usage.flush(), 60_000).unref();
+for (const sig of ["SIGTERM", "SIGINT"] as const) {
+  process.on(sig, () => {
+    usage.flush();
+    process.exit(0);
+  });
+}
 
 // ─────────────────────────── MCP ───────────────────────────
 
@@ -146,11 +157,49 @@ async function handleMcp(req: IncomingMessage, res: ServerResponse) {
   // Stateless: a fresh server and transport per request, no session id. Several replicas behind one
   // name is then just load balancing rather than a sticky-session problem, and this service has no
   // per-client state worth keeping anyway — every read is a pure function of its arguments.
+  //
+  // A POST is read here rather than by the transport, so the usage counter can see the JSON-RPC method
+  // (task_171); the transport takes the parsed body as its documented third argument. Bounded at 1 MB —
+  // no legitimate request to this server is a fraction of that.
+  let body: unknown;
+  if (req.method === "POST") {
+    const raw = await readBody(req, 1 << 20);
+    if (raw === undefined) {
+      // Answer first, then drop the socket: destroying the request before replying left the client with
+      // a bare reset instead of a 413 it could read.
+      res.setHeader("connection", "close");
+      res.on("finish", () => req.destroy());
+      return send(res, 413, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "request too large" } });
+    }
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return send(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } });
+    }
+    usage.record(body);
+  }
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
   res.on("close", () => void transport.close());
   const server = buildMcpServer();
   await server.connect(transport);
-  await transport.handleRequest(req, res);
+  await transport.handleRequest(req, res, body);
+}
+
+/** The request body as text, or undefined once it passes `limit` bytes. */
+function readBody(req: IncomingMessage, limit: number): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > limit) {
+        req.pause();
+        resolve(undefined);
+      } else chunks.push(c);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
 }
 
 async function handleRest(url: URL, res: ServerResponse) {
@@ -177,6 +226,12 @@ async function handleRest(url: URL, res: ServerResponse) {
     const [, chainId, manager] = operators;
     const a = await reads.operators({ chainId: Number(chainId), manager: manager as Address });
     return send(res, 200, operatorsToJson(a));
+  }
+
+  // Aggregate call counts per UTC day (task_171) — what the duty weekly reads for "Агенты".
+  if (url.pathname === "/v2/usage") {
+    const days = Math.min(35, Math.max(1, Number(url.searchParams.get("days") ?? 14) || 14));
+    return send(res, 200, { days: usage.recent(days) });
   }
 
   return send(res, 404, { error: "not found" });
