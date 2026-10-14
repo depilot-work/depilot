@@ -14,10 +14,14 @@ export type Sender = (text: string) => Promise<boolean>;
 
 export function telegramSender(opts: { token?: string; chat?: string; sendLog?: string; log?: (s: string) => void }): Sender {
   const log = opts.log ?? ((s) => console.log(s));
-  const trace = (code: number | string, text: string) => {
+  // `ref` is what Telegram says it did with a 200: `msg=<message_id> chat=<chat.id>`. A 200 alone proved
+  // only that the API accepted the call; with the id, "it went out but nobody saw it" is answered by
+  // finding that message in the chat instead of by reading three config files (2026-10-14: two alerts
+  // delivered at 10:06 and 10:21, reported as missing).
+  const trace = (code: number | string, text: string, ref = "-") => {
     if (!opts.sendLog) return;
     try {
-      appendFileSync(opts.sendLog, `${new Date().toISOString()} ${code} ${text.split("\n")[0].slice(0, 100)}\n`);
+      appendFileSync(opts.sendLog, `${new Date().toISOString()} ${code} ${ref} ${text.split("\n")[0].slice(0, 100)}\n`);
     } catch {
       // A full or read-only volume must not stop the alert itself.
     }
@@ -38,8 +42,14 @@ export function telegramSender(opts: { token?: string; chat?: string; sendLog?: 
           body: JSON.stringify({ chat_id: opts.chat, text, disable_web_page_preview: true }),
           signal: AbortSignal.timeout(15_000),
         });
+        if (res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { result?: { message_id?: number; chat?: { id?: number } } };
+          const ref = `msg=${body.result?.message_id ?? "?"} chat=${body.result?.chat?.id ?? "?"}`;
+          trace(res.status, text, ref);
+          log(`[monitor] telegram sent ${ref}: ${text.split("\n")[0]}`);
+          return true;
+        }
         trace(res.status, text);
-        if (res.ok) return true;
         if (res.status === 429) {
           const body = (await res.json().catch(() => ({}))) as { parameters?: { retry_after?: number } };
           const wait = Math.min(60, body.parameters?.retry_after ?? 5);
