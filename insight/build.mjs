@@ -16,13 +16,17 @@ import { build } from "esbuild";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const outfile = join(here, "dist", "server.mjs");
+// The position monitor (task_170) ships in the same image as a second entry point: same reads, same
+// RPC config, one build, one deploy. Two standalone bundles, not split chunks — each file runs alone.
+const monitorOut = join(here, "dist", "monitor.mjs");
 
 rmSync(join(here, "dist"), { recursive: true, force: true });
 mkdirSync(join(here, "dist"), { recursive: true });
 
 await build({
-  entryPoints: [join(here, "server.ts")],
-  outfile,
+  entryPoints: { server: join(here, "server.ts"), monitor: join(here, "monitor.ts") },
+  outdir: join(here, "dist"),
+  outExtension: { ".js": ".mjs" },
   bundle: true,
   platform: "node",
   target: "node24",
@@ -52,13 +56,14 @@ if (missingSkillFiles.length) {
   process.exit(1);
 }
 
-const { size } = statSync(outfile);
 const pkg = JSON.parse(readFileSync(join(here, "package.json"), "utf8"));
-console.log(`\n${pkg.name}@${pkg.version} → dist/server.mjs  ${(size / 1024 / 1024).toFixed(2)} MB`);
+for (const f of [outfile, monitorOut]) {
+  console.log(`${pkg.name}@${pkg.version} → dist/${f.split("/").pop()}  ${(statSync(f).size / 1024 / 1024).toFixed(2)} MB`);
+}
 
 // This service holds no keys, but it is built in a tree with .env files next door and the image is
 // pushed to a host. A DSN inlined into the artifact would be a credential in a layer that outlives it.
-const bundle = readFileSync(outfile, "utf8");
+const bundle = [outfile, monitorOut].map((f) => readFileSync(f, "utf8")).join("\n");
 const leaks = [
   [/https?:\/\/[^\s"'`]*:[^\s"'`@/]{8,}@/, "credentials embedded in a URL"],
   [/postgres(ql)?:\/\/[^\s"'`]+:[^\s"'`@]+@/, "a database DSN with a password"],

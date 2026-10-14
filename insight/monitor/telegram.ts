@@ -1,0 +1,58 @@
+import { appendFileSync } from "node:fs";
+
+/**
+ * Outgoing Telegram only — a bot library is built around receiving updates, and this process never
+ * receives anything. Two things a bare `fetch` must still do right: honour a 429's `retry_after`
+ * (otherwise a burst is lost exactly when it matters), and leave a trace of every call. The trace is
+ * the send-log the synthetic keeps too: without it, how many alerts actually went out cannot be
+ * reconstructed afterwards (the 2026-09-16 finding behind `unisafe-synthetic.sendlog`).
+ *
+ * A sender answers true when it is done with a text (delivered, or log-only by design) and false when
+ * the caller should try it again next cycle.
+ */
+export type Sender = (text: string) => Promise<boolean>;
+
+export function telegramSender(opts: { token?: string; chat?: string; sendLog?: string; log?: (s: string) => void }): Sender {
+  const log = opts.log ?? ((s) => console.log(s));
+  const trace = (code: number | string, text: string) => {
+    if (!opts.sendLog) return;
+    try {
+      appendFileSync(opts.sendLog, `${new Date().toISOString()} ${code} ${text.split("\n")[0].slice(0, 100)}\n`);
+    } catch {
+      // A full or read-only volume must not stop the alert itself.
+    }
+  };
+
+  return async (text) => {
+    // No credentials ⇒ log-only. Running without a bot (a local run, a host before its secret is in
+    // place) is a supported mode, not a crash: the verdicts are in the container log either way.
+    if (!opts.token || !opts.chat) {
+      log(`[monitor] (no TG_TOKEN/TG_CHAT, not sent)\n${text}`);
+      return true;
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch(`https://api.telegram.org/bot${opts.token}/sendMessage`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ chat_id: opts.chat, text, disable_web_page_preview: true }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        trace(res.status, text);
+        if (res.ok) return true;
+        if (res.status === 429) {
+          const body = (await res.json().catch(() => ({}))) as { parameters?: { retry_after?: number } };
+          const wait = Math.min(60, body.parameters?.retry_after ?? 5);
+          await new Promise((r) => setTimeout(r, wait * 1000));
+          continue;
+        }
+        log(`[monitor] telegram ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
+        return false;
+      } catch (e) {
+        trace("000", text);
+        log(`[monitor] telegram unreachable: ${String(e).slice(0, 200)}`);
+      }
+    }
+    return false;
+  };
+}

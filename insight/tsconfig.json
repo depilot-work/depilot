@@ -14,5 +14,5 @@
   // The root config excludes "insight" so the app build does not pull this package in; that
   // exclusion is inherited here and would leave this project with no inputs at all.
   "exclude": [],
-  "include": ["*.ts", "sources/*.ts", "service/*.ts"]
+  "include": ["*.ts", "sources/*.ts", "service/*.ts", "monitor/*.ts"]
 }
