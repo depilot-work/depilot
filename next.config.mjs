@@ -64,6 +64,15 @@ const nextConfig = {
         ],
       },
       {
+        // The hosted MCP server card (task_172) — a copy of insight/server.json. Short cache: a new
+        // insight version changes it on deploy.
+        source: "/.well-known/:card(mcp\\.json|mcp/server\\.json)",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=300" },
+          { key: "Access-Control-Allow-Origin", value: "*" },
+        ],
+      },
+      {
         source: "/.well-known/agent-skills/:file(.+\\.zip)",
         headers: [
           { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
