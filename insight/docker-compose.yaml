@@ -43,6 +43,10 @@ services:
     env_file:
       - /home/devops/hostenv/substreams-sink.env
       - /home/devops/hostenv/insight.env
+    # Call counts for the hosted MCP (task_171, served at /v2/usage) survive a redeploy here. /data is
+    # created in the image owned by the runtime user, so a fresh volume is writable.
+    volumes:
+      - lp_insight_data:/data
     networks:
       - hostenv_oracle
     logging: *short-logging
@@ -105,4 +109,5 @@ services:
       - traefik.http.services.lp-monitor.loadbalancer.server.port=8788
 
 volumes:
+  lp_insight_data:
   lp_monitor_data:
