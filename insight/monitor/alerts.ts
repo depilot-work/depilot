@@ -12,10 +12,14 @@ import type { Condition, Kind } from "./checks.js";
  * would send a ✅ for every open problem on the chain and a fresh 🔴 for each when the RPC came back.
  * `observed` says which keys this cycle actually had eyes on; the rest are carried over untouched.
  *
- * And one rule against flapping: a notified condition is resolved only after it has been gone for
- * `clearSec`. A pool sitting at 0.47% from the oracle against a 0.45% bound crosses it back and forth
- * every few cycles (the first live run had three such), and each crossing would otherwise be a ✅ and,
- * after the dwell, another 🔴.
+ * And two rules against flapping. A notified condition is resolved only after it has been gone for
+ * `clearSec`, which can differ per kind. And a `sustain` condition (checks.ts: past the clear bar, short
+ * of the fire bar) counts as present for a condition already reported, and as absent otherwise.
+ *
+ * The flapping is real and slow: a pool at 0.47% from the oracle against a 0.45% bound crossed it every
+ * few cycles in the first live run, but ETH/UNI on Arbitrum swung across it with a period of about an
+ * hour, 30–40 minutes on the good side (task_174: 14 🔴 and 10 ✅ in a day). A 15-minute clear alone
+ * cannot hold that; hysteresis on the value plus an hour's clear for market kinds does.
  */
 
 export type Entry = {
@@ -27,6 +31,8 @@ export type Entry = {
   lastNotified?: number;
   /** When a notified condition stopped being seen; it is resolved once that is `clearSec` old. */
   absentSince?: number;
+  /** Pool-keyed entries: the managers behind it, lowercase (see `observedBy` in checks.ts). */
+  managers?: string[];
 };
 
 export type Open = Record<string, Entry>;
@@ -44,8 +50,9 @@ export function step(
   observed: (key: string) => boolean,
   now: number,
   renotifySec: number,
-  clearSec = 0,
+  clearSec: number | ((kind: Kind) => number) = 0,
 ): Step {
+  const clearOf = typeof clearSec === "number" ? () => clearSec : clearSec;
   const next: Open = {};
   const fired: Step["fired"] = [];
   const reminders: Step["reminders"] = [];
@@ -54,9 +61,12 @@ export function step(
 
   for (const c of current) {
     if (seen.has(c.key)) continue;
-    seen.add(c.key);
     const was = prev[c.key];
-    const e: Entry = { ...(was ?? { firstSeen: now }), kind: c.kind, text: c.text, absentSince: undefined };
+    // Hysteresis: near the edge on the good side keeps a reported problem open, and nothing else.
+    if (c.sustain && was?.notifiedAt === undefined) continue;
+    seen.add(c.key);
+    const e: Entry = { ...(was ?? { firstSeen: now }), kind: c.kind, text: c.text, absentSince: undefined, managers: c.managers };
+    if (e.managers === undefined) delete e.managers;
     if (e.notifiedAt === undefined) {
       if (now - e.firstSeen >= c.dwellSec) {
         e.notifiedAt = now;
@@ -78,11 +88,48 @@ export function step(
     }
     if (e.notifiedAt === undefined) continue;
     const since = e.absentSince ?? now;
-    if (now - since >= clearSec) resolved.push({ key, ...e, resolvedAt: now });
+    if (now - since >= clearOf(e.kind)) resolved.push({ key, ...e, resolvedAt: now });
     else next[key] = { ...e, absentSince: since };
   }
 
   return { next, fired, reminders, resolved };
+}
+
+/**
+ * State files written before task_174 key spot/oracle per manager (`<chain>:<manager>:<poolId>:<kind>`).
+ * Re-key them by pool and merge what several managers had open, keeping the earliest start and the
+ * notification, so the first cycle on the new keys neither ✅s the old ones nor 🔴s the same pools again.
+ */
+export function migrateOpen(open: Open): Open {
+  const out: Open = {};
+  const legacy: [string, Entry][] = [];
+  for (const [key, e] of Object.entries(open)) {
+    const p = key.split(":");
+    if (p.length === 4 && (p[3] === "spot" || p[3] === "oracle")) legacy.push([key, e]);
+    else out[key] = e;
+  }
+  for (const [key, e] of legacy) {
+    const [chain, manager, poolId, kind] = key.split(":");
+    const nk = `${chain}:${poolId}:${kind}`;
+    const had = out[nk];
+    const managers = [...new Set([...(had?.managers ?? []), manager])];
+    if (!had) {
+      out[nk] = { ...e, managers };
+      continue;
+    }
+    const min = (a?: number, b?: number) => (a === undefined ? b : b === undefined ? a : Math.min(a, b));
+    const max = (a?: number, b?: number) => (a === undefined ? b : b === undefined ? a : Math.max(a, b));
+    out[nk] = {
+      ...had,
+      firstSeen: Math.min(had.firstSeen, e.firstSeen),
+      notifiedAt: min(had.notifiedAt, e.notifiedAt),
+      lastNotified: max(had.lastNotified, e.lastNotified),
+      // Still seen by either manager ⇒ still seen.
+      absentSince: had.absentSince === undefined || e.absentSince === undefined ? undefined : Math.max(had.absentSince, e.absentSince),
+      managers,
+    };
+  }
+  return out;
 }
 
 const ago = (sec: number) => {

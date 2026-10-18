@@ -3,8 +3,8 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CHAIN_BY_ID } from "@config/chains";
 import { makeClients } from "./config.js";
-import { evaluateManager, short, type CheckConfig, type Condition } from "./monitor/checks.js";
-import { render, step, type Open, type Step } from "./monitor/alerts.js";
+import { evaluateManager, mergeConditions, observedBy, short, type CheckConfig, type Condition, type Kind } from "./monitor/checks.js";
+import { migrateOpen, render, step, type Open, type Step } from "./monitor/alerts.js";
 import { discover, readChain, type Discovery, type MonitorClient } from "./monitor/collect.js";
 import { telegramSender } from "./monitor/telegram.js";
 
@@ -31,6 +31,10 @@ const RENOTIFY = num("MONITOR_RENOTIFY_SEC", 6 * 3600);
 const RPC_DWELL = num("MONITOR_RPC_DWELL_SEC", 900);
 const READ_DWELL = num("MONITOR_READ_DWELL_SEC", 1800);
 const CLEAR = num("MONITOR_CLEAR_SEC", 900);
+// Market kinds swing with the price, on an hour's period (task_174); rpc/sequencer/read/oracle keep a
+// quick ✅, which is useful there.
+const MARKET_CLEAR = num("MONITOR_MARKET_CLEAR_SEC", 3600);
+const clearOf = (k: Kind) => (k === "spot" || k === "range" ? MARKET_CLEAR : CLEAR);
 const STATE_FILE = env.MONITOR_STATE_FILE ?? "/data/monitor-state.json";
 const PORT = num("MONITOR_PORT", 8788);
 const CHAINS = (env.MONITOR_CHAINS ?? "1,130,8453,42161").split(",").map((s) => Number(s.trim())).filter(Boolean);
@@ -40,6 +44,8 @@ const CHECKS: CheckConfig = {
   idleDwellSec: num("MONITOR_IDLE_DWELL_SEC", 6 * 3600),
   idleMinUsd: num("MONITOR_IDLE_MIN_USD", 10),
   minPositionUsd: num("MONITOR_MIN_POSITION_USD", 1),
+  spotClearRatio: num("MONITOR_SPOT_CLEAR_RATIO", 0.8),
+  rangeClearFraction: num("MONITOR_RANGE_CLEAR_FRACTION", 0.1),
 };
 
 type State = { version: 1; open: Open; discovery: Record<string, Discovery> };
@@ -48,7 +54,7 @@ type ChainHealth = { ok: boolean; managers: number; positions: number; error?: s
 function loadState(): State {
   try {
     const s = JSON.parse(readFileSync(STATE_FILE, "utf8")) as State;
-    if (s.version === 1) return s;
+    if (s.version === 1) return { ...s, open: migrateOpen(s.open ?? {}) };
   } catch {
     // First run, or a file from a format that no longer exists: start clean (see header).
   }
@@ -75,8 +81,7 @@ async function cycle(state: State): Promise<State> {
   const t0 = Date.now();
   const now = Math.floor(t0 / 1000);
   const conditions: Condition[] = [];
-  // Which keys this cycle had eyes on — see alerts.ts. Chain-level keys (`<chain>:rpc`,
-  // `<chain>:sequencer`) are always looked at; a manager's keys only when its reads succeeded.
+  // Which keys this cycle had eyes on — see `observedBy` in checks.ts.
   const observedChains = new Set<number>();
   const observedManagers = new Set<string>();
   const discovery = { ...state.discovery };
@@ -124,15 +129,8 @@ async function cycle(state: State): Promise<State> {
     }),
   );
 
-  const observed = (key: string) => {
-    const [chain, second, third] = key.split(":");
-    if (second === "rpc" || second === "sequencer") return true;
-    if (!observedChains.has(Number(chain))) return false;
-    // A manager that failed to read keeps its open conditions; its `:read` key is judged by the chain.
-    return third === "read" || observedManagers.has(`${chain}:${second}`);
-  };
-
-  const s = step(state.open, conditions, observed, now, RENOTIFY, CLEAR);
+  const merged = mergeConditions(conditions);
+  const s = step(state.open, merged, observedBy(observedChains, observedManagers, state.open), now, RENOTIFY, clearOf);
   const next = await deliver(s, state.open, now);
   health.lastCycleAt = now;
   health.lastCycleMs = Date.now() - t0;
@@ -140,7 +138,7 @@ async function cycle(state: State): Promise<State> {
   console.log(
     `[monitor] cycle ${health.lastCycleMs} ms · ` +
       CHAINS.map((c) => `${c}:${health.chains[c]?.ok ? `${health.chains[c].managers}m/${health.chains[c].positions}p` : "FAIL"}`).join(" ") +
-      ` · conditions ${conditions.length}, alerting ${health.open}, fired ${s.fired.length}, resolved ${s.resolved.length}`,
+      ` · conditions ${merged.filter((c) => !c.sustain).length} (+${merged.filter((c) => c.sustain).length} near the edge), alerting ${health.open}, fired ${s.fired.length}, resolved ${s.resolved.length}`,
   );
   return { version: 1, open: next, discovery };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Address, Hex } from "viem";
 import { getSqrtRatioAtTick } from "@/lib/planner/allocate";
-import { evaluateManager, rangeVerdict, type CheckConfig, type ManagerSnap, type PositionSnap, type TokenInfo } from "./checks.js";
+import { evaluateManager, mergeConditions, observedBy, rangeDepth, rangeVerdict, type CheckConfig, type ManagerSnap, type PositionSnap, type TokenInfo } from "./checks.js";
 
 const USDC = "0x00000000000000000000000000000000000000c1" as Address;
 const WETH = "0x00000000000000000000000000000000000000e1" as Address;
@@ -9,7 +9,7 @@ const tokens = new Map<string, TokenInfo>([
   [USDC.toLowerCase(), { symbol: "USDC", decimals: 6, usd: 1 }],
   [WETH.toLowerCase(), { symbol: "WETH", decimals: 18, usd: 2000 }],
 ]);
-const cfg: CheckConfig = { rangeDwellSec: 1800, oracleDwellSec: 900, idleDwellSec: 21600, idleMinUsd: 10, minPositionUsd: 1 };
+const cfg: CheckConfig = { rangeDwellSec: 1800, oracleDwellSec: 900, idleDwellSec: 21600, idleMinUsd: 10, minPositionUsd: 1, spotClearRatio: 0.8, rangeClearFraction: 0.1 };
 
 // sqrtPriceX96 at an exact tick — the pool's own value, so an edge is exactly an edge.
 const sqrtAt = getSqrtRatioAtTick;
@@ -116,5 +116,104 @@ describe("evaluateManager", () => {
     expect(c).toHaveLength(1);
     expect(c[0]).toMatchObject({ kind: "idle", dwellSec: 21600 });
     expect(c[0].text).toContain("WETH ≈ $20.00");
+  });
+});
+
+describe("hysteresis (task_174)", () => {
+  const ref = (tickExact: number) => ({ missing: [], stale: [], tickExact, maxSpotDeviationBps: 45 });
+  const spotAt = (tickExact: number) => evaluateManager(mgr({ oracleWired: true, positions: [pos({ ref: ref(tickExact) })] }), tokens, cfg);
+
+  it("spot: fires past the bound, sustains between ratio·bound and the bound, silent under", () => {
+    expect(spotAt(-62)).toMatchObject([{ kind: "spot" }]); // 0.62% > 0.45%
+    expect(spotAt(-62)[0].sustain).toBeUndefined();
+    expect(spotAt(-40)).toMatchObject([{ kind: "spot", sustain: true }]); // 0.40%: 0.36% < x ≤ 0.45%
+    expect(spotAt(-62)[0].key).toBe(spotAt(-40)[0].key);
+    expect(spotAt(-30)).toEqual([]); // 0.30% ≤ 0.36%
+  });
+
+  it("range: sustains near an edge inside, not in the middle", () => {
+    expect(rangeDepth(pos({ sqrtPriceX96: sqrtAt(0) }))).toBeCloseTo(0.5, 6);
+    expect(rangeDepth(pos({ sqrtPriceX96: sqrtAt(-99) }))).toBeCloseTo(0.005, 6);
+    expect(evaluateManager(mgr({ positions: [pos({ sqrtPriceX96: sqrtAt(-99) })] }), tokens, cfg)).toMatchObject([{ kind: "range", sustain: true }]);
+    expect(evaluateManager(mgr({ positions: [pos({ sqrtPriceX96: sqrtAt(-70) })] }), tokens, cfg)).toEqual([]); // 15% of width in
+    expect(evaluateManager(mgr({ positions: [pos({ sqrtPriceX96: sqrtAt(-99) })] }), tokens, { ...cfg, rangeClearFraction: 0 })).toEqual([]);
+  });
+
+  it("rangeDepth is 0 for a degenerate range", () => {
+    expect(rangeDepth(pos({ tickLower: 5, tickUpper: 5 }))).toBe(0);
+  });
+});
+
+describe("pool conditions across managers (task_174)", () => {
+  const A = "0xd07E000000000000000000000000000000000BabD" as Address;
+  const B = "0x0DC6000000000000000000000000000000000BE26" as Address;
+  const bad = { missing: [], stale: [], tickExact: -62, maxSpotDeviationBps: 45 };
+  const near = { missing: [], stale: [], tickExact: -40, maxSpotDeviationBps: 45 };
+  const salt2 = ("0x" + "99".repeat(32)) as Hex;
+
+  it("keys spot by chain and pool, not by manager", () => {
+    const a = evaluateManager(mgr({ manager: A, oracleWired: true, positions: [pos({ ref: bad })] }), tokens, cfg);
+    expect(a[0].key).toBe(`42161:${"0x" + "22".repeat(32)}:spot`);
+    expect(a[0].managers).toEqual([A.toLowerCase()]);
+    expect(a[0].text).toBe("Arbitrum One · volatile 0xd07E…BabD · USDC/WETH — пул ушёл от оракула на 0.62% (лимит 0.45%): операторские add/recenter ревертят");
+  });
+
+  it("two managers in one pool give one condition, one line naming both", () => {
+    const a = evaluateManager(mgr({ manager: A, oracleWired: true, positions: [pos({ ref: bad }), pos({ salt: salt2, ref: bad })] }), tokens, cfg);
+    const b = evaluateManager(mgr({ manager: B, oracleWired: true, positions: [pos({ ref: bad })] }), tokens, cfg);
+    const m = mergeConditions([...a, ...b]);
+    expect(m).toHaveLength(1);
+    expect(m[0].managers).toEqual([A.toLowerCase(), B.toLowerCase()]);
+    expect(m[0].text).toBe(
+      "Arbitrum One · USDC/WETH — пул ушёл от оракула на 0.62% (лимит 0.45%): операторские add/recenter ревертят · менеджеров 2: volatile 0xd07E…BabD (позиций: 2), volatile 0x0DC6…BE26",
+    );
+  });
+
+  it("a firing manager wins over a sustaining one, whichever comes first", () => {
+    const a = evaluateManager(mgr({ manager: A, oracleWired: true, positions: [pos({ ref: near })] }), tokens, cfg);
+    const b = evaluateManager(mgr({ manager: B, oracleWired: true, positions: [pos({ ref: bad })] }), tokens, cfg);
+    for (const m of [mergeConditions([...a, ...b]), mergeConditions([...b, ...a])]) {
+      expect(m).toHaveLength(1);
+      expect(m[0].sustain).toBeUndefined();
+      expect(m[0].text).toContain("ушёл от оракула на 0.62%");
+      expect(m[0].text).toMatch(/менеджеров 2: volatile 0x0DC6…BE26, volatile 0xd07E…BabD$/);
+    }
+    const both = mergeConditions([...a, ...a.map((c) => ({ ...c, managers: [B.toLowerCase()] }))]);
+    expect(both[0].sustain).toBe(true);
+  });
+
+  it("within one manager, a firing position wins over a sustaining one", () => {
+    const c = evaluateManager(mgr({ manager: A, oracleWired: true, positions: [pos({ ref: near }), pos({ salt: salt2, ref: bad })] }), tokens, cfg);
+    expect(c).toHaveLength(1);
+    expect(c[0].sustain).toBeUndefined();
+    expect(c[0].text).toContain("0.62%");
+    expect(c[0].text).toContain("(позиций: 2)");
+  });
+
+  it("keeps the first of duplicate non-pool keys", () => {
+    const x = { key: "k", kind: "read" as const, dwellSec: 0, text: "1" };
+    expect(mergeConditions([x, { ...x, text: "2" }])).toEqual([x]);
+  });
+});
+
+describe("observedBy", () => {
+  const pool = `42161:0x${"22".repeat(32)}:spot`;
+  const open = { [pool]: { kind: "spot" as const, text: "", firstSeen: 0, managers: ["0xa", "0xb"] } };
+  const obs = (managers: string[], chains = [42161]) => observedBy(new Set(chains), new Set(managers), open);
+
+  it("chain-level keys always, the rest only where the chain was read", () => {
+    expect(obs([], [])("1:rpc")).toBe(true);
+    expect(obs([], [])("1:sequencer")).toBe(true);
+    expect(obs([], [])("42161:0xa:read")).toBe(false);
+    expect(obs([])("42161:0xa:read")).toBe(true);
+    expect(obs([])("42161:0xa:idle")).toBe(false);
+    expect(obs(["42161:0xa"])("42161:0xa:idle")).toBe(true);
+  });
+
+  it("a pool key only when every manager recorded on it was read", () => {
+    expect(obs(["42161:0xa"])(pool)).toBe(false);
+    expect(obs(["42161:0xa", "42161:0xb"])(pool)).toBe(true);
+    expect(obs([], [1])(pool)).toBe(false);
+    expect(obs([])(`42161:0x${"33".repeat(32)}:oracle`)).toBe(true); // nothing recorded: the chain decides
   });
 });
