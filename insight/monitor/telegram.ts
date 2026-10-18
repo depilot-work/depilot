@@ -12,7 +12,15 @@ import { appendFileSync } from "node:fs";
  */
 export type Sender = (text: string) => Promise<boolean>;
 
-export function telegramSender(opts: { token?: string; chat?: string; sendLog?: string; log?: (s: string) => void }): Sender {
+/** Telegram HTML → the text a reader sees: tags dropped, the three escapes undone. */
+export const plain = (html: string) => html.replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+/**
+ * `html: true` sends with `parse_mode: "HTML"` (the monitor's manager links, task_175). Markup Telegram
+ * refuses is a 400 that would come back every cycle forever — so on a 400 the same text goes once more
+ * as plain, links dropped: a message without links beats a message that never arrives.
+ */
+export function telegramSender(opts: { token?: string; chat?: string; sendLog?: string; html?: boolean; log?: (s: string) => void }): Sender {
   const log = opts.log ?? ((s) => console.log(s));
   // `ref` is what Telegram says it did with a 200: `msg=<message_id> chat=<chat.id>`. A 200 alone proved
   // only that the API accepted the call; with the id, "it went out but nobody saw it" is answered by
@@ -21,7 +29,7 @@ export function telegramSender(opts: { token?: string; chat?: string; sendLog?: 
   const trace = (code: number | string, text: string, ref = "-") => {
     if (!opts.sendLog) return;
     try {
-      appendFileSync(opts.sendLog, `${new Date().toISOString()} ${code} ${ref} ${text.split("\n")[0].slice(0, 100)}\n`);
+      appendFileSync(opts.sendLog, `${new Date().toISOString()} ${code} ${ref} ${(opts.html ? plain(text) : text).split("\n")[0].slice(0, 100)}\n`);
     } catch {
       // A full or read-only volume must not stop the alert itself.
     }
@@ -31,22 +39,27 @@ export function telegramSender(opts: { token?: string; chat?: string; sendLog?: 
     // No credentials ⇒ log-only. Running without a bot (a local run, a host before its secret is in
     // place) is a supported mode, not a crash: the verdicts are in the container log either way.
     if (!opts.token || !opts.chat) {
-      log(`[monitor] (no TG_TOKEN/TG_CHAT, not sent)\n${text}`);
+      log(`[monitor] (no TG_TOKEN/TG_CHAT, not sent)\n${opts.html ? plain(text) : text}`);
       return true;
     }
+    let html = !!opts.html;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const res = await fetch(`https://api.telegram.org/bot${opts.token}/sendMessage`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ chat_id: opts.chat, text, disable_web_page_preview: true }),
+          body: JSON.stringify(
+            html
+              ? { chat_id: opts.chat, text, parse_mode: "HTML", disable_web_page_preview: true }
+              : { chat_id: opts.chat, text: opts.html ? plain(text) : text, disable_web_page_preview: true },
+          ),
           signal: AbortSignal.timeout(15_000),
         });
         if (res.ok) {
           const body = (await res.json().catch(() => ({}))) as { result?: { message_id?: number; chat?: { id?: number } } };
           const ref = `msg=${body.result?.message_id ?? "?"} chat=${body.result?.chat?.id ?? "?"}`;
           trace(res.status, text, ref);
-          log(`[monitor] telegram sent ${ref}: ${text.split("\n")[0]}`);
+          log(`[monitor] telegram sent ${ref}${html || !opts.html ? "" : " (plain fallback)"}: ${(opts.html ? plain(text) : text).split("\n")[0]}`);
           return true;
         }
         trace(res.status, text);
@@ -57,6 +70,10 @@ export function telegramSender(opts: { token?: string; chat?: string; sendLog?: 
           continue;
         }
         log(`[monitor] telegram ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
+        if (res.status === 400 && html) {
+          html = false;
+          continue;
+        }
         return false;
       } catch (e) {
         trace("000", text);

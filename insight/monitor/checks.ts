@@ -1,6 +1,7 @@
 import type { Address, Hex } from "viem";
 import { sqrtPriceTick, spotOffsetBps, type OracleReference } from "@/lib/oracleReference";
 import { getSqrtRatioAtTick } from "@/lib/planner/allocate";
+import { SITE_URL } from "@config/app";
 import type { Open } from "./alerts.js";
 
 /**
@@ -41,6 +42,8 @@ export type Condition = {
   managers?: string[];
   /** Pool-keyed conditions: the parts `mergeConditions` rebuilds the text from when managers merge. */
   pool?: { chain: string; what: string; label: string; positions: number };
+  /** Short manager labels in `text` → that manager's page, so the alert links where to act (task_175). */
+  links?: Record<string, string>;
 };
 
 export type TokenInfo = { symbol: string; decimals: number; usd?: number };
@@ -91,6 +94,12 @@ export type CheckConfig = {
 };
 
 export const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+
+/** The manager's page in the app — the same route the dApp links to. */
+export const managerUrl = (chainId: number, manager: string) => `${SITE_URL}/manager/${chainId}/${manager}`;
+
+/** The `links` of a condition about one manager: its short label, as it appears in the text, to its page. */
+export const managerLinks = (chainId: number, manager: string) => ({ [short(manager)]: managerUrl(chainId, manager) });
 
 export function tokenLabel(tokens: ReadonlyMap<string, TokenInfo>, c: string) {
   return tokens.get(c.toLowerCase())?.symbol ?? short(c);
@@ -242,7 +251,8 @@ export function evaluateManager(m: ManagerSnap, tokens: ReadonlyMap<string, Toke
     });
   }
 
-  return out;
+  const links = managerLinks(m.chainId, m.manager);
+  return out.map((c) => ({ ...c, links }));
 }
 
 const positionsNote = (n: number) => (n > 1 ? ` (позиций: ${n})` : "");
@@ -270,7 +280,7 @@ export function mergeConditions(cs: readonly Condition[]): Condition[] {
     had.members.push({ label: c.pool.label, positions: c.pool.positions, sustain: !!c.sustain });
     const managers = [...new Set([...(had.c.managers ?? []), ...(c.managers ?? [])])];
     const fire = had.c.sustain && !c.sustain ? c : had.c;
-    had.c = { ...fire, managers, sustain: had.c.sustain && c.sustain ? true : undefined };
+    had.c = { ...fire, managers, links: { ...had.c.links, ...c.links }, sustain: had.c.sustain && c.sustain ? true : undefined };
   }
   return [...byKey.values()].map(({ c, members }) => {
     if (members.length <= 1) return c;

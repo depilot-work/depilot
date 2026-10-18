@@ -33,6 +33,8 @@ export type Entry = {
   absentSince?: number;
   /** Pool-keyed entries: the managers behind it, lowercase (see `observedBy` in checks.ts). */
   managers?: string[];
+  /** Short manager labels in `text` → their pages; `render` turns them into links (task_175). */
+  links?: Record<string, string>;
 };
 
 export type Open = Record<string, Entry>;
@@ -65,8 +67,9 @@ export function step(
     // Hysteresis: near the edge on the good side keeps a reported problem open, and nothing else.
     if (c.sustain && was?.notifiedAt === undefined) continue;
     seen.add(c.key);
-    const e: Entry = { ...(was ?? { firstSeen: now }), kind: c.kind, text: c.text, absentSince: undefined, managers: c.managers };
+    const e: Entry = { ...(was ?? { firstSeen: now }), kind: c.kind, text: c.text, absentSince: undefined, managers: c.managers, links: c.links };
     if (e.managers === undefined) delete e.managers;
+    if (e.links === undefined) delete e.links;
     if (e.notifiedAt === undefined) {
       if (now - e.firstSeen >= c.dwellSec) {
         e.notifiedAt = now;
@@ -139,26 +142,43 @@ const ago = (sec: number) => {
   return h < 48 ? `${h} ч ${m % 60} мин` : `${Math.floor(h / 24)} дн ${h % 24} ч`;
 };
 
+/** Telegram HTML needs exactly these three escaped; token symbols come from the chain and may hold any. */
+export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/**
+ * A condition's text as Telegram HTML: escaped, with each manager label it names turned into a link to
+ * that manager's page (task_175) — the reader goes from the alert to where to act in one tap. Entries
+ * from a state file older than the links render as plain escaped text until the next cycle refreshes them.
+ */
+export function html(e: Pick<Entry, "text" | "links">): string {
+  let out = esc(e.text);
+  for (const [label, url] of Object.entries(e.links ?? {})) {
+    out = out.split(esc(label)).join(`<a href="${esc(url)}">${esc(label)}</a>`);
+  }
+  return out;
+}
+
 /**
  * One message per cycle, not one per condition: a market move can push a dozen positions out of range
  * in the same five minutes, and a group chat starts throttling a bot at about twenty messages a minute.
- * Split only where Telegram forces it (4096 characters), on line boundaries.
+ * Split only where Telegram forces it (4096 characters), on line boundaries. The parts are Telegram HTML
+ * (send with `parse_mode: "HTML"`); the limit counts the text after parsing, so markup only adds slack.
  */
 export function render(s: Step, now: number, title = "unisafe · позиции"): string[] {
   const lines: string[] = [];
   if (s.fired.length) {
     lines.push(`🔴 ${title}: ${s.fired.length} новых`);
-    for (const e of s.fired) lines.push(`• ${e.text}${now - e.firstSeen >= 60 ? ` — уже ${ago(now - e.firstSeen)}` : ""}`);
+    for (const e of s.fired) lines.push(`• ${html(e)}${now - e.firstSeen >= 60 ? ` — уже ${ago(now - e.firstSeen)}` : ""}`);
   }
   if (s.reminders.length) {
     if (lines.length) lines.push("");
     lines.push(`🔁 ${title}: всё ещё ${s.reminders.length}`);
-    for (const e of s.reminders) lines.push(`• ${e.text} — ${ago(now - e.firstSeen)}`);
+    for (const e of s.reminders) lines.push(`• ${html(e)} — ${ago(now - e.firstSeen)}`);
   }
   if (s.resolved.length) {
     if (lines.length) lines.push("");
     lines.push(`✅ ${title}: ушло ${s.resolved.length}`);
-    for (const e of s.resolved) lines.push(`• ${e.text} — длилось ${ago(now - e.firstSeen)}`);
+    for (const e of s.resolved) lines.push(`• ${html(e)} — длилось ${ago(now - e.firstSeen)}`);
   }
   return chunk(lines, 4000);
 }

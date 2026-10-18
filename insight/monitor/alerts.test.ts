@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Address, Hex } from "viem";
 import { getSqrtRatioAtTick } from "@/lib/planner/allocate";
-import { chunk, migrateOpen, render, step, type Open } from "./alerts.js";
+import { chunk, html, migrateOpen, render, step, type Open } from "./alerts.js";
 import { evaluateManager, mergeConditions, observedBy, type CheckConfig, type Condition, type Kind, type ManagerSnap, type TokenInfo } from "./checks.js";
 
 const c = (key: string, dwellSec = 600, text = key): Condition => ({ key, kind: "range", dwellSec, text });
@@ -239,5 +239,21 @@ describe("chunk", () => {
   it("splits on line boundaries under the limit and clips a single overlong line", () => {
     expect(chunk(["aaaa", "bbbb", "cc"], 9)).toEqual(["aaaa\nbbbb", "cc"]);
     expect(chunk(["x".repeat(20)], 10)[0]).toHaveLength(10);
+  });
+});
+
+describe("html (task_175)", () => {
+  it("escapes the text and links each manager label to its page", () => {
+    const out = html({
+      text: "Arbitrum · volatile 0xd07E…BabD · <T>&co/USDC — вне диапазона",
+      links: { "0xd07E…BabD": "https://unisafe.envelop.is/manager/42161/0xd07Eabc0000000000000000000000000000BabD" },
+    });
+    expect(out).toBe(
+      'Arbitrum · volatile <a href="https://unisafe.envelop.is/manager/42161/0xd07Eabc0000000000000000000000000000BabD">0xd07E…BabD</a> · &lt;T&gt;&amp;co/USDC — вне диапазона',
+    );
+  });
+
+  it("renders an entry without links (an older state file) as plain escaped text", () => {
+    expect(html({ text: "a < b" })).toBe("a &lt; b");
   });
 });

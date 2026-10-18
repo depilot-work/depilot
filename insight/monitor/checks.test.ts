@@ -169,6 +169,16 @@ describe("pool conditions across managers (task_174)", () => {
     );
   });
 
+  it("links each manager label to its page, and a merged line links both (task_175)", () => {
+    const a = evaluateManager(mgr({ manager: A, oracleWired: true, positions: [pos({ ref: bad })] }), tokens, cfg);
+    const b = evaluateManager(mgr({ manager: B, oracleWired: true, positions: [pos({ ref: bad })] }), tokens, cfg);
+    expect(a[0].links).toEqual({ "0xd07E…BabD": `https://unisafe.envelop.is/manager/42161/${A}` });
+    expect(mergeConditions([...a, ...b])[0].links).toEqual({
+      "0xd07E…BabD": `https://unisafe.envelop.is/manager/42161/${A}`,
+      "0x0DC6…BE26": `https://unisafe.envelop.is/manager/42161/${B}`,
+    });
+  });
+
   it("a firing manager wins over a sustaining one, whichever comes first", () => {
     const a = evaluateManager(mgr({ manager: A, oracleWired: true, positions: [pos({ ref: near })] }), tokens, cfg);
     const b = evaluateManager(mgr({ manager: B, oracleWired: true, positions: [pos({ ref: bad })] }), tokens, cfg);
