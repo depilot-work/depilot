@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CHAIN_BY_ID } from "@config/chains";
 import { makeClients } from "./config.js";
-import { evaluateManager, mergeConditions, observedBy, short, type CheckConfig, type Condition, type Kind } from "./monitor/checks.js";
+import { evaluateManager, managerLinks, mergeConditions, observedBy, short, type CheckConfig, type Condition, type Kind } from "./monitor/checks.js";
 import { migrateOpen, render, step, type Open, type Step } from "./monitor/alerts.js";
 import { discover, readChain, type Discovery, type MonitorClient } from "./monitor/collect.js";
 import { telegramSender } from "./monitor/telegram.js";
@@ -69,7 +69,7 @@ function saveState(s: State) {
   renameSync(tmp, STATE_FILE);
 }
 
-const send = telegramSender({ token: env.TG_TOKEN, chat: env.TG_CHAT, sendLog: join(dirname(STATE_FILE), "monitor.sendlog") });
+const send = telegramSender({ token: env.TG_TOKEN, chat: env.TG_CHAT, sendLog: join(dirname(STATE_FILE), "monitor.sendlog"), html: true });
 const clients = makeClients() as unknown as Map<number, MonitorClient>;
 const health: { startedAt: number; lastCycleAt?: number; lastCycleMs?: number; open: number; chains: Record<string, ChainHealth> } = {
   startedAt: Math.floor(Date.now() / 1000),
@@ -109,6 +109,7 @@ async function cycle(state: State): Promise<State> {
             kind: "read",
             dwellSec: READ_DWELL,
             text: `${name} · ${short(f.manager)} — не читается через UniLens: ${f.error}`,
+            links: managerLinks(chainId, f.manager),
           });
         }
         for (const s of r.sequencerDown) {
