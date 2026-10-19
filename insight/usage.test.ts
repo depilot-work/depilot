@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -56,5 +56,78 @@ describe("usage", () => {
     expect(Object.keys(JSON.parse(readFileSync(file, "utf8")))).toEqual(["2026-10-13", "2026-10-14"]);
     const again = makeUsage({ file, now });
     expect(again.recent().map((d) => d.date)).toEqual(["2026-10-14", "2026-10-13"]);
+  });
+
+  // task_179: on a plain `{}` these names read inherited members, and `+ 1` turned a count into a string.
+  const PROTO = ["constructor", "toString", "valueOf", "__proto__", "hasOwnProperty", "isPrototypeOf"];
+
+  it("counts prototype-named tools, clients and resources as plain numbers", () => {
+    const u = makeUsage({ now: at("2026-10-19T12:00:00Z") });
+    for (const name of PROTO) u.record({ method: "tools/call", params: { name } });
+    u.record({ method: "tools/call", params: { name: "constructor" } });
+    u.record({ method: "initialize", params: { clientInfo: { name: "constructor", version: "__proto__" } } });
+    u.record({ method: "resources/read", params: { uri: "__proto__" } });
+    u.record({ method: "resources/read", params: { uri: "toString" } });
+    const [d] = u.recent(1);
+    expect(Object.keys(d.tools).sort()).toEqual([...PROTO].sort());
+    for (const name of PROTO) {
+      expect(typeof d.tools[name]).toBe("number");
+      expect(d.tools[name]).toBe(name === "constructor" ? 2 : 1);
+    }
+    expect(Object.entries(d.initialize)).toEqual([["constructor@__proto__", 1]]);
+    expect(Object.entries(d.resources)).toEqual([
+      ["__proto__", 1],
+      ["toString", 1],
+    ]);
+    // What /v2/usage serves: the JSON round trip keeps every key and every count.
+    expect(Object.entries(JSON.parse(JSON.stringify(d.tools)) as Record<string, number>).sort()).toEqual(
+      PROTO.map((n) => [n, n === "constructor" ? 2 : 1]).sort(),
+    );
+  });
+
+  it("survives a flush and restart with prototype-named keys", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "usage-")), "usage.json");
+    const now = at("2026-10-19T12:00:00Z");
+    const u = makeUsage({ file, now });
+    for (const name of PROTO) u.record({ method: "tools/call", params: { name } });
+    u.flush();
+    const again = makeUsage({ file, now });
+    again.record({ method: "tools/call", params: { name: "__proto__" } });
+    const [d] = again.recent(1);
+    expect(Object.keys(d.tools)).toHaveLength(PROTO.length);
+    expect(d.tools["__proto__"]).toBe(2);
+    expect(Object.values(d.tools).every((n) => typeof n === "number")).toBe(true);
+  });
+
+  it("drops non-numeric counts and malformed days from a persisted file", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "usage-")), "usage.json");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        "2026-10-19": {
+          requests: 3,
+          initialize: {},
+          tools: { constructor: "function Object() { [native code] }1", rank_pools: 2, bad: null, neg: -1 },
+          resources: [],
+        },
+        "2026-10-18": { requests: "x", tools: "nope" },
+        "not-a-day": { requests: 1, initialize: {}, tools: {}, resources: {} },
+      }),
+    );
+    const u = makeUsage({ file, now: at("2026-10-19T12:00:00Z") });
+    expect(u.recent()).toEqual([
+      { date: "2026-10-19", requests: 3, initialize: {}, tools: { rank_pools: 2 }, resources: {} },
+      { date: "2026-10-18", requests: 0, initialize: {}, tools: {}, resources: {} },
+    ]);
+    u.record({ method: "tools/call", params: { name: "constructor" } });
+    expect(u.recent(1)[0].tools).toEqual({ rank_pools: 2, constructor: 1 });
+  });
+
+  it("starts from zero on a file that is not a day map", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "usage-")), "usage.json");
+    writeFileSync(file, "[1,2,3]");
+    expect(makeUsage({ file }).recent()).toEqual([]);
+    writeFileSync(file, "{not json");
+    expect(makeUsage({ file }).recent()).toEqual([]);
   });
 });
