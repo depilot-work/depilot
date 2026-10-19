@@ -92,12 +92,40 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
  */
 export type ReadClient = HistoryClient & LogClient;
 
-export function makeClients(env: NodeJS.ProcessEnv = process.env): Map<number, ReadClient> {
+export type ClientOptions = {
+  /**
+   * A per-process variable read before the shared one: `${overridePrefix}<chainId>`, e.g.
+   * `MONITOR_RPC_URL_42161`. Lets one consumer move to its own provider key without touching the
+   * variable the site and the other services read (task_176). Unset ⇒ the shared variable, as before.
+   */
+  overridePrefix?: string;
+  /** Base of viem's exponential retry backoff. viem's 150 ms lands a 429 retry in the same RPS window. */
+  retryDelayMs?: number;
+  /** The `fetch` a chain's transport uses — the monitor's pacing gate and counters (task_176). */
+  fetchFor?: (chainId: number) => typeof fetch | undefined;
+};
+
+/** Which variable a chain's RPC URL came from, and the URL — or nothing. Exported for the tests. */
+export function rpcUrlFor(chainId: number, env: NodeJS.ProcessEnv, overridePrefix?: string): { url: string; from: string } | undefined {
+  const own = overridePrefix ? `${overridePrefix}${chainId}` : undefined;
+  if (own && env[own]) return { url: env[own] as string, from: own };
+  const shared = RPC_ENV_BY_CHAIN_ID[chainId];
+  if (shared && env[shared]) return { url: env[shared] as string, from: shared };
+  return undefined;
+}
+
+export function makeClients(env: NodeJS.ProcessEnv = process.env, opts: ClientOptions = {}): Map<number, ReadClient> {
   const clients = new Map<number, ReadClient>();
   for (const [id, chain] of Object.entries(CHAIN_BY_ID)) {
-    const url = env[RPC_ENV_BY_CHAIN_ID[Number(id)] ?? ""];
-    if (!url) continue;
-    clients.set(Number(id), createPublicClient({ chain, transport: http(url) }) as unknown as ReadClient);
+    const chainId = Number(id);
+    const rpc = rpcUrlFor(chainId, env, opts.overridePrefix);
+    if (!rpc) continue;
+    const fetchFn = opts.fetchFor?.(chainId);
+    const transport = http(rpc.url, {
+      ...(opts.retryDelayMs !== undefined ? { retryDelay: opts.retryDelayMs } : {}),
+      ...(fetchFn ? { fetchFn } : {}),
+    });
+    clients.set(chainId, createPublicClient({ chain, transport }) as unknown as ReadClient);
   }
   return clients;
 }

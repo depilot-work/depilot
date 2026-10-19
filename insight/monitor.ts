@@ -7,6 +7,7 @@ import { evaluateManager, managerLinks, mergeConditions, observedBy, short, type
 import { migrateOpen, render, step, type Open, type Step } from "./monitor/alerts.js";
 import { discover, readChain, type Discovery, type MonitorClient } from "./monitor/collect.js";
 import { telegramSender } from "./monitor/telegram.js";
+import { counted, firstDelayMs, formatCounter, gate, newCounter, nextDelayMs, pacedFetch, type RpcCounter } from "./monitor/pace.js";
 
 /**
  * lp-monitor — watches every production position and says so in Telegram when one needs a hand.
@@ -38,6 +39,13 @@ const clearOf = (k: Kind) => (k === "spot" || k === "range" ? MARKET_CLEAR : CLE
 const STATE_FILE = env.MONITOR_STATE_FILE ?? "/data/monitor-state.json";
 const PORT = num("MONITOR_PORT", 8788);
 const CHAINS = (env.MONITOR_CHAINS ?? "1,130,8453,42161").split(",").map((s) => Number(s.trim())).filter(Boolean);
+// Pacing and phase (task_176): the monitor shares its provider key with the site, lp-insight and
+// fast_api, and a one-second burst of its reads once turned the site's own RPC probe red for 35 minutes.
+const RPC_CONCURRENCY = num("MONITOR_RPC_CONCURRENCY", 4);
+const RPC_RPS = num("MONITOR_RPC_RPS", 10);
+const RPC_RETRY_DELAY_MS = num("MONITOR_RPC_RETRY_DELAY_MS", 500);
+const START_JITTER = num("MONITOR_START_JITTER_SEC", 60);
+const INTERVAL_JITTER = num("MONITOR_INTERVAL_JITTER", 0.1);
 const CHECKS: CheckConfig = {
   rangeDwellSec: num("MONITOR_RANGE_DWELL_SEC", 1800),
   oracleDwellSec: num("MONITOR_ORACLE_DWELL_SEC", 900),
@@ -70,7 +78,23 @@ function saveState(s: State) {
 }
 
 const send = telegramSender({ token: env.TG_TOKEN, chat: env.TG_CHAT, sendLog: join(dirname(STATE_FILE), "monitor.sendlog"), html: true });
-const clients = makeClients() as unknown as Map<number, MonitorClient>;
+// One counter per chain, reset every cycle; the transport's fetch and the client wrapper both write it.
+const counters = new Map<number, RpcCounter>();
+const counterOf = (chainId: number) => {
+  let c = counters.get(chainId);
+  if (!c) counters.set(chainId, (c = newCounter()));
+  return c;
+};
+const clients = new Map<number, MonitorClient>();
+for (const [chainId, client] of makeClients(env, {
+  // MONITOR_RPC_URL_<chainId>, when set, is the monitor's own key; otherwise the shared variable.
+  overridePrefix: "MONITOR_RPC_URL_",
+  retryDelayMs: RPC_RETRY_DELAY_MS,
+  // Per chain, not per process: the limit being respected is the provider's, and that is per key.
+  fetchFor: (chainId) => pacedFetch(gate({ concurrency: RPC_CONCURRENCY, rps: RPC_RPS }), counterOf(chainId)),
+})) {
+  clients.set(chainId, counted(client as unknown as MonitorClient, counterOf(chainId)));
+}
 const health: { startedAt: number; lastCycleAt?: number; lastCycleMs?: number; open: number; chains: Record<string, ChainHealth> } = {
   startedAt: Math.floor(Date.now() / 1000),
   open: 0,
@@ -85,6 +109,7 @@ async function cycle(state: State): Promise<State> {
   const observedChains = new Set<number>();
   const observedManagers = new Set<string>();
   const discovery = { ...state.discovery };
+  for (const c of counters.values()) Object.assign(c, newCounter());
 
   await Promise.all(
     CHAINS.map(async (chainId) => {
@@ -139,6 +164,7 @@ async function cycle(state: State): Promise<State> {
   console.log(
     `[monitor] cycle ${health.lastCycleMs} ms · ` +
       CHAINS.map((c) => `${c}:${health.chains[c]?.ok ? `${health.chains[c].managers}m/${health.chains[c].positions}p` : "FAIL"}`).join(" ") +
+      ` · rpc ${CHAINS.filter((c) => counters.has(c)).map((c) => formatCounter(c, counters.get(c)!)).join("; ")}` +
       ` · conditions ${merged.filter((c) => !c.sustain).length} (+${merged.filter((c) => c.sustain).length} near the edge), alerting ${health.open}, fired ${s.fired.length}, resolved ${s.resolved.length}`,
   );
   return { version: 1, open: next, discovery };
@@ -183,7 +209,12 @@ createServer((req, res) => {
     return;
   }
   res.writeHead(404).end();
-}).listen(PORT, () => console.log(`[monitor] liveness on :${PORT}/healthz/monitor, chains ${CHAINS.join(",")}, every ${INTERVAL}s`));
+}).listen(PORT, () =>
+  console.log(
+    `[monitor] liveness on :${PORT}/healthz/monitor, chains ${CHAINS.join(",")}, every ${INTERVAL}s ±${Math.round(INTERVAL_JITTER * 100)}%, ` +
+      `rpc ≤${RPC_CONCURRENCY} in flight, ≤${RPC_RPS}/s per chain`,
+  ),
+);
 
 // ─────────────────────────── loop ───────────────────────────
 
@@ -196,6 +227,11 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
 }
 
 let state = loadState();
+// A random start, so a deploy that restarts every consumer of the key in one second does not also
+// align this loop with the site's health probe for the life of the process (task_176).
+const first = firstDelayMs(START_JITTER);
+console.log(`[monitor] first cycle in ${Math.round(first / 1000)}s`);
+await new Promise((r) => setTimeout(r, first));
 while (!stopping) {
   const started = Date.now();
   try {
@@ -206,5 +242,5 @@ while (!stopping) {
     // going; the liveness endpoint goes stale if it keeps happening, and that is the alarm.
     console.error("[monitor] cycle failed:", e);
   }
-  await new Promise((r) => setTimeout(r, Math.max(10_000, INTERVAL * 1000 - (Date.now() - started))));
+  await new Promise((r) => setTimeout(r, nextDelayMs(INTERVAL, Date.now() - started, INTERVAL_JITTER)));
 }

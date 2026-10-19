@@ -3,6 +3,7 @@ import { deploymentAddresses } from "@/lib/contracts";
 import { v4SubgraphUrl, V4_SUBGRAPH_IDS } from "@config/subgraphs";
 import { GATEWAY_CHAINS, POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 import { recentPoolFetchError } from "@/lib/data/poolCache";
+import { hostOf, throttleDelayMs, upstreamsFor } from "@/lib/server/rpcUpstream";
 
 // The probes behind GET /api/health. They answer the question the landing page cannot: not "did
 // something respond" but "are the things this app reads from actually answering". A 200 from `/`
@@ -148,7 +149,7 @@ export async function probeChain(chainId: number, opts: ProbeOptions = {}): Prom
 
   return timed(name, critical, now, async () => {
     const envVar = RPC_ENV_BY_CHAIN_ID[chainId];
-    const upstream = envVar ? env[envVar] : undefined;
+    const { primary: upstream, fallback } = envVar ? upstreamsFor(envVar, env) : {};
     // The URL itself is a secret (it carries the provider key), so only the variable name is echoed.
     if (!upstream) return { ok: false, detail: `${envVar ?? "RPC"} not set` };
 
@@ -157,66 +158,100 @@ export async function probeChain(chainId: number, opts: ProbeOptions = {}): Prom
       { jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] },
       ...(lens ? [{ jsonrpc: "2.0", id: 2, method: "eth_getCode", params: [lens, "latest"] }] : []),
     ];
+
+    const judge = (a: RpcAttempt, host: string): { ok: boolean; detail: string } => {
+      const retried = a.first ? ` (${host}, 2 attempts, first: ${a.first})` : "";
+      if (!a.res.ok) return { ok: false, detail: `upstream HTTP ${a.res.status}${retried}` };
+      const block = a.rows.find((r) => r.id === 1);
+      const code = a.rows.find((r) => r.id === 2);
+      if (typeof block?.result !== "string") {
+        return { ok: false, detail: `${rpcRowDetail("eth_blockNumber", block)}${retried}` };
+      }
+      if (lens) {
+        if (typeof code?.result !== "string") {
+          return { ok: false, detail: `${rpcRowDetail("eth_getCode", code)}${retried}` };
+        }
+        if (code.result === "0x") return { ok: false, detail: `no code at lens ${lens}` };
+      }
+      return { ok: true, detail: `block ${Number(block.result)}${retried}` };
+    };
+
     // The hostname is not the secret — the path is. Naming it is what lets a 429 from one provider
     // be told from a stall at another (task_062).
     const host = hostOf(upstream);
+    const primary = await attemptRpc(fetchImpl, upstream, calls, timeoutMs);
+    const verdict = judge(primary, host);
 
-    // One retry after a short pause, and only for what looks like the upstream blinking: a timeout,
-    // a network error, a 5xx or a 429. Base did this four times in a day — every time a stall to the
-    // full 4000 ms budget while the public RPC answered in 200 ms — and each one was an alert and a
-    // synthetic FAIL (task_062). "The provider blinked" stops being an alert; "the provider is down"
-    // stays one, and says it took two attempts to conclude that. The budget is not raised: 4000 ms
-    // against a 70 ms norm is not tight, and a bigger budget only postpones the same alert.
-    //
-    // The same blink also arrives as HTTP 200 with the limit error INSIDE a batch row: the provider
-    // let `eth_blockNumber` through and refused `eth_getCode` a millisecond later, or dropped the row
-    // altogether. On 2026-09-17 that read as "no code at lens" eleven times in 1.5 h — five 🔴/✅
-    // pairs for a contract that never moved — because the row check only knew `result` (task_117).
-    // A throttled or missing row is retried like a 429; only a literal "0x" is "no code".
-    let first: string | undefined;
-    let res: Response;
-    let rows: RpcResponse[] = [];
-    for (let attempt = 1; ; attempt++) {
-      try {
-        res = await fetchImpl(upstream, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(calls),
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        if (!res.ok) {
-          if (attempt > 1 || !(res.status >= 500 || res.status === 429)) break;
-          first = `HTTP ${res.status}`;
-        } else {
-          const parsed: unknown = await res.json();
-          rows = Array.isArray(parsed) ? (parsed as RpcResponse[]) : [parsed as RpcResponse];
-          const throttled = throttledRow(rows, calls.length);
-          if (!throttled || attempt > 1) break;
-          first = throttled;
-        }
-      } catch (e) {
-        if (attempt > 1) throw e;
-        first = e instanceof Error ? e.name : "failed";
-      }
-      await new Promise((r) => setTimeout(r, RPC_RETRY_DELAY_MS));
+    // The primary still says "too many requests" after the retry, and a fallback is configured: the
+    // proxy would serve users from it (rpc/[chainId]/route.ts), so the probe asks the same question of
+    // it. The detail names both, so a green check never hides that the primary was refusing (task_176).
+    if (!verdict.ok && fallback && isThrottled(primary, calls.length)) {
+      const fhost = hostOf(fallback);
+      const viaFallback = judge(await attemptRpc(fetchImpl, fallback, calls, timeoutMs), fhost);
+      return { ok: viaFallback.ok, detail: `${viaFallback.detail}; via fallback ${fhost}, primary: ${verdict.detail}` };
     }
-    const retried = first ? ` (${host}, 2 attempts, first: ${first})` : "";
-    if (!res.ok) return { ok: false, detail: `upstream HTTP ${res.status}${retried}` };
-
-    const block = rows.find((r) => r.id === 1);
-    const code = rows.find((r) => r.id === 2);
-
-    if (typeof block?.result !== "string") {
-      return { ok: false, detail: `${rpcRowDetail("eth_blockNumber", block)}${retried}` };
-    }
-    if (lens) {
-      if (typeof code?.result !== "string") {
-        return { ok: false, detail: `${rpcRowDetail("eth_getCode", code)}${retried}` };
-      }
-      if (code.result === "0x") return { ok: false, detail: `no code at lens ${lens}` };
-    }
-    return { ok: true, detail: `block ${Number(block.result)}${retried}` };
+    return verdict;
   });
+}
+
+type RpcAttempt = { res: Response; rows: RpcResponse[]; first?: string };
+
+/**
+ * One batched round-trip to one upstream, with one retry after a short pause, and only for what looks
+ * like the upstream blinking: a timeout, a network error, a 5xx or a 429. Base did this four times in a
+ * day — every time a stall to the full 4000 ms budget while the public RPC answered in 200 ms — and each
+ * one was an alert and a synthetic FAIL (task_062). "The provider blinked" stops being an alert; "the
+ * provider is down" stays one, and says it took two attempts to conclude that. The budget is not raised:
+ * 4000 ms against a 70 ms norm is not tight, and a bigger budget only postpones the same alert.
+ *
+ * The same blink also arrives as HTTP 200 with the limit error INSIDE a batch row: the provider let
+ * `eth_blockNumber` through and refused `eth_getCode` a millisecond later, or dropped the row altogether.
+ * On 2026-09-17 that read as "no code at lens" eleven times in 1.5 h — five 🔴/✅ pairs for a contract
+ * that never moved — because the row check only knew `result` (task_117). A throttled or missing row is
+ * retried like a 429; only a literal "0x" is "no code".
+ *
+ * A throttle is retried after a full provider RPS window, not 300 ms (task_176): on 2026-10-18 both
+ * attempts of every probe landed inside the same one-second burst from a neighbour on the shared key, and
+ * the retry 300 ms later was refused for the same reason the first one was.
+ */
+async function attemptRpc(fetchImpl: typeof fetch, url: string, calls: unknown[], timeoutMs: number): Promise<RpcAttempt> {
+  let first: string | undefined;
+  let res: Response;
+  let rows: RpcResponse[] = [];
+  for (let attempt = 1; ; attempt++) {
+    let delay = RPC_RETRY_DELAY_MS;
+    try {
+      res = await fetchImpl(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(calls),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      rows = [];
+      if (!res.ok) {
+        if (attempt > 1 || !(res.status >= 500 || res.status === 429)) break;
+        first = `HTTP ${res.status}`;
+        if (res.status === 429) delay = throttleDelayMs(res.headers?.get?.("retry-after"));
+      } else {
+        const parsed: unknown = await res.json();
+        rows = Array.isArray(parsed) ? (parsed as RpcResponse[]) : [parsed as RpcResponse];
+        const throttled = throttledRow(rows, calls.length);
+        if (!throttled || attempt > 1) break;
+        first = throttled;
+        delay = throttleDelayMs(undefined);
+      }
+    } catch (e) {
+      if (attempt > 1) throw e;
+      first = e instanceof Error ? e.name : "failed";
+    }
+    await new Promise((r) => setTimeout(r, delay));
+  }
+  return { res, rows, first };
+}
+
+/** The attempt ended refused for rate, not for anything a second provider would answer differently. */
+function isThrottled(a: RpcAttempt, expected: number): boolean {
+  return a.res.status === 429 || (a.res.ok && throttledRow(a.rows, expected) !== undefined);
 }
 
 const RPC_RETRY_DELAY_MS = 300;
@@ -240,13 +275,6 @@ function rpcRowDetail(method: string, row: RpcResponse | undefined): string {
   return `${method}: no result`;
 }
 
-function hostOf(url: string): string {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return "upstream";
-  }
-}
 
 /**
  * A gateway error message, compacted into something that fits a check `detail`.
