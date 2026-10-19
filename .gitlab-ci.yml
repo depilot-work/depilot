@@ -409,9 +409,12 @@ mcp-registry:
     # Root inside the container, because `apk add` needs it (as the runner's uid it dies with
     # "Unable to open log: Permission denied"). The checkout is mounted read-only instead, so root
     # cannot leave files the runner could not clean up; the script writes only to its own mktemp dir.
+    # The key is passed by NAME (as in `visual`): docker reads it from the runner's environment, so it
+    # never appears in an expanded command line on this shared box. Inside, registry-login.mjs reads it
+    # from the environment too — never from argv (task_177).
     - >
       docker run --rm
-      -e MCP_REGISTRY_KEY="$MCP_REGISTRY_KEY"
+      -e MCP_REGISTRY_KEY
       -v "$CI_PROJECT_DIR":/app:ro -w /app
       node:24.21.0-alpine
       sh -c "apk add --no-cache curl >/dev/null && sh insight/registry-publish.sh"

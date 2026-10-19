@@ -15,6 +15,9 @@
 set -eu
 
 PUBLISHER_VERSION=v1.8.1
+# sha256 of mcp-publisher_linux_amd64.tar.gz for PUBLISHER_VERSION, as listed in that release's
+# registry_<ver>_checksums.txt. Bump the two together.
+PUBLISHER_SHA256=a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc
 REGISTRY=https://registry.modelcontextprotocol.io
 DOMAIN=unisafe.envelop.is
 SERVER_JSON=insight/server.json
@@ -49,13 +52,21 @@ fi
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz" \
-  | tar xz -C "$tmp" mcp-publisher
+curl -fsSL -o "$tmp/publisher.tar.gz" \
+  "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER_VERSION/mcp-publisher_linux_amd64.tar.gz"
+if ! echo "$PUBLISHER_SHA256  $tmp/publisher.tar.gz" | sha256sum -c - >/dev/null; then
+  echo "registry: mcp-publisher $PUBLISHER_VERSION checksum mismatch — not running it" >&2
+  exit 1
+fi
+tar xzf "$tmp/publisher.tar.gz" -C "$tmp" mcp-publisher
 # The CLI keeps its token under $HOME; give it a throwaway one so nothing outlives the job.
 export HOME="$tmp"
 
 "$tmp/mcp-publisher" validate "$SERVER_JSON"
-"$tmp/mcp-publisher" login http --domain "$DOMAIN" --private-key "$MCP_REGISTRY_KEY"
+# Not `mcp-publisher login http --private-key <hex>`: the CLI takes the key only as that
+# flag, i.e. in argv, readable via `ps` by anyone on the shared runner (task_177). registry-login.mjs
+# does the same login reading the key from the environment, and writes the token file `publish` reads.
+node insight/registry-login.mjs "$DOMAIN" "$REGISTRY"
 cp "$SERVER_JSON" "$tmp/server.json"
 (cd "$tmp" && ./mcp-publisher publish)
 echo "registry: published $name@$version"
