@@ -1,4 +1,4 @@
-# task_176 — `/v2/usage`: счётчики на null-prototype, чтобы имя инструмента `constructor` не превращало число в строку
+# task_179 — `/v2/usage`: счётчики на null-prototype, чтобы имя инструмента `constructor` не превращало число в строку
 
 **Источник:** находка дежурного `qa-workspace/quality/findings/2026-10-19-usage-counter-turns-into-a-string-on-a-prototype-tool-name.md`
 (weekly 2026-10-19, S3, домен D). **Код:** `insight/usage.ts` (task_171).
