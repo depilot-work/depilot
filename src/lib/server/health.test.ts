@@ -246,6 +246,45 @@ describe("probeChain", () => {
     expect(forbidden).toHaveBeenCalledTimes(1);
   });
 
+  // task_176: both attempts of every probe landed inside a neighbour's one-second burst on the shared
+  // key; the retry now waits a full RPS window, and a configured fallback is asked before going red.
+  it("waits out a provider RPS window before retrying a 429", async () => {
+    let t = 0;
+    const at: number[] = [];
+    const limited = vi.fn(async () => {
+      at.push(Date.now());
+      return jsonResponse({}, 429);
+    });
+    t = Date.now();
+    await probeChain(130, { fetchImpl: limited as unknown as typeof fetch, env });
+    expect(at[1] - t).toBeGreaterThanOrEqual(1000);
+  });
+
+  it("asks the fallback when the primary still throttles, and names both", async () => {
+    const fetchImpl = vi.fn(async (url: string) =>
+      url.startsWith("https://rpc.example") ? jsonResponse({}, 429) : jsonResponse([{ id: 1, result: "0x10" }, { id: 2, result: "0x6080" }]),
+    );
+    const out = await probeChain(130, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      env: { ...env, UNICHAIN_RPC_URL_FALLBACK: "https://spare.example/key" },
+    });
+    expect(out).toMatchObject({
+      ok: true,
+      detail: "block 16; via fallback spare.example, primary: upstream HTTP 429 (rpc.example, 2 attempts, first: HTTP 429)",
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not use the fallback for a failure a second provider would not change", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({}, 403));
+    const out = await probeChain(130, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      env: { ...env, UNICHAIN_RPC_URL_FALLBACK: "https://spare.example/key" },
+    });
+    expect(out).toMatchObject({ ok: false, detail: "upstream HTTP 403" });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it("marks the testnet non-critical so its flakiness cannot degrade production", async () => {
     const out = await probeChain(1301, { env: {} });
     expect(out.critical).toBe(false);

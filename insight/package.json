@@ -23,7 +23,7 @@
     "tsx": "4.23.1"
   },
   "peerDependencies": {
-    "viem": "^2.21.0"
+    "viem": "^2.55.0"
   },
   "peerDependenciesMeta": { "viem": { "optional": true } }
 }

@@ -152,7 +152,7 @@ Ethereum, cbBTC на Arbitrum), с витрины уходит: продукт �
 
 | | 1 Ethereum | 130 Unichain | 8453 Base | 42161 Arbitrum | 1301 Unichain Sepolia |
 |---|---|---|---|---|---|
-| RPC (один upstream, без фолбэка; браузер через `/api/rpc/{chain}`) | `MAINNET_RPC_URL` | `UNICHAIN_RPC_URL` | `BASE_RPC_URL` | `ARBITRUM_RPC_URL` | `UNICHAIN_SEPOLIA_RPC_URL` |
+| RPC (один upstream; по 429 — опциональный `<VAR>_FALLBACK`, task_176; браузер через `/api/rpc/{chain}`) | `MAINNET_RPC_URL` | `UNICHAIN_RPC_URL` | `BASE_RPC_URL` | `ARBITRUM_RPC_URL` | `UNICHAIN_SEPOLIA_RPC_URL` |
 | UniLens | ✅ | ✅ | ✅ | ✅ | ✅ |
 | StateView | ✅ | ✅ | ✅ | ✅ | ❌ (0x0) |
 | Сабграф The Graph | ✅ `DiYP…` | ✅ `EoCv…` (нестабилен) | ✅ `Gqm2…` | ✅ `EpEZ…` (эффективная fee) | ❌ |

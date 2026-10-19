@@ -27,6 +27,7 @@ Project → **Settings → CI/CD → Variables** (mark **Masked**; **Protected**
 | `UNICHAIN_RPC_URL` | runtime | server-side, used by `/api/rpc/130` |
 | `MAINNET_RPC_URL` | runtime | `/api/rpc/1` |
 | `ARBITRUM_RPC_URL` | runtime | `/api/rpc/42161` |
+| `ARBITRUM_RPC_URL_FALLBACK` | runtime | optional (task_176): a second Arbitrum upstream (another provider or key) that `/api/rpc/42161` and the `rpc:42161` probe switch to only when the primary answers HTTP 429. Blank = no fallback. Any chain takes `<VAR>_FALLBACK` the same way; only this one is written into `.env` by the deploy job |
 | `BASE_RPC_URL` | runtime | `/api/rpc/8453` |
 | `UNICHAIN_SEPOLIA_RPC_URL` | runtime | `/api/rpc/1301` |
 

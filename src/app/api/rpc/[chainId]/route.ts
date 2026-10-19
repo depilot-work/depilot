@@ -4,6 +4,7 @@ import { methodsOf, recordRpc, rpcMetricsEnabled } from "@/lib/server/rpcMetrics
 import { checkRpcBody, jsonRpcError } from "@/lib/server/rpcPolicy";
 import { clientKey, rpcLimiter } from "@/lib/server/rpcLimit";
 import { logRpcLine } from "@/lib/server/rpcLog";
+import { notePrimaryThrottled, primaryCoolingDown, upstreamsFor } from "@/lib/server/rpcUpstream";
 
 // Same-origin JSON-RPC proxy. The browser POSTs to /api/rpc/<chainId>; we forward to the
 // secret upstream RPC (QuickNode/Chainstack) named by RPC_ENV_BY_CHAIN_ID. Secrets stay
@@ -71,7 +72,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ chainId:
   if (!envVar) {
     return NextResponse.json({ error: `Unsupported chainId ${chainId}` }, { status: 400 });
   }
-  const upstream = process.env[envVar];
+  const { primary: upstream, fallback } = upstreamsFor(envVar, process.env);
   if (!upstream) {
     return NextResponse.json(
       { error: `RPC not configured: set ${envVar} in .env` },
@@ -104,14 +105,29 @@ export async function POST(req: NextRequest, props: { params: Promise<{ chainId:
   }
 
   const started = Date.now();
-  let res: Response;
-  try {
-    res = await fetch(upstream, {
+  const forward = (url: string) =>
+    fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body,
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
+  let res: Response;
+  try {
+    // task_176: the primary key is shared with three other services and once answered 429 for 35
+    // minutes. With `<VAR>_FALLBACK` set, a 429 sends this request to the fallback and keeps the primary
+    // aside for a short cooldown (lib/server/rpcUpstream.ts). Without it, behaviour is unchanged.
+    if (fallback && primaryCoolingDown(envVar)) {
+      res = await forward(fallback);
+    } else {
+      res = await forward(upstream);
+      if (res.status === 429 && fallback) {
+        await res.body?.cancel();
+        notePrimaryThrottled(envVar);
+        logReject("upstream-429:fallback", chainId, key);
+        res = await forward(fallback);
+      }
+    }
   } catch (e) {
     // A hung provider used to pin a connection in the single container until something else gave up.
     // The error keeps the JSON-RPC shape so viem reports an RPC failure rather than a parse error.
@@ -119,6 +135,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ chainId:
     logReject(timedOut ? "upstream-timeout" : "upstream-error", chainId, key);
     return rpcError(504, -32603, timedOut ? "Upstream timeout" : "Upstream error");
   }
+  // Passed through as-is, but no longer silently: on 2026-10-18 users on Arbitrum most likely got 429s
+  // for 35 minutes, and nothing on the box could say so afterwards (task_176).
+  if (res.status === 429) logReject("upstream-429", chainId, key);
 
   const text = await res.text();
 
