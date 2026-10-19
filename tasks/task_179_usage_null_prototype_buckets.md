@@ -1,5 +1,7 @@
 # task_179 — `/v2/usage`: счётчики на null-prototype, чтобы имя инструмента `constructor` не превращало число в строку
 
+**Статус:** done 2026-10-19 · **Severity:** S3 · **Ветка:** `task/179-usage-null-prototype-buckets`
+
 **Источник:** находка дежурного `qa-workspace/quality/findings/2026-10-19-usage-counter-turns-into-a-string-on-a-prototype-tool-name.md`
 (weekly 2026-10-19, S3, домен D). **Код:** `insight/usage.ts` (task_171).
 
@@ -62,3 +64,17 @@ $ npx tsx -e 'import { makeUsage } from "./insight/usage.ts"; const u = makeUsag
 4. `npm run lint && npm run typecheck && npm run coverage`, typecheck `insight`; пайплайн зелёный.
 5. После деплоя: `curl -s https://unisafe.envelop.is/v2/usage?days=14` — во всех бакетах всех суток значения
    числовые.
+
+## Что сделано (2026-10-19)
+
+* `insight/usage.ts`: бакеты создаются `bucketOf()` = `Object.create(null)`, `bump()` проверяет ключ через
+  `Object.hasOwn` — `constructor`/`toString`/`__proto__` считаются как обычные имена. Тип `Record<string, number>`
+  и форма `recent()` (контракт `/v2/usage`) не менялись.
+* Чтение файла — `loadDays()`: только ключи `YYYY-MM-DD`, каждый бакет перекладывается в null-prototype объект,
+  значения не `Number.isFinite`/отрицательные отбрасываются, `requests` не-число → 0; не-объект в файле → старт с нуля.
+  Словарь `days` тоже null-prototype.
+* `insight/usage.test.ts`: +4 теста — прототипные имена в `tools`/`initialize`/`resources` (все `number`),
+  flush+рестарт с такими ключами, чистка испорченного файла (пример из «Как проверить» п.2), файл-массив/битый JSON.
+* П.4 (record после валидации) не делался — как и сказано, отдельно (`hygiene.md` п.41.1).
+* Прод до выкладки проверен read-only: `curl /v2/usage?days=35` — 6 суток (10-14…10-19), все значения числовые;
+  разовая чистка файла не нужна (а понадобись — `loadDays` отбросит мусор при старте).

@@ -31,19 +31,58 @@ const KEEP_DAYS = 35;
 const clean = (s: unknown, max = 48) =>
   typeof s === "string" && s.trim() ? s.trim().replace(/[^\w.@/:+-]+/g, "_").slice(0, max) : "unknown";
 
+/**
+ * Buckets are null-prototype objects (task_179). The keys are client-chosen, and on a plain `{}` a tool
+ * named `constructor` or `toString` reads an inherited function: `in` says it exists, `?? 0` keeps it,
+ * and `+ 1` concatenates — the counter becomes "function Object() { [native code] }1", is persisted and
+ * served by `/v2/usage`. Without a prototype every name is just a name; `__proto__` included.
+ */
+const bucketOf = (): Record<string, number> => Object.create(null) as Record<string, number>;
+
 const bump = (bucket: Record<string, number>, key: string) => {
-  if (!(key in bucket) && Object.keys(bucket).length >= MAX_KEYS) key = "other";
-  bucket[key] = (bucket[key] ?? 0) + 1;
+  if (!Object.hasOwn(bucket, key) && Object.keys(bucket).length >= MAX_KEYS) key = "other";
+  bucket[key] = (Object.hasOwn(bucket, key) ? bucket[key] : 0) + 1;
+};
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+
+/** A bucket read from disk, rebuilt without a prototype; anything that is not a finite count is dropped. */
+const loadBucket = (v: unknown) => {
+  const out = bucketOf();
+  if (!isObject(v)) return out;
+  for (const [k, n] of Object.entries(v)) if (count(n) !== null) out[k] = n as number;
+  return out;
+};
+
+/**
+ * The persisted file, re-validated on load: a corrupted string written before task_179 shipped must not
+ * be served again, and a malformed file must not stop the server. Only `YYYY-MM-DD` keys are days.
+ */
+const loadDays = (raw: unknown) => {
+  const days = Object.create(null) as Record<string, Day>;
+  if (!isObject(raw)) return days;
+  for (const [date, d] of Object.entries(raw)) {
+    if (!DATE.test(date) || !isObject(d)) continue;
+    days[date] = {
+      requests: count(d.requests) ?? 0,
+      initialize: loadBucket(d.initialize),
+      tools: loadBucket(d.tools),
+      resources: loadBucket(d.resources),
+    };
+  }
+  return days;
 };
 
 export const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 export function makeUsage(opts: { file?: string; now?: () => number } = {}) {
   const now = opts.now ?? Date.now;
-  let days: Record<string, Day> = {};
+  let days = loadDays(null);
   if (opts.file) {
     try {
-      days = JSON.parse(readFileSync(opts.file, "utf8")) as Record<string, Day>;
+      days = loadDays(JSON.parse(readFileSync(opts.file, "utf8")));
     } catch {
       // First start, or no volume mounted: counting starts from zero, nothing else depends on it.
     }
@@ -52,7 +91,7 @@ export function makeUsage(opts: { file?: string; now?: () => number } = {}) {
 
   const today = () => {
     const d = dayOf(now());
-    return (days[d] ??= { requests: 0, initialize: {}, tools: {}, resources: {} });
+    return (days[d] ??= { requests: 0, initialize: bucketOf(), tools: bucketOf(), resources: bucketOf() });
   };
 
   /** One JSON-RPC message or a batch of them, as the client sent it. Unknown shapes count as a request only. */
@@ -87,7 +126,7 @@ export function makeUsage(opts: { file?: string; now?: () => number } = {}) {
   function flush() {
     if (!opts.file || !dirty) return;
     const keep = Object.keys(days).sort().slice(-KEEP_DAYS);
-    days = Object.fromEntries(keep.map((d) => [d, days[d]]));
+    days = Object.assign(loadDays(null), Object.fromEntries(keep.map((d) => [d, days[d]])));
     try {
       mkdirSync(dirname(opts.file), { recursive: true });
       writeFileSync(`${opts.file}.tmp`, JSON.stringify(days));
