@@ -1,5 +1,8 @@
 # task_177 — джоба `mcp-registry`: убрать `MCP_REGISTRY_KEY` из командной строки и ротировать ключ
 
+**Статус:** done 2026-10-19 (код: пункты 1, 2, 4). Пункт 3 — ротация ключа — у `envelop-devops`, идёт отдельно.
+**Ветка:** `task/177-registry-key-off-the-command-line`.
+
 **Источник:** находка дежурного `qa-workspace/quality/findings/2026-10-19-registry-key-in-the-shared-runner-process-list.md`
 (weekly 2026-10-19, S3, домен D). **Код:** `.gitlab-ci.yml` (джоба `mcp-registry`), `insight/registry-publish.sh` (task_173).
 
@@ -67,3 +70,21 @@ in an expanded command line».
    `is.envelop.unisafe/insight`, `status: active`, версия = `insight/package.json`.
 4. Старый ключ больше не принимается: публикация с ним отвергается (или `mcp-registry-auth` содержит только новый
    публичный ключ).
+
+## Что сделано (2026-10-19)
+
+* `.gitlab-ci.yml`, `mcp-registry`: `-e MCP_REGISTRY_KEY` — по имени, без значения.
+* `mcp-publisher` v1.8.1 (это и последний релиз, и `main`) принимает in-process ключ **только** флагом
+  `--private-key`; stdin/env/файла нет, альтернативы — облачные KMS-подписанты. По совету `stack-advisor`
+  (вариант A из четырёх: Node inline vs openssl+файл vs KMS vs форк CLI) логин делает новый
+  `insight/registry-login.mjs` без зависимостей: читает seed из `process.env`, подписывает RFC 3339 UTC timestamp
+  ed25519 (seed → PKCS#8 DER), `POST /v0/auth/http`, пишет `$HOME/.config/mcp-publisher/token.json` (0700/0600,
+  формат как у `login`, `$HOME` — тот же mktemp-каталог под `trap`). `validate` и `publish` остались у CLI.
+  До сети скрипт сверяет публичную половину с `public/.well-known/mcp-registry-auth` — после ротации
+  несовпадение переменной и файла упадёт с понятным сообщением, а не 401. Окно реестра на timestamp — ±15 с.
+* `registry-publish.sh`: архив CLI проверяется по `PUBLISHER_SHA256` (= `registry_1.8.1_checksums.txt` релиза)
+  до распаковки (п. 4, hygiene 41.5).
+* Проверено без боевого прогона: подпись — по вектору RFC 8032 №1; весь `registry-login.mjs` — против
+  локального фейкового `/v0/auth/http`, проверяющего подпись (200, `token.json` 0600 в каталоге 0700);
+  проверка sha256 и `tar` — в `node:24.21.0-alpine` (верный хеш проходит, неверный ловится); `glab ci lint`,
+  `npm run lint`. Живая проверка (п. 1–4 «Как проверить») — после ротации, через `envelop-devops`.
