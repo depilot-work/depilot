@@ -161,6 +161,20 @@ async function handleMcp(req: IncomingMessage, res: ServerResponse) {
   // A POST is read here rather than by the transport, so the usage counter can see the JSON-RPC method
   // (task_171); the transport takes the parsed body as its documented third argument. Bounded at 1 MB —
   // no legitimate request to this server is a fraction of that.
+  // Stateless means there is never anything to push on a standalone stream, so GET (and DELETE, which
+  // ends a session we never hand out) is a 405 — the answer the spec gives such a server. The SDK's
+  // default for GET was a keep-alive stream that never ends, and cursor.com's "Add MCP server" check
+  // waited on it until its own gateway gave up with "HTTP 502" (task_180). A browser opening the URL
+  // gets the page that explains it instead of a JSON-RPC error.
+  if (req.method === "GET" || req.method === "DELETE") {
+    if (req.method === "GET" && /text\/html/.test(req.headers.accept ?? "")) {
+      res.writeHead(302, { location: "/agents" });
+      return void res.end();
+    }
+    res.setHeader("allow", "POST");
+    const message = "Method not allowed: this server is stateless, use POST";
+    return send(res, 405, { jsonrpc: "2.0", id: null, error: { code: -32000, message } });
+  }
   let body: unknown;
   if (req.method === "POST") {
     const raw = await readBody(req, 1 << 20);
@@ -177,12 +191,32 @@ async function handleMcp(req: IncomingMessage, res: ServerResponse) {
       return send(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } });
     }
     usage.record(body);
+    logInitialize(req, body);
   }
-  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+  // Plain JSON replies rather than a one-event SSE stream: every client must accept both, and the
+  // stricter validators handle JSON first time.
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => void transport.close());
   const server = buildMcpServer();
   await server.connect(transport);
   await transport.handleRequest(req, res, body);
+}
+
+/**
+ * One line per `initialize`: which client, from where. The usage counter says how many; this says who,
+ * so "users cannot connect" can be read off the log instead of the CDN's analytics (task_180).
+ */
+function logInitialize(req: IncomingMessage, body: unknown) {
+  for (const m of Array.isArray(body) ? body : [body]) {
+    if ((m as { method?: unknown } | null)?.method !== "initialize") continue;
+    const p = (m as { params?: { clientInfo?: { name?: unknown; version?: unknown }; protocolVersion?: unknown } })
+      .params;
+    const clip = (v: unknown) => String(v ?? "-").replace(/[^\x20-\x7e]/g, "?").slice(0, 80);
+    console.log(
+      `mcp initialize client=${clip(p?.clientInfo?.name)}@${clip(p?.clientInfo?.version)} ` +
+        `proto=${clip(p?.protocolVersion)} ip=${clip(req.headers["cf-connecting-ip"])} ua=${clip(req.headers["user-agent"])}`,
+    );
+  }
 }
 
 /** The request body as text, or undefined once it passes `limit` bytes. */

@@ -50,6 +50,7 @@ How to install, by client:
 
 - Any MCP client, hosted read server only — `claude mcp add --transport http envelop-lp-insight https://unisafe.envelop.is/mcp`, or just hand the agent that URL. Nothing to install, nothing that can move money.
 - Claude Code — one plugin brings the skill and the local server, and updates arrive on their own: `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop`.
+- Cursor — the hosted server: `{"mcpServers":{"envelop-lp-insight":{"url":"https://unisafe.envelop.is/mcp"}}}` in `~/.cursor/mcp.json` (or Settings → MCP → Add, type URL; no OAuth fields).
 - Codex, Cursor and other agents — the skill: `npx skills add https://unisafe.envelop.is`; to let the agent act, add the local server as a stdio MCP server with the command `npx -y --@envelop:registry=https://gitlab.com/api/v4/projects/83757781/packages/npm/ @envelop/mcp-lp` (published to the project's GitLab npm registry, not npmjs.org — the scoped flag is what makes `npx` find it).
 - claude.ai and Claude Desktop — download https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip and upload it under Skills. The server cannot run there.
 

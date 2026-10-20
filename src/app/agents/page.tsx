@@ -38,6 +38,11 @@ export const metadata: Metadata = {
 
 const CLAUDE_HTTP = `claude mcp add --transport http envelop-lp-insight ${MCP_HTTP_URL}`;
 const CODEX_TOML = `[mcp_servers.envelop-lp-insight]\nurl = "${MCP_HTTP_URL}"`;
+const CURSOR_JSON = `{\n  "mcpServers": {\n    "envelop-lp-insight": { "url": "${MCP_HTTP_URL}" }\n  }\n}`;
+// Cursor's install deeplink: the server's own config entry, base64 JSON, under a name.
+const CURSOR_INSTALL_URL =
+  "cursor://anysphere.cursor-deeplink/mcp/install?name=envelop-lp-insight&config=" +
+  encodeURIComponent(btoa(JSON.stringify({ url: MCP_HTTP_URL })));
 const PLUGIN_INSTALL = `/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}\n/plugin install unisafe@envelop`;
 
 const TOOLS = [
@@ -79,8 +84,8 @@ export default function AgentsPage() {
             <div className="text-[11.5px] font-semibold text-tx2">The endpoint</div>
             <CopyButton value={MCP_HTTP_URL} title="Copy the endpoint" className="shrink-0" />
           </div>
-          {/* Text, not a link: this speaks JSON-RPC over POST and answers a browser GET with 406. A
-              person clicking it would get an error page; an agent quoting it gets what it needs. */}
+          {/* Text, not a link: this speaks JSON-RPC over POST and only sends a browser GET back here. An
+              agent quoting it gets what it needs. */}
           <pre className="num overflow-x-auto text-[12.5px] leading-relaxed text-tx2">
             <code>{MCP_HTTP_URL}</code>
           </pre>
@@ -89,6 +94,15 @@ export default function AgentsPage() {
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <CommandCard label="Claude Code, Claude Desktop and other MCP clients" value={CLAUDE_HTTP} />
           <CommandCard label="Codex — config.toml" value={CODEX_TOML} />
+          <CommandCard label="Cursor — ~/.cursor/mcp.json, or Settings → MCP → Add, type URL" value={CURSOR_JSON} />
+          <div className="rounded-[13px] border border-line bg-s1 px-4 py-3.5 text-[12.5px] leading-relaxed text-tx2">
+            In Cursor on this machine:{" "}
+            <a href={CURSOR_INSTALL_URL} className="text-accent underline underline-offset-2">
+              add to Cursor
+            </a>
+            . In the cursor.com web dialog, paste the endpoint as the server URL and leave the OAuth fields empty
+            — the server needs no sign-in.
+          </div>
         </div>
 
         <div className="mt-4 overflow-x-auto rounded-[13px] border border-line bg-s1">

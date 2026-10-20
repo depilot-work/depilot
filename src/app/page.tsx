@@ -75,8 +75,8 @@ export default function HomePage() {
           </div>
 
           {/* The agent entry point, in the first screen, as TEXT. It is not a link on purpose: the
-              endpoint speaks JSON-RPC over POST and answers a browser GET with 406, so a click would
-              hand a person an error page. Printed literally it is also the form an agent quotes back,
+              endpoint speaks JSON-RPC over POST and only redirects a browser GET to /agents, so a click
+              would take a person away from here. Printed literally it is also the form an agent quotes back,
               which is the audience this line is for. Nothing above it moves — the H1, the H2 and the
               two product plates are what the site ranks on. */}
           <p className="mt-5 max-w-[620px] text-[13.5px] leading-relaxed text-tx2">
