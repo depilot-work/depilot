@@ -84,6 +84,15 @@ export function idleView(v?: ManagerView): { tokens: Address[]; balances: bigint
  * not in the list or the read did not produce liquidity — callers treat that as "no bound", never zero.
  */
 export function poolLiquidityFor(pools: readonly ManagerPool[] | undefined, key: PoolKey): bigint | undefined {
+  return poolFor(pools, key)?.liquidity;
+}
+
+/** The lens's live price of `key` among the manager's pools — a bridge swap is sized against it. */
+export function poolPriceFor(pools: readonly ManagerPool[] | undefined, key: PoolKey): bigint | undefined {
+  return poolFor(pools, key)?.sqrtPriceX96;
+}
+
+function poolFor(pools: readonly ManagerPool[] | undefined, key: PoolKey): ManagerPool | undefined {
   const same = (a: Address, b: Address) => a.toLowerCase() === b.toLowerCase();
   return pools?.find(
     (p) =>
@@ -92,5 +101,5 @@ export function poolLiquidityFor(pools: readonly ManagerPool[] | undefined, key:
       p.key.fee === key.fee &&
       p.key.tickSpacing === key.tickSpacing &&
       same(p.key.hooks, key.hooks),
-  )?.liquidity;
+  );
 }

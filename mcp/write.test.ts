@@ -544,15 +544,23 @@ describe("proposeMove refuses what cannot be funded", () => {
     owner?: Address;
     /** Oracle reference for the destination; undefined `tick` mimics an unreadable feed. */
     ref?: { tick?: number; missing?: Address[]; maxMidOffsetBps?: number };
+    /** The code behind the manager: v2.2 has the bridge overload, v2.1 does not. Default v2.1. */
+    bridge?: boolean;
+    /** Feeds the oracle lacks, per pool: lets a test break the bridge pool's pricing alone. */
+    missingFor?: (key: ReturnType<typeof poolKey>) => Address[];
+    simulate?: (args: { functionName: string; args: readonly unknown[] }) => void;
   }) {
     const reader = {
       async managerOwner() {
         return opts.owner ?? SIGNER;
       },
-      async oracleReference() {
+      async moveSupport() {
+        return { move: true, bridge: !!opts.bridge };
+      },
+      async oracleReference(_m: Address, key: ReturnType<typeof poolKey>) {
         return {
-          tick: opts.ref?.tick,
-          missing: opts.ref?.missing ?? [],
+          tick: opts.ref?.tick ?? 0,
+          missing: opts.missingFor?.(key) ?? opts.ref?.missing ?? [],
           maxMidOffsetBps: opts.ref?.maxMidOffsetBps ?? 10,
           oracle: "0x000000000000000000000000000000000000dead" as Address,
         };
@@ -585,7 +593,10 @@ describe("proposeMove refuses what cannot be funded", () => {
     const store = new IntentStore();
     const publicClient = {
       getBlockNumber: async () => 1000n,
-      simulateContract: async () => ({ request: {} }),
+      simulateContract: async (a: { functionName: string; args: readonly unknown[] }) => {
+        opts.simulate?.(a);
+        return { request: {} };
+      },
       estimateContractGas: async () => 100_000n,
     };
     return new Writer(
@@ -606,10 +617,81 @@ describe("proposeMove refuses what cannot be funded", () => {
     }
   };
 
-  it("refuses a destination that shares no currency with the position", async () => {
-    const writer = moveWriter({ pools: [SOURCE, FOREIGN] });
+  it("refuses a destination that shares no currency with the position, on a manager that cannot bridge", async () => {
+    // Even with a pool that would connect them: a v2.1 clone has no four-argument moveLiquidity.
+    const writer = moveWriter({ pools: [SOURCE, FOREIGN, poolKey(USDC, WBTC)] });
     const toPoolId = poolIdOf(FOREIGN) as Hex;
     expect(await idOf(() => writer.proposeMove({ manager: MANAGER, salt: SALT, toPoolId }))).toBe("move_no_shared_currency");
+  });
+
+  // task_058: the same destination on a v2.2 manager, through USDC/WBTC.
+  describe("on a v2.2 manager (bridge overload)", () => {
+    const BRIDGE = poolKey(USDC, WBTC);
+    const toPoolId = poolIdOf(FOREIGN) as Hex;
+
+    it("bridges and encodes the four-argument moveLiquidity", async () => {
+      let sent: { functionName: string; args: readonly unknown[] } | undefined;
+      const writer = moveWriter({ pools: [SOURCE, FOREIGN, BRIDGE], bridge: true, simulate: (a) => (sent = a) });
+      const res = (await writer.proposeMove({ manager: MANAGER, salt: SALT, toPoolId, autoBalance: true })) as unknown as {
+        plan: { bridge: { poolId: Hex; sell: Address; buy: Address; amountIn: bigint; minOut: bigint }; idle: { amount1: bigint } };
+        spendByToken: Record<string, string>;
+      };
+      expect(res.plan.bridge.poolId).toBe(poolIdOf(BRIDGE));
+      expect(res.plan.bridge.sell.toLowerCase()).toBe(USDC.toLowerCase());
+      expect(res.plan.bridge.buy.toLowerCase()).toBe(WBTC.toLowerCase());
+      // Never more than the position frees of USDC.
+      expect(res.plan.bridge.amountIn).toBeLessThanOrEqual(1_000_000n);
+      // USDT is not bridged and stays idle.
+      expect(res.plan.idle.amount1).toBe(1_000_000n);
+      expect(sent?.functionName).toBe("moveLiquidity");
+      expect(sent?.args).toHaveLength(4);
+      const bridgeArg = sent!.args[3] as { poolId: Hex; amountIn: bigint };
+      expect(bridgeArg.poolId).toBe(poolIdOf(BRIDGE));
+      // The cap still sees the principal the source frees.
+      expect(res.spendByToken[USDC.toLowerCase()]).toBe("1000000");
+    });
+
+    it("keeps the three-argument form for a destination that shares a currency", async () => {
+      let sent: { args: readonly unknown[] } | undefined;
+      const writer = moveWriter({ pools: [SOURCE, SHARED, BRIDGE], bridge: true, simulate: (a) => (sent = a) });
+      await writer.proposeMove({ manager: MANAGER, salt: SALT, toPoolId: poolIdOf(SHARED) as Hex, autoBalance: true });
+      expect(sent?.args).toHaveLength(3);
+    });
+
+    it("answers move_no_bridge_pool when no configured pool connects the two", async () => {
+      const writer = moveWriter({ pools: [SOURCE, FOREIGN], bridge: true });
+      expect(await idOf(() => writer.proposeMove({ manager: MANAGER, salt: SALT, toPoolId }))).toBe("move_no_bridge_pool");
+    });
+
+    it("refuses an operator whose oracle cannot price the bridge pool, before simulating", async () => {
+      let simulated = false;
+      const writer = moveWriter({
+        pools: [SOURCE, FOREIGN, BRIDGE],
+        bridge: true,
+        owner: "0x3333333333333333333333333333333333333333" as Address,
+        missingFor: (k) => (poolIdOf(k) === poolIdOf(BRIDGE) ? [WBTC] : []),
+        simulate: () => (simulated = true),
+      });
+      let err: unknown;
+      try {
+        await writer.proposeMove({ manager: MANAGER, salt: SALT, toPoolId, autoBalance: true });
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeInstanceOf(PolicyError);
+      expect((err as PolicyError).reason).toBe("operator_no_oracle_feed");
+      expect((err as PolicyError).message).toMatch(/^Bridge pool /);
+      expect(simulated).toBe(false);
+    });
+
+    it("lets the owner bridge without asking the oracle", async () => {
+      const writer = moveWriter({
+        pools: [SOURCE, FOREIGN, BRIDGE],
+        bridge: true,
+        missingFor: () => [WBTC],
+      });
+      expect(await idOf(() => writer.proposeMove({ manager: MANAGER, salt: SALT, toPoolId, autoBalance: true }))).toBe("no-error");
+    });
   });
 
   it("refuses a destination whose live price cannot be read, rather than sizing against the source's", async () => {

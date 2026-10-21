@@ -3,7 +3,9 @@ import { feeAprLast24h } from "@/lib/valuation";
 import { fetchPool, rangeAroundTick, type PoolStats } from "@/lib/data/pools";
 import { fetchGatewayTokenPrices } from "@/lib/data/gatewayPrices";
 import { poolIdOf } from "@/lib/planner/allocate";
-import { sharesCurrency } from "@/lib/planner/currency";
+import { sharesCurrency, slotOf } from "@/lib/planner/currency";
+import { bridgeRoutes, type BridgeRoute } from "@/lib/planner/move";
+import type { MoveSupport } from "@/lib/moveSupport";
 import type { ManagerConfig, PoolKey, PositionView } from "@/lib/types";
 
 /**
@@ -17,10 +19,13 @@ import type { ManagerConfig, PoolKey, PositionView } from "@/lib/types";
  * suggestion that named the highest-yielding pool on the chain would look smarter and be useless, so
  * the candidate set is read from the manager itself, not from a market-wide ranking.
  *
- * **And only pools that share a currency with the position.** A move re-deploys what the position
- * frees; a destination trading neither of its two tokens can only owe what the manager does not hold.
- * The ranking still lists every pool — the number is real and worth seeing — but a pool that cannot be
- * moved into is not a suggestion.
+ * **And only pools the position can reach.** A move re-deploys what the position frees; a destination
+ * trading neither of its two tokens can only owe what the manager does not hold — unless the manager
+ * was created from v2.2, whose `moveLiquidity` can bridge through another of its own pools (task_058).
+ * So a pool with no shared currency is a candidate exactly when the manager has the bridge overload and
+ * one of its priced pools connects a currency the position holds to one the destination trades. The
+ * ranking still lists every pool — the number is real and worth seeing — but a pool that cannot be moved
+ * into is not a suggestion.
  *
  * **This returns numbers, never calldata.** The suggestion is `poolId`, ticks and an amount; turning
  * that into a transaction happens in the local server that holds the key, which re-derives every one of
@@ -65,6 +70,11 @@ export type ContractClient = {
 export type LensReader = {
   managerConfig(chainId: number, manager: Address): Promise<ManagerConfig>;
   positions(chainId: number, manager: Address): Promise<readonly PositionView[]>;
+  /**
+   * Which `moveLiquidity` forms the manager's own code has (src/lib/moveSupport.ts). Optional: absent,
+   * or failing, the manager is taken as unable to bridge — the answer that can only under-suggest.
+   */
+  moveSupport?(chainId: number, manager: Address): Promise<MoveSupport>;
 };
 
 /** Injected so tests do not need a subgraph; the real one is `fetchPool`. */
@@ -99,6 +109,15 @@ export async function rankPools(
   manager: Address,
   deps: { lens: LensReader; stats?: PoolStatsFetcher },
 ): Promise<Ranking> {
+  return (await rankWithConfig(chainId, manager, deps)).ranking;
+}
+
+/** `rankPools`, plus the manager config it read — suggestMove needs the pool set for bridge routes. */
+async function rankWithConfig(
+  chainId: number,
+  manager: Address,
+  deps: { lens: LensReader; stats?: PoolStatsFetcher },
+): Promise<{ ranking: Ranking; config: ManagerConfig }> {
   // The pool's TVL by the app's own price map, as the shelf and the pool page value it (task_155) —
   // one gateway request per ranking, made only if a pool actually needs it. Not the index's USD figure:
   // a $3.19B TVL on a dust pool ranks it by a fee APR of nothing.
@@ -150,7 +169,7 @@ export async function rankPools(
   }
 
   ranked.sort((a, b) => (b.feeAprPct ?? 0) - (a.feeAprPct ?? 0));
-  return { chainId, manager, ranked, unranked };
+  return { ranking: { chainId, manager, ranked, unranked }, config };
 }
 
 export type MoveSuggestion = {
@@ -167,6 +186,12 @@ export type MoveSuggestion = {
     liquidityToPull: string;
     feeAprPct: number;
     gainPct: number;
+    /**
+     * Present when the destination shares no currency with the position: the pool `propose_move` is
+     * expected to bridge through (v2.2 managers only), and what it would sell and buy there. The local
+     * server picks and sizes the bridge itself; this says the move is reachable and how.
+     */
+    bridge?: { poolId: Hex; sell: Address; buy: Address };
   };
   /** Why there is no suggestion, when there is none. */
   holdReason?: string;
@@ -192,6 +217,32 @@ const CAVEATS = [
   "Moving costs gas and briefly crosses the spread on any pre-swap the destination needs.",
 ];
 
+/** Added when the suggestion needs a bridge: what that costs and what it needs. */
+const BRIDGE_CAVEATS = [
+  "This destination shares no currency with the position, so the move bridges: one side of the position is swapped in another of the manager's pools, the other side stays on the manager as idle. The bridge pays that pool's fee and price impact.",
+  "An operator's bridge swap is checked by the price oracle on the bridge pool, which needs fresh USD feeds for both of its currencies.",
+];
+
+/**
+ * The bridge `propose_move` would take into `dest`, or undefined: a route from a currency the position
+ * holds (any amount, when the lens did not report amounts) to one the destination trades, preferring the
+ * side worth more at the source pool's price.
+ */
+function bridgeFor(position: PositionView, dest: PoolKey, pools: ManagerConfig["pools"]): BridgeRoute | undefined {
+  const held = (r: BridgeRoute) => {
+    const amt = slotOf(position.key, r.sell) === 0 ? position.amount0 : position.amount1;
+    return amt === undefined ? 1 : Number(amt) * (slotOf(position.key, r.sell) === 0 ? srcPrice(position) : 1);
+  };
+  let best: BridgeRoute | undefined;
+  for (const r of bridgeRoutes(position.key, dest, pools)) {
+    if (!(held(r) > 0)) continue;
+    if (!best || held(r) > held(best)) best = r;
+  }
+  return best;
+}
+
+const srcPrice = (p: PositionView) => (p.sqrtPriceX96 ? (Number(p.sqrtPriceX96) / 2 ** 96) ** 2 : 1);
+
 export async function suggestMove(
   chainId: number,
   manager: Address,
@@ -209,12 +260,21 @@ export async function suggestMove(
   }
   const currentPoolId = poolIdOf(position.key);
 
-  const ranking = await rankPools(chainId, manager, deps);
+  const { ranking, config } = await rankWithConfig(chainId, manager, deps);
   const current = ranking.ranked.find((p) => p.poolId.toLowerCase() === currentPoolId.toLowerCase());
+  // Asked only when some better-paying pool shares nothing with the position: the answer is one more
+  // pair of eth_getCode reads, and a failed read means "cannot bridge" — it can only under-suggest.
+  const needsAsk = ranking.ranked.some((p) => !sharesCurrency(position.key, p.key));
+  const canBridge =
+    needsAsk && deps.lens.moveSupport
+      ? await deps.lens.moveSupport(chainId, manager).then((s) => s.bridge, () => false)
+      : false;
+  const bridgeTo = (p: RankedPool) =>
+    canBridge && !sharesCurrency(position.key, p.key) ? bridgeFor(position, p.key, config.pools) : undefined;
   // The ranking keeps every pool; the candidates are the ones this position can actually reach. The
   // current pool shares both currencies with itself, so the "already in the best pool" branch below
   // still fires when it should.
-  const reachable = ranking.ranked.filter((p) => sharesCurrency(position.key, p.key));
+  const reachable = ranking.ranked.filter((p) => sharesCurrency(position.key, p.key) || !!bridgeTo(p));
   const best = reachable[0];
 
   const from = {
@@ -226,7 +286,7 @@ export async function suggestMove(
 
   if (!best) {
     const reason = ranking.ranked.length
-      ? "no scored pool in this manager shares a currency with this position, so there is nothing it can be moved into"
+      ? `no scored pool in this manager shares a currency with this position${canBridge ? " or is one bridge swap away from it" : ""}, so there is nothing it can be moved into`
       : "no pool in this manager could be scored";
     return { chainId, manager, from, holdReason: reason, ranking, caveats: CAVEATS };
   }
@@ -234,10 +294,13 @@ export async function suggestMove(
     // "Best of what it can reach" and "best in the manager" are different claims, and reporting the
     // second when only the first is true reads as "nothing better exists" when something better does.
     const betterButUnreachable = ranking.ranked.find(
-      (p) => (p.feeAprPct ?? 0) > (best.feeAprPct ?? 0) && !sharesCurrency(position.key, p.key),
+      (p) => (p.feeAprPct ?? 0) > (best.feeAprPct ?? 0) && !reachable.includes(p),
     );
+    const why = canBridge
+      ? "and none of the manager's other pools connects the two for a bridge swap"
+      : "and this manager was created before v2.2, so its move cannot bridge through another pool";
     const holdReason = betterButUnreachable
-      ? `the position is already in the best-paying pool it can reach; ${betterButUnreachable.poolId} pays more but shares no currency with it, so a move could not be funded`
+      ? `the position is already in the best-paying pool it can reach; ${betterButUnreachable.poolId} pays more but shares no currency with it, ${why}, so a move could not be funded`
       : "the position is already in the best-paying pool of this manager";
     return { chainId, manager, from, holdReason, ranking, caveats: CAVEATS };
   }
@@ -262,6 +325,7 @@ export async function suggestMove(
   // Centred on the destination's live tick, using the same helper the app uses, so a suggestion and a
   // range picked by hand in the UI agree about what "default" means.
   const range = rangeAroundTick(best.tickSpacing, best.tick ?? 0);
+  const bridge = bridgeTo(best);
   return {
     chainId,
     manager,
@@ -273,8 +337,9 @@ export async function suggestMove(
       liquidityToPull: position.liquidity.toString(),
       feeAprPct: best.feeAprPct ?? 0,
       gainPct: gain,
+      ...(bridge ? { bridge: { poolId: poolIdOf(bridge.pool.key), sell: bridge.sell, buy: bridge.buy } } : {}),
     },
     ranking,
-    caveats: CAVEATS,
+    caveats: bridge ? [...CAVEATS, ...BRIDGE_CAVEATS] : CAVEATS,
   };
 }

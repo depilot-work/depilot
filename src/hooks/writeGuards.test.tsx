@@ -91,6 +91,7 @@ const NAMES = [
   "idle withdrawal",
   "Volatile allocate",
   "move",
+  "bridged move",
 ] as const;
 
 // Each write, with the ABI it must be simulated against and a way to fire it. Rendered inside the
@@ -123,6 +124,22 @@ function caseFor(name: (typeof NAMES)[number]): Case {
       abi: VolatileLPManagerAbi,
       fire: () => move.current.move({ fromSalt: SALT, liquidity: 1n, add: V_LEG, idle0: 0n, idle1: 0n, swapClamped: false }),
     },
+    // task_058: the four-argument overload, simulated as itself — decoded back below by its selector.
+    {
+      name: "bridged move",
+      fn: "moveLiquidity",
+      abi: VolatileLPManagerAbi,
+      fire: () =>
+        move.current.move({
+          fromSalt: SALT,
+          liquidity: 1n,
+          add: V_LEG,
+          bridge: { poolId: SALT, zeroForOne: true, amountIn: 5n, priceLimit: 1n, minOut: 1n },
+          idle0: 0n,
+          idle1: 0n,
+          swapClamped: false,
+        }),
+    },
   ];
   return all.find((c) => c.name === name)!;
 }
@@ -145,6 +162,8 @@ describe("pre-simulation before every guarded write", () => {
     // What was simulated is exactly what the wallet is then asked to sign.
     const decoded = decodeFunctionData({ abi: c.abi, data: sent.data });
     expect(decoded.functionName).toBe(c.fn);
+    if (name === "bridged move") expect(decoded.args).toHaveLength(4);
+    if (name === "move") expect(decoded.args).toHaveLength(3);
     expect(writeContract).toHaveBeenCalledWith(expect.objectContaining({ address: MANAGER, functionName: c.fn, args: decoded.args }));
   });
 

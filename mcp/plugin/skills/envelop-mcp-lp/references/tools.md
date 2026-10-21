@@ -58,7 +58,7 @@ The hosted tools and their parameters:
 | `insight/get_position_history` | `chainId`, `manager`, `salt?` | `{ source, indexed_to_block, degraded, positions[] }` — every position of the manager, or one by salt: `openedAt`, `poolId`, `lifetimeFees0/1`, `entryAmount0/1` (absent = unknown, never zero), `events[]` (`open`, `fees`, `reinvest`, `recenter`, `move`) |
 | `insight/list_operators` | `chainId`, `manager` | `{ source, indexed_to_block, degraded, operators[], partial }` — `partial: true` only on the scan path, and it means a revoked operator may still be listed |
 | `insight/rank_pools` | `chainId`, `manager` | The manager's own pools by fee APR over the last complete day, best first, plus the ones that could not be scored and why |
-| `insight/suggest_move` | `chainId`, `manager`, `salt`, `minGainPct?` (default 1) | The full ranking, a `hold` verdict with its reason, or the numbers for a move: destination pool, ticks, liquidity |
+| `insight/suggest_move` | `chainId`, `manager`, `salt`, `minGainPct?` (default 1) | The full ranking, a `hold` verdict with its reason, or the numbers for a move: destination pool, ticks, liquidity — plus `bridge` (`poolId`, `sell`, `buy`) when the destination shares no currency and the manager (v2.2) can bridge to it |
 
 Every hosted answer carries `source` (`graph` = the index, `oracle` = the Envelop history API, `chain` =
 a log scan) and `indexed_to_block`. An index that has not reached the block you care about has not
@@ -137,12 +137,26 @@ oracle checks at two different prices, and leaves the capital deployed nowhere i
 and cannot be added to — the contract reverts `UnknownPool` for anything else, so a "better pool" found
 elsewhere on the chain is not a destination this operation can reach. Refused with `pool_not_configured`.
 
-`toPoolId` must also **share at least one currency** with the position. A move re-deploys what the
-position frees and nothing else, so a destination trading neither of its tokens can only owe a token the
-manager does not hold, and the unlock dies settling it. Refused with `move_no_shared_currency`. Where the
-two pools share one currency the move works, but only that side re-deploys: the other is taken onto the
-manager's balance and sits idle until it is allocated or swapped. The plan reports it under `idle` —
-worth repeating to the human, because a "move" that carries 2% of a position is not what they pictured.
+A move re-deploys what the position frees and nothing else. Where the two pools share one currency the
+move works, but only that side re-deploys: the other is taken onto the manager's balance and sits idle
+until it is allocated or swapped. The plan reports it under `idle` — worth repeating to the human,
+because a "move" that carries 2% of a position is not what they pictured.
+
+When the destination trades **none** of what the position frees (no shared currency, or an out-of-range
+position sitting entirely in the currency the destination lacks), what happens depends on the manager's
+code — the server reads it, you do not pass anything:
+
+- **v2.2 managers** (created from 2026-10-21) **bridge**: the plan adds a swap in another of the manager's
+  own pools that connects a currency the position holds to one the destination trades (single hop), runs
+  it between the pull and the add, and encodes the four-argument `moveLiquidity`. The plan shows it under
+  `bridge` (`poolId`, `sell`, `buy`, `amountIn`, `minOut`, `clamped`). The bridged side is declared at
+  `minOut`; the other side of the position, and any part of the bridged side the bridge pool could not
+  absorb inside its price limit (`clamped: true`), stay idle. The bridge never sells more than the
+  position frees (`OperatorSwapExceedsHoldings`) and the destination's balancing swap never buys back
+  what it sold (`OperatorSwapRoundTrip`). For an operator the bridge swap is judged by the oracle on the
+  bridge pool, which needs feeds too. No connecting pool: `move_no_bridge_pool`.
+- **older managers** cannot: refused with `move_no_shared_currency` (or `move_nothing_carried`). It takes
+  two operations there.
 
 Omit the ticks and the position keeps its current **width**, re-centred on the destination pool's price.
 That needs the destination's live price; without one (no StateView on the chain) the call is refused with

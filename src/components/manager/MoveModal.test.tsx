@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { Address } from "viem";
-import { ARB_DAI, ARB_USDC, ARB_USDT, positionView, Q96, ZERO } from "@/test/fixtures";
+import { ARB_ARB, ARB_DAI, ARB_USDC, ARB_USDT, ARB_WETH, positionView, Q96, ZERO } from "@/test/fixtures";
 import type { ManagerPool } from "@/lib/types";
 import type { MoveParams } from "@/lib/planner/move";
 import { MoveModal } from "./MoveModal";
@@ -183,5 +183,52 @@ describe("MoveModal — operator", () => {
     renderModal([dest(Q96)], false);
     expect(screen.getByText(/SpotPriceOutOfBounds/)).toBeTruthy();
     expect(cta().disabled).toBe(false);
+  });
+});
+
+// task_058: on a v2.2 manager a destination that shares nothing with the position is reachable through
+// another of the manager's pools. Source USDC/USDT, destination WETH/ARB, bridge ARB/USDC.
+describe("MoveModal — bridge (task_058)", () => {
+  const foreign: ManagerPool = { key: { currency0: ARB_WETH, currency1: ARB_ARB, fee: 500, tickSpacing: 10, hooks: ZERO }, sqrtPriceX96: Q96 };
+  const connector: ManagerPool = { key: { currency0: ARB_ARB, currency1: USDC, fee: 500, tickSpacing: 10, hooks: ZERO }, sqrtPriceX96: Q96 };
+  const sym: Record<string, string> = { [USDC]: "USDC", [USDT]: "USDT", [ARB_WETH]: "WETH", [ARB_ARB]: "ARB" };
+  const getAny = (a: Address) => ({ symbol: sym[a] ?? "?", decimals: 18 });
+  const show = (bridge: boolean) =>
+    render(
+      <MoveModal
+        open
+        onClose={() => {}}
+        position={position}
+        manager={USDC}
+        chainId={42161}
+        pools={[{ key: source, sqrtPriceX96: Q96 }, foreign, connector]}
+        bridge={bridge}
+        get={getAny}
+        isOwner
+        onMoved={() => {}}
+      />,
+    );
+  const options = () => Array.from((screen.getByRole("combobox") as HTMLSelectElement).options).map((o) => o.textContent);
+
+  it("does not offer the pool on a manager without the bridge overload", () => {
+    show(false);
+    expect(options().some((o) => o?.startsWith("WETH/ARB"))).toBe(false);
+  });
+
+  it("offers it on a v2.2 manager, previews the bridge and sends it", () => {
+    show(true);
+    expect(options().some((o) => o?.startsWith("WETH/ARB"))).toBe(true);
+    const select = screen.getByRole("combobox") as HTMLSelectElement;
+    const idx = options().findIndex((o) => o?.startsWith("WETH/ARB"));
+    fireEvent.change(select, { target: { value: select.options[idx].value } });
+    expect(screen.getByText(/Bridge swap/)).toBeTruthy();
+    expect(screen.getByText(/USDC → ARB in ARB\/USDC/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Move liquidity/ }));
+    const sent = hooks.move.mock.calls.at(-1)?.[0] as MoveParams;
+    expect(sent.bridge).toBeDefined();
+    expect(sent.bridgeKey).toEqual(connector.key);
+    // USDT is not bridged: it stays idle, and the modal says so.
+    expect(sent.idle1).toBe(1_000_000n);
+    expect(screen.getByText(/Not carried by the bridge/)).toBeTruthy();
   });
 });

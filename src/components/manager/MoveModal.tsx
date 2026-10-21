@@ -16,7 +16,7 @@ import { defaultRecenterRange } from "@/lib/planner/recenter";
 import { fmtAmount, fmtPrice, priceAtTick, tickFromSqrtPriceX96 } from "@/lib/format";
 import { TxFeedback } from "@/components/ui/TxFeedback";
 import { poolIdOf } from "@/lib/planner/allocate";
-import { poolLiquidityFor } from "@/lib/managerView";
+import { poolLiquidityFor, poolPriceFor } from "@/lib/managerView";
 import type { ManagerPool, PositionView } from "@/lib/types";
 import { DEFAULT_SLIPPAGE_BPS, clampToleranceBps } from "@/lib/planner/constants";
 
@@ -29,6 +29,10 @@ import { DEFAULT_SLIPPAGE_BPS, clampToleranceBps } from "@/lib/planner/constants
 // Destinations are the manager's OWN pools and nothing else. The set is fixed when the manager is
 // created and the contract reverts `UnknownPool` for anything outside it, so a picker offering more
 // would be offering reverts.
+//
+// On a v2.2 manager (`bridge`) a destination that shares nothing with what the position frees is
+// offered too, when another of the manager's pools connects the two: the planner adds a bridge swap
+// there between the pull and the add (task_058), and the call goes out as the four-argument overload.
 export function MoveModal({
   open,
   onClose,
@@ -36,6 +40,7 @@ export function MoveModal({
   manager,
   chainId,
   pools,
+  bridge = false,
   get,
   isOwner,
   onMoved,
@@ -47,6 +52,8 @@ export function MoveModal({
   chainId: number;
   /** Every pool this manager was configured with, as the lens reported them. */
   pools: readonly ManagerPool[] | undefined;
+  /** This manager's code has the bridge overload of `moveLiquidity` (v2.2; see useMoveSupport). */
+  bridge?: boolean;
   get: (a: Address) => { symbol: string; decimals: number };
   isOwner: boolean;
   onMoved: () => void;
@@ -61,12 +68,12 @@ export function MoveModal({
   // right now. They differ when the position is out of range: all of it sits in one currency, and a pool
   // that trades only the other one would be entered with nothing — a `ZeroLiquidity` revert (task_132).
   const sharing = useMemo(
-    () => (position ? moveDestinations(pools, position.key, poolIdOf) : []),
-    [pools, position],
+    () => (position ? moveDestinations(pools, position.key, poolIdOf, undefined, { bridge }) : []),
+    [pools, position, bridge],
   );
   const destinations = useMemo(
-    () => (position ? moveDestinations(pools, position.key, poolIdOf, position) : []),
-    [pools, position],
+    () => (position ? moveDestinations(pools, position.key, poolIdOf, position, { bridge }) : []),
+    [pools, position, bridge],
   );
   const destination = destinations.find((p) => poolIdOf(p.key).toLowerCase() === toPoolId);
 
@@ -134,7 +141,7 @@ export function MoveModal({
           // Measured from the reference, so the budget counts where the pool already sits (R9).
           spotReferenceTick: isOwner ? undefined : ref.tickExact,
         },
-        { slippageBps: slippageBps, autoBalance: true },
+        { slippageBps: slippageBps, autoBalance: true, bridge: bridge ? { pools: pools ?? [] } : undefined },
       );
       return { plan };
     } catch (e) {
@@ -145,9 +152,14 @@ export function MoveModal({
       if (e instanceof MoveRefused) return { refusal: e.reason };
       return { failure: e instanceof Error ? e.message : String(e) };
     }
-  }, [position, destination, lower, upper, slippageBps, pools, isOwner, ref.maxSpotDeviationBps, ref.tickExact]);
+  }, [position, destination, lower, upper, slippageBps, pools, isOwner, ref.maxSpotDeviationBps, ref.tickExact, bridge]);
 
   const { plan, refusal, failure } = planned;
+
+  // An operator's bridge swap is judged by the oracle on the BRIDGE pool's pair (task_058): it needs a
+  // fresh feed for both of its currencies, or the call fails closed (OperatorSwapUnverified).
+  const bridgeKey = plan?.bridgeKey;
+  const bridgeRef = useOracleReference(manager, chainId, bridgeKey?.currency0, bridgeKey?.currency1);
 
   if (!position) return null;
 
@@ -176,7 +188,10 @@ export function MoveModal({
     spotOff !== undefined && ref.maxSpotDeviationBps !== undefined && Math.abs(spotOff) > ref.maxSpotDeviationBps;
   // Belt and braces next to the move's pre-simulation: an operator's move the modal already knows will
   // be refused keeps the button disabled, and so does one whose guards are still loading (R8).
-  const operatorBlocked = !isOwner && (ref.isLoading || noOracle || stale || offsetTooFar);
+  const bridgeUnpriced = !isOwner && !!bridgeKey && !noOracle && !bridgeRef.isLoading && bridgeRef.tick === undefined;
+  const bridgeStale = !isOwner && !!bridgeKey && !noOracle && bridgeRef.stale;
+  const operatorBlocked =
+    !isOwner && (ref.isLoading || noOracle || stale || offsetTooFar || (!!bridgeKey && (bridgeRef.isLoading || bridgeUnpriced || bridgeStale)));
   const swap = plan?.add.swapAmountIn && plan.add.swapAmountIn > 0n ? plan.add : undefined;
   // The oracle's check on the swap itself — fee included — for an operator. A warning only (U6).
   const swapOver =
@@ -191,6 +206,21 @@ export function MoveModal({
           liquidity: poolLiquidityFor(pools, destination.key),
           slippageBps: slippageBps,
         });
+  const bridgeSwap = plan?.bridge;
+  const bridgeFrom = bridgeSwap && bridgeKey ? get(bridgeSwap.zeroForOne ? bridgeKey.currency0 : bridgeKey.currency1) : undefined;
+  const bridgeTo = bridgeSwap && bridgeKey ? get(bridgeSwap.zeroForOne ? bridgeKey.currency1 : bridgeKey.currency0) : undefined;
+  const bridgeOver =
+    isOwner || !bridgeSwap || !bridgeKey
+      ? undefined
+      : swapOverOracleBudget({
+          feePips: bridgeKey.fee,
+          sqrtPriceX96: poolPriceFor(pools, bridgeKey) ?? 0n,
+          referenceTick: bridgeRef.tickExact,
+          maxDeviationBps: bridgeRef.maxDeviationBps,
+          swap: { zeroForOne: bridgeSwap.zeroForOne, swapAmountIn: bridgeSwap.amountIn },
+          liquidity: poolLiquidityFor(pools, bridgeKey),
+          slippageBps: slippageBps,
+        });
   const swapFrom = swap ? (swap.zeroForOne ? to0 : to1) : undefined;
   const swapTo = swap ? (swap.zeroForOne ? to1 : to0) : undefined;
 
@@ -202,9 +232,11 @@ export function MoveModal({
   const freedValue = Number(position.amount1) + Number(position.amount0) * srcPrice;
   const idleValue = plan ? Number(plan.idle1) + Number(plan.idle0) * srcPrice : 0;
   const carriedPct = plan && freedValue > 0 ? Math.max(0, 1 - idleValue / freedValue) * 100 : undefined;
+  // Through a bridge both sides can be left over: the side not bridged, and the part of the bridged side
+  // the swap could not take. The notice names the larger of the two by value.
   const idle = !plan
     ? undefined
-    : plan.idle0 > 0n
+    : plan.idle0 > 0n && (plan.idle1 === 0n || Number(plan.idle0) * srcPrice >= Number(plan.idle1))
       ? { amount: plan.idle0, token: from0 }
       : plan.idle1 > 0n
         ? { amount: plan.idle1, token: from1 }
@@ -220,6 +252,10 @@ export function MoveModal({
   const refusalText: Record<MoveRefusal, string> = {
     "nothing-to-move": "This position has no liquidity to move.",
     "no-shared-currency": "The destination pool trades neither of this position's currencies.",
+    "no-bridge-pool":
+      "The destination pool trades neither of this position's currencies, and none of this manager's other pools connects them for a bridge swap.",
+    "round-trip":
+      "The balancing swap would buy back a currency the bridge just sold. An operator's move is refused for that (OperatorSwapRoundTrip); pick another range.",
     "nothing-carried": `The position is entirely in ${heldOnly?.symbol ?? "one currency"} right now, and this pool does not trade it — the move would re-deploy nothing and revert.`,
     "swap-exceeds": "The balancing swap would be larger than what the position frees on that side. Pick a range closer to the pool price.",
     "zero-liquidity": "What this move carries can't be added to the chosen range — it would mint zero liquidity and revert. Widen the range or centre it on the pool price.",
@@ -249,8 +285,9 @@ export function MoveModal({
         ) : destinations.length === 0 ? (
           <Notice>
             This manager has no other pool that trades {from0.symbol} or {from1.symbol} and has a
-            readable price. A move re-deploys what this position frees, so the destination has to share a
-            currency with it — and pools are fixed when a manager is created.
+            readable price{bridge ? ", nor one reachable through a bridge swap in another of its pools" : ""}.
+            A move re-deploys what this position frees, so the destination has to share a currency with it
+            {bridge ? " or be one swap away from it" : ""} — and pools are fixed when a manager is created.
           </Notice>
         ) : (
           <>
@@ -325,6 +362,17 @@ export function MoveModal({
                     v={<span className="num">{carriedPct.toFixed(carriedPct >= 99.95 ? 0 : 1)}% of the position</span>}
                   />
                 )}
+                {bridgeSwap && bridgeFrom && bridgeTo && bridgeKey && (
+                  <Row
+                    k="Bridge swap"
+                    v={
+                      <span className="text-accent">
+                        ⇄ {fmtAmount(bridgeSwap.amountIn, bridgeFrom.decimals, 6)} {bridgeFrom.symbol} → {bridgeTo.symbol} in{" "}
+                        {get(bridgeKey.currency0).symbol}/{get(bridgeKey.currency1).symbol} · {bridgeKey.fee / 10000}%
+                      </span>
+                    }
+                  />
+                )}
                 {swap && swapFrom && swapTo ? (
                   <Row
                     k="Balancing swap"
@@ -336,6 +384,13 @@ export function MoveModal({
                   />
                 ) : (
                   <Row k="Balancing swap" v="none (already balanced)" />
+                )}
+                {plan.bridgeClamped && (
+                  <p className="pt-1 text-[11.5px] text-tx3">
+                    Bridge capped: a larger swap would move the bridge pool past its own price limit and the
+                    whole move would revert. The rest of {bridgeFrom?.symbol ?? "that side"} stays on the
+                    manager as idle.
+                  </p>
                 )}
                 {plan.swapClamped && (
                   <p className="pt-1 text-[11.5px] text-tx3">
@@ -358,7 +413,7 @@ export function MoveModal({
 
         {idle && (
           <Notice tone="warn">
-            The destination does not trade {idle.token.symbol}, so{" "}
+            {plan?.bridge ? "Not carried by the bridge: " : `The destination does not trade ${idle.token.symbol}, so `}
             <span className="num">{fmtAmount(idle.amount, idle.token.decimals, 6)}</span> {idle.token.symbol}
             {carriedPct !== undefined && <> — {(100 - carriedPct).toFixed(1)}% of the position</>} stays on
             the manager as an idle balance instead of being re-deployed. The next allocate picks it up, or
@@ -373,6 +428,15 @@ export function MoveModal({
           </Notice>
         )}
         {stale && <StaleOracleNotice action="move liquidity" />}
+        {bridgeUnpriced && (
+          <Notice tone="warn">
+            The oracle has no feed for both currencies of the bridge pool, so an operator&apos;s bridge swap
+            fails closed (OperatorSwapUnverified). The owner sets the missing feed; until then only the owner
+            can make this move.
+          </Notice>
+        )}
+        {bridgeStale && <StaleOracleNotice action="bridge into this pool" />}
+        {bridgeOver !== undefined && <SwapDeviationNotice bps={bridgeOver} maxDeviationBps={bridgeRef.maxDeviationBps!} />}
         {offsetTooFar && (
           <Notice tone="warn">
             This range sits {offsetBps!.toFixed(0)} bps from the oracle reference, and an operator&apos;s
@@ -418,3 +482,4 @@ function Row({ k, v }: { k: string; v: React.ReactNode }) {
     </div>
   );
 }
+

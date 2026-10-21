@@ -35,7 +35,7 @@ import { Notice } from "@/components/ui/Notice";
 import type { PositionView } from "@/lib/types";
 import { poolLiquidityFor } from "@/lib/managerView";
 import { MoveModal } from "@/components/manager/MoveModal";
-import { useSupportsMove } from "@/hooks/useMove";
+import { useMoveSupport } from "@/hooks/useMove";
 
 export default function ManagerPage(props: { params: Promise<{ chainId: string; address: string }> }) {
   const params = use(props.params);
@@ -53,9 +53,11 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const [claimTarget, setClaimTarget] = useState<PositionView | null>(null);
   const [recenterTarget, setRecenterTarget] = useState<PositionView | null>(null);
   const [moveTarget, setMoveTarget] = useState<PositionView | null>(null);
-  // Whether this manager's own code carries moveLiquidity. Probed, not inferred from the deployment
-  // list: clones keep the implementation they were made from, and that list moves on every release.
-  const supportsMove = useSupportsMove(manager, chainId, isVol);
+  // Whether this manager's own code carries moveLiquidity, and the bridge overload (v2.2). Read off the
+  // implementation's code, not inferred from the deployment list: clones keep the implementation they
+  // were made from, and that list moves on every release.
+  const moveSupport = useMoveSupport(manager, chainId, isVol);
+  const supportsMove = moveSupport?.move;
   // Position-value-weighted mean fee APR for the hero tile (undefined off Unichain — subgraph-only).
   // This is the PLAN half of the hero: what the pools pay, not what this manager got.
   const avgApr = useAvgApr(positions, chainId, get, priceGet);
@@ -308,6 +310,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
         manager={manager}
         chainId={chainId}
         pools={info?.pools}
+        bridge={!!moveSupport?.bridge}
         get={get}
         isOwner={isOwner}
         onMoved={refetch}

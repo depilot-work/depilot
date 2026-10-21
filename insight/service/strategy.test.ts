@@ -225,6 +225,49 @@ describe("suggestMove", () => {
       const s = await suggestMove(42161, MANAGER, SALT, { lens: lensWithOther(shared), stats: poorHereRichThere });
       expect(s.move?.toPoolId).toBe(poolIdOf(shared));
     });
+
+    // task_058: a v2.2 manager can bridge through another of its own pools. USDC/F0 connects the
+    // position's USDC to the foreign pool's F0.
+    describe("on a manager that can bridge (v2.2)", () => {
+      const connector = { currency0: F0, currency1: C0, fee: 500, tickSpacing: 60, hooks: HOOKS };
+      const Q96 = 1n << 96n;
+      const lensBridging = (pools: (typeof foreign)[], bridge: boolean): LensReader => ({
+        async managerConfig() {
+          return { pools: pools.map((k) => ({ key: k, sqrtPriceX96: Q96, liquidity: 10n ** 18n })) } as unknown as ManagerConfig;
+        },
+        async positions() {
+          return [
+            { salt: SALT, key: key(500), tickLower: -60, tickUpper: 60, liquidity: 717932n, amount0: 10n, amount1: 10n, sqrtPriceX96: Q96 },
+          ] as unknown as readonly PositionView[];
+        },
+        async moveSupport() {
+          return { move: true, bridge };
+        },
+      });
+      const stats3 = async (_c: number, poolId: string) =>
+        poolId === poolIdOf(foreign)
+          ? stats({ fee: 3000, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 500 }] })
+          : stats({ fee: 500, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 10 }] });
+
+      it("suggests a pool with no shared currency and names the bridge", async () => {
+        const s = await suggestMove(42161, MANAGER, SALT, { lens: lensBridging([key(500), foreign, connector], true), stats: stats3 });
+        expect(s.move?.toPoolId).toBe(poolIdOf(foreign));
+        expect(s.move?.bridge).toEqual({ poolId: poolIdOf(connector), sell: C0, buy: F0 });
+        expect(s.caveats.some((c) => /bridges/.test(c))).toBe(true);
+      });
+
+      it("holds when no pool connects the two, and says so", async () => {
+        const s = await suggestMove(42161, MANAGER, SALT, { lens: lensBridging([key(500), foreign], true), stats: stats3 });
+        expect(s.move).toBeUndefined();
+        expect(s.holdReason).toMatch(/connects the two/);
+      });
+
+      it("holds on an older manager even with a connecting pool", async () => {
+        const s = await suggestMove(42161, MANAGER, SALT, { lens: lensBridging([key(500), foreign, connector], false), stats: stats3 });
+        expect(s.move?.toPoolId).not.toBe(poolIdOf(foreign));
+        expect(s.move?.bridge).toBeUndefined();
+      });
+    });
   });
 });
 

@@ -1,14 +1,18 @@
 "use client";
 
 import { encodeFunctionData, type Address } from "viem";
-import { useReadContract } from "wagmi";
+import { usePublicClient } from "wagmi";
+import { useQuery } from "@tanstack/react-query";
 import { useTxStatus } from "@/hooks/useTxStatus";
 import { VolatileLPManagerAbi } from "@abi/index";
-import type { MoveParams } from "@/lib/planner/move";
+import { moveCall, type MoveParams } from "@/lib/planner/move";
+import { readMoveSupport, type MoveSupport } from "@/lib/moveSupport";
 import type { SupportedChainId } from "@config/chains";
 
-// VolatileLPManager.moveLiquidity(fromSalt, liquidity, add) — free a position in one pool and
-// re-deploy it into another inside a single unlock. onlyAuthorized (owner | operator).
+// VolatileLPManager.moveLiquidity(fromSalt, liquidity, add[, bridge]) — free a position in one pool and
+// re-deploy it into another inside a single unlock. onlyAuthorized (owner | operator). The four-argument
+// overload (v2.2, task_058) adds a swap in a third configured pool between the two; a plan carries one
+// only when the destination needs it, and `moveCall` picks the form from that.
 //
 // The same shape as recenter, across two pools instead of one. What it replaces is `withdrawTo`
 // followed by `allocate`: two transactions, two intrinsic gas charges, two oracle checks at two
@@ -25,7 +29,7 @@ export function useMove(manager: Address | undefined, chainId?: number) {
 
   async function move(params: MoveParams) {
     if (!manager) return;
-    const args = [params.fromSalt, params.liquidity, params.add] as const;
+    const args = moveCall(params);
     const data = encodeFunctionData({ abi: VolatileLPManagerAbi, functionName: "moveLiquidity", args });
     if (!(await guard(manager, data))) return;
     writeContract({
@@ -41,28 +45,41 @@ export function useMove(manager: Address | undefined, chainId?: number) {
 }
 
 /**
- * Whether THIS manager can move liquidity across pools.
+ * What THIS manager can do by way of a move: nothing, the three-argument move (v2.1), or that plus the
+ * bridge overload (v2.2).
  *
- * Not every manager can, and no configuration says so: managers are EIP-1167 clones and keep the
- * implementation they were created from, so one made before the 2026-09-08 release has no
- * `moveLiquidity` at all. Offering the button there would produce a revert with no explanation.
+ * No configuration says so: managers are EIP-1167 clones and keep the implementation they were created
+ * from. One made before the 2026-09-08 release has no `moveLiquidity`, one made before 2026-10-21 has no
+ * bridge, and a four-argument call there reverts with empty data — an unknown selector, no fallback.
  *
- * The probe is `operatorCount()`, a getter that became public in the same release (task_042) and is
- * `internal` on everything older — so a successful read means the code behind this proxy is new
- * enough to carry the operation. Comparing the proxy's implementation against the deployed addresses
- * would work today and rot at the next deploy, when today's implementations move into the retired
- * list while still supporting the call.
+ * The answer is read from the implementation's code (moveSupport.ts): the dispatcher's `PUSH4` of each
+ * selector. It used to be a probe of `operatorCount()`, a getter that shipped in the same release as the
+ * move — which could not tell v2.1 from v2.2, because v2.2 added no getter to probe. Comparing the
+ * proxy's implementation against the deployment list would rot at the next deploy, when today's
+ * implementations move into the retired list while still supporting both calls.
  */
-export function useSupportsMove(manager: Address | undefined, chainId: number | undefined, enabled = true) {
-  const probe = useReadContract({
-    abi: VolatileLPManagerAbi,
-    address: manager,
-    functionName: "operatorCount",
-    chainId: chainId as SupportedChainId | undefined,
-    query: { enabled: enabled && !!manager && chainId !== undefined, retry: false, staleTime: Infinity },
+export function useMoveSupport(
+  manager: Address | undefined,
+  chainId: number | undefined,
+  enabled = true,
+): MoveSupport | undefined {
+  const client = usePublicClient({ chainId: chainId as SupportedChainId | undefined });
+  const q = useQuery({
+    queryKey: ["moveSupport", chainId, manager?.toLowerCase()],
+    enabled: enabled && !!client && !!manager && chainId !== undefined,
+    queryFn: () => readMoveSupport(client!, manager!),
+    // The code behind a clone never changes.
+    staleTime: Infinity,
+    retry: 1,
   });
+  // Undefined while the read is in flight: the caller hides the action rather than flashing it on and
+  // off. A failed read is a definite "no", not a pending state.
+  if (q.isLoading) return undefined;
+  return q.data ?? { move: false, bridge: false };
+}
 
-  // Undefined while the probe is in flight: the caller hides the action rather than flashing it on
-  // and off, and a failed read is a definite "no", not a pending state.
-  return probe.isLoading ? undefined : probe.isSuccess;
+/** Whether THIS manager can move liquidity across pools at all. See `useMoveSupport`. */
+export function useSupportsMove(manager: Address | undefined, chainId: number | undefined, enabled = true) {
+  const s = useMoveSupport(manager, chainId, enabled);
+  return s === undefined ? undefined : s.move;
 }

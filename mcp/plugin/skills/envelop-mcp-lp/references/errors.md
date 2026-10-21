@@ -59,12 +59,14 @@ them matches. Then:
 
 ## Simulation reverts — read `errorName`
 
-### The operator-swap guard (any pre-swap, in `allocate`, `recenter` or `move`)
+### The operator-swap guard (any pre-swap or bridge swap, in `allocate`, `recenter` or `move`)
 
 | errorName | Meaning | Who unblocks it |
 |---|---|---|
 | `OperatorSwapGuardRequired` | No oracle is wired on the manager, so operator swaps are refused outright | The owner calls `setPriceOracle(<oracle>)`. Verify with `oracle_status` |
-| `OperatorSwapUnverified` | The oracle is wired but a currency of the pair has no feed, or the feed is stale | The owner adds/refreshes feeds for **both** currencies |
+| `OperatorSwapUnverified` | The oracle is wired but a currency of the pair has no feed, or the feed is stale. On a bridged `move` the pool it names can be the **bridge** pool | The owner adds/refreshes feeds for **both** currencies |
+| `OperatorSwapExceedsHoldings` | (v2.2 managers) The swap sold more of the named currency than the manager holds plus what the same operation freed. An operator's swap volume is bounded by the manager's own funds | Swap less: size the pre-swap or bridge from what the manager actually holds (`get_manager_config` idle + the position's amounts). Do not split it into a loop of swaps to get around it |
+| `OperatorSwapRoundTrip` | (v2.2 managers) The operation bought back a currency it had already sold earlier in the same transaction — e.g. a bridge X→Y followed by a destination pre-swap Y→X. Refused for operators in any form, including cycles through a third currency | Re-plan so the swaps run one way only; `propose_move` never builds such a chain itself. A genuine change of direction belongs in a separate operation (separate transaction) |
 | `PriceOutOfBounds` | The pool price deviates from the oracle beyond `maxDeviationBps` | Nobody — this is the guard working. **Never retry in a loop.** Report it and stop |
 
 ### The oracle's checks on an operator's add (any `allocate`, `recenter`, `move` or `reinvest`)
@@ -139,16 +141,27 @@ the oracle does not measure them.
 | `operator_oracle_stale` | A feed of the pool's pair has not updated within its heartbeat (measured on chain time). The oracle then returns "no opinion", and an operator's swap or add fails closed as `OperatorSwapUnverified` — on every operation in that pool, allocate, recenter and move alike. | Say which currency's feed is stale and retry later: a Chainlink feed writes a round at least once per heartbeat, so this clears on its own. If it persists, the feed is broken — the owner can still act (the owner is not gated). |
 | `operator_spot_off_reference` | The pool itself trades further from the reference than `maxSpotDeviationBps`. The manager checks spot on every operator add, Stable and Volatile, after any pre-swap in the same call — without one pushing back, it reverts `SpotPriceOutOfBounds` whatever the range or the amount. | Wait for pool and feeds to converge and re-propose, or say plainly that the owner can do it (the owner is not gated). A `preSwap` toward the reference is passed to the simulation, which decides. |
 
-## Cross-pool move (`propose_move`) — five more policy reasons
+## Cross-pool move (`propose_move`) — more policy reasons
 
 | `reason` | What happened | What to do |
 |---|---|---|
 | `move_volatile_only` | `moveLiquidity` was proposed on a Stable manager. Stable holds each position between bounds fixed at init and has no cross-pool operation. | Say so. There is no equivalent on Stable. |
 | `pool_not_configured` | The destination is not one of this manager's pools. The set is fixed when the manager is created and cannot be added to — the contract reverts `UnknownPool` for anything else. | Read `get_manager_config` and pick from `pools`. A better pool found elsewhere on the chain is not reachable, and saying so is the honest answer. |
 | `move_same_pool` | The destination is the pool the position is already in. | Use `propose_recenter` — changing a position's range inside its pool is what that is for. |
-| `move_no_shared_currency` | The destination trades neither of the position's two currencies. A move funds its add out of what the position frees, so there is nothing to pay with — the unlock would die settling a token the manager holds none of. | Pick a destination that shares a currency. Changing pair entirely takes two transactions: the contract allows one pre-swap and only in the destination pool. |
+| `move_no_shared_currency` | The destination trades neither of the position's two currencies, and this manager was created **before v2.2**, so its `moveLiquidity` has no bridge swap. A move funds its add out of what the position frees, so there is nothing to pay with — the unlock would die settling a token the manager holds none of. | Pick a destination that shares a currency. Changing pair entirely takes two operations on this manager. A manager created from v2.2 can do it in one (see `move_no_bridge_pool`). |
+| `move_no_bridge_pool` | (v2.2 managers) The destination trades neither of the position's currencies, and none of the manager's other priced pools connects a currency the position holds to one the destination trades, so there is no single-hop bridge. | Say so: the bridge can only run in a pool fixed into the manager at creation. Pick another destination, or do it in two operations. |
+| `move_nothing_carried` | The position (out of range) holds only the currency the destination does not trade, so the move would re-deploy nothing; on a v2.2 manager no bridge pool reaches the destination either. | `propose_recenter` inside its own pool, or pick a destination that trades what it holds. |
+| `move_swap_exceeds` | The balancing pre-swap is larger than what the move carries on that side. | Let `autoBalance` size it, or pass a smaller `preSwap`. |
+| `move_round_trip` | The balancing pre-swap would buy back the currency the bridge sold — `OperatorSwapRoundTrip` on chain. The planner never builds this from `autoBalance`; it shows up only with a hand-written `preSwap`. | Drop the `preSwap` (or flip it); a bridged move swaps one way only. |
+| `move_zero_liquidity` | What the move carries cannot be added to the chosen range — the add would mint zero liquidity and revert `ZeroLiquidity`. | Pass `autoBalance: true`, or widen / re-centre the range. |
+| `move_nothing_to_move` | `liquidity` is zero or more than the position holds. | Read `list_positions` and pass at most the position's liquidity (or omit it). |
 | `move_destination_price_unavailable` | The destination's live price could not be read (this chain has no StateView configured), and the add cannot be sized without it. | Say the chain is missing a price source. Do not fall back to the source pool's price — it prices the pair being left behind. |
 
 A move between pools that share **one** currency does work, but only that side re-deploys. The other
 lands on the manager as an idle balance and stops earning until it is allocated or swapped. The plan
-reports it under `idle`; that is worth telling the human rather than leaving in the JSON.
+reports it under `idle`; that is worth telling the human rather than leaving in the JSON. A bridged move
+(`bridge` in the plan) is the same: one side of the position is bridged, the other stays idle.
+
+A bridged move's bridge swap is an operator swap in the **bridge** pool, so an operator also needs live
+feeds for both of that pool's currencies — `operator_no_oracle_feed` / `operator_oracle_stale` then name
+the bridge pool.

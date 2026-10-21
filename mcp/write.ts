@@ -26,7 +26,7 @@ import {
 } from "@/lib/planner/volatileAllocate";
 import { maxPreSwapIn, preSwapLimit, swapOverOracleBudget } from "@/lib/planner/spotGuard";
 import { marginalPriceMoveBps } from "@/lib/planner/priceBand";
-import { MoveRefused, planMove } from "@/lib/planner/move";
+import { MoveRefused, moveCall, needsBridge, planMove } from "@/lib/planner/move";
 import { DEFAULT_STABLE_FLOOR_BPS } from "@/lib/planner/constants";
 import { sharesCurrency } from "@/lib/planner/currency";
 import { rangeOffReference, spotOffsetBps, sqrtPriceTick } from "@/lib/oracleReference";
@@ -675,12 +675,17 @@ export class Writer {
         "The destination is the pool the position is already in. To change its range in place, use recenter.",
       );
     }
-    // A move funds its add out of what the source position frees and nothing else. Share no currency
-    // and the add can only owe a token the manager does not hold, so the unlock dies settling it.
-    if (!sharesCurrency(pos.key, target.key)) {
+    // A move funds its add out of what the source position frees and nothing else. When the destination
+    // trades none of what it frees, the add can only owe a token the manager does not hold — unless the
+    // manager can bridge: the v2.2 overload swaps in a third configured pool between the pull and the
+    // add (task_058). Whether it can is a property of the code behind this clone, read only when needed.
+    const share = (v: bigint) => (input.liquidity !== undefined && pos.liquidity > 0n ? (v * input.liquidity) / pos.liquidity : v);
+    const bridging = needsBridge(pos.key, { amount0: share(pos.amount0), amount1: share(pos.amount1) }, target.key);
+    const canBridge = bridging ? (await this.reader.moveSupport(input.manager)).bridge : false;
+    if (bridging && !canBridge && !sharesCurrency(pos.key, target.key)) {
       throw new PolicyError(
         "move_no_shared_currency",
-        `The destination trades ${target.key.currency0}/${target.key.currency1}, the position holds ${pos.key.currency0}/${pos.key.currency1}. A move re-deploys what the position frees, so the two pools must share at least one currency.`,
+        `The destination trades ${target.key.currency0}/${target.key.currency1}, the position holds ${pos.key.currency0}/${pos.key.currency1}. This manager was created from an implementation without the bridge overload of moveLiquidity (before v2.2), so a move can only re-deploy what the position frees and the two pools must share at least one currency. Withdraw-and-allocate in two operations, or swap first with an allocate pre-swap.`,
       );
     }
 
@@ -736,6 +741,9 @@ export class Writer {
           slippageBps: input.slippageBps ?? this.cfg.policy.defaultSlippageBps,
           autoBalance: input.autoBalance,
           preSwap: input.preSwap,
+          // The manager's own pools, as the lens priced them: the only pools the contract accepts a
+          // bridge in (`UnknownPool` otherwise).
+          bridge: canBridge ? { pools: cfg.pools } : undefined,
         },
       );
     } catch (e) {
@@ -747,6 +755,21 @@ export class Writer {
         throw new PolicyError(`move_${e.reason.replace(/-/g, "_")}`, `${e.message}${hint}`);
       }
       throw e;
+    }
+
+    // An operator's bridge swap is judged by the oracle on the BRIDGE pool's pair (`checkOp(bridgeKey…)`),
+    // so that pair needs live feeds too — the same refusal as for any pool the oracle cannot price, said
+    // before the simulation reverts OperatorSwapUnverified naming the bridge pool.
+    let bridgeCtx: OperatorContext | undefined;
+    if (params.bridgeKey) {
+      try {
+        bridgeCtx = await this.operatorContext(input.manager, params.bridgeKey, ctx.byOwner);
+      } catch (e) {
+        if (e instanceof PolicyError) {
+          throw new PolicyError(e.reason, `Bridge pool ${params.bridge!.poolId}: ${e.message}`);
+        }
+        throw e;
+      }
     }
 
     // Two measures, per-token maximum. What moves is the principal the source frees — the same measure
@@ -777,10 +800,28 @@ export class Writer {
     ]);
     const spend = maxSpendByToken(principal, deployed);
 
-    return this.finalize(entry, "move", "moveLiquidity", [params.fromSalt, params.liquidity, params.add], spend, {
+    const bridgeKey = params.bridgeKey;
+    const bridgeSummary =
+      params.bridge && bridgeKey
+        ? {
+            poolId: params.bridge.poolId,
+            sell: params.bridge.zeroForOne ? bridgeKey.currency0 : bridgeKey.currency1,
+            buy: params.bridge.zeroForOne ? bridgeKey.currency1 : bridgeKey.currency0,
+            amountIn: params.bridge.amountIn,
+            minOut: params.bridge.minOut,
+            // Cut to what the bridge pool absorbs inside its price limit: more of the source stays idle.
+            clamped: !!params.bridgeClamped,
+          }
+        : undefined;
+    const bridgePool = bridgeKey ? cfg.pools.find((p) => poolIdOf(p.key).toLowerCase() === params.bridge!.poolId.toLowerCase()) : undefined;
+
+    // The four-argument overload only when there is a bridge; the three-argument form otherwise, which
+    // is all a v2.1 manager has.
+    return this.finalize(entry, "move", "moveLiquidity", moveCall(params), spend, {
       from: { salt: pos.salt, poolId: poolIdOf(pos.key), tickLower: pos.tickLower, tickUpper: pos.tickUpper },
       to: { poolId: input.toPoolId, salt: params.add.salt, tickLower: range.lower, tickUpper: range.upper },
       liquidity: params.liquidity,
+      ...(bridgeSummary ? { bridge: bridgeSummary } : {}),
       swapClamped: params.swapClamped,
       // What the destination does not trade does not re-deploy: it lands on the manager's balance. The
       // agent has to be able to see that a "move" carried only part of the position.
@@ -794,6 +835,16 @@ export class Writer {
         liquidity: price.liquidity,
         slippageBps: input.slippageBps ?? this.cfg.policy.defaultSlippageBps,
       }),
+      bridgeCtx && params.bridge && bridgeKey && bridgePool?.sqrtPriceX96
+        ? this.swapWarning(bridgeCtx, {
+            feePips: bridgeKey.fee,
+            sqrtPriceX96: bridgePool.sqrtPriceX96,
+            swap: { zeroForOne: params.bridge.zeroForOne, swapAmountIn: params.bridge.amountIn },
+            liquidity: bridgePool.liquidity,
+            slippageBps: input.slippageBps ?? this.cfg.policy.defaultSlippageBps,
+            where: `of the bridge in pool ${params.bridge.poolId}`,
+          })
+        : undefined,
     ].filter((w): w is string => !!w));
   }
 
