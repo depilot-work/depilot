@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vitest";
-import type { Address, Hex } from "viem";
+import { encodeFunctionData, type Address, type Hex } from "viem";
+import { VolatileLPManagerAbi } from "@abi/index";
 import type { PoolKey } from "@/lib/types";
-import { MoveRefused, carriesInto, freedForDestination, moveDestinations, planMove, type MoveSource } from "./move";
-import { getLiquidityForAmounts, getSqrtRatioAtTick, sqrtPriceAfterSwap } from "./allocate";
+import {
+  MoveRefused,
+  bridgeRoutes,
+  carriesInto,
+  freedForDestination,
+  moveCall,
+  moveDestinations,
+  planMove,
+  roundTripCurrency,
+  type MoveSource,
+} from "./move";
+import { MOVE_BRIDGE_SELECTOR, MOVE_SELECTOR } from "@/lib/moveSupport";
+import { getLiquidityForAmounts, getSqrtRatioAtTick, poolIdOf, sqrtPriceAfterSwap } from "./allocate";
 import { estimateSwapOut } from "./volatileAllocate";
 import { COMPOSITION_DRIFT_BPS } from "./constants";
 import { ARB_USDC, ARB_USDT, ZERO } from "@/test/fixtures";
@@ -371,5 +383,220 @@ describe("planMove floors the add at the price its own pre-swap leaves (R3)", ()
     expect(deep.swapClamped).toBe(false);
     expect(shallow.swapClamped).toBe(true);
     expect(shallow.add.swapAmountIn).toBeLessThan(deep.add.swapAmountIn);
+  });
+});
+
+// task_058 / task_060. A v2.2 manager reaches a destination that shares nothing with the position by
+// swapping in a third configured pool between the pull and the add. The four-token layout is the
+// contract's own test (VolatileLPManagerMoveBridgeTest): source E/A, bridge E/U, destination U/T.
+describe("planMove through a bridge (task_058)", () => {
+  const E = "0x1000000000000000000000000000000000000000" as Address;
+  const A = "0x2000000000000000000000000000000000000000" as Address;
+  const U = "0x3000000000000000000000000000000000000000" as Address;
+  const T = "0x4000000000000000000000000000000000000000" as Address;
+  const pk = (c0: Address, c1: Address, fee = 500): PoolKey => ({ currency0: c0, currency1: c1, fee, tickSpacing: 60, hooks: ZERO });
+  const SRC = pk(E, A);
+  const DST = pk(U, T);
+  const E_U = pk(E, U);
+  const A_T = pk(A, T, 3000);
+  const DEEP = 10n ** 18n;
+  const priced = (key: PoolKey, liquidity = DEEP) => ({ key, sqrtPriceX96: AT_PARITY, liquidity });
+  const pos = (amount0 = 1_000_000n, amount1 = 1_000_000n, sqrtPriceX96 = AT_PARITY): MoveSource => ({
+    salt: SALT,
+    key: SRC,
+    liquidity: 1_000_000n,
+    amount0,
+    amount1,
+    sqrtPriceX96,
+  });
+  const dest = { key: DST, tickLower: -600, tickUpper: 600, sqrtPriceX96: AT_PARITY, liquidity: DEEP };
+  const shade = (v: bigint) => (v * BigInt(10_000 - COMPOSITION_DRIFT_BPS)) / 10_000n;
+
+  it("still refuses a manager that cannot bridge (v2.1): no-shared-currency", () => {
+    expect(() => planMove(pos(), dest, { autoBalance: true })).toThrow(expect.objectContaining({ reason: "no-shared-currency" }));
+  });
+
+  it("bridges E→U and lands the bought side in the destination", () => {
+    const plan = planMove(pos(), dest, { autoBalance: true, bridge: { pools: [priced(SRC), priced(E_U), priced(DST)] } });
+    expect(plan.bridge).toBeDefined();
+    expect(plan.bridge!.poolId).toBe(poolIdOf(E_U));
+    // E is the bridge pool's currency0, so selling it is zeroForOne.
+    expect(plan.bridge!.zeroForOne).toBe(true);
+    expect(plan.bridge!.amountIn).toBe(shade(1_000_000n));
+    expect(plan.bridge!.minOut).toBeGreaterThan(0n);
+    expect(plan.bridge!.minOut).toBeLessThan(plan.bridge!.amountIn);
+    // Price limit below spot for a zeroForOne swap.
+    expect(plan.bridge!.priceLimit).toBeLessThan(AT_PARITY);
+    expect(plan.bridgeKey).toEqual(E_U);
+    expect(plan.bridgeClamped).toBe(false);
+    // The destination is entered with U, balanced into T in the destination pool — selling U, never E.
+    expect(plan.add.poolId).toBe(poolIdOf(DST));
+    expect(plan.add.swapAmountIn).toBeGreaterThan(0n);
+    expect(plan.add.zeroForOne).toBe(true);
+    // Never more U declared than the bridge guarantees.
+    expect(plan.add.amount0Desired + plan.add.swapAmountIn).toBeLessThanOrEqual(plan.bridge!.minOut);
+    // A is not bridged and stays idle in full; of E, only the shading margin stays.
+    expect(plan.idle1).toBe(1_000_000n);
+    expect(plan.idle0).toBe(1_000_000n - plan.bridge!.amountIn);
+  });
+
+  it("encodes the four-argument overload only when there is a bridge", () => {
+    const bridged = planMove(pos(), dest, { autoBalance: true, bridge: { pools: [priced(E_U)] } });
+    const direct = planMove(source(), { key: { ...KEY, fee: 3000 }, tickLower: -600, tickUpper: 600, sqrtPriceX96: AT_PARITY });
+    expect(moveCall(bridged)).toHaveLength(4);
+    expect(moveCall(direct)).toHaveLength(3);
+    const sel = (args: ReturnType<typeof moveCall>) =>
+      encodeFunctionData({ abi: VolatileLPManagerAbi, functionName: "moveLiquidity", args }).slice(0, 10);
+    expect(sel(moveCall(bridged))).toBe(MOVE_BRIDGE_SELECTOR);
+    expect(sel(moveCall(direct))).toBe(MOVE_SELECTOR);
+  });
+
+  it("refuses with no-bridge-pool when no configured pool connects the two", () => {
+    expect(() => planMove(pos(), dest, { bridge: { pools: [priced(SRC), priced(DST)] } })).toThrow(
+      expect.objectContaining({ reason: "no-bridge-pool" }),
+    );
+  });
+
+  it("ignores a connecting pool with no price, or with a dynamic fee", () => {
+    const unpriced = { key: E_U };
+    const dynamic = priced({ ...E_U, fee: 0x800000 });
+    expect(() => planMove(pos(), dest, { bridge: { pools: [unpriced, dynamic] } })).toThrow(
+      expect.objectContaining({ reason: "no-bridge-pool" }),
+    );
+  });
+
+  it("bridges the side worth more at the source price when either could go", () => {
+    const pools = [priced(E_U), priced(A_T)];
+    // At parity with equal amounts E (currency0) and A are worth the same; tip the price so A is worth more.
+    const cheapE = getSqrtRatioAtTick(-20_000); // ~0.135 A per E
+    const plan = planMove(pos(1_000_000n, 1_000_000n, cheapE), dest, { autoBalance: true, bridge: { pools } });
+    expect(plan.bridge!.poolId).toBe(poolIdOf(A_T));
+    // Expensive E: E wins.
+    const dearE = getSqrtRatioAtTick(20_000);
+    expect(planMove(pos(1_000_000n, 1_000_000n, dearE), dest, { autoBalance: true, bridge: { pools } }).bridge!.poolId).toBe(poolIdOf(E_U));
+  });
+
+  it("only bridges a side the position actually holds", () => {
+    // All in A: only the A→T route can carry anything.
+    const plan = planMove(pos(0n, 1_000_000n), dest, { autoBalance: true, bridge: { pools: [priced(E_U), priced(A_T)] } });
+    expect(plan.bridge!.poolId).toBe(poolIdOf(A_T));
+    // All in A, and only an E bridge exists: nothing to bridge.
+    expect(() => planMove(pos(0n, 1_000_000n), dest, { bridge: { pools: [priced(E_U)] } })).toThrow(
+      expect.objectContaining({ reason: "no-bridge-pool" }),
+    );
+  });
+
+  it("cuts the bridge to what a thin bridge pool absorbs, and leaves the rest idle", () => {
+    const deep = planMove(pos(), dest, { autoBalance: true, bridge: { pools: [priced(E_U)] } });
+    const thin = planMove(pos(), dest, { autoBalance: true, bridge: { pools: [priced(E_U, 50_000_000n)] } });
+    expect(thin.bridgeClamped).toBe(true);
+    expect(thin.bridge!.amountIn).toBeLessThan(deep.bridge!.amountIn);
+    expect(thin.idle0).toBe(1_000_000n - thin.bridge!.amountIn);
+  });
+
+  it("bridges an out-of-range position that holds only the currency the destination lacks (task_132)", () => {
+    // Source E/A all in A, destination E/U shares E — but the position holds none of it. The source pool
+    // itself is the bridge: sell A for E there, then enter E/U.
+    const dst = { ...dest, key: E_U };
+    expect(() => planMove(pos(0n, 1_000_000n), dst, { autoBalance: true })).toThrow(expect.objectContaining({ reason: "nothing-carried" }));
+    const plan = planMove(pos(0n, 1_000_000n), dst, { autoBalance: true, bridge: { pools: [priced(SRC), priced(E_U)] } });
+    expect(plan.bridge!.poolId).toBe(poolIdOf(SRC));
+    // A is SRC's currency1: selling it is oneForZero.
+    expect(plan.bridge!.zeroForOne).toBe(false);
+    // The destination balances E → U, which buys nothing the bridge sold.
+    expect(plan.add.zeroForOne).toBe(true);
+  });
+
+  it("partial moves bridge the freed share only", () => {
+    const plan = planMove(pos(), dest, { liquidity: 250_000n, autoBalance: true, bridge: { pools: [priced(E_U)] } });
+    expect(plan.bridge!.amountIn).toBe(shade(250_000n));
+  });
+
+  // task_060, both rules, over every route shape the four tokens allow: the bridge never sells more
+  // than the move frees of that currency, and no later swap buys back what an earlier one sold.
+  it("never produces a plan that breaks the operator swap rules", () => {
+    const all = [E, A, U, T];
+    let bridged = 0;
+    const pairs: PoolKey[] = [];
+    for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) pairs.push(pk(all[i], all[j]));
+    for (const d of pairs) {
+      if (poolIdOf(d) === poolIdOf(SRC)) continue;
+      for (const held of [
+        [1_000_000n, 1_000_000n],
+        [0n, 1_000_000n],
+        [1_000_000n, 0n],
+      ] as const) {
+        let plan;
+        try {
+          plan = planMove(pos(held[0], held[1]), { ...dest, key: d }, { autoBalance: true, bridge: { pools: pairs.map((k) => priced(k)) } });
+        } catch (e) {
+          expect(e).toBeInstanceOf(MoveRefused);
+          continue;
+        }
+        const swaps: { sell: Address; buy: Address }[] = [];
+        if (plan.bridge) {
+          bridged++;
+          const k = plan.bridgeKey!;
+          const sell = plan.bridge.zeroForOne ? k.currency0 : k.currency1;
+          const freed = sell === SRC.currency0 ? held[0] : held[1];
+          expect(plan.bridge.amountIn).toBeLessThanOrEqual(freed);
+          swaps.push({ sell, buy: plan.bridge.zeroForOne ? k.currency1 : k.currency0 });
+        }
+        if (plan.add.swapAmountIn > 0n) {
+          swaps.push({
+            sell: plan.add.zeroForOne ? d.currency0 : d.currency1,
+            buy: plan.add.zeroForOne ? d.currency1 : d.currency0,
+          });
+        }
+        expect(roundTripCurrency(swaps)).toBeUndefined();
+      }
+    }
+    // The sweep has to have exercised the bridge, or it proves nothing about it.
+    expect(bridged).toBeGreaterThan(5);
+  });
+});
+
+describe("roundTripCurrency (task_060's OperatorSwapRoundTrip, in execution order)", () => {
+  const X = "0x1000000000000000000000000000000000000000" as Address;
+  const Y = "0x2000000000000000000000000000000000000000" as Address;
+  const Z = "0x3000000000000000000000000000000000000000" as Address;
+  it("allows a chain and repeats in one direction", () => {
+    expect(roundTripCurrency([{ sell: X, buy: Y }, { sell: Y, buy: Z }])).toBeUndefined();
+    expect(roundTripCurrency([{ sell: X, buy: Y }, { sell: X, buy: Y }])).toBeUndefined();
+  });
+  it("names the currency bought back, directly or through a cycle", () => {
+    expect(roundTripCurrency([{ sell: X, buy: Y }, { sell: Y, buy: X }])).toBe(X);
+    expect(roundTripCurrency([{ sell: X, buy: Y }, { sell: Y, buy: Z }, { sell: Z, buy: X }])).toBe(X);
+  });
+  it("compares addresses case-insensitively", () => {
+    expect(roundTripCurrency([{ sell: X, buy: Y }, { sell: Y, buy: X.toUpperCase() as Address }])).toBeDefined();
+  });
+});
+
+describe("bridgeRoutes and moveDestinations with a bridge", () => {
+  const E = "0x1000000000000000000000000000000000000000" as Address;
+  const A = "0x2000000000000000000000000000000000000000" as Address;
+  const U = "0x3000000000000000000000000000000000000000" as Address;
+  const T = "0x4000000000000000000000000000000000000000" as Address;
+  const pk = (c0: Address, c1: Address): PoolKey => ({ currency0: c0, currency1: c1, fee: 500, tickSpacing: 60, hooks: ZERO });
+  const pools = [pk(E, A), pk(E, U), pk(U, T)].map((key) => ({ key, sqrtPriceX96: AT_PARITY, liquidity: 10n ** 18n }));
+
+  it("finds the single hop from a source currency to a destination currency", () => {
+    const r = bridgeRoutes(pk(E, A), pk(U, T), pools);
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ sell: E, buy: U });
+  });
+
+  it("offers a no-shared-currency destination only when the manager can bridge", () => {
+    expect(moveDestinations(pools, pk(E, A), poolIdOf).map((p) => poolIdOf(p.key))).toEqual([poolIdOf(pk(E, U))]);
+    expect(moveDestinations(pools, pk(E, A), poolIdOf, undefined, { bridge: true }).map((p) => poolIdOf(p.key))).toEqual([
+      poolIdOf(pk(E, U)),
+      poolIdOf(pk(U, T)),
+    ]);
+  });
+
+  it("drops it again when the position holds none of the currency the bridge sells", () => {
+    const held = { amount0: 0n, amount1: 5n }; // all A; only E bridges to U/T
+    expect(moveDestinations(pools, pk(E, A), poolIdOf, held, { bridge: true }).some((p) => poolIdOf(p.key) === poolIdOf(pk(U, T)))).toBe(false);
   });
 });

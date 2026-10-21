@@ -1,10 +1,11 @@
-import type { Hex } from "viem";
+import type { Address, Hex } from "viem";
 import type { ManagerPool, PoolKey, PositionView } from "@/lib/types";
-import { estimateSwapOut, planVolatileAllocLeg, type PreSwapRequest, type VolatileAllocLeg } from "./volatileAllocate";
-import { getLiquidityForAmounts, getSqrtRatioAtTick } from "./allocate";
+import { estimateSwapOut, guardPreSwap, planVolatileAllocLeg, type PreSwapRequest, type VolatileAllocLeg } from "./volatileAllocate";
+import { getLiquidityForAmounts, getSqrtRatioAtTick, poolIdOf } from "./allocate";
 import { recenterPreSwap } from "./recenter";
-import { sharesCurrency, slotOf } from "./currency";
-import { COMPOSITION_DRIFT_BPS, DEFAULT_SLIPPAGE_BPS } from "./constants";
+import { clampPreSwap, preSwapLimit } from "./spotGuard";
+import { sameCurrency, sharesCurrency, slotOf } from "./currency";
+import { COMPOSITION_DRIFT_BPS, DEFAULT_SLIPPAGE_BPS, DYNAMIC_FEE_FLAG } from "./constants";
 
 // VolatileLPManager.moveLiquidity param builder: free a position in one pool and re-deploy it in
 // another, in one transaction.
@@ -19,11 +20,35 @@ import { COMPOSITION_DRIFT_BPS, DEFAULT_SLIPPAGE_BPS } from "./constants";
 // frees" and "what the add may spend" are amounts of different tokens, and the crossing has to be made
 // by address — see `freedForDestination`.
 
+/**
+ * VolatileLPManager.BridgeSwap (task_058): one exact-in swap in another configured pool, run between
+ * freeing the source and adding to the destination. Field names and order are the contract's.
+ */
+export type BridgeSwap = {
+  poolId: Hex;
+  zeroForOne: boolean;
+  amountIn: bigint;
+  priceLimit: bigint;
+  minOut: bigint;
+};
+
 export type MoveParams = {
   fromSalt: Hex;
   liquidity: bigint;
   add: VolatileAllocLeg;
-  /** Freed principal the destination pool does not trade, in the SOURCE pool's slots. */
+  /**
+   * Present only when the move needs one: the destination shares nothing with what the position frees.
+   * Its presence is what selects the four-argument `moveLiquidity` overload (see `moveCall`).
+   */
+  bridge?: BridgeSwap;
+  /** The bridge pool's key, for display and for the operator's oracle check on it. */
+  bridgeKey?: PoolKey;
+  /** The bridge swap was cut to what its pool absorbs inside the price limit; more of the source stays idle. */
+  bridgeClamped?: boolean;
+  /**
+   * Freed principal that does not reach the destination, in the SOURCE pool's slots: the side the
+   * destination does not trade, or — through a bridge — the side not bridged plus what the bridge left.
+   */
   idle0: bigint;
   idle1: bigint;
   /**
@@ -34,7 +59,12 @@ export type MoveParams = {
   swapClamped: boolean;
 };
 
-export type MoveSource = Pick<PositionView, "salt" | "key" | "liquidity" | "amount0" | "amount1">;
+export type MoveSource = Pick<PositionView, "salt" | "key" | "liquidity" | "amount0" | "amount1"> &
+  /** The SOURCE pool's price. Only a bridge needs it: to pick the side worth more when either could go. */
+  Partial<Pick<PositionView, "sqrtPriceX96">>;
+
+/** A pool a bridge swap may run in: one of the manager's own, with the live price the lens reported. */
+export type BridgePool = Pick<ManagerPool, "key" | "sqrtPriceX96" | "liquidity">;
 
 export type MoveDestination = {
   key: PoolKey;
@@ -114,7 +144,14 @@ const shade = (v: bigint) => (v * (10_000n - BigInt(COMPOSITION_DRIFT_BPS))) / 1
  * The contract sizes the add from the declared amounts, gets zero liquidity, and reverts
  * `ZeroLiquidity` — the whole unlock with it, gas spent.
  */
-export type MoveRefusal = "nothing-to-move" | "no-shared-currency" | "nothing-carried" | "swap-exceeds" | "zero-liquidity";
+export type MoveRefusal =
+  | "nothing-to-move"
+  | "no-shared-currency"
+  | "no-bridge-pool"
+  | "nothing-carried"
+  | "swap-exceeds"
+  | "round-trip"
+  | "zero-liquidity";
 
 export class MoveRefused extends Error {
   constructor(
@@ -136,6 +173,111 @@ export function carriesInto(source: PoolKey, held: { amount0: bigint; amount1: b
   return c.amount0 > 0n || c.amount1 > 0n;
 }
 
+// ---- The bridge (task_058, task_060) ----
+//
+// When nothing the position frees is traded by the destination, a v2.2 manager can still make the move
+// in one transaction: the four-argument `moveLiquidity` runs one exact-in swap in ANOTHER of its own
+// pools between the pull and the add. ETH/ARB → USDC/USDT through a configured ETH/USDC pool is the case
+// it was built for. Single hop, and only through a pool the owner fixed into the manager.
+//
+// Two operator rules from task_060 bound what that chain of swaps may look like, and the planner
+// produces nothing that breaks either (the owner is exempt, but a plan that breaks them is never useful):
+//
+//   * a swap may not spend more of a currency than the manager holds plus what this operation freed
+//     (`OperatorSwapExceedsHoldings`) — so the bridge sells at most what the source frees of that
+//     currency, shaded like every other declared amount, and the destination's balancing swap sells at
+//     most what the bridge bought (`swap-exceeds` below);
+//   * a currency sold earlier in the operation may not be bought back (`OperatorSwapRoundTrip`) — the
+//     bridge sells a currency the destination does not trade, so the destination's swap cannot buy it;
+//     `roundTripCurrency` checks the finished chain anyway.
+
+/** One route: sell `sell` (a source currency the destination lacks) for `buy` (a destination currency) in `pool`. */
+export type BridgeRoute = { pool: BridgePool; sell: Address; buy: Address };
+
+/**
+ * Every single-hop route from a source currency the destination does not trade to one it does, through
+ * the manager's own priced pools. A dynamic-fee pool is left out: its fee is not in the key, so neither
+ * the swap's output nor its `minOut` could be sized.
+ */
+export function bridgeRoutes(source: PoolKey, dest: PoolKey, pools: readonly BridgePool[] | undefined): BridgeRoute[] {
+  const routes: BridgeRoute[] = [];
+  for (const pool of pools ?? []) {
+    if (!pool.sqrtPriceX96 || pool.key.fee & DYNAMIC_FEE_FLAG) continue;
+    for (const sell of [source.currency0, source.currency1]) {
+      if (slotOf(dest, sell) !== undefined) continue;
+      const at = slotOf(pool.key, sell);
+      if (at === undefined) continue;
+      const buy = at === 0 ? pool.key.currency1 : pool.key.currency0;
+      if (slotOf(dest, buy) !== undefined) routes.push({ pool, sell, buy });
+    }
+  }
+  return routes;
+}
+
+/**
+ * The first currency in a chain of swaps that is bought after it was sold, or undefined — the
+ * contract's `OperatorSwapRoundTrip` rule, evaluated in execution order.
+ */
+export function roundTripCurrency(swaps: readonly { sell: Address; buy: Address }[]): Address | undefined {
+  const sold: Address[] = [];
+  for (const s of swaps) {
+    if (sold.some((c) => sameCurrency(c, s.buy))) return s.buy;
+    sold.push(s.sell);
+  }
+  return undefined;
+}
+
+type PlannedBridge = { swap: BridgeSwap; key: PoolKey; route: BridgeRoute; clamped: boolean };
+
+/**
+ * Size the bridge on each route and keep the one that carries the most.
+ *
+ * The amount is the shaded freed balance of the sold currency (never more: ExceedsHoldings), cut to what
+ * the bridge pool absorbs inside the swap's own price limit (past it the swap partially fills and the
+ * manager answers SwapSlippage). "The most" is measured in the SOURCE pool's token1, so the two sides of
+ * the position compare without an external price; with no source price the first route that moves
+ * anything wins.
+ */
+function planBridge(
+  position: MoveSource,
+  freed0: bigint,
+  freed1: bigint,
+  routes: readonly BridgeRoute[],
+  slippageBps: number,
+): PlannedBridge | undefined {
+  const srcPrice = position.sqrtPriceX96 ? (Number(position.sqrtPriceX96) / 2 ** 96) ** 2 : undefined;
+  let best: PlannedBridge | undefined;
+  let bestValue = 0;
+  for (const route of routes) {
+    const sellSlot = slotOf(position.key, route.sell);
+    const freed = sellSlot === 0 ? freed0 : freed1;
+    const wanted = shade(freed);
+    if (wanted <= 0n) continue;
+    const { key, sqrtPriceX96, liquidity } = route.pool;
+    const zeroForOne = slotOf(key, route.sell) === 0;
+    const limit = preSwapLimit({ liquidity, sqrtPriceX96: sqrtPriceX96!, zeroForOne, priceLimitBps: slippageBps });
+    const { swapAmountIn: amountIn, clamped } = clampPreSwap(wanted, limit);
+    if (amountIn <= 0n) continue;
+    const guard = guardPreSwap({
+      sqrtPriceX96: sqrtPriceX96!,
+      feePips: key.fee,
+      slippageBps,
+      preSwap: { zeroForOne, swapAmountIn: amountIn },
+    });
+    if (guard.minAmountOut <= 0n) continue;
+    const value = srcPrice === undefined ? 0 : sellSlot === 0 ? Number(amountIn) * srcPrice : Number(amountIn);
+    if (best && (srcPrice === undefined || value <= bestValue)) continue;
+    best = {
+      swap: { poolId: poolIdOf(key), zeroForOne, amountIn, priceLimit: guard.swapPriceLimit, minOut: guard.minAmountOut },
+      key,
+      route,
+      clamped,
+    };
+    bestValue = value;
+  }
+  return best;
+}
+
 /**
  * Plan a move of `position` into `destination`.
  *
@@ -152,6 +294,12 @@ export function planMove(
     /** Omit with `autoBalance` to have the balancing swap computed; pass explicitly to override it. */
     preSwap?: PreSwapRequest;
     autoBalance?: boolean;
+    /**
+     * Given only for a manager with the four-argument `moveLiquidity` (v2.2, see moveSupport.ts): the
+     * pools a bridge may run in — the manager's own set. Used only when the destination would otherwise
+     * receive nothing; absent, such a move is refused as before.
+     */
+    bridge?: { pools: readonly BridgePool[] };
   } = {},
 ): MoveParams {
   const liquidity = opts.liquidity ?? position.liquidity;
@@ -163,7 +311,8 @@ export function planMove(
     );
   }
 
-  if (!sharesCurrency(position.key, destination.key)) {
+  const shared = sharesCurrency(position.key, destination.key);
+  if (!shared && !opts.bridge) {
     throw new MoveRefused("no-shared-currency", "The destination pool trades neither of this position's currencies.");
   }
 
@@ -171,16 +320,42 @@ export function planMove(
   // the declared amounts down rather than up.
   const freed0 = (position.amount0 * liquidity) / position.liquidity;
   const freed1 = (position.amount1 * liquidity) / position.liquidity;
+  const slippageBps = opts.slippageBps ?? DEFAULT_SLIPPAGE_BPS;
 
   // Everything past this line is in the DESTINATION's slots. The re-labelling has to happen before the
   // balancing swap is chosen: that swap answers "what does the destination range want", and asking it
   // with the source pool's amounts balances against a pair that is not being entered.
   const carried = freedForDestination(position.key, freed0, freed1, destination.key);
+  let bridge: PlannedBridge | undefined;
   if (carried.amount0 === 0n && carried.amount1 === 0n) {
-    throw new MoveRefused(
-      "nothing-carried",
-      "The position currently holds only the currency the destination pool does not trade, so the move would re-deploy nothing.",
-    );
+    // Nothing the destination trades: no shared currency at all, or the position sits entirely in the
+    // one it does not share (task_132). A v2.2 manager can still get there through a bridge.
+    if (opts.bridge) {
+      bridge = planBridge(position, freed0, freed1, bridgeRoutes(position.key, destination.key, opts.bridge.pools), slippageBps);
+    }
+    if (!bridge) {
+      const why = opts.bridge
+        ? " None of this manager's other pools connects a currency the position holds to one the destination trades, so there is nothing to bridge through either."
+        : "";
+      throw shared
+        ? new MoveRefused(
+            "nothing-carried",
+            `The position currently holds only the currency the destination pool does not trade, so the move would re-deploy nothing.${why}`,
+          )
+        : new MoveRefused(
+            "no-bridge-pool",
+            `The destination pool trades neither of this position's currencies.${why}`,
+          );
+    }
+    // What the bridge buys is declared at its `minOut`: the contract guarantees at least that much, and
+    // declaring more than the manager ends up holding reverts the whole unlock (see `shade`). The rest
+    // of the output stays on the manager as idle.
+    const buySlot = slotOf(destination.key, bridge.route.buy)!;
+    if (buySlot === 0) carried.amount0 = bridge.swap.minOut;
+    else carried.amount1 = bridge.swap.minOut;
+    const sellSlot = slotOf(position.key, bridge.route.sell);
+    if (sellSlot === 0) carried.idle0 -= bridge.swap.amountIn;
+    else carried.idle1 -= bridge.swap.amountIn;
   }
 
   let preSwap: PreSwapRequest | undefined = opts.preSwap;
@@ -199,7 +374,7 @@ export function planMove(
         // The swap the leg carries is bounded by `swapPriceLimit`, derived from the same slippage
         // figure; a pre-swap larger than that bound partially fills and the manager answers
         // SwapSlippage. Sizing it here is the difference between a smaller rebalance and a revert.
-        priceLimitBps: opts.slippageBps ?? DEFAULT_SLIPPAGE_BPS,
+        priceLimitBps: slippageBps,
       },
     );
     if (auto) {
@@ -229,6 +404,20 @@ export function planMove(
     }
     if (desired0 < 0n || desired1 < 0n) {
       throw new MoveRefused("swap-exceeds", "The balancing swap is larger than the position frees on that side.");
+    }
+    // task_060: an operator may not buy back a currency the operation already sold. The bridge sells
+    // a currency the destination does not trade, so this cannot fire for a route `bridgeRoutes` picked;
+    // it is here so that no future route choice can produce one.
+    if (bridge) {
+      const sell = preSwap.zeroForOne ? destination.key.currency0 : destination.key.currency1;
+      const buy = preSwap.zeroForOne ? destination.key.currency1 : destination.key.currency0;
+      const back = roundTripCurrency([{ sell: bridge.route.sell, buy: bridge.route.buy }, { sell, buy }]);
+      if (back) {
+        throw new MoveRefused(
+          "round-trip",
+          `The balancing swap would buy back ${back}, which the bridge sold earlier in the same operation; an operator's move is refused for that (OperatorSwapRoundTrip).`,
+        );
+      }
     }
   }
 
@@ -265,7 +454,28 @@ export function planMove(
     poolLiquidity: destination.liquidity,
   });
 
-  return { fromSalt: position.salt, liquidity, add, idle0: carried.idle0, idle1: carried.idle1, swapClamped };
+  return {
+    fromSalt: position.salt,
+    liquidity,
+    add,
+    ...(bridge ? { bridge: bridge.swap, bridgeKey: bridge.key, bridgeClamped: bridge.clamped } : {}),
+    idle0: carried.idle0,
+    idle1: carried.idle1,
+    swapClamped,
+  };
+}
+
+/**
+ * The `moveLiquidity` arguments for a plan: the three-argument form when there is no bridge — the only
+ * one a v2.1 manager has — and the four-argument overload when there is. viem picks the overload by the
+ * number of arguments.
+ */
+export function moveCall(
+  params: Pick<MoveParams, "fromSalt" | "liquidity" | "add" | "bridge">,
+): readonly [Hex, bigint, VolatileAllocLeg] | readonly [Hex, bigint, VolatileAllocLeg, BridgeSwap] {
+  return params.bridge
+    ? ([params.fromSalt, params.liquidity, params.add, params.bridge] as const)
+    : ([params.fromSalt, params.liquidity, params.add] as const);
 }
 
 /**
@@ -285,13 +495,26 @@ export function moveDestinations(
   poolId: (k: PoolKey) => string,
   /** The position's current amounts. Given, a pool it would carry nothing into is dropped too (task_132). */
   held?: { amount0: bigint; amount1: bigint },
+  /**
+   * The manager has the bridge overload (v2.2): a pool it carries nothing into directly stays a
+   * destination when one of the manager's other pools connects a currency the position holds to it.
+   */
+  opts: { bridge?: boolean } = {},
 ): ManagerPool[] {
   const from = poolId(source).toLowerCase();
+  const direct = (p: ManagerPool) => sharesCurrency(source, p.key) && (!held || carriesInto(source, held, p.key));
+  const bridged = (p: ManagerPool) =>
+    !!opts.bridge &&
+    bridgeRoutes(source, p.key, pools).some((r) => {
+      if (!held) return true;
+      return (slotOf(source, r.sell) === 0 ? held.amount0 : held.amount1) > 0n;
+    });
   return (pools ?? []).filter(
-    (p) =>
-      poolId(p.key).toLowerCase() !== from &&
-      !!p.sqrtPriceX96 &&
-      sharesCurrency(source, p.key) &&
-      (!held || carriesInto(source, held, p.key)),
+    (p) => poolId(p.key).toLowerCase() !== from && !!p.sqrtPriceX96 && (direct(p) || bridged(p)),
   );
+}
+
+/** Whether reaching `dest` from `source` takes a bridge, given what the position holds now. */
+export function needsBridge(source: PoolKey, held: { amount0: bigint; amount1: bigint }, dest: PoolKey): boolean {
+  return !carriesInto(source, held, dest);
 }

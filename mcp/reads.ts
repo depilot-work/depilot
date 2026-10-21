@@ -9,6 +9,7 @@ import type { ChainAddresses } from "./addresses.js";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { stablecoinsFor } from "@config/stablecoins";
 import type { ManagerConfig, PoolKey, PositionView } from "@/lib/types";
+import { readMoveSupport, type MoveSupport } from "@/lib/moveSupport";
 
 // Read-only views over a manager, all plain viem readContract calls (the same reads the UI hooks make,
 // minus React). Safe to expose to the agent without any guard — they cannot move funds.
@@ -45,6 +46,15 @@ export class Reader {
       functionName: "managerConfig",
       args: [manager, extra],
     })) as ManagerConfig;
+  }
+
+  /**
+   * Which `moveLiquidity` forms this manager's own code has: none (pre-2026-09-08), the three-argument
+   * move (v2.1), or that plus the bridge overload (v2.2). Read off the implementation behind the
+   * EIP-1167 proxy; see src/lib/moveSupport.ts for why not the deployment list.
+   */
+  async moveSupport(manager: Address): Promise<MoveSupport> {
+    return readMoveSupport(this.client, manager);
   }
 
   // Trimmed position list keyed by salt — the inputs recenter / claim_fees / reinvest need.

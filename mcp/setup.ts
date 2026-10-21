@@ -5,6 +5,7 @@ import { UniLensAbi } from "@abi/index";
 import type { ManagerConfig } from "@/lib/types";
 import { deploymentAddresses, isChainDeployed, knownImpls } from "@/lib/contracts";
 import type { ManagerType } from "./config.js";
+import { implFromProxyCode } from "@/lib/moveSupport";
 
 // First-run helpers. A published package knows nothing user-specific: not the RPC endpoint, not which
 // manager proxies exist. The cheapest way for a human to hand all of it over is the URL they are already
@@ -53,11 +54,8 @@ export function parseManagerUrl(input: string): ParsedManagerUrl {
   return { origin: url.origin, chainId, manager };
 }
 
-/** The 20-byte implementation baked into an EIP-1167 minimal proxy, or null if it isn't one. */
-export function implFromProxyCode(code: string): Address | null {
-  const m = /73([0-9a-fA-F]{40})5af43d82803e903d91602b57fd5bf3/.exec(code);
-  return m ? (getAddress(`0x${m[1]}`) as Address) : null;
-}
+// Shared with the app's move-support probe, which follows the same proxy to read what the code can do.
+export { implFromProxyCode };
 
 export type ManagerProbe = {
   chainId: number;

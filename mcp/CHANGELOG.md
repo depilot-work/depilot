@@ -1,8 +1,21 @@
 # Changelog
 
-## Unreleased — skill 4.3.8
+## 1.5.0 — moves between pools with no currency in common (v2.2 bridge) — skill 4.4.0
 
-- Skill: `insight/get_position_history` documents the `move` event (both positions of a `moveLiquidity`,
+- `propose_move` bridges on managers created from v2.2 (2026-10-21): when the destination trades none of
+  what the position frees, the plan adds a swap in another of the manager's own pools that connects a
+  currency the position holds to one the destination trades, and encodes the four-argument
+  `moveLiquidity`. The plan shows it under `bridge`. The bridge never sells more than the position
+  frees, the destination's balancing swap never buys back what the bridge sold (task_060's
+  `OperatorSwapExceedsHoldings` / `OperatorSwapRoundTrip`), and an operator is refused
+  `operator_no_oracle_feed` / `operator_oracle_stale` for the bridge pool before any simulation.
+- Whether a manager can bridge is read from the code behind its EIP-1167 proxy (the selector of the
+  overload), not from the deployment list. Older managers keep `move_no_shared_currency`, now saying
+  why; a v2.2 manager with no connecting pool answers `move_no_bridge_pool`. New `move_round_trip`.
+- Skill: `references/errors.md` rows for `OperatorSwapExceedsHoldings`, `OperatorSwapRoundTrip` and every
+  `move_*` reason; `references/tools.md` documents the bridge and `insight/suggest_move`'s `bridge`
+  (stablelp-ui task_183).
+- Skill (4.3.8, carried into this release): `insight/get_position_history` documents the `move` event (both positions of a `moveLiquidity`,
   `direction` in/out, `counterpartSalt`, `liquidity`), entry amounts on index answers, and the log scan
   declining on Unichain, Base and Arbitrum (stablelp-ui task_165).
 
