@@ -45,3 +45,14 @@ uniswap-smart-wallet master `38faa91` (tasks 055–061) changes what the dApp ta
    - Run a move on a v2.2 Volatile manager and confirm the history shows the destination's entry basket.
    - Trigger an operator error in preflight and check the copy.
 6. **Retire the v2.1 impls on the factory** (owner, `setImplementation(old, false)`) once the UI creates on v2.2. Separate step in the contracts runbook.
+
+## Deploy day log (2026-10-21)
+- Contracts v2.2.0 deployed from uniswap-smart-wallet `7898d9c` (deployment info `d2adc03`) on 1, 130, 1301, 8453, 42161.
+  `probe_deployment.mjs`: every impl, lens, oracle, factory and descriptor in sync, except the 1301 descriptor,
+  which was not redeployed on purpose (`descriptor: false` for 1301 in `chain_params.json`).
+- Factory allowlist checked with `isImplementation`: v2.2 Stable/Volatile true, v2.1 ones false on all five chains,
+  so the prod UI could not create managers until this branch shipped.
+- `npm run sync-deployments` and `sync-abi` from `d2adc03`: new `impl`/`volatileImpl`/`descriptor`, old impls in
+  `past*Impls`, provenance fields (commit, tag, solc…) carried over; ABIs unchanged since `38faa91`.
+- Visual fixtures: 3 new 1301 records for the new Stable impl (landing/pool), recorded live and merged in
+  without touching existing records. 44/44.
