@@ -13,6 +13,7 @@ import type { PoolConfig } from "@/lib/types";
 const OWNER = "0x1111111111111111111111111111111111111111" as Address;
 const DESC = "0x2222222222222222222222222222222222222222" as Address;
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
+const ORACLE = "0x3333333333333333333333333333333333333333" as Address;
 const USDC = "0xaaaa000000000000000000000000000000000001" as Address;
 const USDT = "0xaaaa000000000000000000000000000000000002" as Address;
 const WETH = "0xaaaa000000000000000000000000000000000003" as Address;
@@ -24,7 +25,7 @@ const pool = (currency1: Address, over: Partial<PoolConfig> = {}): PoolConfig =>
   ...over,
 });
 
-const base = { owner: OWNER, name: "My vault", descriptor: DESC };
+const base = { owner: OWNER, name: "My vault", descriptor: DESC, oracle: ORACLE };
 
 function decode(abi: typeof StableLPManagerAbi | typeof VolatileLPManagerAbi, data: `0x${string}`) {
   const { functionName, args } = decodeFunctionData({ abi, data });
@@ -41,6 +42,28 @@ const lcKey = (k: { currency0: string; currency1: string; fee: number; tickSpaci
 });
 
 describe("buildInitData", () => {
+  // v2.2 (task_057): the oracle rides in InitParams, right after the descriptor, for both products.
+  it.each(["stable", "volatile"] as const)("%s: the chain's oracle is encoded into initialize", (product) => {
+    const data = buildInitData({ ...base, product, pools: [pool(USDT)] })!;
+    const p = decode(product === "stable" ? StableLPManagerAbi : VolatileLPManagerAbi, data);
+    expect(p.oracle).toBe(ORACLE);
+    expect(p.descriptor).toBe(DESC);
+  });
+
+  // No oracle is not "address(0)": that would create a manager whose operators are blocked (or, with
+  // a wrong address, unguarded). The flow refuses instead.
+  it.each([undefined, ZERO])("refuses to encode without an oracle (%s)", (oracle) => {
+    expect(buildInitData({ ...base, oracle, product: "stable", pools: [pool(USDT)] })).toBeUndefined();
+    expect(buildInitData({ ...base, oracle, product: "volatile", pools: [pool(USDT)] })).toBeUndefined();
+  });
+
+  // The CREATE2 salt is keccak256(initData): the oracle is part of the predicted address.
+  it("a different oracle is a different initData, hence a different predicted address", () => {
+    const a = buildInitData({ ...base, product: "volatile", pools: [pool(WETH)] });
+    const b = buildInitData({ ...base, oracle: DESC, product: "volatile", pools: [pool(WETH)] });
+    expect(a).not.toBe(b);
+  });
+
   it("encodes StableLPManager.initialize with the per-pool ranges intact", () => {
     const pools = [pool(USDT), pool(WETH, { tickLower: -60, tickUpper: 60 })];
     const data = buildInitData({ ...base, product: "stable", pools })!;
@@ -115,7 +138,7 @@ describe("buildInitData", () => {
   });
 
   it("defaults a missing descriptor to address(0)", () => {
-    const data = buildInitData({ product: "stable", owner: OWNER, name: "x", pools: [pool(USDT)] })!;
+    const data = buildInitData({ product: "stable", owner: OWNER, oracle: ORACLE, name: "x", pools: [pool(USDT)] })!;
     expect(decode(StableLPManagerAbi, data).descriptor).toBe(ZERO);
   });
 

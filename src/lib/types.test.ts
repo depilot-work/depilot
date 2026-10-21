@@ -56,7 +56,7 @@ describe("guards what viem can encode", () => {
     encodeFunctionData({
       abi: StableLPManagerAbi,
       functionName: "initialize",
-      args: [{ owner: A, name: `0x${"00".repeat(32)}`, descriptor: ZERO, pools }],
+      args: [{ owner: A, name: `0x${"00".repeat(32)}`, descriptor: ZERO, oracle: ZERO, pools }],
     });
 
   it("valid config encodes", () => {

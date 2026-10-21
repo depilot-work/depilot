@@ -33,10 +33,13 @@ export default async function Image(props: { params: Promise<{ chainId: string; 
   // an image and must never be slow or throw, and that figure needs the index, a lens read and
   // prices. `getManagerMeta` already drops all three tiles on any hiccup, so adding fragile work
   // would trade a misleading number for a frequently missing one. Two true tiles beat three.
+  // v2.2's descriptor splits value into liquidity and unclaimed fees, and omits both when it cannot
+  // price every position — then the card shows the count alone rather than a partial sum.
   const stats = meta.stats
     ? [
         { label: "Positions", value: String(meta.stats.positions) },
-        { label: "Total value", value: `$${meta.stats.totalUsdLabel}` },
+        ...(meta.stats.liquidityUsdLabel !== undefined ? [{ label: "Liquidity", value: `$${meta.stats.liquidityUsdLabel}` }] : []),
+        ...(meta.stats.feesUsdLabel !== undefined ? [{ label: "Unclaimed fees", value: `$${meta.stats.feesUsdLabel}` }] : []),
       ]
     : null;
 

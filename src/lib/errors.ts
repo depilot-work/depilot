@@ -15,6 +15,10 @@ const FRIENDLY: { test: RegExp; msg: string }[] = [
   // matcher would swallow, so they sit above it.
   { test: /SpotPriceOutOfBounds/i, msg: "The pool price has drifted too far from the oracle reference to add liquidity right now. Wait for them to converge, or ask the owner to act (the owner isn't gated)." },
   { test: /PositionOffReference/i, msg: "An operator's range has to be centred on the oracle reference. This one's midpoint is too far from it — recentre on the fair price, or pre-swap first and then add a centred range." },
+  // v2.2 (task_060): an operator's swap may spend only what the manager holds, and may not buy back a
+  // currency it sold earlier in the same action — the two halves of a round trip through a JIT pool.
+  { test: /OperatorSwapExceedsHoldings/i, msg: "An operator's swap can spend only what the manager holds, including liquidity freed in the same action. Lower the swap amount." },
+  { test: /OperatorSwapRoundTrip/i, msg: "An operator can't buy back a token it sold earlier in the same action. Split it into separate transactions, or swap in one direction only." },
   { test: /OperatorOpsPerTx/i, msg: "One operator action per transaction. Send this one on its own, then the next." },
   { test: /OwedExceedsDesired/i, msg: "The pool's hook charged more than the amount you approved for this position. Nothing was added. This is only possible on an open (hooked) manager." },
   { test: /PriceOutOfBounds/i, msg: "The pool price is too far from the oracle price right now. Wait for it to come back in range, or ask the owner to review the deviation limit." },

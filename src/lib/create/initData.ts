@@ -24,6 +24,13 @@ export type CreateInput = {
   name: string;
   /** The chain's NFT descriptor. Undefined ⇒ address(0). */
   descriptor?: Address;
+  /**
+   * The chain's operator price oracle, wired at `initialize` since v2.2 (task_057). Required: unlike the
+   * descriptor there is no harmless default — address(0) creates a manager whose operators can do
+   * nothing until the owner connects one, and a typo'd address would be an unguarded one. A chain
+   * without a deployed oracle cannot create managers here.
+   */
+  oracle?: Address;
   pools: PoolConfig[];
 };
 
@@ -33,18 +40,18 @@ export function poolsEncodable(product: Product, pools: PoolConfig[]): boolean {
 }
 
 /**
- * `undefined` whenever the input cannot (or must not) be encoded — no owner, no pools, more pools
+ * `undefined` whenever the input cannot (or must not) be encoded — no owner, no oracle, no pools, more pools
  * than the contract accepts, a name that overflows bytes32, or a pool carrying numbers that would
  * throw out of viem's int24 encoder. Callers render "…" for the predicted address and keep the
  * submit button disabled; nothing here is allowed to throw, because it runs during render.
  */
-export function buildInitData({ product, owner, name, descriptor, pools }: CreateInput): Hex | undefined {
-  if (!owner) return undefined;
+export function buildInitData({ product, owner, name, descriptor, oracle, pools }: CreateInput): Hex | undefined {
+  if (!owner || !oracle || oracle === ZERO) return undefined;
   if (pools.length === 0 || pools.length > MAX_POOLS) return undefined;
   if (nameByteLength(name) > MAX_NAME_BYTES) return undefined;
   if (!poolsEncodable(product, pools)) return undefined;
 
-  const args = { owner, name: encodeManagerName(name), descriptor: descriptor ?? ZERO };
+  const args = { owner, name: encodeManagerName(name), descriptor: descriptor ?? ZERO, oracle };
   return product === "stable"
     ? encodeFunctionData({ abi: StableLPManagerAbi, functionName: "initialize", args: [{ ...args, pools }] })
     : encodeFunctionData({

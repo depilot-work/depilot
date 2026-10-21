@@ -304,10 +304,12 @@ function safeDecode(l: unknown, event: ReturnType<typeof parseAbiItem>) {
 }
 
 type DecodedLeg = { salt: Hex; amount0Desired: bigint; amount1Desired: bigint };
-function decodeAllocateLegs(input: Hex): DecodedLeg[] {
+/** @internal exported for tests. */
+export function decodeAllocateLegs(input: Hex): DecodedLeg[] {
   try {
     const { functionName, args } = decodeFunctionData({ abi: VolatileLPManagerAbi, data: input });
-    // moveLiquidity(fromSalt, liquidity, add): its third argument is one allocate leg.
+    // moveLiquidity(fromSalt, liquidity, add) and, since v2.2, moveLiquidity(fromSalt, liquidity, add,
+    // bridge): the third argument is one allocate leg in both — viem picks the overload by selector.
     const legs =
       functionName === "allocate"
         ? (args?.[0] as readonly DecodedLeg[] | undefined)

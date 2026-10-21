@@ -29,11 +29,14 @@ export function useCreateManager(args: {
   const addrs = chainId !== undefined ? deploymentAddresses(chainId) : undefined;
   const impl = product === "stable" ? addrs?.impl : addrs?.volatileImpl;
   const desc = descriptor ?? addrs?.descriptor;
+  // The chain's oracle goes into initialize (v2.2). No oracle ⇒ no initData ⇒ nothing to submit; the
+  // modal says why rather than creating a manager whose operators are unguarded or blocked.
+  const oracle = addrs?.oracle;
 
   const initData = useMemo(
-    () => buildInitData({ product, owner, name, descriptor: desc, pools }),
-    [product, owner, name, desc, pools],
+    () => buildInitData({ product, owner, name, descriptor: desc, oracle, pools }),
+    [product, owner, name, desc, oracle, pools],
   );
 
-  return useCreateManagerBase({ impl, owner, chainId, initData });
+  return { ...useCreateManagerBase({ impl, owner, chainId, initData }), oracle };
 }

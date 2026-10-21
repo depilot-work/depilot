@@ -10,7 +10,10 @@ import { StableLPManagerAbi } from "@abi/index";
 
 // Portfolio figures lifted straight from the NFT metadata attributes (rendered on-chain by the
 // position descriptor). Null when there's no descriptor / tokenURI reverts / parsing fails.
-export type ManagerStats = { positions: number; totalUsdLabel: string };
+// v2.2's descriptor (uniswap-smart-wallet task_059) reports "Liquidity (USD)" and "Unclaimed Fees (USD)"
+// and leaves both out when it cannot price every position or had to truncate the list; the older one
+// says "Total Value (USD)". Either USD figure is optional — the position count alone is still true.
+export type ManagerStats = { positions: number; liquidityUsdLabel?: string; feesUsdLabel?: string };
 export type ManagerMeta = {
   name: string | null;
   address: Address;
@@ -23,7 +26,7 @@ const TOKEN_ID = 1n; // singleton ownership NFT
 
 // Parse the base64 (or URI-encoded) data:application/json tokenURI and pull the descriptor's
 // attributes. Mirrors the shape emitted by WalletPositionDescriptor; returns null on any mismatch.
-function parseStats(tokenUri: string | undefined): ManagerStats | null {
+export function parseStats(tokenUri: string | undefined): ManagerStats | null {
   if (!tokenUri || !tokenUri.startsWith("data:application/json")) return null;
   try {
     const comma = tokenUri.indexOf(",");
@@ -34,12 +37,17 @@ function parseStats(tokenUri: string | undefined): ManagerStats | null {
     const meta = JSON.parse(json) as { attributes?: { trait_type?: string; value?: string }[] };
     const attrs = new Map((meta.attributes ?? []).map((a) => [a.trait_type, a.value]));
     const positions = Number(attrs.get("Open Positions"));
-    const totalUsdLabel = attrs.get("Total Value (USD)");
     // `Est. APR (bps)` больше не читается (task_075): социальная карточка его не показывает, а
     // требование к нему в этой строке роняло ВЕСЬ блок статистики, если атрибут отсутствовал или был
     // нечисловым. Один необязательный атрибут не должен стирать число позиций и стоимость.
-    if (!Number.isFinite(positions) || totalUsdLabel === undefined) return null;
-    return { positions, totalUsdLabel };
+    if (!Number.isFinite(positions)) return null;
+    const liquidityUsdLabel = attrs.get("Liquidity (USD)") ?? attrs.get("Total Value (USD)");
+    const feesUsdLabel = attrs.get("Unclaimed Fees (USD)");
+    return {
+      positions,
+      ...(liquidityUsdLabel !== undefined && { liquidityUsdLabel }),
+      ...(feesUsdLabel !== undefined && { feesUsdLabel }),
+    };
   } catch {
     return null;
   }

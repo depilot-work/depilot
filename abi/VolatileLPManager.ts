@@ -291,6 +291,11 @@ export const VolatileLPManagerAbi = [
             "internalType": "address"
           },
           {
+            "name": "oracle",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
             "name": "pools",
             "type": "tuple[]",
             "internalType": "struct PoolKey[]",
@@ -478,6 +483,118 @@ export const VolatileLPManagerAbi = [
             "internalType": "uint128"
           }
         ]
+      },
+      {
+        "name": "bridge",
+        "type": "tuple",
+        "internalType": "struct VolatileLPManager.BridgeSwap",
+        "components": [
+          {
+            "name": "poolId",
+            "type": "bytes32",
+            "internalType": "PoolId"
+          },
+          {
+            "name": "zeroForOne",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "amountIn",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "priceLimit",
+            "type": "uint160",
+            "internalType": "uint160"
+          },
+          {
+            "name": "minOut",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "moveLiquidity",
+    "inputs": [
+      {
+        "name": "fromSalt",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "liquidity",
+        "type": "uint128",
+        "internalType": "uint128"
+      },
+      {
+        "name": "add",
+        "type": "tuple",
+        "internalType": "struct VolatileLPManager.VolatileAllocLeg",
+        "components": [
+          {
+            "name": "poolId",
+            "type": "bytes32",
+            "internalType": "PoolId"
+          },
+          {
+            "name": "salt",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "tickLower",
+            "type": "int24",
+            "internalType": "int24"
+          },
+          {
+            "name": "tickUpper",
+            "type": "int24",
+            "internalType": "int24"
+          },
+          {
+            "name": "zeroForOne",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "swapAmountIn",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "swapPriceLimit",
+            "type": "uint160",
+            "internalType": "uint160"
+          },
+          {
+            "name": "minAmountOut",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "amount0Desired",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "amount1Desired",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "minLiquidity",
+            "type": "uint128",
+            "internalType": "uint128"
+          }
+        ]
       }
     ],
     "outputs": [],
@@ -489,7 +606,7 @@ export const VolatileLPManagerAbi = [
     "inputs": [],
     "outputs": [
       {
-        "name": "",
+        "name": "s",
         "type": "string",
         "internalType": "string"
       }
@@ -1501,17 +1618,6 @@ export const VolatileLPManagerAbi = [
   },
   {
     "type": "error",
-    "name": "AddressEmptyCode",
-    "inputs": [
-      {
-        "name": "target",
-        "type": "address",
-        "internalType": "address"
-      }
-    ]
-  },
-  {
-    "type": "error",
     "name": "AlreadyInitialized",
     "inputs": []
   },
@@ -1700,33 +1806,12 @@ export const VolatileLPManagerAbi = [
   },
   {
     "type": "error",
-    "name": "FailedCall",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "HookNotAllowed",
     "inputs": [
       {
         "name": "hook",
         "type": "address",
         "internalType": "address"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "InsufficientBalance",
-    "inputs": [
-      {
-        "name": "balance",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "needed",
-        "type": "uint256",
-        "internalType": "uint256"
       }
     ]
   },
@@ -1799,8 +1884,30 @@ export const VolatileLPManagerAbi = [
   },
   {
     "type": "error",
+    "name": "OperatorSwapExceedsHoldings",
+    "inputs": [
+      {
+        "name": "c",
+        "type": "address",
+        "internalType": "Currency"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "OperatorSwapGuardRequired",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "OperatorSwapRoundTrip",
+    "inputs": [
+      {
+        "name": "c",
+        "type": "address",
+        "internalType": "Currency"
+      }
+    ]
   },
   {
     "type": "error",

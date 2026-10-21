@@ -156,7 +156,7 @@ export function CreateManagerModal({
   const encodable = poolsEncodable(product, pools);
   const firstIssue = selected.map((s) => poolIssue(s, product)).find(Boolean);
 
-  const { predictedAddress, create, hash, isPending, isConfirming, isConfirmed, createdAddress, error, reverted, receiptError } =
+  const { predictedAddress, create, hash, isPending, isConfirming, isConfirmed, createdAddress, error, reverted, receiptError, oracle } =
     useCreateManager({ product, owner, chainId, name, pools });
 
   const explorer = CHAIN_BY_ID[chainId]?.blockExplorers?.default?.url;
@@ -487,12 +487,20 @@ export function CreateManagerModal({
                 the transaction to find it, or look under your managers.
               </Notice>
             )}
+            {!oracle && (
+              // v2.2 wires the operator price oracle at creation. Without one on this chain there is
+              // nothing safe to put there: zero would leave every operator action fail-closed.
+              <Notice tone="warn">
+                This network has no operator price oracle deployed yet, so a manager can&apos;t be created here
+                for now.
+              </Notice>
+            )}
             <div className="flex justify-between pt-1">
               <button className="btn-secondary" onClick={() => setStep(2)}>Back</button>
               <button
                 className="btn-accent"
                 disabled={
-                  isPending || isConfirming || isConfirmed || count === 0 || nameTooLong || !encodable || (isStable && ticksLoading)
+                  isPending || isConfirming || isConfirmed || count === 0 || nameTooLong || !encodable || !oracle || (isStable && ticksLoading)
                 }
                 onClick={deploy}
               >
@@ -538,14 +546,13 @@ export function CreateManagerModal({
                 View transaction
               </a>
             )}
-            {/* A fresh manager has no price oracle: the factory does not set one, and since the
-                2026-09-04 audit that means an operator cannot act at all — not swap, not add. Nothing
-                else in the flow says so, so the owner would appoint a bot and watch every call revert. */}
+            {/* Since v2.2 the manager is created with the chain's price oracle already connected
+                (task_057), so an operator can act from the start — within the oracle's bounds. Say so,
+                because the old copy told owners to connect one by hand. */}
             <div className="w-full rounded-[11px] border border-line bg-bg p-3 text-left text-[12.5px] text-tx2">
-              <strong className="text-tx">Before you appoint an operator:</strong> connect a price oracle
-              under <span className="text-tx">Operators → Price oracle</span>. Until then an operator can
-              do nothing — every allocate, recenter and move fails closed. Your own actions as owner are
-              unaffected.
+              <strong className="text-tx">Price oracle connected.</strong> Any operator you appoint is checked
+              against it on every swap and add; you can change it under{" "}
+              <span className="text-tx">Operators → Price oracle</span>. Your own actions as owner are not gated.
             </div>
             <button
               className="btn-accent mt-1"

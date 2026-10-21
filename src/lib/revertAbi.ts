@@ -23,6 +23,11 @@ const LIBRARY_ERRORS: Abi = [
   // passed, and an unlock that leaves a delta unsettled.
   { type: "error", name: "PriceLimitAlreadyExceeded", inputs: [{ type: "uint160" }, { type: "uint160" }] },
   { type: "error", name: "CurrencyNotSettled", inputs: [] },
+  // v2.1 managers (still live, not upgradeable) ran executeEncodedTxBatch through OpenZeppelin's
+  // Address; v2.2 dropped it (task_056), so these left the synced ABI but not the chain.
+  { type: "error", name: "AddressEmptyCode", inputs: [{ type: "address" }] },
+  { type: "error", name: "FailedCall", inputs: [] },
+  { type: "error", name: "InsufficientBalance", inputs: [{ type: "uint256" }, { type: "uint256" }] },
 ];
 
 function errorsOnly(...abis: readonly Abi[]): Abi {

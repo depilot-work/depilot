@@ -331,6 +331,11 @@ export const StableLPManagerAbi = [
             "internalType": "address"
           },
           {
+            "name": "oracle",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
             "name": "pools",
             "type": "tuple[]",
             "internalType": "struct StableLPManager.StablePoolInit[]",
@@ -466,7 +471,7 @@ export const StableLPManagerAbi = [
     "inputs": [],
     "outputs": [
       {
-        "name": "",
+        "name": "s",
         "type": "string",
         "internalType": "string"
       }
@@ -1441,17 +1446,6 @@ export const StableLPManagerAbi = [
   },
   {
     "type": "error",
-    "name": "AddressEmptyCode",
-    "inputs": [
-      {
-        "name": "target",
-        "type": "address",
-        "internalType": "address"
-      }
-    ]
-  },
-  {
-    "type": "error",
     "name": "AlreadyInitialized",
     "inputs": []
   },
@@ -1640,33 +1634,12 @@ export const StableLPManagerAbi = [
   },
   {
     "type": "error",
-    "name": "FailedCall",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "HookNotAllowed",
     "inputs": [
       {
         "name": "hook",
         "type": "address",
         "internalType": "address"
-      }
-    ]
-  },
-  {
-    "type": "error",
-    "name": "InsufficientBalance",
-    "inputs": [
-      {
-        "name": "balance",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "needed",
-        "type": "uint256",
-        "internalType": "uint256"
       }
     ]
   },
@@ -1739,8 +1712,30 @@ export const StableLPManagerAbi = [
   },
   {
     "type": "error",
+    "name": "OperatorSwapExceedsHoldings",
+    "inputs": [
+      {
+        "name": "c",
+        "type": "address",
+        "internalType": "Currency"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "OperatorSwapGuardRequired",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "OperatorSwapRoundTrip",
+    "inputs": [
+      {
+        "name": "c",
+        "type": "address",
+        "internalType": "Currency"
+      }
+    ]
   },
   {
     "type": "error",

@@ -78,6 +78,8 @@ describe("friendlyError — operator-swap guard and manager reverts (task_032)",
     ["SpotPriceOutOfBounds", /drifted too far from the oracle reference to add liquidity/i],
     ["PositionOffReference", /centred on the oracle reference/i],
     ["OperatorOpsPerTx", /one operator action per transaction/i],
+    ["OperatorSwapExceedsHoldings", /only what the manager holds/i],
+    ["OperatorSwapRoundTrip", /can't buy back a token it sold/i],
     ["OwedExceedsDesired", /hook charged more than the amount you approved/i],
     ["UnmanagedStable", /doesn't hold that token/i],
     ["UnknownPool", /isn't configured on this manager/i],
@@ -155,13 +157,15 @@ describe("friendlyError — the mapped custom errors still exist on-chain", () =
     "ERC721NonexistentToken",
     "ERC721InvalidReceiver",
     "SingletonBurnForbidden",
-    "InsufficientBalance",
+    "OperatorSwapExceedsHoldings",
+    "OperatorSwapRoundTrip",
   ];
 
   // Reverts that reach us from outside our own contracts (Uniswap v4's PoolManager, the PositionMath
   // library, a generic `Unauthorized()` some modifier may throw). No synced ABI declares them; the
   // ones a manager call can actually surface are hand-listed in REVERT_ABI (src/lib/revertAbi.ts).
-  const EXTERNAL = ["CurrencyNotSettled", "PriceLimitAlreadyExceeded", "InvalidTickRange", "TickOutOfRange", "TickNotMultipleOfSpacing", "Unauthorized"];
+  // InsufficientBalance: OpenZeppelin Address in v2.1 managers only (gone from the synced ABI in v2.2).
+  const EXTERNAL = ["InsufficientBalance", "CurrencyNotSettled", "PriceLimitAlreadyExceeded", "InvalidTickRange", "TickOutOfRange", "TickNotMultipleOfSpacing", "Unauthorized"];
 
   // The ABIs are `as const`, so each entry is its own literal type: narrow by the discriminant and let
   // TS pick the error members itself. A hand-written type predicate does not typecheck against that
