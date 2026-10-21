@@ -3,6 +3,7 @@ import localFont from "next/font/local";
 import "./globals.css";
 import { Providers } from "./providers";
 import { Header } from "@/components/Header";
+import { SiteNotice } from "@/components/SiteNotice";
 import { Footer } from "@/components/Footer";
 import { JsonLd, organizationSchema, websiteSchema } from "@/components/seo/JsonLd";
 import { GoogleTagManager } from "@next/third-parties/google";
@@ -75,6 +76,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           Skip to content
         </a>
         <Providers>
+          <SiteNotice />
           <Header />
           <main id="main" className="mx-auto w-full max-w-[1160px] flex-1 px-7 py-12">
             {children}

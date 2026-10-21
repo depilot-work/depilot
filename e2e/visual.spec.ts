@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { installApiFixtures, RECORDING, type Fixtures } from "./apiFixtures";
+import { SITE_NOTICE_KEY } from "../src/components/SiteNotice";
 
 // Baseline UI screenshots. Volatile bits (live financial numbers, the pulsing status dot, external
 // token icons, the on-chain NFT image) are masked or blocked so the diff reflects LAYOUT changes only
@@ -84,6 +85,8 @@ async function snap(page: Page, id: string, path: string, mode: string, maskPlot
 
 let fixtures: Fixtures;
 test.beforeEach(async ({ page }) => {
+  // A temporary site notice (task_182) must not shift every baseline: dismiss it before load.
+  await page.addInitScript((key) => window.localStorage.setItem(key, "1"), SITE_NOTICE_KEY);
   fixtures = await prepare(page);
 });
 test.afterEach(async () => {
