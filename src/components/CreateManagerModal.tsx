@@ -180,8 +180,8 @@ export function CreateManagerModal({
 
   return (
     <Modal open={open} onClose={onClose}>
-      {/* header */}
-      <div className="flex items-center justify-between border-b border-line px-6 py-4">
+      {/* header — sticky: the Modal panel scrolls inside itself, and Close must stay in reach */}
+      <div className="sticky top-0 z-10 flex items-center justify-between rounded-t-[22px] border-b border-line bg-s1 px-6 py-4">
         <h2 className="font-display text-[17px] font-semibold">Create manager</h2>
         <button onClick={onClose} className="text-[20px] text-tx3 hover:text-tx" aria-label="Close">×</button>
       </div>
@@ -361,7 +361,9 @@ export function CreateManagerModal({
                     text="APR is an estimate, not a promise: trailing fees divided by pool TVL, annualized over the last 24 hours — the same window on every network, so two pools here are always comparable. A single day is responsive but jumpy: one large swap can move it several-fold, and a pool younger than a day has nothing behind the figure at all. On networks served by Uniswap's explore gateway the estimate uses the fee actually charged rather than the pool's static tier."
                   />
                 </div>
-                <div className="max-h-[260px] space-y-1.5 overflow-y-auto">
+                {/* Keeps its own height whatever the Selected list below holds; capped by the viewport
+                    too, so that on a phone Selected and the Review button still fit beside it. */}
+                <div data-testid="available-pools" className="max-h-[min(260px,34dvh)] space-y-1.5 overflow-y-auto">
                 {discovery.stale && !discovery.isLoading && (
                   <Notice tone="warn">
                     Showing the last list we could fetch — Uniswap&apos;s pool data source is
