@@ -1,9 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Address, Hex } from "viem";
 import type { PoolStats } from "@/lib/data/pools";
 import type { ManagerConfig, PositionView } from "@/lib/types";
 import { poolIdOf } from "@/lib/planner/allocate";
-import { rankPools, rankingPrices, suggestMove, type LensReader } from "./strategy.js";
+import { getSqrtRatioAtTick } from "@/lib/planner/allocate";
+import type { GatewayPoolFacts } from "@/lib/data/exploreGateway";
+import { rankPools, rankingGatewayStats, rankingPrices, suggestMove, type LensReader } from "./strategy.js";
+
+// The tests below that inject only `stats` exercise the subgraph reserve: the real gateway is replaced
+// by one that lists nothing, so no test reaches the network. Gateway behaviour is injected explicitly.
+vi.mock("@/lib/data/exploreGateway", async (orig) => ({
+  ...(await orig<typeof import("@/lib/data/exploreGateway")>()),
+  fetchGatewayPoolAprs: async () => ({}),
+}));
 
 const MANAGER = "0x60723973abf3bbc2ce7eb4400b728390d55e264b" as Address;
 const SALT = "0x8cd1b9d44aab4ea964a3b0510b67bbdb61db84c3e733feb8ff6b7275c0a1559f" as Hex;
@@ -89,7 +98,9 @@ describe("rankPools", () => {
       },
     });
     expect(r.ranked).toHaveLength(1);
-    expect(r.unranked).toEqual([{ poolId: POOL_HIGH, reason: "no pool statistics source for this chain" }]);
+    expect(r.unranked).toEqual([
+      { poolId: POOL_HIGH, reason: "stats lookup failed: not listed by the Uniswap gateway; subgraph: not configured" },
+    ]);
   });
 
   // task_155: the index's own USD TVL is no longer taken; a pool our prices cannot value is not ranked.
@@ -102,7 +113,9 @@ describe("rankPools", () => {
       },
     });
     expect(r.ranked.map((p) => p.fee)).toEqual([3000]);
-    expect(r.unranked).toEqual([{ poolId: POOL_LOW, reason: "TVL not valued: no USD price for RYY" }]);
+    expect(r.unranked).toEqual([
+      { poolId: POOL_LOW, reason: "not listed by the Uniswap gateway; subgraph: TVL not valued: no USD price for RYY" },
+    ]);
   });
 
   it("does not let one pool's failure lose the rest of the ranking", async () => {
@@ -115,6 +128,147 @@ describe("rankPools", () => {
     });
     expect(r.ranked.map((p) => p.fee)).toEqual([3000]);
     expect(r.unranked[0].reason).toMatch(/subgraph 502/);
+  });
+});
+
+// task_190: the gateway is the primary source, the subgraph only a reserve for pools it does not list.
+describe("rankPools: gateway first, subgraph as reserve", () => {
+  const row = (tvlUsd: number | undefined, aprPct: number | undefined): GatewayPoolFacts => ({
+    tvlUsd,
+    aprPct,
+    symbol0: "USDC",
+    symbol1: "USDT",
+  });
+  const neverStats = vi.fn(async () => {
+    throw new Error("subgraph must not be asked");
+  });
+
+  it("ranks on the gateway's 24h APR and TVL without a single subgraph call", async () => {
+    neverStats.mockClear();
+    const r = await rankPools(42161, MANAGER, {
+      lens: lensWith([500, 3000]),
+      gateway: async () => ({ [POOL_LOW.toLowerCase()]: row(2_000_000, 4.2), [POOL_HIGH.toLowerCase()]: row(500_000, 12.5) }),
+      stats: neverStats,
+    });
+    expect(neverStats).not.toHaveBeenCalled();
+    expect(r.unranked).toEqual([]);
+    expect(r.ranked.map((p) => [p.fee, p.feeAprPct, p.tvlUsd, p.aprSource])).toEqual([
+      [3000, 12.5, 500_000, "gateway"],
+      [500, 4.2, 2_000_000, "gateway"],
+    ]);
+    // No multi-day figure travels with the ranking.
+    expect(Object.keys(r.ranked[0])).not.toContain("avgPct");
+  });
+
+  it("takes the tick from the lens's live price, not from any source", async () => {
+    const lens = lensWith([3000]);
+    const cfg = await lens.managerConfig(42161, MANAGER);
+    const sqrt = getSqrtRatioAtTick(-201_234);
+    const r = await rankPools(42161, MANAGER, {
+      lens: { ...lens, managerConfig: async () => ({ ...cfg, pools: cfg.pools.map((p) => ({ ...p, sqrtPriceX96: sqrt })) }) },
+      gateway: async () => ({ [POOL_HIGH.toLowerCase()]: row(1_000_000, 10) }),
+    });
+    expect(r.ranked[0].tick).toBe(-201_234);
+  });
+
+  it("asks the subgraph only for the pool the gateway does not list", async () => {
+    const asked: string[] = [];
+    const r = await rankPools(42161, MANAGER, {
+      lens: lensWith([500, 3000]),
+      gateway: async () => ({ [POOL_HIGH.toLowerCase()]: row(1_000_000, 9) }),
+      async stats(_c, poolId) {
+        asked.push(poolId);
+        return stats({ fee: 500, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 100 }] });
+      },
+    });
+    expect(asked).toEqual([POOL_LOW]);
+    expect(r.ranked.map((p) => [p.fee, p.aprSource])).toEqual([
+      [3000, "gateway"],
+      [500, "subgraph"],
+    ]);
+    expect(r.ranked[1].feeAprPct).toBeCloseTo((100 / 1_000_000) * 365 * 100);
+  });
+
+  it("falls back to the subgraph for a gateway row with no TVL", async () => {
+    const r = await rankPools(42161, MANAGER, {
+      lens: lensWith([500]),
+      gateway: async () => ({ [POOL_LOW.toLowerCase()]: row(0, undefined) }),
+      stats: async () => null,
+    });
+    expect(r.unranked).toEqual([
+      { poolId: POOL_LOW, reason: "stats lookup failed: gateway lists it with no TVL; subgraph: not configured" },
+    ]);
+  });
+
+  it("falls back to the subgraph for every pool when the gateway fails", async () => {
+    const r = await rankPools(42161, MANAGER, {
+      lens: lensWith([500, 3000]),
+      gateway: async () => {
+        throw new Error("explore gateway 503");
+      },
+      stats: async () => stats({ fee: 500, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 100 }] }),
+    });
+    expect(r.ranked.map((p) => p.aprSource)).toEqual(["subgraph", "subgraph"]);
+  });
+
+  it("leaves pools unranked with both reasons when the gateway and the subgraph both fail", async () => {
+    const r = await rankPools(42161, MANAGER, {
+      lens: lensWith([500, 3000]),
+      gateway: async () => {
+        throw new Error("explore gateway 503");
+      },
+      stats: async () => {
+        throw new Error("auth error: payment required for subsequent requests for this API key");
+      },
+    });
+    expect(r.ranked).toEqual([]);
+    expect(r.unranked.map((u) => u.reason)).toEqual([
+      "stats lookup failed: gateway: explore gateway 503; subgraph: auth error: payment required for subsequent requests for this API key",
+      "stats lookup failed: gateway: explore gateway 503; subgraph: auth error: payment required for subsequent requests for this API key",
+    ]);
+  });
+
+  it("names a pool the gateway did not list when the subgraph fails too", async () => {
+    const r = await rankPools(42161, MANAGER, {
+      lens: lensWith([500]),
+      gateway: async () => ({}),
+      stats: async () => {
+        throw new Error("payment required");
+      },
+    });
+    expect(r.unranked[0].reason).toBe("stats lookup failed: not listed by the Uniswap gateway; subgraph: payment required");
+  });
+
+  it("keeps the old reason on a chain the gateway does not serve", async () => {
+    const r = await rankPools(1301, MANAGER, { lens: lensWith([500]), stats: async () => null });
+    expect(r.unranked).toEqual([{ poolId: POOL_LOW, reason: "no pool statistics source for this chain" }]);
+  });
+
+  it("suggests a move on gateway numbers alone, centred on the destination's live tick", async () => {
+    const lens = lensWith([500, 3000], 500);
+    const cfg = await lens.managerConfig(42161, MANAGER);
+    const sqrt = getSqrtRatioAtTick(600);
+    const s = await suggestMove(42161, MANAGER, SALT, {
+      lens: { ...lens, managerConfig: async () => ({ ...cfg, pools: cfg.pools.map((p) => ({ ...p, sqrtPriceX96: sqrt })) }) },
+      gateway: async () => ({ [POOL_LOW.toLowerCase()]: row(1_000_000, 2), [POOL_HIGH.toLowerCase()]: row(1_000_000, 8) }),
+      stats: neverStats,
+    });
+    expect(s.move).toMatchObject({ toPoolId: POOL_HIGH, feeAprPct: 8, gainPct: 6, tickLower: 600 - 6000, tickUpper: 600 + 6000 });
+  });
+
+  it("holds rather than centre a range on tick 0 when the destination's price is unknown", async () => {
+    const s = await suggestMove(42161, MANAGER, SALT, {
+      lens: lensWith([500, 3000], 500),
+      gateway: async () => ({ [POOL_LOW.toLowerCase()]: row(1_000_000, 2), [POOL_HIGH.toLowerCase()]: row(1_000_000, 8) }),
+    });
+    expect(s.move).toBeUndefined();
+    expect(s.holdReason).toMatch(/live price could not be read/);
+  });
+});
+
+describe("rankingGatewayStats", () => {
+  it("rejects with a timeout when the gateway hangs past the budget", async () => {
+    await expect(rankingGatewayStats(130, () => new Promise(() => {}), 10)).rejects.toThrow(/timed out/);
   });
 });
 

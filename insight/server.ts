@@ -49,7 +49,7 @@ const zManager = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Manager NFT c
 const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
 
 // Keep equal to insight/package.json and server.json (the registry job checks those two, not this).
-const VERSION = "0.4.1";
+const VERSION = "0.4.2";
 
 function buildMcpServer() {
   const server = new McpServer({ name: "envelop-lp-insight", version: VERSION }, { instructions: instructions(VERSION) });
@@ -108,7 +108,9 @@ function buildMcpServer() {
     {
       title: "Rank a manager's pools by what they are paying",
       description:
-        "Fee APR over the last complete day for each pool this manager is configured with, best first. " +
+        "Fee APR over the last 24 hours for each pool this manager is configured with, best first — " +
+        "the Uniswap gateway's figure, or the subgraph's last complete day for a pool the gateway does " +
+        "not list (`aprSource`). " +
         "Only the manager's own pools are candidates: a move can target a pool only if the owner fixed " +
         "it into the set when the manager was created. Pools that could not be scored are listed " +
         "separately with the reason — a pool missing from the ranking is not a bad pool.",

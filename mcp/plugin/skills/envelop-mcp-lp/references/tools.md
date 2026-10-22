@@ -57,7 +57,7 @@ The hosted tools and their parameters:
 |---|---|---|
 | `insight/get_position_history` | `chainId`, `manager`, `salt?` | `{ source, indexed_to_block, degraded, positions[] }` — every position of the manager, or one by salt: `openedAt`, `poolId`, `lifetimeFees0/1`, `entryAmount0/1` (absent = unknown, never zero), `events[]` (`open`, `fees`, `reinvest`, `recenter`, `move`), `lives[]?` (the openings of a reopened salt, oldest first: `openedAt`, `closedAt?`, `closed`, `poolId`, `entryAmount0/1`, `lifetimeFees0/1`) |
 | `insight/list_operators` | `chainId`, `manager` | `{ source, indexed_to_block, degraded, operators[], partial }` — `partial: true` only on the scan path, and it means a revoked operator may still be listed |
-| `insight/rank_pools` | `chainId`, `manager` | The manager's own pools by fee APR over the last complete day, best first, plus the ones that could not be scored and why |
+| `insight/rank_pools` | `chainId`, `manager` | The manager's own pools by fee APR over the last 24 hours, best first, plus the ones that could not be scored and why. Each ranked pool carries `aprSource`: `gateway` (the Uniswap interface gateway's rolling 24h figure — the primary source) or `subgraph` (the last complete day, only for a pool the gateway does not list). No multi-day average |
 | `insight/suggest_move` | `chainId`, `manager`, `salt`, `minGainPct?` (default 1) | The full ranking, a `hold` verdict with its reason, or the numbers for a move: destination pool, ticks, liquidity — plus `bridge` (`poolId`, `sell`, `buy`) when the destination shares no currency and the manager (v2.2) can bridge to it |
 
 Every hosted answer carries `source` (`graph` = the index, `oracle` = the Envelop history API, `chain` =

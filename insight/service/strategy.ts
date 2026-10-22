@@ -2,7 +2,9 @@ import type { Address, Hex } from "viem";
 import { feeAprLast24h } from "@/lib/valuation";
 import { fetchPool, rangeAroundTick, type PoolStats } from "@/lib/data/pools";
 import { fetchGatewayTokenPrices } from "@/lib/data/gatewayPrices";
-import { poolIdOf } from "@/lib/planner/allocate";
+import { fetchGatewayPoolAprs, type GatewayPoolFacts } from "@/lib/data/exploreGateway";
+import { GATEWAY_CHAINS } from "@config/discovery";
+import { getTickAtSqrtRatio, poolIdOf } from "@/lib/planner/allocate";
 import { sharesCurrency, slotOf } from "@/lib/planner/currency";
 import { bridgeRoutes, type BridgeRoute } from "@/lib/planner/move";
 import type { MoveSupport } from "@/lib/moveSupport";
@@ -42,8 +44,14 @@ export type RankedPool = {
   symbol0?: string;
   symbol1?: string;
   tvlUsd?: number;
-  /** Annualised fee APR (%) over the last COMPLETE day — the same figure the app headlines. */
+  /**
+   * Annualised fee APR (%) over the last 24 hours. From the Uniswap interface gateway (its rolling 24h
+   * volume × fee, over its TVL) wherever the gateway lists the pool; from the analytics subgraph's last
+   * COMPLETE day only for a pool the gateway does not list (task_190). Never a multi-day average.
+   */
   feeAprPct?: number;
+  /** Which source `feeAprPct` and `tvlUsd` came from. */
+  aprSource?: "gateway" | "subgraph";
   /** Live tick, used to centre a destination range. */
   tick?: number;
 };
@@ -81,6 +89,14 @@ export type LensReader = {
 export type PoolStatsFetcher = (chainId: number, poolId: string) => Promise<PoolStats | null>;
 
 /**
+ * Injected so tests do not need the network; the real one is `fetchGatewayPoolAprs` — every V4 pool the
+ * Uniswap interface gateway lists for the chain, keyed by lowercase poolId. `{}` on a non-gateway chain.
+ */
+export type GatewayStatsFetcher = (chainId: number) => Promise<Record<string, GatewayPoolFacts>>;
+
+export type RankDeps = { lens: LensReader; stats?: PoolStatsFetcher; gateway?: GatewayStatsFetcher };
+
+/**
  * How long a ranking waits for the gateway's price map. ExploreStats is ~1 s on a good hour and ten on
  * a bad one; past this the pools are valued with no map, as the app does when /api/prices fails.
  */
@@ -104,11 +120,31 @@ export function rankingPrices(
   return Promise.race([fetchPrices(chainId).catch(() => ({})), expired]).finally(() => clearTimeout(timer));
 }
 
-export async function rankPools(
+/**
+ * The gateway's pool map for one ranking, bounded by the same budget as the price map: a hung gateway
+ * must not hang the ranking. Unlike `rankingPrices` a failure is kept, not swallowed — it is half of the
+ * reason a pool ends up unranked when the subgraph cannot answer either.
+ */
+export function rankingGatewayStats(
   chainId: number,
-  manager: Address,
-  deps: { lens: LensReader; stats?: PoolStatsFetcher },
-): Promise<Ranking> {
+  fetchStats: GatewayStatsFetcher = fetchGatewayPoolAprs,
+  timeoutMs = RANK_PRICES_TIMEOUT_MS,
+): Promise<Record<string, GatewayPoolFacts>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`explore gateway timed out after ${timeoutMs} ms`)), timeoutMs);
+  });
+  return Promise.race([fetchStats(chainId), expired]).finally(() => clearTimeout(timer));
+}
+
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** A gateway row the ranking can stand on: a TVL above zero and an APR computed over it. */
+function usableGatewayRow(row: GatewayPoolFacts | undefined): row is GatewayPoolFacts & { tvlUsd: number; aprPct: number } {
+  return !!row && typeof row.tvlUsd === "number" && row.tvlUsd > 0 && typeof row.aprPct === "number" && Number.isFinite(row.aprPct);
+}
+
+export async function rankPools(chainId: number, manager: Address, deps: RankDeps): Promise<Ranking> {
   return (await rankWithConfig(chainId, manager, deps)).ranking;
 }
 
@@ -116,55 +152,98 @@ export async function rankPools(
 async function rankWithConfig(
   chainId: number,
   manager: Address,
-  deps: { lens: LensReader; stats?: PoolStatsFetcher },
+  deps: RankDeps,
 ): Promise<{ ranking: Ranking; config: ManagerConfig }> {
-  // The pool's TVL by the app's own price map, as the shelf and the pool page value it (task_155) —
-  // one gateway request per ranking, made only if a pool actually needs it. Not the index's USD figure:
-  // a $3.19B TVL on a dust pool ranks it by a fee APR of nothing.
+  // Two sources, in a fixed order (task_190).
+  //
+  // The Uniswap interface gateway first: one ExploreStats request per ranking covers every pool it
+  // lists on the chain, with its own TVL and a 24h fee APR — the figure the app shows for the same pool.
+  // Before task_190 the ranking read only The Graph, so when the Graph key ran out of credit ("payment
+  // required") every pool of every manager came back unranked although the gateway knew them all.
+  //
+  // The subgraph is the reserve, asked only for a pool the gateway does not list (or lists with no TVL),
+  // and only when a key is configured — `fetchPool` answers null without one, before any request. Its
+  // TVL is valued by the app's own price map (task_155), fetched only if the reserve is actually used.
   let prices: Promise<Record<string, number>> | undefined;
   const fetchStats =
     deps.stats ?? ((c: number, id: string) => fetchPool(c, id, { prices: (prices ??= rankingPrices(c)) }));
-  const config = await deps.lens.managerConfig(chainId, manager);
+  const [config, gw] = await Promise.all([
+    deps.lens.managerConfig(chainId, manager),
+    rankingGatewayStats(chainId, deps.gateway).then(
+      (rows) => ({ rows, error: undefined as string | undefined }),
+      (err) => ({ rows: {} as Record<string, GatewayPoolFacts>, error: errText(err) }),
+    ),
+  ]);
+  const gatewayChain = !!deps.gateway || GATEWAY_CHAINS.has(chainId);
 
   const ranked: RankedPool[] = [];
   const unranked: Unranked[] = [];
 
   for (const pool of config.pools) {
     const poolId = poolIdOf(pool.key);
+    // The live tick from the lens read that produced the pool list — authoritative and current, which
+    // neither source's tick is. The subgraph's is the fallback for a pool the lens reports unpriced.
+    const lensTick = pool.sqrtPriceX96 > 0n ? getTickAtSqrtRatio(pool.sqrtPriceX96) : undefined;
+    const base = { poolId, key: pool.key, fee: pool.key.fee, tickSpacing: pool.key.tickSpacing };
+
+    const row = gw.rows[poolId.toLowerCase()];
+    if (usableGatewayRow(row)) {
+      ranked.push({
+        ...base,
+        symbol0: row.symbol0,
+        symbol1: row.symbol1,
+        tvlUsd: row.tvlUsd,
+        feeAprPct: row.aprPct,
+        aprSource: "gateway",
+        tick: lensTick,
+      });
+      continue;
+    }
+    // Why the gateway did not settle it — the first half of an unranked reason, should the reserve fail.
+    const gatewayWhy = !gatewayChain
+      ? undefined
+      : gw.error
+        ? `gateway: ${gw.error}`
+        : row
+          ? "gateway lists it with no TVL"
+          : "not listed by the Uniswap gateway";
+    const withGateway = (why: string) => (gatewayWhy ? `${gatewayWhy}; subgraph: ${why}` : why);
+
     let stats: PoolStats | null = null;
     try {
       stats = await fetchStats(chainId, poolId);
     } catch (err) {
-      unranked.push({ poolId, reason: `stats lookup failed: ${err instanceof Error ? err.message : String(err)}` });
+      unranked.push({ poolId, reason: `stats lookup failed: ${withGateway(errText(err))}` });
       continue;
     }
     if (!stats) {
-      // Usually "this chain has no analytics subgraph configured" rather than anything about the pool.
-      unranked.push({ poolId, reason: "no pool statistics source for this chain" });
+      // No subgraph key or no subgraph for the chain, rather than anything about the pool.
+      unranked.push({
+        poolId,
+        reason: gatewayWhy ? `stats lookup failed: ${withGateway("not configured")}` : "no pool statistics source for this chain",
+      });
       continue;
     }
     if (stats.tvlUsd === undefined) {
       // A pool we cannot value has no APR base; ranking it on the index's opinion is what task_155 removed.
-      unranked.push({ poolId, reason: `TVL not valued: no USD price for ${stats.unpriced?.join(", ") || "a token"}` });
+      unranked.push({ poolId, reason: withGateway(`TVL not valued: no USD price for ${stats.unpriced?.join(", ") || "a token"}`) });
       continue;
     }
     const feeApr = feeAprLast24h(stats.days, stats.tvlUsd, stats.indexedAt);
     if (feeApr === undefined) {
-      unranked.push({ poolId, reason: "no complete day of fee data, or zero TVL" });
+      unranked.push({ poolId, reason: withGateway("no complete day of fee data, or zero TVL") });
       continue;
     }
     ranked.push({
-      poolId,
-      key: pool.key,
-      // From the manager's own PoolKey, not the subgraph row: since task_122 `stats.fee` is absent
+      // Fee from the manager's own PoolKey, not the subgraph row: since task_122 `stats.fee` is absent
       // when the row's feeTier does not reproduce the poolId, and the key is what the chain accepts.
-      fee: pool.key.fee,
-      tickSpacing: pool.key.tickSpacing,
+      ...base,
       symbol0: stats.symbol0,
       symbol1: stats.symbol1,
       tvlUsd: stats.tvlUsd,
       feeAprPct: feeApr,
-      tick: stats.tick,
+      aprSource: "subgraph",
+      tick: lensTick ?? stats.tick,
     });
   }
 
@@ -209,7 +288,7 @@ export type MoveSuggestion = {
  * suggestion because the one time they are omitted is the time they mattered.
  */
 const CAVEATS = [
-  "Fee APR is measured over the last complete day, not forecast — a pool that paid well yesterday may not today.",
+  "Fee APR is the last 24 hours annualised (the Uniswap gateway's figure; the subgraph's last complete day for a pool the gateway does not list), not a forecast — a pool that paid well yesterday may not today.",
   "Fees already earned are realised by the move, not carried: the destination starts from zero.",
   "The comparison ignores impermanent loss and any price divergence between the two pools.",
   "Only the currency the two pools share re-deploys. If they share one, the other side lands on the manager as an idle balance and stops earning until it is allocated or swapped.",
@@ -247,7 +326,7 @@ export async function suggestMove(
   chainId: number,
   manager: Address,
   salt: Hex,
-  deps: { lens: LensReader; stats?: PoolStatsFetcher; minGainPct?: number },
+  deps: RankDeps & { minGainPct?: number },
 ): Promise<MoveSuggestion> {
   // A threshold rather than "any improvement": the difference between two pools' daily APR is noisy,
   // and moving is not free. One percentage point is a starting default, not a discovered constant.
@@ -324,7 +403,12 @@ export async function suggestMove(
 
   // Centred on the destination's live tick, using the same helper the app uses, so a suggestion and a
   // range picked by hand in the UI agree about what "default" means.
-  const range = rangeAroundTick(best.tickSpacing, best.tick ?? 0);
+  if (best.tick === undefined) {
+    // Neither the lens nor a source gave the destination's price; a range centred on tick 0 would be a
+    // guess that, for any non-parity pair, lies nowhere near the market.
+    return { chainId, manager, from, holdReason: "the destination pool's live price could not be read, so no range can be centred on it", ranking, caveats: CAVEATS };
+  }
+  const range = rangeAroundTick(best.tickSpacing, best.tick);
   const bridge = bridgeTo(best);
   return {
     chainId,
