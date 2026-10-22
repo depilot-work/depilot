@@ -10,7 +10,8 @@
 # Next app on the same host, so there is no prefix stripping and no collision. Keep it that way: if
 # the app ever adds /mcp, /v2 or /healthz, this router shadows it (priority 100).
 #
-# Deployed by the `deploy` job in .gitlab-ci.yml, from the repository root of the synced tree:
+# Built by the `build` job on the CI box and pulled by `deploy` (task_194); LP_INSIGHT_IMAGE comes from
+# insight/.env, which the deploy job writes. By hand from a checkout root, without a registry:
 #   docker compose -f insight/docker-compose.yaml up -d --build
 # The same command works by hand from a checkout root; the build context is `..` for a reason (Dockerfile).
 
@@ -29,7 +30,7 @@ services:
     build:
       context: ..
       dockerfile: insight/Dockerfile
-    image: lp-insight:latest
+    image: ${LP_INSIGHT_IMAGE:-lp-insight:latest}
     container_name: lp_insight_prod
     restart: always
     # Two files, both 0640 on the host (the deploy job reads them as gitlab-runner) and neither in the image:
@@ -76,7 +77,7 @@ services:
     build:
       context: ..
       dockerfile: insight/Dockerfile
-    image: lp-insight:latest
+    image: ${LP_INSIGHT_IMAGE:-lp-insight:latest}
     container_name: lp_monitor_prod
     command: ["node", "monitor.mjs"]
     restart: always

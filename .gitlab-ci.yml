@@ -1,7 +1,10 @@
 # Deploy unisafe (stablelp-ui) to the Hetzner production host, behind the host Traefik. The host is
 # not named here on purpose: unisafe.envelop.is is Cloudflare-proxied, so publishing the origin
 # address in a public repository is the one thing that defeats the proxy.
-# The `envshell-ha` runner is a shell executor on the server (has Docker + access to /home/devops).
+# The `envshell-ha` runner is a shell executor on the server (has Docker + access to /home/devops). Since
+# task_194 it runs ONLY `deploy`, and `deploy` only pulls: every install, test and image build runs on
+# the shared CI box (`envbuilder`), because a `next build` on the production host took both of its
+# vCPUs and pushed live containers into swap several times a day.
 #
 # `APP_COMMIT` is written from $CI_COMMIT_SHORT_SHA rather than configured: /api/health reports it,
 # which is how a deploy that silently did not land becomes visible (the endpoint keeps answering with
@@ -35,12 +38,16 @@
 # «выкатываем и ловим следом».
 stages:
   - test
+  - build
   - deploy
   - visual
   - mcp
 
 variables:
   APP_DIR: /home/devops/unisafe
+  # Registry images built by `build` on the CI box and pulled by `deploy` on the host (task_194).
+  UNISAFE_IMAGE_REPO: $CI_REGISTRY_IMAGE/unisafe
+  LP_INSIGHT_IMAGE_REPO: $CI_REGISTRY_IMAGE/lp-insight
   # Кэш npm живёт на диске бокса и переживает `docker run --rm`. До этого он указывал в `/tmp`
   # ВНУТРИ контейнера, то есть выбрасывался вместе с ним, и каждый `npm ci` качал 1035 пакетов
   # заново — около 120 с на пайплайн в трёх джобах.
@@ -155,7 +162,7 @@ workflow:
 test:
   stage: test
   tags:
-    - envshell-ha
+    - envbuilder
   rules:
     # На master — автоматически: это единственный обязательный прогон, и он держит деплой.
     - if: '$CI_COMMIT_BRANCH == "master"'
@@ -234,7 +241,7 @@ test:
 visual:
   stage: visual
   tags:
-    - envshell-ha
+    - envbuilder
   allow_failure: true
   rules:
     # На master — автоматически, и это единственный прогон сьюта, который случается сам.
@@ -303,7 +310,7 @@ visual:
 mcp-publish:
   stage: mcp
   tags:
-    - envshell-ha
+    - envbuilder
   rules:
     - if: '$CI_COMMIT_TAG =~ /^mcp-v/'
   before_script:
@@ -318,6 +325,51 @@ mcp-publish:
       -v "$CI_PROJECT_DIR":/app -w /app
       node:24.21.0-alpine
       sh -c "npm ci && cd mcp && npm ci && sh ./ci-publish.sh"
+
+# Both images are built HERE, on the shared CI box, and pushed to this project's registry; the
+# production host only pulls them (task_194). Until then `deploy` ran `docker compose up --build` on the
+# host itself, next to ~45 live containers on 2 vCPU / 8 GB: each master pipeline was a `next build`
+# at ~170% CPU plus ~9 GB of build cache a day, and the swap-in it caused landed on everyone else.
+#
+# Tagged twice: `:<short sha>` is what `deploy` runs (so retrying an old pipeline's deploy is an instant
+# image swap, see DEPLOY.md → Rollback), `:latest` only seeds the next build's layer cache. Sha tags are
+# pushed first, so `:latest` never points at an image that failed to upload.
+#
+# NEXT_PUBLIC_* are build args because Next inlines them into the client bundle; they are public by
+# definition. Nothing secret enters the image: `.dockerignore` excludes `.env`, and every server-side key
+# arrives at run time through the host's env_file.
+build:
+  stage: build
+  tags:
+    - envbuilder
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+      changes:
+        paths: *ci_paths
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - >
+      docker build
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      --cache-from "$UNISAFE_IMAGE_REPO:latest"
+      --build-arg NEXT_PUBLIC_DEFAULT_CHAIN_ID="${NEXT_PUBLIC_DEFAULT_CHAIN_ID:-130}"
+      --build-arg NEXT_PUBLIC_GTM_ID="${NEXT_PUBLIC_GTM_ID}"
+      -t "$UNISAFE_IMAGE_REPO:$CI_COMMIT_SHORT_SHA" -t "$UNISAFE_IMAGE_REPO:latest"
+      .
+    - >
+      docker build
+      --build-arg BUILDKIT_INLINE_CACHE=1
+      --cache-from "$LP_INSIGHT_IMAGE_REPO:latest"
+      -f insight/Dockerfile
+      -t "$LP_INSIGHT_IMAGE_REPO:$CI_COMMIT_SHORT_SHA" -t "$LP_INSIGHT_IMAGE_REPO:latest"
+      .
+    - docker push "$UNISAFE_IMAGE_REPO:$CI_COMMIT_SHORT_SHA"
+    - docker push "$LP_INSIGHT_IMAGE_REPO:$CI_COMMIT_SHORT_SHA"
+    - docker push "$UNISAFE_IMAGE_REPO:latest"
+    - docker push "$LP_INSIGHT_IMAGE_REPO:latest"
+  after_script:
+    - docker logout "$CI_REGISTRY" || true
+    - docker image prune -f
 
 deploy:
   stage: deploy
@@ -345,6 +397,7 @@ deploy:
     - |
       cat > .env <<EOF
       APP_COMMIT=${CI_COMMIT_SHORT_SHA}
+      UNISAFE_IMAGE=${UNISAFE_IMAGE_REPO}:${CI_COMMIT_SHORT_SHA}
       HEALTH_CHECK_KEY=${HEALTH_CHECK_KEY}
       CLIENT_ERROR_LOG=/app/logs/client-errors.ndjson
       HEALTH_LOG=/app/logs/health.ndjson
@@ -373,8 +426,17 @@ deploy:
     # must not be able to grow unrotated just because nobody remembered to name it. See the logrotate
     # config in qa-workspace/ops/monitoring/.
     - mkdir -p "$APP_DIR/logs" && chmod 0777 "$APP_DIR/logs"
-    # 3. Build the image on the host and (re)start the container on the shared Traefik network.
-    - docker compose up -d --build
+    # 2c. The image tags live in the env files compose reads for interpolation (`.env` here, `insight/.env`
+    # for the second project), not only in this job's shell: a later hand-run `docker compose up -d` in
+    # $APP_DIR must start the image that is live, not fall back to a stale local `unisafe:latest`.
+    # rsync's `--exclude='.env'` matches at every level, so `insight/.env` survives the next sync.
+    - printf 'LP_INSIGHT_IMAGE=%s\n' "${LP_INSIGHT_IMAGE_REPO}:${CI_COMMIT_SHORT_SHA}" > insight/.env
+    # 3. Pull the image `build` pushed and (re)start the container on the shared Traefik network.
+    # `--no-build` is the point of task_194: if the pull did not land, this fails instead of quietly
+    # compiling Next on the production host again.
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker compose pull
+    - docker compose up -d --no-build
     # 4. lp-insight, the read/strategy service (insight/), from the same synced tree. Until task_089 it
     # was deployed by hand from an rsync copy in /home/devops/lp-insight; the compose project is named
     # after the compose file's directory — `insight` in both places — so this run adopts the existing
@@ -382,8 +444,11 @@ deploy:
     # repository and CI variables: `docker compose` reads `env_file` client-side, as the runner user, so
     # they must be group-readable by it (0640, group devops — gitlab-runner is in that group). Last, so a
     # broken insight build fails the job only after the app itself is already updated.
-    - docker compose -f insight/docker-compose.yaml up -d --build
+    - docker compose -f insight/docker-compose.yaml pull
+    - docker compose -f insight/docker-compose.yaml up -d --no-build
     - docker image prune -f
+  after_script:
+    - docker logout "$CI_REGISTRY" || true
   environment:
     name: unisafe
     url: https://unisafe.envelop.is
@@ -395,7 +460,7 @@ deploy:
 mcp-registry:
   stage: mcp
   tags:
-    - envshell-ha
+    - envbuilder
   needs: [deploy]
   rules:
     - if: '$CI_COMMIT_BRANCH == "master"'
@@ -431,7 +496,7 @@ mcp-registry:
 pages:
   stage: deploy
   tags:
-    - envshell-ha
+    - envbuilder
   rules:
     - if: '$CI_COMMIT_BRANCH == "master"'
       changes:

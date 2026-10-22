@@ -10,9 +10,13 @@ the shared host **Traefik** (repo `ai-devops/hetzner-api-server`).
 - **`docker-compose.yaml`** — runs the container (`unisafe_prod`) on the external Docker network
   **`hostenv_oracle`** with Traefik labels routing `Host(unisafe.envelop.is)` → port 3000 over
   `websecure` (443), TLS via certresolver `leresolver` (ACME **DNS-01 / Cloudflare**).
-- **`.gitlab-ci.yml`** — on push to **`master`**, the **`envshell-ha`** runner (shell executor on the
-  server) rsyncs the repo to `/home/devops/unisafe`, writes `.env` from masked CI variables, then
-  `docker compose up -d --build`.
+- **`.gitlab-ci.yml`** — on push to **`master`**: `test` and then `build` run on the shared CI box
+  (runner tag **`envbuilder`**); `build` builds both images and pushes them to this project's registry
+  as `registry.gitlab.com/envelop/protocol-v2/stablelp-ui/{unisafe,lp-insight}:<short sha>`. Then the
+  **`envshell-ha`** runner (shell executor on the production host) rsyncs the repo to
+  `/home/devops/unisafe`, writes `.env` (with `UNISAFE_IMAGE`) and `insight/.env` (with
+  `LP_INSIGHT_IMAGE`), and runs `docker compose pull && docker compose up -d --no-build`.
+  **Nothing is compiled on the production host** (task_194).
 
 ## One-time setup
 
@@ -65,12 +69,22 @@ screenshots alone don't redeploy). To roll back, see [Rollback](#rollback).
 
 ## Rollback
 
-The deploy always **rebuilds `unisafe:latest` from the source it checks out** — there is no image
-registry, and the previous image is pruned each deploy (`docker image prune -f`). So rolling back
-means **redeploying older source**, not repointing to an old image. Two ways:
+Every master pipeline pushes `unisafe:<short sha>` and `lp-insight:<short sha>` to the project
+registry (task_194), and `deploy` only pulls the tag of its own commit. So rolling back is an
+**image swap**, not a rebuild — as long as that sha's images are still in the registry. Three ways:
+
+### 0. Instant, on the host — repoint the tag
+```bash
+cd /home/devops/unisafe
+sed -i 's|^UNISAFE_IMAGE=.*|UNISAFE_IMAGE=registry.gitlab.com/envelop/protocol-v2/stablelp-ui/unisafe:<good-sha>|' .env
+docker compose pull && docker compose up -d --no-build
+# lp-insight the same way, in insight/.env, then: docker compose -f insight/docker-compose.yaml pull && … up -d --no-build
+```
+The next master deploy overwrites both files, so follow up with path 2.
 
 ### 1. Fast / emergency — re-run the last good commit's deploy job
-Redeploys the old code in minutes without touching git. `master` stays ahead of what's live, so treat
+Re-runs only that pipeline's `deploy`, which pulls that commit's images — about a minute plus the
+runner pickup, no rebuild. Without touching git. `master` stays ahead of what's live, so treat
 it as a stopgap and follow up with a revert (path 2).
 
 ```bash
@@ -94,14 +108,14 @@ Land it on `master` the usual way; the revert touches `src/**`, so `test` runs a
 from the reverted state. **Never** `git reset --hard` + force-push `master`.
 
 ### Notes
-- Every rollback is a full rebuild (a few minutes to live) — there is no instant image swap.
+- Paths 0 and 1 are image swaps; path 2 is a normal pipeline (test → build → deploy).
 - **CI variables are not in git.** If the bad change was a CI/CD variable, revert it under
   **Settings → CI/CD → Variables** too. `NEXT_PUBLIC_*` are build-time (baked into the bundle);
   `*_RPC_URL` are runtime.
 - Deploying an **arbitrary old SHA** can't be done via "Run pipeline on a branch/tag" (deploy is
   `master`-only) — use path 1 (retry that commit's pipeline) or path 2 (revert `master` to it).
-- On the host, `cd /home/devops/unisafe && docker compose up -d` only **restarts the current image**
-  (already `unisafe:latest` = the bad build) — it does **not** roll back. Use path 1 or 2.
+- On the host, a bare `docker compose up -d` only **restarts the image named in `.env`** — it does
+  **not** roll back by itself. Change the tag first (path 0).
 
 ## Verify / debug (on the host)
 
