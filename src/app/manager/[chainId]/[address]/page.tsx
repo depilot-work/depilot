@@ -248,7 +248,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
         withdrawBase={base}
       />
 
-      <AvailablePools pools={info?.pools ?? []} chainId={chainId} get={get} />
+      <AvailablePools pools={info?.pools ?? []} chainId={chainId} get={get} positions={positions} />
 
       <section>
         <div className="mb-3 flex items-center justify-between">

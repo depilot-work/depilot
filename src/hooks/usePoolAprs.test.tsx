@@ -76,4 +76,27 @@ describe("usePoolAprs", () => {
 
     expect(result.current.get(B)).toBeUndefined();
   });
+
+  it("tells a pool still loading from one answered, and keeps a refused record's reason", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    fetchPoolQuery.mockImplementation(async (_c: number, poolId: string) => {
+      if (poolId.toLowerCase() === A.toLowerCase()) return { pool: null, poolError: "rejected", reason: "impossible-balance" };
+      await gate;
+      return apr(1.83, 14);
+    });
+    const { result } = renderHook(() => usePoolAprs(ARBITRUM, [A, B]), { wrapper });
+    await waitFor(() => expect(result.current.rejected(A)).toBe("impossible-balance"));
+    expect(result.current.pending(A)).toBe(false);
+    expect(result.current.pending(B)).toBe(true);
+
+    release();
+    await waitFor(() => expect(result.current.pending(B)).toBe(false));
+    expect(result.current.rejected(B)).toBeUndefined();
+  });
+
+  it("is never pending on a chain with no source", () => {
+    const { result } = renderHook(() => usePoolAprs(SEPOLIA, [A]), { wrapper });
+    expect(result.current.pending(A)).toBe(false);
+  });
 });

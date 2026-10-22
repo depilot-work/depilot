@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import type { PoolStats } from "@/lib/data/pools";
+import type { PoolStats, PoolStatsRejectReason } from "@/lib/data/pools";
 import type { PoolApr } from "@/lib/data/poolApr";
 import { V4_SUBGRAPH_IDS } from "@config/subgraphs";
 import { hasPoolDiscovery } from "@config/discovery";
@@ -18,9 +18,17 @@ import { hasPoolDiscovery } from "@config/discovery";
 //                   downgrade Arbitrum's honest explanation to a bare empty chart).
 //   hasApr        — some source can produce a fee APR: the subgraph, or the explore gateway. Strictly
 //                   wider than hasFeeHistory, which is the entire point of task_056.
-export type PoolQuery = { pool: PoolStats | null; apr?: PoolApr; poolError?: string };
+// `reason` is set beside `poolError` when the index answered and its record was refused (task_125) —
+// the route has sent it since then; the pool-status dot (task_187) is the first client to keep it.
+export type PoolQuery = { pool: PoolStats | null; apr?: PoolApr; poolError?: string; reason?: PoolStatsRejectReason };
 type RawPoolStats = Omit<PoolStats, "liquidity"> & { liquidity: string };
-type RawResponse = { pool: RawPoolStats | null; apr?: PoolApr; poolError?: string; error?: string };
+type RawResponse = {
+  pool: RawPoolStats | null;
+  apr?: PoolApr;
+  poolError?: string;
+  reason?: PoolStatsRejectReason;
+  error?: string;
+};
 
 // Shared by usePool and useAvgApr so the two cannot drift into different shapes on the same cache key.
 export const poolQueryKey = (chainId: number, poolId: string) => ["pool", chainId, poolId] as const;
@@ -28,11 +36,11 @@ export const poolQueryKey = (chainId: number, poolId: string) => ["pool", chainI
 export async function fetchPoolQuery(chainId: number, poolId: string): Promise<PoolQuery> {
   const res = await fetch(`/api/pool/${chainId}/${poolId}`);
   if (!res.ok) throw new Error(`pool ${res.status}`);
-  const { pool, apr, poolError, error } = (await res.json()) as RawResponse;
+  const { pool, apr, poolError, reason, error } = (await res.json()) as RawResponse;
   // `error` means nothing came back at all; `poolError` means the subgraph failed but the APR did
   // not — a partial answer, so it must not throw and discard the part that worked.
   if (error) throw new Error(error);
-  return { pool: pool ? { ...pool, liquidity: BigInt(pool.liquidity) } : null, apr, poolError };
+  return { pool: pool ? { ...pool, liquidity: BigInt(pool.liquidity) } : null, apr, poolError, ...(reason ? { reason } : {}) };
 }
 
 export function usePool(chainId: number, poolId: string | undefined) {
