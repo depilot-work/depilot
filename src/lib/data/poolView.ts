@@ -2,6 +2,7 @@ import { resolvePoolApr, type PoolApr } from "@/lib/data/poolApr";
 import type { GatewayPoolDetail, GatewayPoolFacts } from "@/lib/data/exploreGateway";
 import { PoolStatsRejected, type PoolCandidate, type PoolDay, type PoolStats } from "@/lib/data/pools";
 import { v4SubgraphUrl } from "@config/subgraphs";
+import type { PoolChainState } from "@/lib/data/poolState";
 import { fmtUsd } from "@/lib/format";
 
 // Что вообще известно про один пул — собранное из всех источников, которые могут ответить.
@@ -58,6 +59,13 @@ export type PoolView = {
   /** The pool as the gateway (or discovery) knows it. Absent when nobody does. */
   facts?: PoolFacts;
   apr?: PoolApr;
+  /**
+   * The pool's live state from the chain (StateView, task_191): price, current tick, active liquidity.
+   * Absent when the chain cannot be read here or the pool is not initialised.
+   */
+  state?: PoolChainState;
+  /** The chain was asked and did not answer. */
+  stateError?: string;
   /** Daily volume and fees, newest first — from the gateway, else from the reserve. */
   days?: PoolDay[];
   daysSource?: "gateway" | "subgraph";
@@ -89,6 +97,11 @@ export type PoolViewDeps = {
    */
   reserveOn?: (chainId: number) => boolean;
   /**
+   * The pool's live state from the chain (task_191). Optional: the route's wire format does not carry
+   * it; the page does. Runs alongside the gateway, not after it.
+   */
+  loadPoolState?: (chainId: number, poolId: string) => Promise<PoolChainState | null>;
+  /**
    * The chain's discovery list. Optional: the route does not need it, the page does — for the facts
    * card when neither the gateway's per-pool record nor the reserve has the pool.
    */
@@ -104,6 +117,14 @@ export async function loadPoolView(
   deps: PoolViewDeps,
 ): Promise<PoolView> {
   const wanted = poolId.toLowerCase();
+
+  // 0. The chain, started first and awaited last: it answers in parallel with every source below.
+  const stateP: Promise<{ state?: PoolChainState; stateError?: string }> = deps.loadPoolState
+    ? deps.loadPoolState(chainId, poolId).then(
+        (s) => (s ? { state: s } : {}),
+        (e) => ({ stateError: e instanceof Error ? e.message : "chain read failed" }),
+      )
+    : Promise.resolve({});
 
   // 1. The gateway's per-pool record — the primary since task_189.
   let gateway: GatewayPoolDetail | null = null;
@@ -209,9 +230,13 @@ export async function loadPoolView(
   const days = gateway ? gateway.days : pool?.days;
   const daysSource = gateway ? "gateway" : pool ? "subgraph" : undefined;
 
+  const { state, stateError } = await stateP;
+
   return {
     pool,
     ...(facts ? { facts } : {}),
+    ...(state ? { state } : {}),
+    ...(stateError !== undefined ? { stateError } : {}),
     ...(apr ? { apr } : {}),
     ...(days !== undefined ? { days, daysSource } : {}),
     ...(gatewayError !== undefined ? { gatewayError } : {}),
@@ -268,6 +293,20 @@ export function poolUnavailableCopy(a: { gatewayServed: boolean; gatewayFailed: 
   if (!a.gatewayServed) return `This pool cannot be shown: Uniswap's pool analytics does not cover this network${backup}.`;
   if (a.gatewayFailed) return `This pool cannot be shown right now: Uniswap's pool analytics did not answer${backup}.`;
   return `This pool cannot be shown: Uniswap's pool analytics does not list it${backup}.`;
+}
+
+/**
+ * What the pool page says under a card built from the chain alone (task_191): which source could
+ * have named the pair and why it did not, and that the numbers shown are the chain's own.
+ */
+export function chainOnlyCopy(a: { gatewayServed: boolean; gatewayFailed: boolean; reserve?: ReserveState }): string {
+  const backup = backupClause(a.reserve);
+  const why = !a.gatewayServed
+    ? `Uniswap's pool analytics does not cover this network${backup}`
+    : a.gatewayFailed
+      ? `Uniswap's pool analytics did not answer${backup}`
+      : `Uniswap's pool analytics does not list this pool${backup}`;
+  return `${why}, so its pair, TVL, APR and daily history are not known here. The figures above are read from the chain.`;
 }
 
 /**

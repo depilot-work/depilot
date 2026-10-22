@@ -11,15 +11,19 @@ import { feeAprLast24h } from "@/lib/valuation";
 import { type PoolDay, type PoolStats } from "@/lib/data/pools";
 import { discoverPools } from "@/lib/data/discover";
 import { fetchGatewayPool, fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
-import { loadPoolView, type PoolFacts, feeHistoryUnavailableCopy, fmtDayTvl, indexAgeNotice, poolUnavailableCopy } from "@/lib/data/poolView";
+import { loadPoolView, type PoolFacts, chainOnlyCopy, feeHistoryUnavailableCopy, fmtDayTvl, indexAgeNotice, poolUnavailableCopy } from "@/lib/data/poolView";
 import { cachedPoolLoader } from "@/lib/data/poolCache";
 import { tokenPricesUsd } from "@/lib/server/tokenPrices";
 import type { PoolApr } from "@/lib/data/poolApr";
 import { e2ePoolView } from "@/lib/server/e2ePoolPage";
+import { canReadPoolState, loadPoolStateRpc } from "@/lib/server/poolStateRpc";
+import { fmtPrice, fromWireState, priceFromSqrt, toWireState, type PoolChainState } from "@/lib/data/poolState";
+import { CHAIN_BY_ID } from "@config/chains";
 
 // Server-rendered read-only pool card. Since task_189 its primary source is the Uniswap gateway's
 // per-pool record (pair, verified fee, tickSpacing, TVL, 24h volume and fees, tx count, age, daily
-// history); the V4 subgraph (The Graph) is a reserve, asked only when the gateway does not know the
+// history), and since task_191 price, current tick and active liquidity are read from the chain
+// (v4 StateView) — the gateway does not carry them. The V4 subgraph (The Graph) is a reserve, asked only when the gateway does not know the
 // pool and a key is configured (its key stopped being paid for on 2026-10-22). The client ships only
 // the small interactive islands (copy, token icons, back button). Suspends on loading.tsx.
 //
@@ -50,6 +54,20 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
         revalidate: POOLS_REVALIDATE_SECONDS,
         tags: [`gateway-aprs-${c}`],
       })(),
+    // Price, tick and liquidity from the chain (task_191). Thirty seconds: a block or two, and a page
+    // view must not cost two RPC calls per visitor. Stored as strings — `unstable_cache` cannot
+    // serialise a bigint (task_074).
+    loadPoolState: async (c, id) => {
+      const wire = await unstable_cache(
+        async () => {
+          const s = await loadPoolStateRpc(c, id);
+          return s ? toWireState(s) : null;
+        },
+        ["pool-state", String(c), id.toLowerCase()],
+        { revalidate: 30, tags: [`pool-${c}-${id.toLowerCase()}`] },
+      )();
+      return wire ? fromWireState(wire) : null;
+    },
     // The same cache entry /api/pool fills: one gateway request per pool per five minutes.
     loadGatewayPool: (c, id) =>
       unstable_cache(() => fetchGatewayPool(c, id), ["gateway-pool", String(c), id.toLowerCase()], {
@@ -66,6 +84,8 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
     }));
 
   const gatewayServed = GATEWAY_CHAINS.has(chainId);
+  // The chain was asked (a StateView and an RPC exist) — so its silence about the pool is an answer.
+  const stateChecked = !e2ePoolView() && canReadPoolState(chainId);
   const sourceState = { gatewayServed, gatewayFailed: view.gatewayError !== undefined, reserve: view.reserve, reason: view.reason };
 
   return (
@@ -74,16 +94,26 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
       <h1 className="text-lg font-semibold">Pool</h1>
       {view.pool ? (
         // The reserve's full record: the gateway did not know the pool, The Graph did.
-        <PoolCard chainId={chainId} pool={view.pool} apr={view.apr} />
+        <PoolCard chainId={chainId} pool={view.pool} apr={view.apr} state={view.state} />
       ) : view.facts ? (
         <FactsPoolCard
           chainId={chainId}
           poolId={poolId}
           facts={view.facts}
           apr={view.apr}
+          state={view.state}
           days={view.daysSource === "gateway" ? view.days : undefined}
           historyUnavailable={feeHistoryUnavailableCopy(sourceState)}
         />
+      ) : view.state ? (
+        // No analytics source knows the pool — Unichain Sepolia, which the gateway does not serve —
+        // but the chain does: say what is missing, and show what the chain says.
+        <ChainOnlyPoolCard chainId={chainId} poolId={poolId} state={view.state} missing={chainOnlyCopy(sourceState)} />
+      ) : stateChecked && view.stateError === undefined && !view.poolError ? (
+        // The chain answered that no pool with this id is initialised: "not found" is now a fact.
+        <div className="panel p-6 text-muted" data-testid="pool-not-initialised">
+          No pool with this id is initialised on {CHAIN_BY_ID[chainId]?.name ?? "this network"}.
+        </div>
       ) : view.poolError !== undefined || view.gatewayError !== undefined || view.reserve ? (
         // Asked, and nothing knows this pool. "Failed to load pool." blamed the page; the page is
         // fine, the sources are not (task_116).
@@ -110,6 +140,7 @@ function FactsPoolCard({
   poolId,
   facts,
   apr,
+  state,
   days,
   historyUnavailable,
 }: {
@@ -117,6 +148,8 @@ function FactsPoolCard({
   poolId: Hex;
   facts: PoolFacts;
   apr?: PoolApr;
+  /** Price, tick and liquidity from the chain (task_191); absent when it could not be read. */
+  state?: PoolChainState;
   /** The gateway's daily history, newest first; undefined when there is none. */
   days?: PoolDay[];
   /** What to say in place of the day table. */
@@ -125,10 +158,14 @@ function FactsPoolCard({
   const explorer = SUPPORTED_CHAINS.find((c) => c.id === chainId)?.blockExplorers?.default?.url;
   const sym0 = facts.symbol0 ?? (facts.currency0 ? shortAddr(facts.currency0) : "?");
   const sym1 = facts.symbol1 ?? (facts.currency1 ? shortAddr(facts.currency1) : "?");
+  const price = state ? priceFromSqrt(state.sqrtPriceX96, facts.decimals0, facts.decimals1) : undefined;
   const details: { label: string; value: string }[] = [
     ...(facts.tvlToken0 !== undefined ? [{ label: `TVL ${sym0}`, value: fmtAmount(facts.tvlToken0) }] : []),
     ...(facts.tvlToken1 !== undefined ? [{ label: `TVL ${sym1}`, value: fmtAmount(facts.tvlToken1) }] : []),
+    ...(price !== undefined ? [{ label: "Price", value: `${fmtPrice(price)} ${sym1}/${sym0}` }] : []),
+    ...(state ? [{ label: "Current tick", value: String(state.tick) }] : []),
     ...(facts.tickSpacing !== undefined ? [{ label: "Tick spacing", value: String(facts.tickSpacing) }] : []),
+    ...(state ? [{ label: "Liquidity", value: state.liquidity.toString() }] : []),
     ...(facts.txCount !== undefined ? [{ label: "Tx count", value: facts.txCount.toLocaleString() }] : []),
     ...(facts.createdAt !== undefined ? [{ label: "Created", value: fmtDate(facts.createdAt) }] : []),
     ...(facts.hooks !== undefined ? [{ label: "Hooks", value: facts.hooks.toLowerCase() === ZERO_HOOKS ? "none" : shortAddr(facts.hooks) }] : []),
@@ -194,6 +231,33 @@ function FactsPoolCard({
   );
 }
 
+/**
+ * What the chain alone says about a pool (task_191): where no analytics source knows it, the pair,
+ * TVL, APR and history are unknown — a poolId is a hash, the tokens cannot be read back from it — but
+ * slot0 and the active liquidity are on chain. The price is the raw ratio in base units, labelled so:
+ * without the tokens' decimals a "price" would be a plausible wrong number.
+ */
+function ChainOnlyPoolCard({ chainId, poolId, state, missing }: { chainId: number; poolId: Hex; state: PoolChainState; missing: string }) {
+  const raw = priceFromSqrt(state.sqrtPriceX96, 0, 0);
+  return (
+    <div className="space-y-4" data-testid="pool-chain-only">
+      <div className="panel p-4">
+        <div className="text-base font-bold">{CHAIN_BY_ID[chainId]?.name ?? "Pool"}</div>
+        <div className="num text-xs text-muted">
+          <Copyable value={poolId}>poolId {shortAddr(poolId, 10, 6)}</Copyable>
+        </div>
+      </div>
+      <div className="panel grid grid-cols-2 gap-3 p-4 text-sm sm:grid-cols-3">
+        <Field label="Current tick" value={String(state.tick)} />
+        <Field label="Liquidity" value={state.liquidity.toString()} />
+        <Field label="LP fee" value={`${state.lpFee / 10000}%`} />
+        {raw !== undefined && <Field label="Raw price (token1/token0, base units)" value={fmtPrice(raw)} />}
+      </div>
+      <div className="panel p-4 text-sm text-muted">{missing}</div>
+    </div>
+  );
+}
+
 /** Daily volume and fees, newest first. The TVL column only when the source has per-day TVL (the reserve). */
 function DayTable({ days }: { days: readonly PoolDay[] }) {
   const withTvl = days.some((d) => d.tvlUsd !== undefined);
@@ -224,7 +288,10 @@ function DayTable({ days }: { days: readonly PoolDay[] }) {
 }
 
 /** The reserve's full record (The Graph) — shown only when the gateway does not know the pool. */
-function PoolCard({ chainId, pool, apr }: { chainId: number; pool: PoolStats; apr?: PoolApr }) {
+function PoolCard({ chainId, pool, apr, state }: { chainId: number; pool: PoolStats; apr?: PoolApr; state?: PoolChainState }) {
+  // The chain's price, tick and liquidity over the index's when the chain answered (task_191): the
+  // index can be behind (task_121), the chain cannot.
+  const chainPrice = state ? priceFromSqrt(state.sqrtPriceX96, pool.decimals0, pool.decimals1) : undefined;
   const explorer = SUPPORTED_CHAINS.find((c) => c.id === chainId)?.blockExplorers?.default?.url;
 
   // Headline: the gateway's 24h figure when the gateway has one for this pool (task_189 — the same
@@ -280,10 +347,10 @@ function PoolCard({ chainId, pool, apr }: { chainId: number; pool: PoolStats; ap
       <div className="panel grid grid-cols-2 gap-3 p-4 text-sm sm:grid-cols-3">
         <Field label={`TVL ${pool.symbol0}`} value={`${pool.tvlToken0.toLocaleString(undefined, { maximumFractionDigits: 2 })}`} />
         <Field label={`TVL ${pool.symbol1}`} value={`${pool.tvlToken1.toLocaleString(undefined, { maximumFractionDigits: 2 })}`} />
-        <Field label="Price" value={`${pool.token0Price.toFixed(6)} ${pool.symbol1}/${pool.symbol0}`} />
-        <Field label="Current tick" value={String(pool.tick)} />
+        <Field label="Price" value={`${chainPrice !== undefined ? fmtPrice(chainPrice) : pool.token0Price.toFixed(6)} ${pool.symbol1}/${pool.symbol0}`} />
+        <Field label="Current tick" value={String(state?.tick ?? pool.tick)} />
         <Field label="Tick spacing" value={String(pool.tickSpacing)} />
-        <Field label="Liquidity" value={pool.liquidity.toString()} />
+        <Field label="Liquidity" value={(state?.liquidity ?? pool.liquidity).toString()} />
         <Field label="Tx count" value={pool.txCount.toLocaleString()} />
         <Field label="Created" value={fmtDate(pool.createdAt)} />
         <Field label="Hooks" value={pool.hooks === "0x0000000000000000000000000000000000000000" ? "none" : shortAddr(pool.hooks)} />

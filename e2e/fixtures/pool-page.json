@@ -1,5 +1,5 @@
 {
-  "_comment": "Recorded 2026-10-22 from the Uniswap gateway's per-pool record (task_189): Arbitrum USDC/USDT 500/10, the view the pool page builds from fetchGatewayPool. Read only under NEXT_PUBLIC_E2E=1 (src/lib/server/e2ePoolPage.ts).",
+  "_comment": "Recorded 2026-10-22 from the Uniswap gateway's per-pool record (task_189), plus its StateView slot0/liquidity on Arbitrum (task_191): Arbitrum USDC/USDT 500/10, the view the pool page builds from fetchGatewayPool. Read only under NEXT_PUBLIC_E2E=1 (src/lib/server/e2ePoolPage.ts).",
   "facts": {
     "currency0": "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
     "currency1": "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9",
@@ -13,13 +13,13 @@
     "tvlUsd": 3328.652584,
     "tvlToken0": 686.935433,
     "tvlToken1": 2641.717151,
-    "volume24hUsd": 0.0,
-    "fees24hUsd": 0.0,
+    "volume24hUsd": 0,
+    "fees24hUsd": 0,
     "txCount": 3051,
     "createdAt": 1738192321
   },
   "apr": {
-    "pct": 0.0,
+    "pct": 0,
     "windowDays": 1,
     "source": "gateway"
   },
@@ -31,13 +31,13 @@
     },
     {
       "date": 1792368000,
-      "volumeUsd": 0.0,
-      "feesUsd": 0.0
+      "volumeUsd": 0,
+      "feesUsd": 0
     },
     {
       "date": 1792281600,
-      "volumeUsd": 0.0,
-      "feesUsd": 0.0
+      "volumeUsd": 0,
+      "feesUsd": 0
     },
     {
       "date": 1792195200,
@@ -56,18 +56,18 @@
     },
     {
       "date": 1791936000,
-      "volumeUsd": 0.0,
-      "feesUsd": 0.0
+      "volumeUsd": 0,
+      "feesUsd": 0
     },
     {
       "date": 1791849600,
-      "volumeUsd": 0.0,
-      "feesUsd": 0.0
+      "volumeUsd": 0,
+      "feesUsd": 0
     },
     {
       "date": 1791763200,
-      "volumeUsd": 0.0,
-      "feesUsd": 0.0
+      "volumeUsd": 0,
+      "feesUsd": 0
     },
     {
       "date": 1791676800,
@@ -76,8 +76,8 @@
     },
     {
       "date": 1791590400,
-      "volumeUsd": 0.0,
-      "feesUsd": 0.0
+      "volumeUsd": 0,
+      "feesUsd": 0
     },
     {
       "date": 1791504000,
@@ -91,8 +91,14 @@
     },
     {
       "date": 1791331200,
-      "volumeUsd": 0.0,
-      "feesUsd": 0.0
+      "volumeUsd": 0,
+      "feesUsd": 0
     }
-  ]
+  ],
+  "state": {
+    "sqrtPriceX96": "79267699045205855007553356975",
+    "tick": 9,
+    "lpFee": 500,
+    "liquidity": "979943022682"
+  }
 }
