@@ -3,7 +3,7 @@
   "name": "is.envelop.unisafe/insight",
   "title": "unisafe LP insight",
   "description": "Read-only Uniswap v4 LP manager data: position history, fees, operators, best pool. No keys.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "websiteUrl": "https://unisafe.envelop.is/agents",
   "remotes": [
     {

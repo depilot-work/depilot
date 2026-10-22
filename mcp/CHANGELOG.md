@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.1 — skill 4.4.1: the openings of a reopened salt
+
+- Skill: `insight/get_position_history` documents `lives[]`. A salt closed to zero and opened again
+  (every "withdraw all, allocate again" on a Stable manager) is one record whose `lifetimeFees0/1` and
+  `entryAmount0/1` sum every opening; `lives[]` splits them, and the last entry with `closed: false`
+  is the position as it is now (stablelp-ui task_188, apiservice task 012). No code change.
+
 ## 1.5.0 — moves between pools with no currency in common (v2.2 bridge) — skill 4.4.0
 
 - `propose_move` bridges on managers created from v2.2 (2026-10-21): when the destination trades none of
