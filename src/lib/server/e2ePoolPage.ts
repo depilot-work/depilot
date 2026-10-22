@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PoolFacts, PoolView } from "@/lib/data/poolView";
 import type { PoolDay } from "@/lib/data/pools";
+import { fromWireState, type WirePoolChainState } from "@/lib/data/poolState";
 import { fromWirePool, type WirePoolStats } from "@/lib/data/poolCache";
 import type { PoolApr } from "@/lib/data/poolApr";
 
@@ -27,11 +28,13 @@ export function e2ePoolView(): PoolView | undefined {
       apr?: PoolApr;
       facts?: PoolFacts;
       days?: PoolDay[];
+      state?: WirePoolChainState;
     };
     return {
       pool: raw.pool ? fromWirePool(raw.pool) : null,
       ...(raw.apr ? { apr: raw.apr } : {}),
       ...(raw.facts ? { facts: raw.facts } : {}),
+      ...(raw.state ? { state: fromWireState(raw.state) } : {}),
       ...(raw.days ? { days: raw.days, daysSource: raw.pool ? ("subgraph" as const) : ("gateway" as const) } : {}),
     };
   } catch {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { feeHistoryUnavailableCopy, fmtDayTvl, indexAgeNotice, loadPoolView, poolUnavailableCopy } from "@/lib/data/poolView";
+import { chainOnlyCopy, feeHistoryUnavailableCopy, fmtDayTvl, indexAgeNotice, loadPoolView, poolUnavailableCopy } from "@/lib/data/poolView";
 import { PoolStatsRejected, type PoolCandidate, type PoolStats } from "@/lib/data/pools";
 import type { GatewayPoolDetail } from "@/lib/data/exploreGateway";
 
@@ -295,6 +295,47 @@ describe("loadPoolView — gateway first, The Graph in reserve (task_189)", () =
     });
     expect(view.reserve).toBe("off");
     expect(view.poolError).toMatch(/payment required/);
+  });
+});
+
+// task_191: price, tick and liquidity from the chain, alongside every other source.
+describe("loadPoolView — the chain's state (task_191)", () => {
+  const state = { sqrtPriceX96: 2n ** 96n, tick: 4, lpFee: 500, liquidity: 9n };
+
+  it("carries the chain's state beside the gateway's facts", async () => {
+    const view = await loadPoolView(42161, POOL_ID, {
+      loadPool: async () => null,
+      loadGatewayAprs: noAprs,
+      loadGatewayPool: async () => null,
+      reserveOn: () => false,
+      loadPoolState: async () => state,
+    });
+    expect(view.state).toEqual(state);
+    expect(view.stateError).toBeUndefined();
+  });
+
+  it("says the chain did not answer, and leaves state out on an uninitialised pool", async () => {
+    const failed = await loadPoolView(42161, POOL_ID, {
+      loadPool: async () => null,
+      loadGatewayAprs: noAprs,
+      loadPoolState: async () => {
+        throw new Error("HTTP request failed");
+      },
+    });
+    expect(failed.stateError).toBe("HTTP request failed");
+    const none = await loadPoolView(42161, POOL_ID, { loadPool: async () => null, loadGatewayAprs: noAprs, loadPoolState: async () => null });
+    expect(none).not.toHaveProperty("state");
+    expect(none).not.toHaveProperty("stateError");
+  });
+});
+
+describe("chainOnlyCopy (task_191)", () => {
+  it("names the missing source and says the figures are the chain's", () => {
+    expect(chainOnlyCopy({ gatewayServed: false, gatewayFailed: false, reserve: "off" })).toBe(
+      "Uniswap's pool analytics does not cover this network, and the backup index (The Graph) is off, so its pair, TVL, APR and daily history are not known here. The figures above are read from the chain.",
+    );
+    expect(chainOnlyCopy({ gatewayServed: true, gatewayFailed: true })).toMatch(/^Uniswap's pool analytics did not answer, so/);
+    expect(chainOnlyCopy({ gatewayServed: true, gatewayFailed: false })).toMatch(/does not list this pool, so/);
   });
 });
 

@@ -16,7 +16,8 @@ export function Field({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <div className="text-xs text-muted">{label}</div>
-      <div className="num text-fg">{value}</div>
+      {/* overflow-wrap: an 18-digit liquidity must wrap at 360 px, not widen the grid past the screen. */}
+      <div className="num text-fg [overflow-wrap:anywhere]">{value}</div>
     </div>
   );
 }
