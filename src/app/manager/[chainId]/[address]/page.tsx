@@ -11,6 +11,7 @@ import { useMode } from "@/mode/ModeProvider";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { PositionCard } from "@/components/manager/PositionCard";
+import { allExpanded, flipsForAll, isExpanded, useDetailFlips } from "@/components/manager/cardDetails";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { ClaimFeesModal } from "@/components/manager/ClaimFeesModal";
 import { RecenterModal } from "@/components/manager/RecenterModal";
@@ -45,6 +46,10 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const { mode } = useMode();
   const advanced = mode === "advanced";
   const toast = useToast();
+
+  // Cards flipped against the global mode by a click on their top row (task_185). Scoped to the mode
+  // and the manager: switching either drops every flip.
+  const { flipped, toggle: toggleCard, setAll: setFlips } = useDetailFlips(`${mode}:${chainId}:${manager.toLowerCase()}`);
 
   const { info, positions, idle, isOwner, tvl, unpriced, get, priceGet, product, refetch } = useManagerView(manager, chainId, { poll: true });
   const isVol = product === "volatile";
@@ -100,6 +105,8 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   }
 
   const inRangeCount = positions?.filter((p) => inRange(p)).length ?? 0;
+  const salts = positions?.map((p) => p.salt) ?? [];
+  const everyExpanded = allExpanded(salts, flipped, advanced);
   const busy = fees.isPending || fees.isConfirming;
   const feesWhat = fees.pendingFn === "reinvest" ? "the reinvest" : "collecting fees";
 
@@ -255,6 +262,16 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
           <h2 className="font-display text-[17px] font-semibold">
             Open positions {positions ? <span className="text-tx3">· {positions.length}</span> : null}
           </h2>
+          {/* Only this list, not the global mode: the switch in the header keeps meaning what it says. */}
+          {positions && positions.length > 1 && (
+            <button
+              type="button"
+              className="text-[12px] font-semibold text-tx2 hover:text-tx"
+              onClick={() => setFlips(flipsForAll(salts, advanced, !everyExpanded))}
+            >
+              {everyExpanded ? "Collapse all" : "Expand all"}
+            </button>
+          )}
         </div>
         {positions?.length ? (
           <div className="space-y-3">
@@ -268,7 +285,8 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 price={priceGet}
                 poolLiquidity={poolLiquidity.get(poolIdOf(p.key).toLowerCase())}
                 protocolFeeBps={info?.protocolFeeBps ?? 0}
-                advanced={advanced}
+                advanced={isExpanded(p.salt, flipped, advanced)}
+                onToggleDetails={toggleCard}
                 busy={busy}
                 onCollect={() => openClaim(p)}
                 onRecenter={isVol ? () => setRecenterTarget(p) : undefined}

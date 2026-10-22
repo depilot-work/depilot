@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Address } from "viem";
 import { usePool } from "@/hooks/usePool";
 import { usePositionHistory } from "@/hooks/usePositionHistory";
@@ -8,6 +8,8 @@ import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { Spinner } from "@/components/ui/Spinner";
 import { InfoHint, type HintAlign } from "@/components/ui/InfoHint";
 import { CopyButton } from "@/components/CopyButton";
+import { ChevronRight } from "@/components/ui/Icon";
+import { rowClickToggles } from "@/components/manager/cardDetails";
 import { POSITION_HINTS } from "@/components/manager/positionHints";
 import { PriceRangeBar } from "@/components/manager/PriceRangeBar";
 import { SplitBar } from "@/components/charts/SplitBar";
@@ -36,6 +38,7 @@ export function PositionCard({
   poolLiquidity,
   protocolFeeBps,
   advanced,
+  onToggleDetails,
   busy,
   onCollect,
   onRecenter,
@@ -51,7 +54,10 @@ export function PositionCard({
   poolLiquidity?: bigint;
   /** Доля протокола от комиссий, из конфига менеджера. «Earned» ниже показано уже за её вычетом. */
   protocolFeeBps: number;
+  /** This card's effective mode: the global one, unless the user flipped this card (task_185). */
   advanced: boolean;
+  /** Flips this card against the global mode. Takes the salt so the page can pass one stable function. */
+  onToggleDetails?: (salt: string) => void;
   busy: boolean;
   onCollect: () => void;
   onRecenter?: () => void; // volatile only — opens the Recenter modal (undefined ⇒ button hidden)
@@ -185,11 +191,54 @@ export function PositionCard({
   const feesBreakdown = `${fmtAmount(p.fees0, t0.decimals, 4)} ${t0.symbol} + ${fmtAmount(p.fees1, t1.decimals, 4)} ${t1.symbol}`;
   const openedSec = Number(p.openedAt);
 
+  // Per-card disclosure (task_185). The row click and the chevron both call the page with the salt;
+  // the page owns the state, so "Expand all" and a global mode change can reset it.
+  const detailsId = useId();
+  const cardRef = useRef<HTMLDivElement>(null);
+  // Set when the user collapses this card, read after the commit that collapsed it. A collapse that
+  // came from the global switch or "Collapse all" does not scroll.
+  const scrollOnCollapse = useRef(false);
+  const salt = p.salt;
+  const pairLabel = `${t0.symbol}/${t1.symbol} ${p.key.fee / 10000}%`;
+  const toggleDetails = () => {
+    if (!onToggleDetails) return;
+    scrollOnCollapse.current = advanced;
+    onToggleDetails(salt);
+  };
+  const onRowClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!onToggleDetails) return;
+    if (!rowClickToggles(e.target, e.currentTarget, window.getSelection()?.toString())) return;
+    toggleDetails();
+  };
+  // Collapsing a long Advanced card from its bottom button leaves the viewport somewhere in the next
+  // card. Bring this one's top back under the sticky header — only if it went above it.
+  useEffect(() => {
+    if (advanced || !scrollOnCollapse.current) return;
+    scrollOnCollapse.current = false;
+    const id = requestAnimationFrame(() => {
+      const el = cardRef.current;
+      if (!el) return;
+      const headerBottom = document.querySelector("header")?.getBoundingClientRect().bottom ?? 0;
+      if (el.getBoundingClientRect().top >= headerBottom) return;
+      const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      el.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [advanced]);
+
+  // scroll-mt = the sticky Header's height, measured: 71px from `sm` up, 91px below it, where the
+  // network name wraps onto two lines.
   return (
-    <div className="card p-4 transition hover:border-accent-line">
+    <div ref={cardRef} className="card scroll-mt-[91px] p-4 transition hover:border-accent-line sm:scroll-mt-[71px]">
       {/* Top row — both modes: identity · value/APR · unclaimed fees · actions. In Lite this is the
-          whole card (compact); Advanced adds the charts/breakdowns + lifetime below. */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          whole card (compact); Advanced adds the charts/breakdowns + lifetime below. Clicking it
+          (outside its controls) opens or closes this card's details; the chevron at the end of the
+          actions is the keyboard and screen-reader way to do the same, so the row itself is not a
+          button — it holds buttons. */}
+      <div
+        className={`flex flex-wrap items-center gap-x-4 gap-y-3 ${onToggleDetails ? "group/pos cursor-pointer" : ""}`}
+        onClick={onRowClick}
+      >
         <TokenGlyphStack tokens={glyphs} chainId={chainId} size={26} />
         <span className="font-display text-[15px] font-semibold">
           {t0.symbol}/{t1.symbol}
@@ -265,10 +314,28 @@ export function PositionCard({
                 Recenter
               </button>
             )}
+            {onToggleDetails && (
+              <button
+                type="button"
+                aria-expanded={advanced}
+                aria-controls={detailsId}
+                aria-label={`${advanced ? "Hide" : "Show"} details for ${pairLabel}`}
+                title={advanced ? "Hide details" : "Show details"}
+                onClick={toggleDetails}
+                className="inline-flex h-8 w-8 flex-none items-center justify-center rounded-[8px] border border-line2 text-tx3 transition hover:bg-s2 hover:text-tx group-hover/pos:text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                <ChevronRight
+                  size={16}
+                  aria-hidden
+                  className={`transition-transform motion-reduce:transition-none ${advanced ? "-rotate-90" : "rotate-90"}`}
+                />
+              </button>
+            )}
           </div>
         </div>
       </div>
 
+      <div id={detailsId}>
       {!advanced ? null : (
       <>
       {/* What the figure above is made of. It sits directly under it on purpose: the two halves used
@@ -488,8 +555,14 @@ export function PositionCard({
           </div>
         )}
       </div>
+      {onToggleDetails && (
+        <button type="button" className="btn-ghost mt-3 px-2.5 py-1 text-[11.5px] text-tx2" onClick={toggleDetails}>
+          Hide details
+        </button>
+      )}
       </>
       )}
+      </div>
     </div>
   );
 }
