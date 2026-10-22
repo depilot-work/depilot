@@ -151,6 +151,13 @@ workflow:
 # POST-запросов (наши /api/rpc и /api/client-error — ровно такие маршруты). Поэтому принятое
 # перечислено поимённо, с причиной и условием снятия, а всё остальное валит сборку.
 #
+# `--testTimeout=20000` (task_194): since `test` moved to the CI box, the CPU-bound key sweeps
+# (`resolvePoolKeyParams`, exploreGateway/poolKeyMemo tests) take 5.4–9 s there under coverage with four
+# workers — Skylake shared vCPU — against 1.9–3.3 s on the production host's EPYC, and the vitest
+# default of 5 s failed five of them (pipeline 2976332905, 2071 passed). Even on the old host they used
+# up to two thirds of the budget. CI-only on purpose: locally the default still flags a test that
+# suddenly got slow.
+#
 # Only `npm run coverage` runs, not `test:run` before it: `vitest run --coverage` is a strict superset
 # of `vitest run`, so the pair was executing the whole suite twice.
 # All three installs, deliberately: `npm run coverage` runs three vitest projects, and the mcp one resolves
@@ -185,7 +192,7 @@ test:
       -e HOME=/tmp -e npm_config_cache=/npm-cache -v "$HOME/.cache/npm-unisafe":/npm-cache
       -v "$CI_PROJECT_DIR":/app -w /app
       node:24.21.0-alpine
-      sh -c "npm ci --prefer-offline --no-audit --fund=false && (cd mcp && npm ci --prefer-offline --no-audit --fund=false) && (cd insight && npm ci --prefer-offline --no-audit --fund=false) && node scripts/audit-gate.mjs && npm run lint && npm run typecheck && npm run coverage && npm run build && (cd mcp && npm run typecheck && npm run selftest && npm run check:skill && npm run build) && (cd insight && npm run typecheck && npm run build)"
+      sh -c "npm ci --prefer-offline --no-audit --fund=false && (cd mcp && npm ci --prefer-offline --no-audit --fund=false) && (cd insight && npm ci --prefer-offline --no-audit --fund=false) && node scripts/audit-gate.mjs && npm run lint && npm run typecheck && npm run coverage -- --testTimeout=20000 && npm run build && (cd mcp && npm run typecheck && npm run selftest && npm run check:skill && npm run build) && (cd insight && npm run typecheck && npm run build)"
   artifacts:
     # Бандл MCP собирается здесь же: сломанный бандл — или секрет, утёкший в него (build.mjs сканирует
     # ключи провайдеров), — должен падать на ветке, а не в момент публикации по тегу.
