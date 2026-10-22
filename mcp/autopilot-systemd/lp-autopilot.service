@@ -1,0 +1,11 @@
+[Unit]
+Description=LP autopilot pass over the unisafe managers in the operator MCP config (stablelp-ui task_193)
+After=network-online.target
+Wants=network-online.target
+# `touch ~/.config/envelop-mcp-lp/autopilot.stop` stops the bot without touching systemd.
+ConditionPathExists=!%h/.config/envelop-mcp-lp/autopilot.stop
+
+[Service]
+Type=oneshot
+TimeoutStartSec=15min
+ExecStart=%h/lp-autopilot/stablelp-ui/mcp/autopilot-systemd/run-autopilot.sh

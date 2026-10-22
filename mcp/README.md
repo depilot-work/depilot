@@ -450,6 +450,27 @@ publishes only through the **project-level** endpoint, and the scope must be the
 (`@envelop`) so consumers can install without overriding their default registry for everything else.
 The tag must match `package.json`'s `version` or the job fails.
 
+## Autopilot (repo only, not in the npm package)
+
+`autopilot.ts` runs one pass over every manager in this config without an agent (task_193). A systemd
+timer on the operator's host starts it every 10 minutes (`autopilot-systemd/`). It signs with the same
+operator wallet and goes through the same propose → simulate → execute path as the tools:
+
+- **Volatile:** `recenter` a position that has been out of range for `dwellMin`, past a margin of
+  `hysteresisFrac` × range width, when `horizonDays` of fees at the pool's APR pay `gasCoverMultiple` × gas.
+  `move` a position into a pool of the same manager (via the hosted `suggest_move`, bridge included)
+  only when it beat the current pool by `minGainPts` in each of the last `samplesRequired` daily APR
+  samples and the gain over `horizonDays` pays `costCoverMultiple` × (gas + swap fee + impact).
+- **Stable:** `reinvest` once fees reach `feesOverGasMultiple` × gas.
+- **Guards:** `mode: "dry-run"` (default) only simulates; cooldowns per position and manager; ops per
+  manager per day; a gas ceiling (gwei) and a gas budget (USD/day) per chain; two failed sends in a row
+  freeze the manager (clear `frozen` in the state file); `touch ~/.config/envelop-mcp-lp/autopilot.stop`
+  stops it. State: `~/.local/state/envelop-autopilot/state.json`. Telegram: actions as they happen,
+  repeating notes once per 6 h, a daily summary at `summaryHourUtc`.
+
+Settings: `~/.config/envelop-mcp-lp/autopilot.json` (see `autopilot-systemd/autopilot.example.json`;
+rules are `autopilot.decide.ts`, unit-tested).
+
 ## Notes / limits
 
 - **Keystore crypto** lives in `wallet.ts` and uses `ox/Keystore` (ox ships inside viem — no new
