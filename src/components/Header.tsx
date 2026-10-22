@@ -5,9 +5,9 @@ import Image from "next/image";
 import { useEffect, useRef } from "react";
 import { useAccount, useConnect, useDisconnect } from "wagmi";
 import { APP_NAME, APP_TAGLINE, APP_VERSION } from "@config/app";
+import { AccountMenu } from "@/components/AccountMenu";
 import { NetworkSelector } from "@/components/NetworkSelector";
 import { track } from "@/lib/analytics";
-import { shortAddr } from "@/lib/format";
 
 export function Header() {
   const { address, isConnected, connector, chainId } = useAccount();
@@ -25,14 +25,14 @@ export function Header() {
   }, [isConnected, connector, chainId]);
 
   return (
-    <header className="sticky top-0 z-40 flex items-center justify-between gap-6 border-b border-line bg-[rgba(10,12,16,.78)] px-7 py-4 backdrop-blur-[14px]">
+    <header className="sticky top-0 z-40 flex items-center justify-between gap-3 border-b border-line bg-[rgba(10,12,16,.78)] px-4 py-4 sm:gap-6 sm:px-7 backdrop-blur-[14px]">
       <Link href="/" className="flex items-center gap-2.5">
         {/* Local /public logo — unoptimized: SVG is already a vector (skips the optimizer + its SVG guard). */}
         <Image src="/envelop.svg" alt="Envelop" width={34} height={34} className="h-[34px] w-[34px]" unoptimized />
         <div className="leading-tight">
           <div className="flex items-center gap-2">
             <span className="font-display text-[17px] font-bold text-accent">{APP_NAME}</span>
-            <span className="num rounded-full border border-line2 px-1.5 py-0.5 text-[10px] text-tx2">
+            <span className="num hidden rounded-full border border-line2 px-1.5 py-0.5 text-[10px] text-tx2 sm:inline">
               v{APP_VERSION}
             </span>
           </div>
@@ -40,14 +40,11 @@ export function Header() {
         </div>
       </Link>
 
-      <nav aria-label="Main" className="flex items-center gap-2.5">
+      <nav aria-label="Main" className="flex items-center gap-1.5 sm:gap-2.5">
         <NetworkSelector />
 
         {isConnected && address ? (
-          <button className="btn num inline-flex items-center gap-2" onClick={() => disconnect()} title="Disconnect" aria-label="Disconnect wallet">
-            <span className="dot-live" />
-            {shortAddr(address)}
-          </button>
+          <AccountMenu address={address} chainId={chainId} onDisconnect={() => disconnect()} />
         ) : (
           <button className="btn-accent" disabled={isPending || !injected} onClick={() => injected && connect({ connector: injected })}>
             {isPending ? "Connecting…" : "Connect"}

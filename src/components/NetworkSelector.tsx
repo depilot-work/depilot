@@ -20,9 +20,10 @@ export function NetworkSelector() {
 
   return (
     <div className="relative">
-      <button className="btn-ghost flex items-center gap-2" onClick={() => setOpen((v) => !v)}>
+      <button className="btn-ghost flex items-center gap-2 !px-2 sm:!px-3" aria-label={active?.name ?? "Unsupported network"} onClick={() => setOpen((v) => !v)}>
         {active && <ChainIcon id={chainId} />}
-        <span className={active ? "" : "text-warn"}>{active?.name ?? "Unsupported"}</span>
+        {/* Phone width: the icon alone names the chain; the text would push the header past the screen. */}
+        <span className={active ? "hidden sm:inline" : "text-warn"}>{active?.name ?? "Unsupported"}</span>
         <span className="text-muted">▾</span>
       </button>
 
