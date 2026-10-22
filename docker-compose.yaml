@@ -19,7 +19,9 @@ services:
       args:
         NEXT_PUBLIC_DEFAULT_CHAIN_ID: ${NEXT_PUBLIC_DEFAULT_CHAIN_ID:-130}
         NEXT_PUBLIC_GTM_ID: ${NEXT_PUBLIC_GTM_ID}
-    image: unisafe:latest
+    # Set by the deploy job in .env to the registry image `build` pushed (task_194). The fallback keeps a
+    # local `docker compose up -d --build` from a checkout working without a registry.
+    image: ${UNISAFE_IMAGE:-unisafe:latest}
     container_name: unisafe_prod
     restart: always
     # Server-side secrets and endpoints, written by CI from masked variables: the RPC URLs consumed by
