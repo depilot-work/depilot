@@ -6,6 +6,7 @@ import type { Address, Hex } from "viem";
 import { fetchPositionHistory, type HistoryClient, type PositionHistory } from "@/lib/data/positionHistory";
 import { fetchManagerHistoryFromApi, saltKey, type ManagerHistory } from "@/lib/data/positionHistoryApi";
 import { factoryFromBlock } from "@/lib/contracts";
+import { splitLives } from "@/lib/data/historyLives";
 import type { SupportedChainId } from "@config/chains";
 
 // On-demand position history: disabled by default (no request until the user clicks). `load()` asks
@@ -58,7 +59,11 @@ export function usePositionHistory(manager: Address | undefined, chainId: number
       ),
   });
 
-  const indexed = salt === undefined ? undefined : indexedFor(oracle.data, salt);
+  // The index keeps one record per salt across every time it was opened; the card is about the
+  // position open now, so it gets only the part since `openedAt` (task_184, lib/data/historyLives.ts).
+  // The scan needs no such cut: it reads from `openedAt` on to begin with.
+  const record = salt === undefined ? undefined : indexedFor(oracle.data, salt);
+  const indexed = record ? splitLives(record, Number(openedAt)).current : undefined;
 
   return {
     data: indexed ?? scan.data,
