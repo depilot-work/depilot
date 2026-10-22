@@ -42,7 +42,7 @@ export const FAQ_ITEMS: Faq[] = [
   },
   {
     q: "How is the pool APR calculated?",
-    a: "The app takes the pool’s trading fees over the last complete day, divides by the pool’s total value locked, and multiplies by 365. That is the same window on every network — printed as “· 24h” beside the figure — so two pools are always comparable, which they were not while some networks averaged a fortnight and others a day. Where the network has a Uniswap v4 analytics index, the smoothed figure sits next to it as “14d avg”: the identical calculation over the last two weeks. Read them together. One day is responsive, which is the point of it, and jumpy for the same reason — a single large swap can move it several-fold — while the fortnight is what says whether the headline is a trend or an accident. Neither is a promise about the future, and a pool younger than the window has less behind the number than it says.",
+    a: "The app takes the pool’s trading fees over the last 24 hours, divides by the pool’s total value locked, and multiplies by 365. That is the same window on every network — printed as “· 24h” beside the figure — so two pools are always comparable. The numbers come from Uniswap’s own pool analytics. One day is responsive, which is the point of it, and jumpy for the same reason — a single large swap can move it several-fold — so each position card also shows the pool’s daily fees for the last two weeks: that chart is what says whether the headline is a trend or an accident. Neither is a promise about the future.",
   },
   {
     q: "How much have I actually earned?",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { feesPanelState, poolFeeColumns } from "@/lib/charts/poolFees";
+import { feesPanelEmptyCopy, feesPanelState, poolFeeColumns } from "@/lib/charts/poolFees";
 import type { PoolDay } from "@/lib/data/pools";
 
 const DAY = 86_400;
@@ -98,7 +98,7 @@ describe("feesPanelState — the six things the panel can say", () => {
   const base = { hasSource: true, isPending: false, isError: false, days: desc([1, 2]), poolResolved: true };
 
   it("reports no source before anything else, including pending", () => {
-    // With no subgraph id the query is never enabled, so it sits at pending forever; a naive
+    // With no source the query is never enabled, so it sits at pending forever; a naive
     // pending-first check would show a spinner that never resolves.
     expect(feesPanelState({ ...base, hasSource: false, isPending: true }).kind).toBe("no-source");
   });
@@ -128,19 +128,30 @@ describe("feesPanelState — the six things the panel can say", () => {
   });
 });
 
-// Regression for task_056. That task widened the APR gate to "subgraph OR explore gateway" so cards
-// on Arbitrum stop reading "APR —". The fee-bar panel must NOT follow: only the subgraph carries
-// daily fee history, so on a gateway-only chain the honest answer is still "no source", not an empty
-// chart. usePool therefore hands feesPanelState `hasFeeHistory` (subgraph) and never `hasApr`.
-describe("feesPanelState — the APR fallback must not reach this panel", () => {
-  it("stays no-source on a chain with a gateway APR but no fee history", () => {
-    const state = feesPanelState({
-      hasSource: false, // hasFeeHistory: no V4 analytics subgraph for this chain (e.g. 42161)
-      isPending: false,
-      isError: false,
-      days: undefined,
-      poolResolved: true,
-    });
-    expect(state.kind).toBe("no-source");
+// task_189: the gateway carries daily volume, so the panel's source is the gateway (any chain it
+// serves) with The Graph in reserve — and when neither has the days, the panel says why, naming the
+// backup when it is off rather than "temporarily unavailable".
+describe("feesPanelState — gateway first, The Graph in reserve (task_189)", () => {
+  const base = { hasSource: true, isPending: false, isError: false, days: undefined, poolResolved: true };
+
+  it("tells a gateway that did not answer from one that does not list the pool", () => {
+    expect(feesPanelState({ ...base, gatewayFailed: true })).toEqual({ kind: "source-error" });
+    expect(feesPanelState({ ...base })).toEqual({ kind: "not-indexed" });
+  });
+
+  it("carries what the backup did", () => {
+    expect(feesPanelState({ ...base, reserve: "off" })).toEqual({ kind: "not-indexed", reserve: "off" });
+    expect(feesPanelState({ ...base, gatewayFailed: true, reserve: "failed" })).toEqual({ kind: "source-error", reserve: "failed" });
+  });
+
+  it("says the backup is off, never 'temporarily'", () => {
+    const off = feesPanelEmptyCopy({ kind: "not-indexed", reserve: "off" });
+    expect(off).toBe(
+      "Uniswap's pool analytics does not list this pool, and the backup index (The Graph) is off, so there is no daily fee history for it here.",
+    );
+    expect(feesPanelEmptyCopy({ kind: "source-error", reserve: "failed" })).toMatch(/did not answer, and the backup index \(The Graph\) is not answering\.$/);
+    for (const kind of ["no-source", "loading", "source-error", "not-indexed", "no-days"] as const) {
+      expect(feesPanelEmptyCopy({ kind })).not.toMatch(/temporarily|try again/i);
+    }
   });
 });

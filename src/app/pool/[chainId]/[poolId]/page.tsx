@@ -5,29 +5,26 @@ import { Copyable } from "@/components/CopyButton";
 import { Stat, Field } from "@/components/ui/DataRow";
 import { unstable_cache } from "next/cache";
 import { SUPPORTED_CHAINS } from "@config/chains";
-import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
-import { V4_SUBGRAPH_IDS } from "@config/subgraphs";
+import { GATEWAY_CHAINS, POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 import { aprWindowSuffix, fmtDate, fmtUsd, shortAddr } from "@/lib/format";
-import { feeAprLast24h, feeAprWindowAvg } from "@/lib/valuation";
-import { type PoolStats } from "@/lib/data/pools";
+import { feeAprLast24h } from "@/lib/valuation";
+import { type PoolDay, type PoolStats } from "@/lib/data/pools";
 import { discoverPools } from "@/lib/data/discover";
-import { fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
-import { loadPoolView, type PoolFacts, type PoolView, feeHistoryUnavailableCopy, fmtDayTvl, indexAgeNotice, poolUnavailableCopy } from "@/lib/data/poolView";
+import { fetchGatewayPool, fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
+import { loadPoolView, type PoolFacts, feeHistoryUnavailableCopy, fmtDayTvl, indexAgeNotice, poolUnavailableCopy } from "@/lib/data/poolView";
 import { cachedPoolLoader } from "@/lib/data/poolCache";
 import { tokenPricesUsd } from "@/lib/server/tokenPrices";
 import type { PoolApr } from "@/lib/data/poolApr";
 import { e2ePoolView } from "@/lib/server/e2ePoolPage";
 
-// Server-rendered read-only pool card: stats come from the V4 subgraph on the server (the API key
-// stays server-side), so the client ships only the small interactive islands (copy, token icons,
-// back button) instead of the whole react-query fetch. Suspends on loading.tsx while fetching.
+// Server-rendered read-only pool card. Since task_189 its primary source is the Uniswap gateway's
+// per-pool record (pair, verified fee, tickSpacing, TVL, 24h volume and fees, tx count, age, daily
+// history); the V4 subgraph (The Graph) is a reserve, asked only when the gateway does not know the
+// pool and a key is configured (its key stopped being paid for on 2026-10-22). The client ships only
+// the small interactive islands (copy, token icons, back button). Suspends on loading.tsx.
 //
-// Degrades in steps rather than to an error page (task_066). Until then this page gated on
-// `V4_SUBGRAPH_IDS[chainId]` and turned any subgraph failure into a red panel — so the card never
-// rendered at all on Ethereum, Arbitrum and Sepolia, which have no subgraph by design, and spent 29
-// hours saying "Failed to load pool." on Unichain while the gateway was answering fine. The API
-// route for the same pool degraded correctly the whole time; the shared logic now lives in
-// `lib/data/poolView.ts` so there is one implementation instead of two.
+// Degrades in steps rather than to an error page (task_066): the shared logic lives in
+// `lib/data/poolView.ts`, one implementation for this page and /api/pool.
 export default async function PoolCardPage(props: { params: Promise<{ chainId: string; poolId: string }> }) {
   const params = await props.params;
   const chainId = Number(params.chainId);
@@ -53,6 +50,12 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
         revalidate: POOLS_REVALIDATE_SECONDS,
         tags: [`gateway-aprs-${c}`],
       })(),
+    // The same cache entry /api/pool fills: one gateway request per pool per five minutes.
+    loadGatewayPool: (c, id) =>
+      unstable_cache(() => fetchGatewayPool(c, id), ["gateway-pool", String(c), id.toLowerCase()], {
+        revalidate: 300,
+        tags: [`pool-${c}-${id.toLowerCase()}`],
+      })(),
     // Тот же кэш и тот же TTL, что у /api/pools/<chain>: две поверхности не должны показывать разные
     // числа по одному пулу в один момент — ради этого же в роуте выровнен TTL гейтвейного APR.
     loadCandidates: (c) =>
@@ -62,27 +65,30 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
       })(),
     }));
 
+  const gatewayServed = GATEWAY_CHAINS.has(chainId);
+  const sourceState = { gatewayServed, gatewayFailed: view.gatewayError !== undefined, reserve: view.reserve, reason: view.reason };
+
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <BackButton />
       <h1 className="text-lg font-semibold">Pool</h1>
       {view.pool ? (
+        // The reserve's full record: the gateway did not know the pool, The Graph did.
         <PoolCard chainId={chainId} pool={view.pool} apr={view.apr} />
       ) : view.facts ? (
-        <PartialPoolCard
+        <FactsPoolCard
           chainId={chainId}
           poolId={poolId}
           facts={view.facts}
           apr={view.apr}
-          indexFailed={!!view.poolError}
-          reason={view.reason}
+          days={view.daysSource === "gateway" ? view.days : undefined}
+          historyUnavailable={feeHistoryUnavailableCopy(sourceState)}
         />
-      ) : view.poolError ? (
-        // The index was asked and did not answer, and nothing else knows this pool — a pool below
-        // the gateway's cutoff on a chain whose subgraph is red. "Failed to load pool." blamed the
-        // page; the page is fine, the source is not (task_116, same fork as task_080).
+      ) : view.poolError !== undefined || view.gatewayError !== undefined || view.reserve ? (
+        // Asked, and nothing knows this pool. "Failed to load pool." blamed the page; the page is
+        // fine, the sources are not (task_116).
         <div className="panel p-6 text-muted" data-testid="pool-index-unavailable">
-          {poolUnavailableCopy(chainId in V4_SUBGRAPH_IDS, view.reason)}
+          {poolUnavailableCopy(sourceState)}
         </div>
       ) : (
         <div className="panel p-6 text-muted">Pool not found.</div>
@@ -91,40 +97,42 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
   );
 }
 
+const ZERO_HOOKS = "0x0000000000000000000000000000000000000000";
+const fmtAmount = (x: number) => x.toLocaleString(undefined, { maximumFractionDigits: 2 });
+
 /**
- * Карточка по тому, что известно без сабграфа: пара, fee, tickSpacing, TVL и APR с гейтвея.
- *
- * Это не «ошибка пожиже», а честный ответ: на трёх сетях из пяти сабграфа нет по устройству
- * (`config/subgraphs.ts`), и другого источника у них не будет никогда. Раньше здесь показывалась
- * панель «No pool index (subgraph) for this chain.» — формально правдивая и практически бесполезная,
- * потому что данные для половины карточки всё это время лежали в гейтвее.
+ * The card from what the gateway knows — since task_189 the primary card, not a degraded one. Shows
+ * each field only when a source has it: a dash in place of a tx count reads as "zero transactions".
+ * The stat row keeps TVL and APR always (a dash there is meaningful: "no source has it").
  */
-function PartialPoolCard({
+function FactsPoolCard({
   chainId,
   poolId,
   facts,
   apr,
-  indexFailed,
-  reason,
+  days,
+  historyUnavailable,
 }: {
   chainId: number;
   poolId: Hex;
   facts: PoolFacts;
   apr?: PoolApr;
-  /** The chain's index was asked and did not answer (`poolError`), as opposed to there being none. */
-  indexFailed?: boolean;
-  /** …or it answered, and the record was refused (task_125). */
-  reason?: PoolView["reason"];
+  /** The gateway's daily history, newest first; undefined when there is none. */
+  days?: PoolDay[];
+  /** What to say in place of the day table. */
+  historyUnavailable: string;
 }) {
   const explorer = SUPPORTED_CHAINS.find((c) => c.id === chainId)?.blockExplorers?.default?.url;
-  // This card was written for chains with no index and became, through task_066, the degraded path
-  // for chains whose index is failing too. One wording for both blamed the chain for a broken source
-  // (task_080). The fork is by configuration — computed on the server already — with `poolError` as
-  // the proof when the index is configured: an index that is configured and did not answer is a
-  // temporary state, and the copy must say so instead of "this chain has no index".
-  const indexConfigured = chainId in V4_SUBGRAPH_IDS;
   const sym0 = facts.symbol0 ?? (facts.currency0 ? shortAddr(facts.currency0) : "?");
   const sym1 = facts.symbol1 ?? (facts.currency1 ? shortAddr(facts.currency1) : "?");
+  const details: { label: string; value: string }[] = [
+    ...(facts.tvlToken0 !== undefined ? [{ label: `TVL ${sym0}`, value: fmtAmount(facts.tvlToken0) }] : []),
+    ...(facts.tvlToken1 !== undefined ? [{ label: `TVL ${sym1}`, value: fmtAmount(facts.tvlToken1) }] : []),
+    ...(facts.tickSpacing !== undefined ? [{ label: "Tick spacing", value: String(facts.tickSpacing) }] : []),
+    ...(facts.txCount !== undefined ? [{ label: "Tx count", value: facts.txCount.toLocaleString() }] : []),
+    ...(facts.createdAt !== undefined ? [{ label: "Created", value: fmtDate(facts.createdAt) }] : []),
+    ...(facts.hooks !== undefined ? [{ label: "Hooks", value: facts.hooks.toLowerCase() === ZERO_HOOKS ? "none" : shortAddr(facts.hooks) }] : []),
+  ];
 
   return (
     <div className="space-y-4">
@@ -148,29 +156,27 @@ function PartialPoolCard({
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="TVL" value={facts.tvlUsd !== undefined ? fmtUsd(facts.tvlUsd) : "—"} />
-        <Stat
-          label="Fee APR"
-          value={apr ? `${apr.pct.toFixed(2)}%${aprWindowSuffix(apr.windowDays)}` : "—"}
-        />
-        <Stat label="Tick spacing" value={facts.tickSpacing !== undefined ? String(facts.tickSpacing) : "—"} />
-        <Stat
-          label="Hooks"
-          value={
-            facts.hooks === undefined
-              ? "—"
-              : facts.hooks === "0x0000000000000000000000000000000000000000"
-                ? "none"
-                : shortAddr(facts.hooks)
-          }
-        />
+        <Stat label="Fee APR" value={apr ? `${apr.pct.toFixed(2)}%${aprWindowSuffix(apr.windowDays)}` : "—"} />
+        {facts.volume24hUsd !== undefined && <Stat label="Volume 24h" value={fmtUsd(facts.volume24hUsd)} />}
+        {facts.fees24hUsd !== undefined && <Stat label="Fees 24h" value={fmtUsd(facts.fees24hUsd)} />}
       </div>
 
-      {/* Прямо сказать, чего здесь нет и почему. Пустая таблица истории читалась бы как «комиссий не
-          было», а это другое утверждение: гейтвей отдаёт только сегодняшний объём, дневных точек у
-          него нет вовсе. */}
-      <div className="panel p-4 text-sm text-muted" data-testid="fee-history-unavailable">
-        {feeHistoryUnavailableCopy(indexConfigured, !!indexFailed, reason)}
-      </div>
+      {details.length > 0 && (
+        <div className="panel grid grid-cols-2 gap-3 p-4 text-sm sm:grid-cols-3">
+          {details.map((d) => (
+            <Field key={d.label} label={d.label} value={d.value} />
+          ))}
+        </div>
+      )}
+
+      {days && days.length > 0 ? (
+        <DayTable days={days} />
+      ) : (
+        // Say what is missing and why. An empty table would read as "no fees were paid".
+        <div className="panel p-4 text-sm text-muted" data-testid="fee-history-unavailable">
+          {historyUnavailable}
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-3 text-xs">
         {explorer && facts.currency0 && (
@@ -188,21 +194,45 @@ function PartialPoolCard({
   );
 }
 
+/** Daily volume and fees, newest first. The TVL column only when the source has per-day TVL (the reserve). */
+function DayTable({ days }: { days: readonly PoolDay[] }) {
+  const withTvl = days.some((d) => d.tvlUsd !== undefined);
+  return (
+    <div className="panel overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead className="text-left text-xs text-muted">
+          <tr className="border-b border-border">
+            <th className="p-3">Date</th>
+            <th className="p-3 text-right">Volume</th>
+            <th className="p-3 text-right">Fees</th>
+            {withTvl && <th className="p-3 text-right">TVL</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {days.map((d) => (
+            <tr key={d.date} className="border-b border-border/50">
+              <td className="num p-3">{fmtDate(d.date)}</td>
+              <td className="num p-3 text-right">{fmtUsd(d.volumeUsd)}</td>
+              <td className="num p-3 text-right text-muted">{fmtUsd(d.feesUsd)}</td>
+              {withTvl && <td className="num p-3 text-right text-muted">{fmtDayTvl(d.tvlUsd)}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** The reserve's full record (The Graph) — shown only when the gateway does not know the pool. */
 function PoolCard({ chainId, pool, apr }: { chainId: number; pool: PoolStats; apr?: PoolApr }) {
   const explorer = SUPPORTED_CHAINS.find((c) => c.id === chainId)?.blockExplorers?.default?.url;
 
-  // Headline: the last COMPLETE day, the same figure resolvePoolApr serves the manager screens
-  // (task_083) — complete by the index's own clock, not by position in the array (task_121).
-  // `pool.tvlUsd` is never negative here: `fetchPool` refuses such a record (task_125), so both APRs
-  // below divide by a TVL the page is willing to print — they used to go "—" on a negative
-  // denominator without saying why, and the day rows' own TVL is not a denominator of either.
-  // It is absent when a token has no price (task_155): then the headline is the gateway's, if it has
-  // one, and "—" otherwise — never fees over the index's opinion of the TVL.
-  const feeApr = feeAprLast24h(pool.days, pool.tvlUsd, pool.indexedAt) ?? (pool.tvlUsd === undefined && apr?.source === "gateway" ? apr.pct : undefined);
-  // And the fortnight beside it, in the detail grid: one day of fees annualised is a jumpy number,
-  // and the fee-bar chart below is exactly the evidence for how jumpy this pool's is. Calendar days
-  // to the index's clock, by the helper the shelf and resolvePoolApr use (task_156).
-  const feeAprAvg = feeAprWindowAvg(pool.days, pool.tvlUsd, pool.indexedAt);
+  // Headline: the gateway's 24h figure when the gateway has one for this pool (task_189 — the same
+  // number every other screen prints), else the reserve's last COMPLETE day, by the index's own clock
+  // (task_083/121). `pool.tvlUsd` is never negative here: `fetchPool` refuses such a record (task_125);
+  // it is absent when a token has no price (task_155), and then the reserve figure is "—" — never fees
+  // over the index's opinion of the TVL.
+  const feeApr = apr?.source === "gateway" ? apr.pct : feeAprLast24h(pool.days, pool.tvlUsd, pool.indexedAt);
   // When the index is not today's, every number on this card is as old as it — say so once, above
   // the figures, instead of letting a frozen index's yesterday read as "24h".
   const indexNotice = indexAgeNotice(pool.indexedAt);
@@ -251,10 +281,6 @@ function PoolCard({ chainId, pool, apr }: { chainId: number; pool: PoolStats; ap
         <Field label={`TVL ${pool.symbol0}`} value={`${pool.tvlToken0.toLocaleString(undefined, { maximumFractionDigits: 2 })}`} />
         <Field label={`TVL ${pool.symbol1}`} value={`${pool.tvlToken1.toLocaleString(undefined, { maximumFractionDigits: 2 })}`} />
         <Field label="Price" value={`${pool.token0Price.toFixed(6)} ${pool.symbol1}/${pool.symbol0}`} />
-        <Field
-          label={`Fee APR · ${feeAprAvg?.windowDays ?? pool.days.length}d avg`}
-          value={feeAprAvg?.pct !== undefined ? `${feeAprAvg.pct.toFixed(2)}%` : "—"}
-        />
         <Field label="Current tick" value={String(pool.tick)} />
         <Field label="Tick spacing" value={String(pool.tickSpacing)} />
         <Field label="Liquidity" value={pool.liquidity.toString()} />
@@ -264,30 +290,7 @@ function PoolCard({ chainId, pool, apr }: { chainId: number; pool: PoolStats; ap
       </div>
 
       {/* Recent daily activity */}
-      {pool.days.length > 0 && (
-        <div className="panel overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="text-left text-xs text-muted">
-              <tr className="border-b border-border">
-                <th className="p-3">Date</th>
-                <th className="p-3 text-right">Volume</th>
-                <th className="p-3 text-right">Fees</th>
-                <th className="p-3 text-right">TVL</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pool.days.map((d) => (
-                <tr key={d.date} className="border-b border-border/50">
-                  <td className="num p-3">{fmtDate(d.date)}</td>
-                  <td className="num p-3 text-right">{fmtUsd(d.volumeUsd)}</td>
-                  <td className="num p-3 text-right text-muted">{fmtUsd(d.feesUsd)}</td>
-                  <td className="num p-3 text-right text-muted">{fmtDayTvl(d.tvlUsd)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+      {pool.days.length > 0 && <DayTable days={pool.days} />}
 
       {/* Links */}
       <div className="flex flex-wrap gap-3 text-xs">

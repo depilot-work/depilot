@@ -1,12 +1,13 @@
 import { V4_SUBGRAPH_IDS } from "@config/subgraphs";
 
-// Pool-discovery sources, in preference order:
-//   1. Uniswap V4 *subgraph* (The Graph) — full data incl. tickSpacing/decimals; only a few chains
-//      have a healthy analytics indexer (see config/subgraphs.ts). Needs THEGRAPH_API_KEY.
-//   2. Uniswap *explore gateway* (interface.gateway.uniswap.org, Connect-RPC) — the same source the
-//      uniswap.org "Explore › Pools" page uses. No API key, covers all mainnets, but caps at the
-//      top ~100 V4 pools/chain and omits tickSpacing (we recover it from the poolId — see
-//      src/lib/data/exploreGateway.ts). Used where no subgraph is available.
+// Pool-data sources, in preference order since task_189:
+//   1. Uniswap *explore gateway* (interface.gateway.uniswap.org) — the same source the uniswap.org
+//      "Explore › Pools" page uses. No API key, covers all mainnets. ExploreStats caps at the top
+//      ~100 pools/chain and omits tickSpacing (recovered from the poolId — see
+//      src/lib/data/exploreGateway.ts); the GraphQL `topV4Pools` and per-pool `v4Pool` queries fill in.
+//   2. Uniswap V4 *subgraph* (The Graph) — a RESERVE, asked only when the gateway has no answer and
+//      THEGRAPH_API_KEY is set (see config/subgraphs.ts). The key went unpaid on 2026-10-22; the
+//      plumbing stays so paying again just works.
 //
 // Discovery runs SERVER-SIDE (the /api/pools/[chainId] route, hourly-cached), so neither the Graph
 // key nor the gateway headers ever reach the client bundle.

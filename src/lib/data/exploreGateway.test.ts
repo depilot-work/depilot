@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Address } from "viem";
-import { fetchGatewayPoolAprs, fetchGatewayStablePools, fetchTopV4Pools, resolvePoolKeyParams } from "./exploreGateway";
+import { fetchGatewayPool, fetchGatewayPoolAprs, fetchGatewayStablePools, fetchTopV4Pools, resolvePoolKeyParams } from "./exploreGateway";
 
 // Real Unichain USDC/USDT0 V4 pool — used to verify tickSpacing is recovered from the poolId.
 const USDC = "0x078D782b760474a361dDA0AF3839290b0EF57AD6";
@@ -397,5 +397,89 @@ describe("fetchGatewayPoolAprs", () => {
   it("throws on an upstream error rather than reporting no APR anywhere", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 503 })));
     await expect(fetchGatewayPoolAprs(42161)).rejects.toThrow(/explore gateway 503/);
+  });
+});
+
+// task_189: the per-pool record that made the gateway the primary source for the pool page and the
+// fee bars. Shape recorded from the live gateway (Arbitrum ETH/USDC 500, 2026-10-22).
+describe("fetchGatewayPool", () => {
+  const ETH_USDC_ID = "0x864abca0a6202dba5b8868772308da953ff125b0f95015adbf89aaf579e903a8";
+  const ARB_USDC = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831";
+  const DAY = 86_400;
+  const T = 1_792_627_200; // 2026-10-22 00:00Z
+  const record = (over: Record<string, unknown> = {}) => ({
+    data: {
+      v4Pool: {
+        poolId: ETH_USDC_ID,
+        feeTier: 625,
+        tickSpacing: 10,
+        createdAtTimestamp: 1_738_198_556,
+        txCount: 5_169_365,
+        totalLiquidity: { value: 6_969_894.74 },
+        volume24h: { value: 2_461_551.22 },
+        hook: null,
+        token0: { address: null, symbol: "ETH", decimals: 18 },
+        token1: { address: ARB_USDC, symbol: "USDC", decimals: 6 },
+        token0Supply: 1256.96,
+        token1Supply: 3_919_604.89,
+        historicalVolume: Array.from({ length: 30 }, (_, i) => ({ timestamp: T - (29 - i) * DAY, value: 1_000_000 + i })),
+        ...over,
+      },
+    },
+  });
+  const stub = (body: unknown, status = 200) => {
+    const fn = vi.fn(async () => new Response(JSON.stringify(body), { status }));
+    vi.stubGlobal("fetch", fn);
+    return fn;
+  };
+
+  it("reads the pool, verifies the PoolKey fee behind the effective one, and keeps 14 days newest first", async () => {
+    const fn = stub(record());
+    const p = await fetchGatewayPool(42161, ETH_USDC_ID.toUpperCase().replace("0X", "0x"));
+    expect(p).toMatchObject({
+      poolId: ETH_USDC_ID,
+      currency0: "0x0000000000000000000000000000000000000000",
+      symbol0: "ETH",
+      decimals0: 18,
+      feeTier: 625,
+      fee: 500, // 625 is the effective fee; the poolId reproduces 500/10
+      tickSpacing: 10,
+      hooks: "0x0000000000000000000000000000000000000000",
+      txCount: 5_169_365,
+      createdAt: 1_738_198_556,
+      tvlToken0: 1256.96,
+    });
+    expect(p!.aprPct).toBeCloseTo(((2_461_551.22 * 0.000625) / 6_969_894.74) * 365 * 100, 9);
+    expect(p!.days).toHaveLength(14);
+    expect(p!.days[0]).toEqual({ date: T, volumeUsd: 1_000_029, feesUsd: 1_000_029 * 0.000625 });
+    expect(p!.days[13].date).toBe(T - 13 * DAY);
+    // One POST to the interface GraphQL, the poolId lowercased, with the gateway's headers.
+    const [url, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toContain("/v1/graphql");
+    expect(JSON.parse(String(init.body)).variables).toEqual({ chain: "ARBITRUM", poolId: ETH_USDC_ID });
+  });
+
+  it("answers null for a pool the gateway does not know — a null pool beside a GraphQL error", async () => {
+    stub({ data: { v4Pool: null }, errors: [{ message: "internal server error" }] });
+    expect(await fetchGatewayPool(42161, ETH_USDC_ID)).toBeNull();
+  });
+
+  it("answers null, without a request, off the gateway's chains or for a non-V4 id", async () => {
+    const fn = stub(record());
+    expect(await fetchGatewayPool(1301, ETH_USDC_ID)).toBeNull();
+    expect(await fetchGatewayPool(42161, "0x" + "ab".repeat(20))).toBeNull();
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("throws on a transport failure — 'did not answer' is not 'not listed'", async () => {
+    stub({}, 503);
+    await expect(fetchGatewayPool(42161, ETH_USDC_ID)).rejects.toThrow("explore gateway 503");
+  });
+
+  it("leaves the fee out when no key reproduces the poolId, rather than print the effective one", async () => {
+    stub(record({ poolId: "0x" + "12".repeat(32) }));
+    const p = await fetchGatewayPool(42161, "0x" + "12".repeat(32));
+    expect(p?.fee).toBeUndefined();
+    expect(p?.tickSpacing).toBe(10);
   });
 });

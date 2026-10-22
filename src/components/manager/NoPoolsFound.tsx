@@ -6,7 +6,7 @@ import { CHAIN_BY_ID } from "@config/chains";
 // the app is broken; naming the places we looked lets them tell the difference between "this chain
 // has no such pools yet" and "something on our side is failing".
 const PROBE_LABEL: Record<DiscoveryProbe, string> = {
-  subgraph: "the Uniswap v4 subgraph",
+  subgraph: "the backup Uniswap v4 index (The Graph)",
   explore: "Uniswap's Explore listing",
   topV4: "Uniswap's v4 pool list",
 };

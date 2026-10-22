@@ -1,4 +1,4 @@
-import { type Hex, getAddress } from "viem";
+import { type Address, type Hex, getAddress } from "viem";
 import {
   exploreStatsUrl,
   EXPLORE_HEADERS,
@@ -6,8 +6,8 @@ import {
   GATEWAY_CHAIN_ENUM,
 } from "@config/discovery";
 import { stablecoinsFor } from "@config/stablecoins";
-import { feeAprPct, isV4PoolId, looksStable, type PoolCandidate } from "./pools";
-import { ZERO_HOOKS, resolvePoolKeyParams, yieldToLoop } from "./poolKey";
+import { feeAprPct, isV4PoolId, looksStable, type PoolCandidate, type PoolDay } from "./pools";
+import { ZERO_HOOKS, resolvePoolKeyParams, verifyPoolKey, yieldToLoop } from "./poolKey";
 
 export { resolvePoolKeyParams } from "./poolKey";
 
@@ -64,8 +64,7 @@ export async function fetchGatewayPoolStats(chainId: number): Promise<GatewayPoo
 
 /// The hookless V4 pools of an ExploreStats answer as PoolCandidates — the body of
 /// {@link fetchGatewayPools}. `onlyIds` (lowercase poolIds) limits the work to those pools: key
-/// recovery is ~180 keccaks a pool and blocks the event loop for seconds on a whole chain, which the
-/// subgraph shelf's negative-TVL backfill (task_126), needing a handful of rows, must not pay.
+/// recovery is ~180 keccaks a pool and blocks the event loop for seconds on a whole chain.
 export async function gatewayCandidates(
   chainId: number,
   pools: GatewayPoolStat[],
@@ -323,4 +322,163 @@ export async function fetchTopV4Pools(
 
   out.sort((a, b) => (b.tvlUsd ?? 0) - (a.tvlUsd ?? 0));
   return opts.first ? out.slice(0, opts.first) : out;
+}
+
+/**
+ * One pool, as Uniswap's interface GraphQL describes it (task_189). The per-pool counterpart of the
+ * ExploreStats map: the same host, the same headers, no key — and, unlike ExploreStats, it answers for
+ * ANY V4 pool, not only the chain's top hundred across versions, and it carries the pool's own
+ * tickSpacing, age, transaction count, token balances and its daily volume. That daily volume is what
+ * turned the 14-day fee bars from a Graph-only feature into a gateway one: until 2026-10-22 the
+ * subgraph was the only per-day source the app knew of, and the Graph key stopped being paid for.
+ *
+ * Every number is the gateway's own. `feeTier` is the gateway's EFFECTIVE fee (3499 for a 3000/60
+ * pool, as in ExploreStats), so `fee` is the PoolKey fee verified against the poolId, or absent when
+ * no key reproduces it — the page prints nothing sooner than "0.3499 %" (task_122).
+ */
+export type GatewayPoolDetail = {
+  poolId: Hex;
+  currency0: Address;
+  currency1: Address;
+  symbol0?: string;
+  symbol1?: string;
+  decimals0?: number;
+  decimals1?: number;
+  /** The gateway's reported (effective) fee, in hundredths of a bip — what its fee estimates use. */
+  feeTier?: number;
+  /** The PoolKey fee, verified against the poolId; undefined when nothing reproduces it. */
+  fee?: number;
+  tickSpacing?: number;
+  hooks: Address;
+  tvlUsd?: number;
+  /** Token amounts in the pool, in whole tokens (`token0Supply` / `token1Supply`). */
+  tvlToken0?: number;
+  tvlToken1?: number;
+  /** Rolling 24-hour volume (USD). */
+  volume24hUsd?: number;
+  /** Fee APR (%) over that 24 hours — the same formula as the ExploreStats map and the shelf. */
+  aprPct?: number;
+  txCount?: number;
+  /** When the pool was initialised (unix seconds). */
+  createdAt?: number;
+  /** Daily volume and fees, newest first, up to {@link GATEWAY_HISTORY_DAYS}; today's is still filling. */
+  days: PoolDay[];
+};
+
+/** How many daily rows the gateway history keeps — the fee-bar panel's fortnight. */
+export const GATEWAY_HISTORY_DAYS = 14;
+/** Per-pool budget. The query is small (one pool, thirty buckets); a gateway that hangs must not hold a page. */
+export const GATEWAY_POOL_TIMEOUT_MS = 5_000;
+
+const V4_POOL_QUERY =
+  "query V4Pool($chain: Chain!, $poolId: String!) { v4Pool(chain: $chain, poolId: $poolId) { " +
+  "poolId feeTier tickSpacing createdAtTimestamp txCount totalLiquidity { value } " +
+  "volume24h: cumulativeVolume(duration: DAY) { value } hook { address } " +
+  "token0 { address symbol decimals } token1 { address symbol decimals } token0Supply token1Supply " +
+  // MONTH is the duration whose buckets are calendar days (00:00 UTC); WEEK answers in six-hour ones.
+  "historicalVolume(duration: MONTH) { timestamp value } } }";
+
+type V4PoolGql = {
+  poolId?: string;
+  feeTier?: number;
+  tickSpacing?: number;
+  createdAtTimestamp?: number;
+  txCount?: number;
+  totalLiquidity?: { value?: number } | null;
+  volume24h?: { value?: number } | null;
+  hook?: { address?: string | null } | null;
+  token0?: V4GqlToken | null;
+  token1?: V4GqlToken | null;
+  token0Supply?: number;
+  token1Supply?: number;
+  historicalVolume?: { timestamp?: number; value?: number }[] | null;
+};
+
+const finite = (x: unknown): number | undefined => (typeof x === "number" && Number.isFinite(x) ? x : undefined);
+
+/**
+ * One pool from the gateway, or null when the gateway does not know it — the chain is not served, the
+ * pool is not V4, or the gateway answers `v4Pool: null` (an unknown id comes back as a GraphQL
+ * "internal server error" beside a null pool, so null-with-errors is "not listed", not an outage).
+ * Throws on a transport failure — an HTTP error or the {@link GATEWAY_POOL_TIMEOUT_MS} budget — which
+ * the callers report as the gateway not answering, a different sentence from "not listed".
+ */
+export async function fetchGatewayPool(chainId: number, poolId: string): Promise<GatewayPoolDetail | null> {
+  const chain = GATEWAY_CHAIN_ENUM[chainId];
+  if (!chain || !isV4PoolId(poolId)) return null;
+  const res = await fetch(EXPLORE_GRAPHQL, {
+    method: "POST",
+    headers: { ...EXPLORE_HEADERS, "content-type": "application/json" },
+    body: JSON.stringify({ query: V4_POOL_QUERY, variables: { chain, poolId: poolId.toLowerCase() } }),
+    signal: AbortSignal.timeout(GATEWAY_POOL_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`explore gateway ${res.status}`);
+  const json = (await res.json()) as { data?: { v4Pool?: V4PoolGql | null } };
+  const p = json.data?.v4Pool;
+  if (!p || typeof p.poolId !== "string" || p.poolId.toLowerCase() !== poolId.toLowerCase()) return null;
+  return gatewayPoolDetail(p);
+}
+
+function gatewayPoolDetail(p: V4PoolGql): GatewayPoolDetail | null {
+  const t0 = p.token0 ?? {};
+  const t1 = p.token1 ?? {};
+  let c0: Address;
+  let c1: Address;
+  try {
+    c0 = getAddress(addrOf(t0));
+    c1 = getAddress(addrOf(t1));
+  } catch {
+    return null; // a malformed token address: nothing on this record can be trusted to a key
+  }
+  // The gateway already answers in PoolKey order; swap defensively, as the list readers do.
+  let s0 = t0.symbol;
+  let s1 = t1.symbol;
+  let d0 = finite(t0.decimals) ?? (c0 === NATIVE ? 18 : undefined);
+  let d1 = finite(t1.decimals) ?? (c1 === NATIVE ? 18 : undefined);
+  let a0 = finite(p.token0Supply);
+  let a1 = finite(p.token1Supply);
+  if (BigInt(c0) > BigInt(c1)) {
+    [c0, c1] = [c1, c0];
+    [s0, s1] = [s1, s0];
+    [d0, d1] = [d1, d0];
+    [a0, a1] = [a1, a0];
+  }
+  const poolId = (p.poolId as string).toLowerCase() as Hex;
+  const hooks = (p.hook?.address && p.hook.address.trim() !== "" ? getAddress(p.hook.address) : ZERO_HOOKS) as Address;
+  const feeTier = finite(p.feeTier);
+  const tickSpacing = finite(p.tickSpacing);
+  // The reported pair first (one hash), the hookless recovery second — verifyPoolKey's own order.
+  const key =
+    feeTier !== undefined && tickSpacing !== undefined
+      ? verifyPoolKey(poolId, c0, c1, Math.round(feeTier), Math.round(tickSpacing), hooks)
+      : null;
+  const tvlUsd = finite(p.totalLiquidity?.value);
+  const volume24hUsd = finite(p.volume24h?.value);
+  const rate = (feeTier ?? 0) / 1e6;
+  const days: PoolDay[] = (p.historicalVolume ?? [])
+    .filter((d) => finite(d.timestamp) !== undefined && finite(d.value) !== undefined)
+    .map((d) => ({ date: d.timestamp as number, volumeUsd: d.value as number, feesUsd: (d.value as number) * rate }))
+    .sort((a, b) => b.date - a.date)
+    .slice(0, GATEWAY_HISTORY_DAYS);
+  return {
+    poolId,
+    currency0: c0,
+    currency1: c1,
+    symbol0: s0,
+    symbol1: s1,
+    decimals0: d0,
+    decimals1: d1,
+    feeTier,
+    fee: key?.fee,
+    tickSpacing: key?.tickSpacing ?? tickSpacing,
+    hooks,
+    tvlUsd,
+    tvlToken0: a0,
+    tvlToken1: a1,
+    volume24hUsd,
+    aprPct: volume24hUsd === undefined ? undefined : feeAprPct(volume24hUsd * rate, tvlUsd),
+    txCount: finite(p.txCount),
+    createdAt: finite(p.createdAtTimestamp),
+    days,
+  };
 }

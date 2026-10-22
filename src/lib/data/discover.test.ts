@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { carryBackfill, discoverPools, MAX_LP_FEE } from "./discover";
-import type { PoolCandidate } from "./pools";
+import { discoverPools, MAX_LP_FEE } from "./discover";
 import { poolIdOf } from "@/lib/planner/allocate";
 
 // The price map discovery values subgraph rows with (task_126) — /api/prices' cache in production,
@@ -124,49 +123,78 @@ const SUBGRAPH_POOLS = {
   },
 };
 
-describe("discoverPools with a configured subgraph (Base)", () => {
+describe("discoverPools with the subgraph in reserve (task_189)", () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  it("prefers the subgraph and does not fall through to the gateway when it answers", async () => {
+  it("never asks the subgraph when the gateway answers, even with a key configured", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "test-key");
-    prices.map = { [USDC.toLowerCase()]: 1, [USDT0.toLowerCase()]: 1 };
-    const fetchMock = vi.fn(async (url: string | URL) =>
-      String(url).includes("gateway.thegraph.com")
-        ? new Response(JSON.stringify(SUBGRAPH_POOLS), { status: 200 })
-        : new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 }),
-    );
+    const fetchMock = vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u.includes("gateway.thegraph.com")) return new Response(JSON.stringify(SUBGRAPH_POOLS), { status: 200 });
+      if (u.includes("/v1/graphql")) return new Response(JSON.stringify(TOP_V4), { status: 200 });
+      return new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 });
+    });
     vi.stubGlobal("fetch", fetchMock);
-
-    const { source, pools, tried } = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
-    expect(source).toBe("subgraph");
-    expect(pools).toHaveLength(1);
-    expect(tried).toEqual(["subgraph"]);
-    expect(pools[0].tvlUsd).toBe(24_783);
-    // ExploreStats is read once for the negative-TVL backfill (task_126); the v4-native fallback never.
-    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/v1/graphql"))).toBe(false);
-  });
-
-  it("falls through to the gateway when the subgraph is unhealthy", async () => {
-    // The live Unichain behaviour: the indexer goes stale, the query throws, and the chain keeps
-    // working through the gateway — availability must not depend on one indexer's health.
-    vi.stubEnv("THEGRAPH_API_KEY", "test-key");
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string | URL) => {
-        const u = String(url);
-        if (u.includes("gateway.thegraph.com"))
-          return new Response(JSON.stringify({ errors: [{ message: "bad indexers" }] }), { status: 200 });
-        if (u.includes("/v1/graphql")) return new Response(JSON.stringify(TOP_V4), { status: 200 });
-        return new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 });
-      }),
-    );
 
     const { source, pools, tried } = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
     expect(source).toBe("gateway");
     expect(pools).toHaveLength(1);
-    expect(tried).toEqual(["subgraph", "explore", "topV4"]);
+    expect(tried).toEqual(["explore", "topV4"]);
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("thegraph"))).toBe(false);
   });
-})
+
+  it("asks the subgraph only when both gateway surfaces come back empty", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "test-key");
+    prices.map = { [USDC.toLowerCase()]: 1, [USDT0.toLowerCase()]: 1 };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) => {
+        const u = String(url);
+        if (u.includes("gateway.thegraph.com")) return new Response(JSON.stringify(SUBGRAPH_POOLS), { status: 200 });
+        if (u.includes("/v1/graphql")) return new Response(JSON.stringify({ data: { topV4Pools: null } }), { status: 200 });
+        return new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 });
+      }),
+    );
+    const { source, pools, tried } = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
+    expect(source).toBe("subgraph");
+    expect(pools[0].tvlUsd).toBe(24_783);
+    expect(tried).toEqual(["explore", "topV4", "subgraph"]);
+  });
+
+  it("does not ask the subgraph without a key", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "");
+    const fetchMock = vi.fn(async (url: string | URL) =>
+      String(url).includes("/v1/graphql")
+        ? new Response(JSON.stringify({ data: { topV4Pools: null } }), { status: 200 })
+        : new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { source, pools, tried } = await discoverPools(8453, { stableOnly: true });
+    expect([source, pools, tried]).toEqual(["gateway", [], ["explore", "topV4"]]);
+    expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("thegraph"))).toBe(false);
+  });
+
+  it("serves the reserve when ExploreStats fails, and throws the GATEWAY's error when the reserve fails too", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "test-key");
+    prices.map = { [USDC.toLowerCase()]: 1, [USDT0.toLowerCase()]: 1 };
+    let graph: object = SUBGRAPH_POOLS;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) => {
+        const u = String(url);
+        if (u.includes("gateway.thegraph.com")) return new Response(JSON.stringify(graph), { status: 200 });
+        if (u.includes("/v1/graphql")) return new Response(JSON.stringify({ data: { topV4Pools: null } }), { status: 200 });
+        return new Response("", { status: 503 });
+      }),
+    );
+    const r = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
+    expect(r.source).toBe("subgraph");
+    expect(r.probes[0]).toMatchObject({ source: "explore", outcome: "error", detail: "explore gateway 503" });
+
+    graph = { errors: [{ message: "auth error: payment required for subsequent requests for this API key" }] };
+    await expect(discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 })).rejects.toThrow("explore gateway 503");
+  });
+});
 
 describe("discoverPools drops fee traps (task_119)", () => {
   // Real Base subgraph rows (2026-09-19): USDe/USDC at 840000 (84 %) with a 748 % "APR", and the
@@ -253,13 +281,13 @@ describe("discoverPools names how each source answered (task_120)", () => {
     const r = await discoverPools(8453, { stableOnly: true });
     expect(r.source).toBe("gateway");
     expect(r.pools).toEqual([]);
-    // The wire field keeps its shape…
-    expect(r.tried).toEqual(["subgraph", "explore", "topV4"]);
+    // The wire field keeps its shape — the gateway first since task_189…
+    expect(r.tried).toEqual(["explore", "topV4", "subgraph"]);
     // …and the log field says what happened at each stop.
     expect(r.probes.map(({ ms, ...p }) => p)).toEqual([
-      { source: "subgraph", outcome: "error", detail: "TimeoutError" },
       { source: "explore", outcome: "empty" },
       { source: "topV4", outcome: "empty" },
+      { source: "subgraph", outcome: "error", detail: "TimeoutError" },
     ]);
     expect(r.probes.every((p) => Number.isInteger(p.ms) && p.ms >= 0)).toBe(true);
   });
@@ -272,16 +300,15 @@ describe("discoverPools names how each source answered (task_120)", () => {
       vi.fn(async (url: string | URL) => {
         const u = String(url);
         if (u.includes("gateway.thegraph.com")) return new Response(JSON.stringify({ errors: [{ message: long }] }), { status: 200 });
-        if (u.includes("/v1/graphql")) return new Response(JSON.stringify(TOP_V4), { status: 200 });
+        if (u.includes("/v1/graphql")) return new Response(JSON.stringify({ data: { topV4Pools: null } }), { status: 200 });
         return new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 });
       }),
     );
     const r = await discoverPools(8453, { stableOnly: true });
     expect(r.source).toBe("gateway");
-    expect(r.probes[0]).toMatchObject({ source: "subgraph", outcome: "error" });
-    expect(r.probes[0].detail!.startsWith("bad indexers: {0xabc")).toBe(true);
-    expect(r.probes[0].detail!.length).toBeLessThanOrEqual(120);
-    expect(r.probes[2]).toMatchObject({ source: "topV4", outcome: "ok" });
+    expect(r.probes[2]).toMatchObject({ source: "subgraph", outcome: "error" });
+    expect(r.probes[2].detail!.startsWith("bad indexers: {0xabc")).toBe(true);
+    expect(r.probes[2].detail!.length).toBeLessThanOrEqual(120);
   });
 });
 
@@ -290,12 +317,9 @@ describe("discoverPools values the subgraph shelf itself (task_126)", () => {
   const WETH = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
   const LINK = "0x514910771af9ca656af840dff83e8264ecf986ca";
   const USDC1 = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
-  const USDT1 = "0xdac17f958d2ee523a2206206994597c13d831ec7";
-  const USDS = "0xdc035d45d973e3ec169d2276ddab16f1e407384f";
   // A token per trap / artefact, address-sorted above USDC so USDC stays token0.
   const junk = (i: number) => `0xf${i.toString(16).padStart(39, "0")}`;
   const ETH_LINK = poolIdOf({ currency0: ZERO, currency1: LINK, fee: 3000, tickSpacing: 60, hooks: ZERO });
-  const USDT_USDS = poolIdOf({ currency0: USDT1, currency1: USDS, fee: 5, tickSpacing: 1, hooks: ZERO });
 
   type Row = { id: string; feeTier: string; tickSpacing: string; hooks: string; totalValueLockedUSD: string; totalValueLockedToken0: string; totalValueLockedToken1: string; token0: object; token1: object };
   const row = (c0: string, s0: string, c1: string, s1: string, fee: number, spacing: number, usd: number, a0: number, a1: number): Row => ({
@@ -336,7 +360,6 @@ describe("discoverPools values the subgraph shelf itself (task_126)", () => {
       return { data: { pools: window } };
     };
   }
-  const exploreStats = (pools: object[]) => ({ stats: { poolStats: pools } });
   function stubFetch(rows: Row[], explore: object = EXPLORE_NO_V4) {
     const answer = subgraph(rows);
     const fn = vi.fn(async (url: string | URL, init?: RequestInit) =>
@@ -372,43 +395,7 @@ describe("discoverPools values the subgraph shelf itself (task_126)", () => {
     warn.mockRestore();
   });
 
-  it("puts a negative-balance pool the gateway knows back on the shelf, with the gateway's TVL", async () => {
-    // USDT/USDS 5 on Ethereum: −51.5T USDT in the index, $50.2M on the gateway. The index orders it
-    // last, so it is not in the window at all: it is found by asking about the gateway's pools by id.
-    vi.stubEnv("THEGRAPH_API_KEY", "k");
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    prices.map = { [USDT1]: 1, [USDS]: 1, [USDC1]: 1 };
-    const USDC_USDT = row(USDC1, "USDC", USDT1, "USDT", 100, 1, 3_000_000, 1_500_000, 1_500_000);
-    const NEG = row(USDT1, "USDT", USDS, "USDS", 5, 1, -51535231691181.54, -51535292681436.4, 61041151.33);
-    const gatewayRow = {
-      id: USDT_USDS,
-      protocolVersion: "V4",
-      feeTier: 5,
-      totalLiquidity: { value: 50_200_000 },
-      volume1Day: { value: 1_000_000 },
-      token0: { address: USDT1, symbol: "USDT", decimals: 6, price: { value: 1 } },
-      token1: { address: USDS, symbol: "USDS", decimals: 18, price: { value: 1 } },
-    };
-    // Two hundred dust pools fill the window above it, as a thousand do on Ethereum.
-    const DUST = Array.from({ length: 200 }, (_, i) => row(USDC1, "USDC", USDT1, "USDT", 1000 + i, 1, 2, 1, 1));
-    const fn = stubFetch([USDC_USDT, ...DUST, NEG], exploreStats([gatewayRow]));
-
-    const r = await discoverPools(1, { stableOnly: true });
-    expect(r.source).toBe("subgraph");
-    expect(r.pools.map((p) => [`${p.symbol0}/${p.symbol1}`, p.tvlUsd, p.source])).toEqual([
-      ["USDT/USDS", 50_200_000, "gateway"],
-      ["USDC/USDT", 3_000_000, "subgraph"],
-    ]);
-    expect(r.pools[0]).toMatchObject({ fee: 5, tickSpacing: 1 });
-    // It was asked about by id — the one way a row the index orders last can be found.
-    const bodies = fn.mock.calls.filter((c) => String(c[0]).includes("thegraph")).map((c) => JSON.parse(String(c[1]?.body)).query as string);
-    expect(bodies.some((q) => q.includes(`id_in: ["${USDT_USDS}"]`) && q.includes("totalValueLockedToken0"))).toBe(true);
-    const tvl = warn.mock.calls.map((c) => JSON.parse(String(c[0]))).filter((e) => e.evt === "discovery.tvl.rejected");
-    expect(tvl).toEqual([expect.objectContaining({ reason: "negative", dropped: 0, backfilled: 1, kept: 2 })]);
-    warn.mockRestore();
-  });
-
-  it("logs a negative row in the window and goes without it when the gateway does not know it", async () => {
+  it("logs a negative row in the window and goes without it", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     prices.map = { [WETH]: 4000, [LINK]: 15, [USDC1]: 1 };
@@ -419,62 +406,8 @@ describe("discoverPools values the subgraph shelf itself (task_126)", () => {
     const r = await discoverPools(1, { stableOnly: false });
     expect(r.pools.map((p) => p.poolId)).toEqual([ETH_LINK]);
     const tvl = warn.mock.calls.map((c) => JSON.parse(String(c[0]))).filter((e) => e.evt === "discovery.tvl.rejected");
-    expect(tvl).toEqual([expect.objectContaining({ reason: "negative", dropped: 1, backfilled: 0, pools: [`ETH/USDC ${ETH_USDC.id}`] })]);
+    expect(tvl).toEqual([expect.objectContaining({ reason: "negative", dropped: 1, pools: [`ETH/USDC ${ETH_USDC.id}`] })]);
     warn.mockRestore();
   });
 
-  it("keeps the shelf when the backfill fails, and says so", async () => {
-    vi.stubEnv("THEGRAPH_API_KEY", "k");
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    prices.map = { [WETH]: 4000, [LINK]: 15 };
-    const answer = subgraph([REAL]);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string | URL, init?: RequestInit) =>
-        String(url).includes("gateway.thegraph.com")
-          ? new Response(JSON.stringify(answer(String(init?.body))), { status: 200 })
-          : new Response("", { status: 502 }),
-      ),
-    );
-    const r = await discoverPools(1, { stableOnly: false });
-    expect(r.source).toBe("subgraph");
-    expect(r.pools.map((p) => p.poolId)).toEqual([ETH_LINK]);
-    const failed = warn.mock.calls.map((c) => JSON.parse(String(c[0]))).filter((e) => e.evt === "discovery.tvl.backfill.failed");
-    expect(failed).toEqual([expect.objectContaining({ chainId: 1, reason: "explore gateway 502" })]);
-    // …and hands the reason to the route, which carries last cycle's backfilled rows over (task_157).
-    expect(r.backfillFailed).toBe("explore gateway 502");
-    warn.mockRestore();
-  });
-});
-
-describe("carryBackfill (task_157)", () => {
-  const row = (id: string, tvlUsd: number, source: "subgraph" | "gateway"): PoolCandidate =>
-    ({ poolId: id as `0x${string}`, currency0: USDC, currency1: USDT0, fee: 100, tickSpacing: 1, hooks: USDC, tvlUsd, source }) as PoolCandidate;
-  const sub2 = [row("0x01", 100e6, "subgraph"), row("0x02", 2_783, "subgraph")];
-  const gw = [row("0x10", 50e6, "gateway"), row("0x11", 6.7e6, "gateway"), row("0x12", 4e6, "gateway")];
-
-  it("puts the last subgraph snapshot's gateway rows back, by TVL", () => {
-    const r = carryBackfill(sub2, { source: "subgraph", pools: [...sub2, ...gw] });
-    expect(r.carried).toBe(3);
-    expect(r.pools.map((p) => p.poolId)).toEqual(["0x01", "0x10", "0x11", "0x12", "0x02"]);
-  });
-
-  it("does not duplicate a pool the shelf already holds, nor carry the old subgraph rows", () => {
-    const shelf = [...sub2, row("0x10", 49e6, "subgraph")];
-    const r = carryBackfill(shelf, { source: "subgraph", pools: [row("0x03", 1e6, "subgraph"), ...gw] });
-    expect(r.carried).toBe(2);
-    expect(r.pools.filter((p) => p.poolId === "0x10")).toHaveLength(1);
-    expect(r.pools.some((p) => p.poolId === "0x03")).toBe(false);
-  });
-
-  it("carries nothing without a snapshot, or from a whole gateway-fallback shelf", () => {
-    expect(carryBackfill(sub2, undefined)).toEqual({ pools: sub2, carried: 0 });
-    expect(carryBackfill(sub2, { source: "gateway", pools: gw })).toEqual({ pools: sub2, carried: 0 });
-  });
-
-  it("holds the shelf to `first`", () => {
-    const r = carryBackfill(sub2, { source: "subgraph", pools: gw }, 3);
-    expect(r.pools).toHaveLength(3);
-    expect(r.carried).toBe(2);
-  });
 });

@@ -297,9 +297,8 @@ describe("fetchHooklessPools", () => {
     // cannot show one pool as "14d" on one screen and "24h" on another.
     expect(out[0].aprWindowDays).toBe(1);
     expect(out[0].aprPct).toBeCloseTo(3.65, 6); // 100/1e6 * 365 * 100
-    // The smoothed figure survives with the real day count behind it — 7 returned, not the 14 asked.
-    expect(out[0].aprAvgWindowDays).toBe(7);
-    expect(out[0].aprAvgPct).toBeCloseTo(3.65, 6);
+    // No smoothed 14-day figure beside it since task_189.
+    expect(out[0]).not.toHaveProperty("aprAvgPct");
   });
 
   it("leaves both the APR and its window undefined when the pool has no daily data", async () => {

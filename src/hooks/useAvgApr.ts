@@ -26,7 +26,7 @@ export function useAvgApr(
   chainId: number,
   get: MetaGet,
   price?: PriceGet,
-): { pct: number; windowDays: number; avgPct?: number; avgWindowDays?: number } | undefined {
+): { pct: number; windowDays: number } | undefined {
   // Unique poolIds (original case for the fetch), de-duped by lowercase inside the hook.
   const poolIds = useMemo(() => (positions ?? []).map((p) => poolIdOf(p.key)), [positions]);
   const aprs = usePoolAprs(chainId, poolIds);
@@ -41,12 +41,6 @@ export function useAvgApr(
 
     let weighted = 0;
     let totalWeight = 0;
-    // The 14-day mean, weighted the same way. Weighted separately from the headline because a pool
-    // served by the gateway has no smoothed figure at all, and folding a missing one in as zero
-    // would drag the average down with a number nobody measured.
-    let weightedAvg = 0;
-    let avgWeight = 0;
-    let avgWindowDays = 0;
     // The narrowest window in the mix, so the label can never claim more days than the shakiest
     // input actually had. In practice one chain means one source and they are all equal.
     let windowDays = 0;
@@ -57,20 +51,9 @@ export function useAvgApr(
       if (w <= 0) continue;
       weighted += apr.pct * w;
       totalWeight += w;
-      if (apr.avgPct !== undefined) {
-        weightedAvg += apr.avgPct * w;
-        avgWeight += w;
-        avgWindowDays = avgWindowDays === 0 ? (apr.avgWindowDays ?? 0) : Math.min(avgWindowDays, apr.avgWindowDays ?? 0);
-      }
       windowDays = windowDays === 0 ? apr.windowDays : Math.min(windowDays, apr.windowDays);
     }
     if (totalWeight <= 0) return undefined;
-    return {
-      pct: weighted / totalWeight,
-      windowDays,
-      // Only when EVERY weighted position had one: a mean over some of the money is not the mean.
-      avgPct: avgWeight > 0 && avgWeight === totalWeight ? weightedAvg / avgWeight : undefined,
-      avgWindowDays: avgWeight > 0 && avgWeight === totalWeight ? avgWindowDays : undefined,
-    };
+    return { pct: weighted / totalWeight, windowDays };
   }, [positions, aprs, get, price]);
 }

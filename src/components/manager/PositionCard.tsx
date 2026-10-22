@@ -69,11 +69,10 @@ export function PositionCard({
   const t1 = get(p.key.currency1);
   const ok = inRange(p);
   const poolId = useMemo(() => poolIdOf(p.key), [p.key]);
-  // `hasFeeHistory`/`isPending`/`isError` were already on the hook and ignored; the fees panel needs
-  // all three to tell "no analytics on this chain" apart from "loading" and from "pool not indexed".
-  // `hasFeeHistory` is the subgraph-only flag and stays that way — the wider `hasApr` must not reach
-  // the fees panel, or Arbitrum's honest "not indexed here" turns into a blank chart.
-  const { pool, apr, isPending, isError, hasFeeHistory } = usePool(chainId, poolId);
+  // The fees panel needs every one of these to tell "no analytics on this chain" from "loading", from
+  // "the source did not answer" and from "this pool is not listed" — and, since task_189, to say when
+  // the backup index (The Graph) is off rather than suggest waiting.
+  const { apr, days, isPending, isError, hasSource, gatewayFailed, reserve } = usePool(chainId, poolId);
 
   // Real USD when the pricing service knows the token. Without a price lookup at all (the stable
   // screens), the legacy $1-par model. With a lookup that does not know the token: `undefined` —
@@ -94,7 +93,7 @@ export function PositionCard({
   const totalUsd = usd0 + usd1;
   const feesUsd = (usd(p.fees0, p.key.currency0, t0.decimals) ?? 0) + (usd(p.fees1, p.key.currency1, t1.decimals) ?? 0);
 
-  const feesState = feesPanelState({ hasSource: hasFeeHistory, isPending, isError, days: pool?.days, poolResolved: !isPending && !isError });
+  const feesState = feesPanelState({ hasSource, isPending, isError, days, poolResolved: !isPending && !isError, gatewayFailed, reserve });
 
   // Human price (token1 per token0) accounting for decimals; tick→price.
   // Bind the decimals as primitives, not via t0/t1 inside the closure: a closure capturing the meta
@@ -264,13 +263,13 @@ export function PositionCard({
             </div>
             {/* The window rides along with the figure (fmtAprWindow → "4.11% APR · 24h"). Since
                 task_083 the headline is one day on every source, so the suffix no longer separates
-                two meanings — it states the one they now share, and the fortnight (where the source
-                has one) sits in the tooltip rather than competing for this line. */}
+                two meanings — it states the one they now share. The fortnight is the fee-bar chart
+                below, not a second percentage (task_189 removed the 14-day average). */}
             <div
               className={`num mt-1 cursor-help text-[12px] leading-none ${apr ? "text-accent" : "text-tx3"}`}
               title={
                 apr
-                  ? `Fee APR of the pool: its fees over the last ${apr.windowDays === 1 ? "24 hours" : `${apr.windowDays} days`}, over its total value locked, annualized.${apr.avgPct !== undefined ? ` Averaged over ${apr.avgWindowDays} days it is ${apr.avgPct.toFixed(2)}% — one day moves several-fold on a single large swap, so read them together.` : ""} It describes the pool, not this position — a position outside its range earns nothing while this number stays positive.`
+                  ? `Fee APR of the pool: its fees over the last ${apr.windowDays === 1 ? "24 hours" : `${apr.windowDays} days`}, over its total value locked, annualized. One day moves several-fold on a single large swap — the daily fee bars below show how jumpy this pool is. It describes the pool, not this position — a position outside its range earns nothing while this number stays positive.`
                   : "Fee APR needs pool analytics — no source has data for this pool"
               }
             >

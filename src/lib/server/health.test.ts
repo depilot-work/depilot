@@ -8,6 +8,7 @@ import {
   probeChain,
   probeDiscovery,
   probeSubgraph,
+  probeSubgraphSource,
   SUBGRAPH_MAX_LAG_SECONDS,
   pricesChainIds,
   probedChainIds,
@@ -294,15 +295,36 @@ describe("probeChain", () => {
 describe("probeSubgraph", () => {
   const PROBED = subgraphChainIds()[0];
 
-  it("fails loudly when the key never reached the container (the task_056 state)", async () => {
-    const out = await probeSubgraph(PROBED, { env: {} });
+  it("judges a missing key as the source being unusable (the task_056 state)", async () => {
+    const out = await probeSubgraphSource(PROBED, { env: {} });
     expect(out).toMatchObject({ ok: false, detail: "THEGRAPH_API_KEY not set" });
   });
 
-  it("is not critical — discovery outlives a dead subgraph, so this must not page", async () => {
-    const out = await probeSubgraph(PROBED, { env: {} });
-    expect(out.critical).toBe(false);
-    expect(out.name).toBe(`subgraph:${PROBED}`);
+  // task_189: the subgraph is a reserve. The reported check is green whatever the source does, and
+  // says in `detail` which of three states the reserve is in.
+  it("reports the reserve green, non-critical, with its state in the detail", async () => {
+    expect(await probeSubgraph(PROBED, { env: {} })).toMatchObject({
+      name: `subgraph:${PROBED}`,
+      ok: true,
+      critical: false,
+      reserve: true,
+      detail: "reserve, off: THEGRAPH_API_KEY not set",
+    });
+    const refused = vi.fn(async () => jsonResponse({ errors: [{ message: "auth error: payment required for subsequent requests for this API key" }] }));
+    expect(await probeSubgraph(PROBED, { fetchImpl: refused as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" } })).toMatchObject({
+      ok: true,
+      detail: "reserve, off: gateway: auth error: payment required for subsequent requests for this API key",
+    });
+    const broken = vi.fn(async () => jsonResponse({}, 429));
+    expect(await probeSubgraph(PROBED, { fetchImpl: broken as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" } })).toMatchObject({
+      ok: true,
+      detail: "reserve, failing: gateway HTTP 429",
+    });
+    const live = vi.fn(async () => jsonResponse({ data: { _meta: { block: { number: 42 } } } }));
+    expect(await probeSubgraph(PROBED, { fetchImpl: live as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" } })).toMatchObject({
+      ok: true,
+      detail: "reserve: indexed to block 42",
+    });
   });
 
   it("probes every configured subgraph, not just the primary chain", () => {
@@ -316,7 +338,7 @@ describe("probeSubgraph", () => {
       requested = String(url);
       return jsonResponse({ data: { _meta: { block: { number: 42 } } } });
     });
-    const out = await probeSubgraph(PROBED, {
+    const out = await probeSubgraphSource(PROBED, {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       env: { THEGRAPH_API_KEY: "deadbeef" },
     });
@@ -344,7 +366,7 @@ describe("probeSubgraph", () => {
         ],
       }),
     );
-    const out = await probeSubgraph(PROBED, {
+    const out = await probeSubgraphSource(PROBED, {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       env: { THEGRAPH_API_KEY: "deadbeef" },
     });
@@ -360,7 +382,7 @@ describe("probeSubgraph", () => {
       sent = String(init?.body ?? "");
       return jsonResponse({ data: { _meta: { block: { number: 42 } }, pools: [] } });
     });
-    await probeSubgraph(PROBED, {
+    await probeSubgraphSource(PROBED, {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       env: { THEGRAPH_API_KEY: "deadbeef" },
     });
@@ -388,7 +410,7 @@ describe("probeSubgraph", () => {
       return never(init);
     });
     const started = Date.now();
-    const out = await probeSubgraph(PROBED, {
+    const out = await probeSubgraphSource(PROBED, {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       env: { THEGRAPH_API_KEY: "deadbeef" },
       timeoutMs: 4_000,
@@ -402,7 +424,7 @@ describe("probeSubgraph", () => {
     const fetchImpl = byQuery({ data: { _meta: { hasIndexingErrors: true, block: { number: 9 } } } }, async () =>
       jsonResponse({ data: { _meta: { block: { number: 9 } }, pools: [] } }),
     );
-    const out = await probeSubgraph(PROBED, {
+    const out = await probeSubgraphSource(PROBED, {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       env: { THEGRAPH_API_KEY: "deadbeef" },
     });
@@ -411,7 +433,7 @@ describe("probeSubgraph", () => {
 
   it("stays green on an empty subgraph: no pools is a state of the data, not a failure of the source", async () => {
     const fetchImpl = vi.fn(async () => jsonResponse({ data: { _meta: { block: { number: 7 } }, pools: [] } }));
-    const out = await probeSubgraph(PROBED, {
+    const out = await probeSubgraphSource(PROBED, {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       env: { THEGRAPH_API_KEY: "deadbeef" },
     });
@@ -424,7 +446,7 @@ describe("probeSubgraph", () => {
       "bad indexers: {0x3b9ba748691f135b71582dc3292e5e3ed7e13341: Unavailable(no status: indexer not available), " +
       "0xf92f430dd8567b0d466358c79594ab58d919a6d4: BadResponse(no attestation: indexing_error)}";
     const fetchImpl = vi.fn(async () => jsonResponse({ errors: [{ message }] }));
-    const out = await probeSubgraph(PROBED, {
+    const out = await probeSubgraphSource(PROBED, {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       env: { THEGRAPH_API_KEY: "deadbeef" },
     });
@@ -435,7 +457,7 @@ describe("probeSubgraph", () => {
 
   it("still says something when the body has neither data nor a usable error", async () => {
     const fetchImpl = vi.fn(async () => jsonResponse({}));
-    const out = await probeSubgraph(PROBED, {
+    const out = await probeSubgraphSource(PROBED, {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       env: { THEGRAPH_API_KEY: "deadbeef" },
     });
@@ -444,7 +466,7 @@ describe("probeSubgraph", () => {
 
   it("reports a gateway HTTP failure", async () => {
     const fetchImpl = vi.fn(async () => jsonResponse({}, 429));
-    const out = await probeSubgraph(PROBED, {
+    const out = await probeSubgraphSource(PROBED, {
       fetchImpl: fetchImpl as unknown as typeof fetch,
       env: { THEGRAPH_API_KEY: "deadbeef" },
     });
@@ -585,12 +607,15 @@ describe("healthReport", () => {
 
   // The whole point of task_061: these two states used to be indistinguishable, and only one of them
   // is worth waking someone for.
-  it("stays ok when a subgraph dies but discovery still answers — and still names it", async () => {
+  // task_189: the subgraphs are a reserve. A dead one is the expected state (the key is unpaid), so it
+  // stays out of `failed` — the list the synthetic checker alarms on — and says its state in `detail`.
+  it("keeps a dead subgraph out of `failed` — it is a reserve — and still says how it is", async () => {
     const report = await run(upstream({ subgraph: true }), healthyEnv);
 
     expect(report.status).toBe("ok");
-    expect(report.failed).toEqual(["subgraph:1", "subgraph:130", "subgraph:8453", "subgraph:42161"]);
-    expect(report.checks.find((c) => c.name === "subgraph:130")?.detail).toContain("indexing_error");
+    expect(report.failed).toEqual([]);
+    expect(report.checks.find((c) => c.name === "subgraph:130")).toMatchObject({ ok: true, reserve: true });
+    expect(report.checks.find((c) => c.name === "subgraph:130")?.detail).toMatch(/^reserve, failing: .*indexing_error/);
   });
 
   it("degrades when discovery itself comes back empty — that is the create flow being empty", async () => {
@@ -606,10 +631,10 @@ describe("healthReport", () => {
   // name (task_060).
   describe("failed", () => {
     it("names the failing check, and survives a truncated body", async () => {
-      const report = await run(upstream({ subgraph: true }), healthyEnv);
+      const report = await run(upstream({ prices: true }), healthyEnv);
 
       // The head of the serialized body carries the answer — the property this exists for.
-      expect(JSON.stringify(report).slice(0, 60)).toContain("subgraph:130");
+      expect(JSON.stringify(report).slice(0, 60)).toContain("prices:");
     });
 
     it("is empty when everything answered", async () => {
@@ -635,7 +660,8 @@ describe("healthReport", () => {
       });
       await healthReport({ fetchImpl: dead as unknown as typeof fetch, env: {}, log: (l) => lines.push(l) });
 
-      expect(lines).toHaveLength(CHECK_COUNT);
+      // Every check but the reserve ones (task_189), which are green by construction.
+      expect(lines).toHaveLength(CHECK_COUNT - subgraphChainIds().length);
       const first = JSON.parse(lines[0]) as { evt: string; t: number; name: string; detail: string | null };
       expect(first.evt).toBe("health.probe.failed");
       expect(typeof first.t).toBe("number"); // task_077: the record carries its own time
@@ -687,7 +713,7 @@ describe("probeSubgraph — возраст индекса (task_121)", () => {
   it("краснеет, когда индекс отстал от головы больше порога, и говорит на сколько", async () => {
     // Base 2026-09-19 09:49Z → 09-20 07:35Z: индекс на одном блоке 21 ч 46 мин, проба зелёная,
     // витрины и страницы Base подают вчерашнее как «24h». ДО task_121 ЭТОТ ТЕСТ ПАДАЕТ.
-    const out = await probeSubgraph(PROBED, {
+    const out = await probeSubgraphSource(PROBED, {
       fetchImpl: at(78_615) as unknown as typeof fetch,
       env: { THEGRAPH_API_KEY: "k" },
       now,
@@ -697,10 +723,10 @@ describe("probeSubgraph — возраст индекса (task_121)", () => {
 
   it("зелёная на свежем индексе и на границе порога", async () => {
     expect(
-      await probeSubgraph(PROBED, { fetchImpl: at(10) as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" }, now }),
+      await probeSubgraphSource(PROBED, { fetchImpl: at(10) as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" }, now }),
     ).toMatchObject({ ok: true, detail: "indexed to block 51511018" });
     expect(
-      await probeSubgraph(PROBED, {
+      await probeSubgraphSource(PROBED, {
         fetchImpl: at(SUBGRAPH_MAX_LAG_SECONDS) as unknown as typeof fetch,
         env: { THEGRAPH_API_KEY: "k" },
         now,
@@ -714,7 +740,7 @@ describe("probeSubgraph — возраст индекса (task_121)", () => {
       sent = String(init?.body);
       return jsonResponse({ data: { _meta: { block: { number: 1 } }, pools: [] } });
     });
-    await probeSubgraph(PROBED, { fetchImpl: fetchImpl as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" } });
+    await probeSubgraphSource(PROBED, { fetchImpl: fetchImpl as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" } });
     expect(sent).toContain("timestamp");
   });
 });
@@ -756,7 +782,7 @@ describe("probeSubgraph — причина вместо TimeoutError (task_116)"
     const fetchImpl = vi.fn(async () => {
       throw new DOMException("aborted", "TimeoutError");
     });
-    const out = await probeSubgraph(PROBED, { fetchImpl: fetchImpl as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" }, now });
+    const out = await probeSubgraphSource(PROBED, { fetchImpl: fetchImpl as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" }, now });
     expect(out.ok).toBe(false);
     expect(out.detail).toBe("TimeoutError; last pool fetch: bad indexers: {0x2f09…: Unavailable(no status: failed to get indexing progress)}");
     resetPoolFetchFailures();
@@ -772,7 +798,7 @@ describe("probeSubgraph — причина вместо TimeoutError (task_116)"
     const fetchImpl = vi.fn(async () => {
       throw new DOMException("aborted", "TimeoutError");
     });
-    const out = await probeSubgraph(PROBED, { fetchImpl: fetchImpl as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" }, now });
+    const out = await probeSubgraphSource(PROBED, { fetchImpl: fetchImpl as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" }, now });
     expect(out).toMatchObject({ ok: false, detail: "TimeoutError" });
     resetPoolFetchFailures();
   });
@@ -783,7 +809,7 @@ describe("probeSubgraph — причина вместо TimeoutError (task_116)"
     const fetchImpl = vi.fn(async () => {
       throw new DOMException("aborted", "TimeoutError");
     });
-    const out = await probeSubgraph(PROBED, { fetchImpl: fetchImpl as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" } });
+    const out = await probeSubgraphSource(PROBED, { fetchImpl: fetchImpl as unknown as typeof fetch, env: { THEGRAPH_API_KEY: "k" } });
     expect(out).toMatchObject({ ok: false, detail: "TimeoutError" });
   });
 });

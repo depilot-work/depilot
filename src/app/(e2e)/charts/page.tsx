@@ -194,20 +194,20 @@ export default function ChartGalleryPage() {
           <FeesCase fees={[0, 0, 0, 0, 0, 0, 0]} />
         </Case>
 
-        <Case label="No analytics on this chain" note="The Arbitrum/Ethereum case: an honest sentence, not an empty plot.">
-          <PoolFeesPanel chainId={42161} poolId="0x00" state={{ kind: "no-source" }} />
+        <Case label="No analytics on this chain" note="The testnet case: Uniswap's analytics does not cover it. An honest sentence, not an empty plot.">
+          <PoolFeesPanel chainId={1301} poolId="0x00" state={{ kind: "no-source" }} />
         </Case>
 
         <Case label="Still loading" note="Distinct from every other empty state.">
           <PoolFeesPanel chainId={130} poolId="0x00" state={{ kind: "loading" }} />
         </Case>
 
-        <Case label="Pool not indexed" note="The source exists but has never seen this pool.">
-          <PoolFeesPanel chainId={130} poolId="0x00" state={{ kind: "not-indexed" }} />
+        <Case label="Pool not listed, backup off" note="Uniswap's analytics does not list the pool and The Graph (the backup, task_189) is off — the live state since 2026-10-22.">
+          <PoolFeesPanel chainId={130} poolId="0x00" state={{ kind: "not-indexed", reserve: "off" }} />
         </Case>
 
-        <Case label="Source errored" note="Observed live on Unichain: a 502 from the subgraph. Not the same claim as 'your pool is not indexed'.">
-          <PoolFeesPanel chainId={130} poolId="0x00" state={{ kind: "source-error" }} />
+        <Case label="Source errored" note="Uniswap's analytics did not answer. Not the same claim as 'your pool is not listed'.">
+          <PoolFeesPanel chainId={130} poolId="0x00" state={{ kind: "source-error", reserve: "off" }} />
         </Case>
       </Section>
     </main>

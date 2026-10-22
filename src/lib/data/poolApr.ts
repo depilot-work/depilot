@@ -1,69 +1,58 @@
-import { feeAprLast24h, feeAprWindowAvg } from "@/lib/valuation";
+import { feeAprLast24h } from "@/lib/valuation";
 import { GATEWAY_CHAINS } from "@config/discovery";
 
-// Which source answered, over how long, and — where the source has daily history — the smoothed
-// figure beside it.
+// Which source answered, over how long.
 //
-// `pct` is the headline and is always a 24-hour number (task_083): the last complete day where a V4
-// analytics subgraph serves the chain, and the gateway's own rolling 24h volume where it does not.
-// Before that the same "% APR" label meant a 14-day average on Unichain and Base and a single day on
-// Ethereum and Arbitrum, and nothing but a small suffix distinguished them.
+// `pct` is always a 24-hour number (task_083). Since task_189 it is the gateway's rolling 24h first —
+// the figure the create wizard's shelf prints for the same pool — and the subgraph's last complete
+// day only when the gateway has nothing for the pool. The subgraph is a reserve: The Graph key stopped
+// being paid for on 2026-10-22, and the app must not depend on it for anything the gateway can say.
 //
-// `avgPct` keeps the 14-day mean rather than discarding it. One day of one pool's fees, annualised,
-// moves several-fold on a single large swap — the responsive number and the stable one answer
-// different questions, and the product shows both instead of picking a side for the reader.
+// There is no smoothed 14-day figure any more (`avgPct`, task_156 — removed by task_189). It existed
+// only where the subgraph answered, so it was the one APR figure the gateway could not back, and the
+// owner's decision was one number everywhere: the 24h one.
 export type PoolApr = {
   pct: number;
   windowDays: number;
   source: "subgraph" | "gateway";
-  /**
-   * Mean over the 14 calendar days to the index's clock (task_156). Absent on the gateway, which has
-   * no per-day history at all.
-   */
-  avgPct?: number;
-  /** How many calendar days `avgPct` covers — fewer than 14 only for a pool younger than that. */
-  avgWindowDays?: number;
 };
 
-/// Fee APR for one pool, subgraph first and the explore gateway second.
+/// Fee APR for one pool: the explore gateway first, the subgraph only when the gateway has nothing.
 ///
 /// Kept out of the route handler so it is testable without Next's cache: the route supplies
 /// `loadGatewayAprs` already wrapped in `unstable_cache`, a test supplies a plain function.
 ///
-/// The fallback is the whole point of task_056. Ethereum and Arbitrum have no healthy V4 analytics
-/// indexer (config/subgraphs.ts), the app gated APR on having one, and so every position card on
-/// those chains read "APR —" — while the gateway had been serving a fee APR for them all along, which
-/// the create wizard has displayed since task_031.
+/// Three sources, in order:
+///   1. the ExploreStats map (`loadGatewayAprs`) — the same per-chain answer the wizard's shelf is
+///      built from, so a pool reads one number on both screens (task_031);
+///   2. `gatewayPct` — the per-pool gateway record's own 24h figure, for a pool below ExploreStats'
+///      top-hundred cutoff, which the map does not list;
+///   3. `pool` — the subgraph record, in reserve.
+///
+/// The fifth parameter is optional so callers written before task_189 keep compiling unchanged.
 export async function resolvePoolApr(
   chainId: number,
   poolId: string,
-  // `tvlUsd` absent: a token without a price (task_155) — no base for a subgraph APR, so the gateway's.
+  // `tvlUsd` absent: a token without a price (task_155) — no base for a subgraph APR.
   pool: { tvlUsd?: number; days: readonly { feesUsd: number; date?: number }[]; indexedAt?: number } | null | undefined,
   loadGatewayAprs: (chainId: number) => Promise<Record<string, { aprPct?: number }>>,
+  extra: { gatewayPct?: number } = {},
 ): Promise<PoolApr | undefined> {
-  // Subgraph first where it answered. The headline is one day so that every chain states the same
-  // window; the fortnight travels alongside it as `avgPct` for the surfaces that have room for it.
-  if (pool?.days.length) {
-    const pct = feeAprLast24h(pool.days, pool.tvlUsd, pool.indexedAt);
-    if (pct !== undefined) {
-      const avg = feeAprWindowAvg(pool.days, pool.tvlUsd, pool.indexedAt);
-      return {
-        pct,
-        windowDays: 1,
-        source: "subgraph",
-        avgPct: avg?.pct,
-        avgWindowDays: avg?.windowDays,
-      };
+  if (GATEWAY_CHAINS.has(chainId)) {
+    try {
+      const pct = (await loadGatewayAprs(chainId))[poolId.toLowerCase()]?.aprPct;
+      if (pct !== undefined) return { pct, windowDays: 1, source: "gateway" };
+    } catch {
+      // A gateway hiccup means this source has no APR for this render, not a failed pool request: the
+      // next source may still have one, and the card already knows how to say "—".
     }
   }
-
-  if (!GATEWAY_CHAINS.has(chainId)) return undefined;
-  try {
-    const pct = (await loadGatewayAprs(chainId))[poolId.toLowerCase()]?.aprPct;
-    return pct === undefined ? undefined : { pct, windowDays: 1, source: "gateway" };
-  } catch {
-    // A gateway hiccup means no APR for this render, not a failed pool request: the caller still
-    // wants `pool`, and the card already knows how to say "—".
-    return undefined;
+  if (extra.gatewayPct !== undefined && Number.isFinite(extra.gatewayPct)) {
+    return { pct: extra.gatewayPct, windowDays: 1, source: "gateway" };
   }
+  if (pool?.days.length) {
+    const pct = feeAprLast24h(pool.days, pool.tvlUsd, pool.indexedAt);
+    if (pct !== undefined) return { pct, windowDays: 1, source: "subgraph" };
+  }
+  return undefined;
 }

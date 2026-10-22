@@ -6,7 +6,7 @@ import { InfoHint, type HintAlign } from "@/components/ui/InfoHint";
 //
 // It carries three rules that are easy to lose if each chart implements its own container:
 //
-//  · `empty` renders instead of the plot, never alongside it. On chains without a V4 subgraph the
+//  · `empty` renders instead of the plot, never alongside it. Where no source has the series the
 //    honest answer is a sentence; fourteen zero-height bars would read as "this pool earned nothing"
 //    when the truth is "we did not look".
 //  · `role="img"` + `ariaLabel` on the plot wrapper, with the sentence built by lib/charts/aria.ts.

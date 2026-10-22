@@ -21,9 +21,9 @@ to **not break the layout**. Diffs are pixel-based and tolerant of internal DOM 
   `VISUAL_RECORD=1 npm run test:visual` (or the same env passed to the docker command from
   `e2e/run-in-image.mjs`) — forwards to the live server, stores the answers, then re-baseline with
   `npm run test:visual:ci:update`. Recording needs the RPC URLs in `.env`; replay needs nothing.
-- Still live: what the **server** renders on its own — the pool page (`/pool/…`) reads the subgraph
-  and the gateway during SSR, which `page.route` cannot see. Its numbers are masked; its shape
-  (full card vs the partial fallback) follows the upstream of the day.
+- The pool page (`/pool/…`) is rendered by the **server**, which `page.route` cannot see; under
+  `NEXT_PUBLIC_E2E=1` it reads `e2e/fixtures/pool-page.json` instead (task_085) — since task_189 the
+  gateway's per-pool view, the card a live pool renders.
 
 ## Commands
 
