@@ -55,6 +55,26 @@ export type OraclePosition = {
   lifetimeFees1: string;
   /** Ascending by (block, log index); the synthetic `open` marker is first. */
   events: OracleHistoryEvent[];
+  /**
+   * The openings of this salt, oldest first (apiservice task 012). A salt is reopened when its
+   * liquidity returned to zero and something was added again — every "withdraw all, allocate
+   * again" on a Stable manager, where salt = poolId. The per-salt fields above sum every opening;
+   * these cut them apart. Absent when the source does not send them or could not cut the salt.
+   */
+  lives?: OracleLife[];
+};
+
+/** One opening of a salt. Amounts are base-unit strings; absent entry = unknown, never zero. */
+export type OracleLife = {
+  openedAt?: number;
+  /** Absent while the opening is still open. */
+  closedAt?: number;
+  closed: boolean;
+  poolId?: Hex;
+  entryAmount0?: string;
+  entryAmount1?: string;
+  lifetimeFees0: string;
+  lifetimeFees1: string;
 };
 
 /**
@@ -167,10 +187,43 @@ export function toOraclePositions(json: unknown): OraclePosition[] {
       lifetimeFees0: amount(row.lifetime_fees0) ?? "0",
       lifetimeFees1: amount(row.lifetime_fees1) ?? "0",
       events: toHistoryEvents(row.events),
+      ...withLives(row.lives),
     });
   }
 
   return out;
+}
+
+/**
+ * `lives` as the API sends them, or nothing. Any malformed entry drops the whole list rather than
+ * the entry: a list with a hole would read as fewer openings, and the client would cut the fees
+ * in the wrong place. `null` from the API ("cannot cut this salt") is the same as absent.
+ */
+function withLives(json: unknown): { lives?: OracleLife[] } {
+  if (!Array.isArray(json)) return {};
+  const lives: OracleLife[] = [];
+  for (const raw of json) {
+    if (!raw || typeof raw !== "object") return {};
+    const row = raw as Record<string, unknown>;
+    const fees0 = amount(row.lifetime_fees0);
+    const fees1 = amount(row.lifetime_fees1);
+    if (fees0 === undefined || fees1 === undefined) return {};
+    const openedAt = int(row.opened_at);
+    const closedAt = int(row.closed_at);
+    const poolId = hex32(row.pool_id);
+    const entry0 = amount(row.entry_amount0);
+    const entry1 = amount(row.entry_amount1);
+    lives.push({
+      ...(openedAt !== undefined ? { openedAt } : {}),
+      ...(closedAt !== undefined ? { closedAt } : {}),
+      closed: row.closed_block !== null && row.closed_block !== undefined,
+      ...(poolId !== undefined ? { poolId } : {}),
+      ...(entry0 !== undefined && entry1 !== undefined ? { entryAmount0: entry0, entryAmount1: entry1 } : {}),
+      lifetimeFees0: fees0,
+      lifetimeFees1: fees1,
+    });
+  }
+  return { lives };
 }
 
 function toHistoryEvents(json: unknown): OracleHistoryEvent[] {

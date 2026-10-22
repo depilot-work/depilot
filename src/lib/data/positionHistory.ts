@@ -74,6 +74,16 @@ export type PositionHistory = {
   // it is asked about one known salt at a time, so its caller already holds them.
   poolId?: Hex;
   openedAt?: number; // unix seconds
+  /** The salt's openings from the Envelop index, oldest first (task_188); see lib/data/historyLives.ts. */
+  lives?: HistoryLife[];
+};
+
+export type HistoryLife = {
+  openedAt?: number;
+  closed: boolean;
+  entry?: { amount0: bigint; amount1: bigint };
+  lifetimeFees0: bigint;
+  lifetimeFees1: bigint;
 };
 
 type RawLog = { data: Hex; topics: [Hex, ...Hex[]]; blockNumber: bigint; transactionHash: Hex };

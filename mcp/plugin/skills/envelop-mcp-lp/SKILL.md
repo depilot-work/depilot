@@ -2,7 +2,7 @@
 name: envelop-mcp-lp
 description: Use for Envelop unisafe (unisafe.envelop.is) Uniswap v4 LP managers — both explaining the product to someone meeting it for the first time (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through the two MCP servers — envelop-mcp-lp (local, holds the operator key; allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and envelop-lp-insight (hosted, no key; position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it) — or installing and connecting either. Trigger on "unisafe", "manager NFT", "what is a manager", "recenter", "allocate", "move liquidity", "claim fees", "reinvest", "LP position", "position history", "which pool pays best", or any envelop-mcp-lp / envelop-lp-insight tool call.
 metadata:
-  version: 4.4.0
+  version: 4.4.1
   audience: agents operating live on-chain LP positions
   server: envelop-mcp-lp (@envelop/mcp-lp)
   package: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
@@ -148,7 +148,10 @@ claim, reinvest, recenter and move resets them to zero; reporting them as earnin
 everything ever collected.
 
 It returns `lifetimeFees0/1` (earned since opening), `entryAmount0/1` (what it was opened with — absent
-means unknown, never zero) and a timeline. It also carries `source` and `indexed_to_block`: which of the
+means unknown, never zero) and a timeline. A salt can be opened more than once (closed to zero, then
+added to again — every "withdraw all, allocate again" on a Stable manager): those per-salt figures then
+sum every opening, and `lives[]` (when present) splits them — take the last open entry for the position
+as it is now. It also carries `source` and `indexed_to_block`: which of the
 index, the Envelop oracle or a log scan answered, and how current that source is. An answer from an index
 that has not reached the block you care about is not an answer about that block. Details in
 [references/tools.md](references/tools.md).

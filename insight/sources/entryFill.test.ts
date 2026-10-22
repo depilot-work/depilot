@@ -60,4 +60,15 @@ describe("withEntryFrom", () => {
     expect(slow.data[0].entryAmount0).toBeUndefined();
     expect(Date.now() - started).toBeLessThan(1_000);
   });
+
+  it("carries the oracle's openings of a reopened salt along with the entry (task_188)", async () => {
+    const lives = [
+      { closed: true, lifetimeFees0: "5", lifetimeFees1: "0" },
+      { closed: false, entryAmount0: "1", entryAmount1: "2", lifetimeFees0: "1", lifetimeFees1: "0" },
+    ];
+    const lookup = vi.fn(async () => [pos("0xab98", { entryAmount0: "3", entryAmount1: "4", lives })]);
+    const out = await withEntryFrom(graph([pos("0xAB98")]), lookup).fetch(q);
+    expect(out.data[0].lives).toEqual(lives);
+    expect(out.data[0].entryAmount0).toBe("3");
+  });
 });

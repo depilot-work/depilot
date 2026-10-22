@@ -118,6 +118,19 @@ export function toPositionHistory(p: OraclePosition): PositionHistory {
     truncated: false,
     ...(p.poolId !== undefined ? { poolId: p.poolId } : {}),
     ...(p.openedAt !== undefined ? { openedAt: p.openedAt } : {}),
+    ...(p.lives
+      ? {
+          lives: p.lives.map((l) => ({
+            ...(l.openedAt !== undefined ? { openedAt: l.openedAt } : {}),
+            closed: l.closed,
+            ...(l.entryAmount0 !== undefined && l.entryAmount1 !== undefined
+              ? { entry: { amount0: BigInt(l.entryAmount0), amount1: BigInt(l.entryAmount1) } }
+              : {}),
+            lifetimeFees0: BigInt(l.lifetimeFees0),
+            lifetimeFees1: BigInt(l.lifetimeFees1),
+          })),
+        }
+      : {}),
   };
 }
 
