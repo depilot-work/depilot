@@ -43,59 +43,63 @@ export function SelectedPools({
           No pools selected yet.
         </div>
       ) : (
-        pools.map((p) => {
-          const k = selectionKey(p);
-          const showRange = product === "stable";
-          // Named on the row that carries it: an unencodable pool blocks Deploy two steps later, and
-          // "one of the selected pools" is not something anyone can act on.
-          const issue = poolIssue(p, product);
-          return (
-            <div
-              key={k}
-              className={`flex flex-wrap items-center gap-2 rounded-[11px] border bg-bg px-3 py-2 ${
-                issue ? "border-danger" : "border-line"
-              }`}
-            >
-              <TokenGlyphStack
-                tokens={[
-                  { address: p.currency0, symbol: p.symbol0 ?? "?" },
-                  { address: p.currency1, symbol: p.symbol1 ?? "?" },
-                ]}
-                chainId={chainId}
-                size={20}
-              />
-              <span className="text-[12.5px] font-semibold">
-                {p.symbol0 ?? shortAddr(p.currency0)}/{p.symbol1 ?? shortAddr(p.currency1)}
-              </span>
-              <span className="num text-[11px] text-tx3">{fmtFeePct(p.fee)}</span>
-              {/* The figure the row above was chosen on, carried over from discovery — the pool set is
-                  frozen at initialize, so this is the last screen where it can still inform the choice.
-                  Costs nothing: SelectedPool extends PoolCandidate, which already holds both fields. */}
-              {p.aprPct !== undefined && (
-                <span className="num text-[11px] text-tx3">{fmtAprWindow(p.aprPct, p.aprWindowDays)}</span>
-              )}
-              {showRange &&
-                (editable ? (
-                  <span className="flex items-center gap-1.5">
-                    <TickField label="lower" value={p.tickLower} onChange={(v) => onPatch(k, "tickLower", v)} />
-                    <TickField label="upper" value={p.tickUpper} onChange={(v) => onPatch(k, "tickUpper", v)} />
-                  </span>
-                ) : (
-                  // Lite mode says what the range is *for*, not what it is: raw ticks are an Advanced
-                  // concern, and the range here is centered on the live price automatically.
-                  <span className="text-[11px] text-tx3">Range · auto</span>
-                ))}
-              <button
-                className="ml-auto text-[16px] text-tx3 hover:text-danger"
-                aria-label={`Remove ${p.symbol0 ?? "pool"}/${p.symbol1 ?? ""}`}
-                onClick={() => onRemove(k)}
+        // Scrolls on its own past a few rows. Uncapped, every pick grew this list (up to MAX_POOLS rows)
+        // and pushed the available-pools list above it out of the modal (task_186).
+        <div data-testid="selected-pools" className="max-h-[min(184px,26dvh)] space-y-1.5 overflow-y-auto">
+          {pools.map((p) => {
+            const k = selectionKey(p);
+            const showRange = product === "stable";
+            // Named on the row that carries it: an unencodable pool blocks Deploy two steps later, and
+            // "one of the selected pools" is not something anyone can act on.
+            const issue = poolIssue(p, product);
+            return (
+              <div
+                key={k}
+                className={`flex flex-wrap items-center gap-2 rounded-[11px] border bg-bg px-3 py-2 ${
+                  issue ? "border-danger" : "border-line"
+                }`}
               >
-                ×
-              </button>
-              {issue && <div className="w-full text-[11px] text-danger">{issue}</div>}
-            </div>
-          );
-        })
+                <TokenGlyphStack
+                  tokens={[
+                    { address: p.currency0, symbol: p.symbol0 ?? "?" },
+                    { address: p.currency1, symbol: p.symbol1 ?? "?" },
+                  ]}
+                  chainId={chainId}
+                  size={20}
+                />
+                <span className="text-[12.5px] font-semibold">
+                  {p.symbol0 ?? shortAddr(p.currency0)}/{p.symbol1 ?? shortAddr(p.currency1)}
+                </span>
+                <span className="num text-[11px] text-tx3">{fmtFeePct(p.fee)}</span>
+                {/* The figure the row above was chosen on, carried over from discovery — the pool set is
+                    frozen at initialize, so this is the last screen where it can still inform the choice.
+                    Costs nothing: SelectedPool extends PoolCandidate, which already holds both fields. */}
+                {p.aprPct !== undefined && (
+                  <span className="num text-[11px] text-tx3">{fmtAprWindow(p.aprPct, p.aprWindowDays)}</span>
+                )}
+                {showRange &&
+                  (editable ? (
+                    <span className="flex items-center gap-1.5">
+                      <TickField label="lower" value={p.tickLower} onChange={(v) => onPatch(k, "tickLower", v)} />
+                      <TickField label="upper" value={p.tickUpper} onChange={(v) => onPatch(k, "tickUpper", v)} />
+                    </span>
+                  ) : (
+                    // Lite mode says what the range is *for*, not what it is: raw ticks are an Advanced
+                    // concern, and the range here is centered on the live price automatically.
+                    <span className="text-[11px] text-tx3">Range · auto</span>
+                  ))}
+                <button
+                  className="ml-auto text-[16px] text-tx3 hover:text-danger"
+                  aria-label={`Remove ${p.symbol0 ?? "pool"}/${p.symbol1 ?? ""}`}
+                  onClick={() => onRemove(k)}
+                >
+                  ×
+                </button>
+                {issue && <div className="w-full text-[11px] text-danger">{issue}</div>}
+              </div>
+            );
+          })}
+        </div>
       )}
     </div>
   );
