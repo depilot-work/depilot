@@ -1,5 +1,6 @@
 import type { Address } from "viem";
-import type { PositionHistory } from "@/lib/data/positionHistory";
+import { splitLives } from "@/lib/data/historyLives";
+import type { HistoryEvent, PositionHistory } from "@/lib/data/positionHistory";
 import { valueUsd } from "@/lib/pricing/usd";
 import type { PoolKey, PositionView } from "@/lib/types";
 
@@ -92,13 +93,28 @@ const YEAR_SEC = 365 * 24 * 60 * 60;
 const REALISES_FEES = new Set(["recenter", "reinvest"]);
 
 /**
- * Событие реализовало комиссии и не сказало сколько.
+ * Сколько событий реализовали комиссии и не сказали сколько.
  *
  * Проверяется по всей истории, а не «после последнего сбора»: пропавшая сумма пропала навсегда, и
  * более поздний честный `fees` её не возвращает.
+ *
+ * С v2.1.0 (контракты, task_047) `recenter` и `reinvest` эмитят `FeesCollected` с суммами в той же
+ * транзакции, и индекс отдаёт его отдельным `fees` рядом. Такая операция ничего не спрятала, и до
+ * task_184 она всё равно ставила «≥» у каждого менеджера, который хоть раз делал recenter. Пара
+ * ищется по транзакции, а где её нет (индексы) — по времени блока. Без времени пары не найти, и
+ * операция остаётся молчаливой: лишний «≥» лучше пропущенного.
  */
-const isSilent = (e: { kind: string; fees0?: bigint; fees1?: bigint }): boolean =>
-  REALISES_FEES.has(e.kind) && e.fees0 === undefined && e.fees1 === undefined;
+function silentCount(events: readonly HistoryEvent[]): number {
+  const sameTx = (a: HistoryEvent, b: HistoryEvent) =>
+    a.tx !== undefined && b.tx !== undefined ? a.tx === b.tx : a.time !== undefined && a.time === b.time;
+  return events.filter(
+    (e) =>
+      REALISES_FEES.has(e.kind) &&
+      e.fees0 === undefined &&
+      e.fees1 === undefined &&
+      !events.some((f) => f.kind === "fees" && sameTx(f, e)),
+  ).length;
+}
 
 const usd = (raw: bigint, token: Address, decimals: number, price: (a: Address) => number | undefined): number => {
   const p = price(token);
@@ -146,7 +162,7 @@ export function realisedYield(
     collectedUsd += collected;
     unclaimedUsd += uncollected;
 
-    silentOps += p.history?.events.filter(isSilent).length ?? 0;
+    silentOps += p.history ? silentCount(p.history.events) : 0;
 
     if (p.openedAt > 0 && (sinceSec === undefined || p.openedAt < sinceSec)) sinceSec = p.openedAt;
 
@@ -244,19 +260,31 @@ export function yieldPositions(
   poolByPoolId: ReadonlyMap<string, PoolKey>,
   decimalsOf: (a: Address) => number,
 ): YieldPosition[] {
-  const out: YieldPosition[] = (live ?? []).map((p) => {
+  const out: YieldPosition[] = [];
+  for (const p of live ?? []) {
     const h = indexed?.[p.salt.toLowerCase()];
-    return {
+    const lives = h ? splitLives(h, Number(p.openedAt)) : undefined;
+    const tokens = {
       currency0: p.key.currency0,
       currency1: p.key.currency1,
       decimals0: decimalsOf(p.key.currency0),
       decimals1: decimalsOf(p.key.currency1),
+    };
+    out.push({
+      ...tokens,
       fees0: p.fees0,
       fees1: p.fees1,
       openedAt: Number(p.openedAt),
-      ...(h ? { history: h } : {}),
-    };
-  });
+      ...(lives ? { history: lives.current } : {}),
+    });
+    // Прошлые открытия того же salt (task_184) считаются как закрытая позиция: их комиссии
+    // заработаны, а процента по ним нет. Без этого они либо пропадали, либо — как было — делились
+    // на возраст текущего открытия и завышали процент годовых.
+    const earlier = lives?.earlier;
+    if (earlier && (earlier.lifetimeFees0 !== 0n || earlier.lifetimeFees1 !== 0n)) {
+      out.push({ ...tokens, fees0: 0n, fees1: 0n, openedAt: earlier.openedAt ?? 0, history: earlier });
+    }
+  }
 
   const open = new Set((live ?? []).map((p) => p.salt.toLowerCase()));
   for (const [salt, h] of Object.entries(indexed ?? {})) {

@@ -352,6 +352,99 @@ describe("realisedYield — молчаливые операции", () => {
   });
 });
 
+describe("realisedYield — recenter с суммами рядом (task_184)", () => {
+  // С v2.1.0 recenter и reinvest эмитят FeesCollected в той же транзакции; индекс отдаёт его
+  // отдельным `fees`. Такая операция ничего не спрятала, и «≥» ей не положен.
+  it("`fees` в той же транзакции снимает молчаливость", () => {
+    const tx = "0x01" as Hex;
+    const events = [
+      { kind: "open" as const },
+      { kind: "fees" as const, tx, fees0: 1n, fees1: 0n },
+      { kind: "recenter" as const, tx },
+    ];
+    const out = realisedYield([pos({ history: history({ events, lifetimeFees0: 1n }) })], both, NOW, 0);
+    expect(out?.silentOps).toBe(0);
+    expect(out?.lowerBound).toBe(false);
+  });
+
+  it("у индекса транзакции нет — пара ищется по времени блока", () => {
+    const events = [
+      { kind: "open" as const, time: 10 },
+      { kind: "fees" as const, time: 20, fees0: 1n, fees1: 0n },
+      { kind: "reinvest" as const, time: 20 },
+    ];
+    expect(realisedYield([pos({ history: history({ events }) })], both, NOW, 0)?.silentOps).toBe(0);
+  });
+
+  it("`fees` в другой транзакции не в счёт: старый контракт сумму не сообщил", () => {
+    const events = [
+      { kind: "open" as const, time: 10 },
+      { kind: "recenter" as const, time: 20 },
+      { kind: "fees" as const, time: 30, fees0: 1n, fees1: 0n },
+    ];
+    expect(realisedYield([pos({ history: history({ events }) })], both, NOW, 0)?.silentOps).toBe(1);
+  });
+
+  it("без времени и транзакции пары не найти — операция остаётся молчаливой", () => {
+    const events = [{ kind: "open" as const }, { kind: "fees" as const, fees0: 1n, fees1: 0n }, { kind: "recenter" as const }];
+    expect(realisedYield([pos({ history: history({ events }) })], both, NOW, 0)?.silentOps).toBe(1);
+  });
+});
+
+describe("yieldPositions — переоткрытый salt (task_184)", () => {
+  const KEY = {
+    currency0: USDC,
+    currency1: USDC,
+    fee: 100,
+    tickSpacing: 1,
+    hooks: "0x0000000000000000000000000000000000000000" as Address,
+  };
+  const SALT = "0xbeef";
+  const T_OLD = NOW / 1000 - 300 * DAY;
+  const T_NEW = NOW / 1000 - 10 * DAY;
+  const live = {
+    salt: SALT as Hex,
+    key: KEY,
+    fees0: 0n,
+    fees1: 0n,
+    openedAt: BigInt(T_NEW),
+  } as unknown as PositionView;
+  const record: PositionHistory = {
+    events: [
+      { kind: "open", time: T_OLD },
+      { kind: "fees", time: T_OLD + DAY, fees0: 90_000_000n, fees1: 0n },
+      { kind: "fees", time: T_NEW + DAY, fees0: 1_000_000n, fees1: 0n },
+    ],
+    entry: { amount0: 200_000_000n, amount1: 0n },
+    lifetimeFees0: 91_000_000n,
+    lifetimeFees1: 0n,
+    truncated: false,
+    openedAt: T_OLD,
+  };
+  const pools = new Map([["0xaa", KEY]]);
+  const dec = () => 6;
+
+  it("прошлое открытие идёт отдельной закрытой позицией, итог в долларах не меняется", () => {
+    const items = yieldPositions([live], { [SALT]: record }, pools, dec);
+    expect(items).toHaveLength(2);
+    expect(items[0].history?.lifetimeFees0).toBe(1_000_000n);
+    expect(items[1].history?.lifetimeFees0).toBe(90_000_000n);
+    expect(realisedYield(items, both, NOW, 0)?.feesUsd).toBeCloseTo(91, 6);
+  });
+
+  it("комиссии прошлого открытия не делятся на возраст текущего: процента нет, а не 1600 %", () => {
+    // До task_184: $91 за 10 дней от $200 — 1 660 % годовых. `entry` за оба открытия неизвестен
+    // для текущего, поэтому честный ответ — «не знаем».
+    const items = yieldPositions([live], { [SALT]: record }, pools, dec);
+    expect(realisedYield(items, both, NOW, 0)?.pct).toBeUndefined();
+  });
+
+  it("«с какого дня» — по первому открытию: заработано с того дня", () => {
+    const items = yieldPositions([live], { [SALT]: record }, pools, dec);
+    expect(realisedYield(items, both, NOW, 0)?.sinceMs).toBe(T_OLD * 1000);
+  });
+});
+
 describe("yieldPositions — закрытые позиции", () => {
   // `_pullLiquidity` удаляет запись, когда ликвидность дошла до нуля, поэтому линза о закрытой
   // позиции не знает, а индекс помнит её и её пожизненные комиссии. Считать только по живым значило
