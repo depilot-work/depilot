@@ -7,6 +7,7 @@ import { SITE_NOTICE_KEY } from "../src/components/SiteNotice";
 // — exactly what the audit refactors (tasks 001–009) must not break.
 
 const MANAGER = "0xb70Ec5C94a352646B210BC1c538B151Aa24D1E0D";
+const POSITIONS_MANAGER = "0xa3d8edf658409b0cf43b5ab5d95d5f749489bb04";
 const POOL_ID = "0x0fb0e40cec3bb23e13abc585958a93c796fbea56955e19a23727a716a0423239"; // USDC/USDT (a manager position; salt == poolId)
 
 // route id → path (mode is appended per test)
@@ -20,6 +21,10 @@ const ROUTES: Record<string, string> = {
   "app-create-stable": "/app?create=stable",
   "app-create-volatile": "/app?create=volatile",
   "manager-portfolio": `/manager/1/${MANAGER}`,
+  // The owner's manager above holds no positions, so its portfolio never shows a position card. This
+  // Arbitrum Volatile manager held two when the fixtures were recorded (task_185): the cards, their
+  // details chevron and the "Expand all" row are covered here.
+  "manager-positions": `/manager/42161/${POSITIONS_MANAGER}`,
   "manager-allocate": `/manager/1/${MANAGER}/allocate`,
   "manager-deposit": `/manager/1/${MANAGER}/deposit`,
   "manager-withdraw": `/manager/1/${MANAGER}/withdraw`,
@@ -48,7 +53,11 @@ async function prepare(page: Page): Promise<Fixtures> {
   return installApiFixtures(page);
 }
 
-async function snap(page: Page, id: string, path: string, mode: string, maskPlots = true) {
+// `variant` is a state the route only reaches through a click (task_185): it runs after the data has
+// settled and names the baseline `<id>-<mode>-<variant.name>`.
+type Variant = { name: string; act: (page: Page) => Promise<void> };
+
+async function snap(page: Page, id: string, path: string, mode: string, maskPlots = true, variant?: Variant) {
   const sep = path.includes("?") ? "&" : "?";
   const res = await page.goto(`${path}${sep}mode=${mode}`, { waitUntil: "networkidle" });
   // A deleted route still renders — as not-found.tsx — and a screenshot of it is a perfectly stable
@@ -66,8 +75,13 @@ async function snap(page: Page, id: string, path: string, mode: string, maskPlot
   // Recording only: let the late fan-out (per-pool APR after the cards mount) land before the test
   // ends, so the store is the full set of what a screen asks for.
   if (RECORDING) await page.waitForLoadState("networkidle").catch(() => {});
+  if (variant) {
+    await variant.act(page);
+    await page.waitForLoadState("networkidle").catch(() => {});
+    await page.waitForTimeout(1500);
+  }
   await page.addStyleTag({ content: FREEZE_CSS });
-  await expect(page).toHaveScreenshot(`${id}-${mode}.png`, {
+  await expect(page).toHaveScreenshot(`${id}-${mode}${variant ? `-${variant.name}` : ""}.png`, {
     fullPage: true,
     mask: [
       page.locator(".dot-live"), // pulsing status dot (Header, operators rows, in-range)
@@ -106,3 +120,19 @@ for (const [id, path] of Object.entries(ROUTES)) {
     });
   }
 }
+
+// task_185: in Lite, one position opened from its own chevron — the per-card details, the bottom
+// "Hide details" button and the "Collapse all"/"Expand all" label, with the global mode untouched.
+test("manager-positions · retail · expanded", async ({ page }) => {
+  await snap(page, "manager-positions", ROUTES["manager-positions"], "retail", true, {
+    name: "expanded",
+    act: async (p) => {
+      const chevron = p.getByRole("button", { name: /^Show details for / }).first();
+      await chevron.click();
+      await expect(p.getByRole("button", { name: /^Hide details for / }).first()).toHaveAttribute("aria-expanded", "true");
+      // The click scrolled the card into view; a full-page capture would then paint the sticky
+      // header half-way down the page.
+      await p.evaluate(() => window.scrollTo(0, 0));
+    },
+  });
+});
