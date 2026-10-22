@@ -1,0 +1,13 @@
+{
+  "mode": "dry-run",
+  "summaryHourUtc": 8,
+  "recenter": { "dwellMin": 45, "hysteresisFrac": 0.1, "cooldownHours": 4, "maxPerPositionPerDay": 3, "horizonDays": 3, "gasCoverMultiple": 2 },
+  "reinvest": { "feesOverGasMultiple": 5, "cooldownHours": 24 },
+  "move": { "enabled": true, "minGainPts": 5, "samplesRequired": 3, "sampleEveryHours": 20, "horizonDays": 7, "costCoverMultiple": 3, "cooldownDays": 5 },
+  "limits": {
+    "maxOpsPerManagerPerDay": 10,
+    "maxGasUsdPerChainPerDay": { "1": 30, "130": 3, "8453": 3, "42161": 5 },
+    "maxGasGwei": { "1": 15, "130": 1, "8453": 1, "42161": 1 },
+    "breakerFailures": 2
+  }
+}

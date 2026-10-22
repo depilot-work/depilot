@@ -1,0 +1,11 @@
+[Unit]
+Description=LP autopilot every 10 minutes
+
+[Timer]
+OnCalendar=*:0/10
+RandomizedDelaySec=30
+# A pass missed while the host was down runs at boot instead of waiting for the next slot.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
