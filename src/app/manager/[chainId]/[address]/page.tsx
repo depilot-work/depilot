@@ -63,7 +63,8 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   // were made from, and that list moves on every release.
   const moveSupport = useMoveSupport(manager, chainId, isVol);
   const supportsMove = moveSupport?.move;
-  // Position-value-weighted mean fee APR for the hero tile (undefined off Unichain — subgraph-only).
+  // Position-value-weighted mean fee APR for the hero tile: the gateway's 24h figure per pool, the
+  // Graph's only in reserve (task_189). Undefined only where no source knows the pools (testnets).
   // This is the PLAN half of the hero: what the pools pay, not what this manager got.
   const avgApr = useAvgApr(positions, chainId, get, priceGet);
   // …and the FACT half: fees this manager actually earned, in dollars and in percent a year.
@@ -206,14 +207,9 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 label="Pool APR · plan"
                 value={avgApr ? `${avgApr.pct.toFixed(2)}%` : "—"}
                 // Own line, not an inline suffix: this tile is half of a 460px grid, and
-                // "9.25% · 24h" wraps mid-value there — an orphaned "·" under the number. The window
-                // still has to be visible, because on Unichain and Base the same tile means 14 days.
-                sub={
-                  avgApr
-                    ? `over ${avgApr.windowDays === 1 ? "24h" : `${avgApr.windowDays}d`}` +
-                      (avgApr.avgPct !== undefined ? ` · ${avgApr.avgWindowDays}d avg ${avgApr.avgPct.toFixed(2)}%` : "")
-                    : undefined
-                }
+                // "9.25% · 24h" wraps mid-value there — an orphaned "·" under the number. One window on
+                // every source since task_083, and no 14-day average beside it since task_189.
+                sub={avgApr ? `over ${avgApr.windowDays === 1 ? "24h" : `${avgApr.windowDays}d`}` : undefined}
                 hint={POSITION_HINTS.avgApr}
               />
             </div>

@@ -9,7 +9,7 @@ import { isExpanded, toggleFlip } from "./cardDetails";
 // The two hooks that reach the network are stubbed; these tests are about the per-card details
 // toggle (task_185), not about what the details show.
 vi.mock("@/hooks/usePool", () => ({
-  usePool: () => ({ pool: undefined, apr: undefined, isPending: false, isError: false, hasFeeHistory: false }),
+  usePool: () => ({ pool: undefined, apr: undefined, days: undefined, isPending: false, isError: false, hasSource: false }),
 }));
 vi.mock("@/hooks/usePositionHistory", () => ({
   usePositionHistory: () => ({ data: undefined, loaded: false, loading: false, load: () => {}, error: undefined, source: undefined }),

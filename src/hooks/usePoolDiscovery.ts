@@ -6,9 +6,8 @@ import type { DiscoveryProbe } from "@/lib/data/discover";
 import { hasPoolDiscovery } from "@config/discovery";
 
 // Hookless stable/stable pool discovery for the current chain. Reads the hourly-cached server route
-// (/api/pools/<chainId>) which picks the V4 subgraph or the Uniswap explore gateway server-side —
-// so the Graph key never reaches the client and mainnet/Arbitrum/Base are covered even without a
-// served subgraph. `hasSource` is decided client-side (static) so the UI can choose discovery vs the
+// (/api/pools/<chainId>), which asks the Uniswap explore gateway first and the V4 subgraph only in
+// reserve (task_189), server-side — so the Graph key never reaches the client. `hasSource` is decided client-side (static) so the UI can choose discovery vs the
 // manual pool form before the request resolves.
 
 type PoolsResponse = {

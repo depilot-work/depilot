@@ -2,7 +2,7 @@ import { ChartFrame } from "@/components/charts/ChartFrame";
 import { ColumnChart, ColumnTable } from "@/components/charts/ColumnChart";
 import { POSITION_HINTS } from "@/components/manager/positionHints";
 import { columnsLabel } from "@/lib/charts/aria";
-import type { FeesPanelState } from "@/lib/charts/poolFees";
+import { feesPanelEmptyCopy, type FeesPanelState } from "@/lib/charts/poolFees";
 import { fmtDate, fmtUsd } from "@/lib/format";
 
 // The pool's daily swap fees for the last fortnight — the series the card's APR figure averages.
@@ -16,24 +16,14 @@ import { fmtDate, fmtUsd } from "@/lib/format";
 // ends up asserting zero, and "the source errored" is not "your pool is not indexed yet" — that one
 // was found live on Unichain and points the reader at the wrong problem.
 //
-// "no-source" used to end "— the same reason APR shows a dash", and task_056 made that false: the APR
-// above now falls back to Uniswap's explore data, which publishes one day of volume and no per-day
-// history. So the panel is empty on a chain where the APR is not, and the sentence has to explain
-// exactly that rather than blame a shared cause that no longer exists.
-const EMPTY: Record<Exclude<FeesPanelState["kind"], "ready">, string> = {
-  "no-source":
-    "Daily fees are not indexed on this network. The APR above comes from a different source, which reports a single day of activity and no per-day history.",
-  loading: "Loading daily fees…",
-  "source-error": "Daily fees are temporarily unavailable — the analytics source returned an error.",
-  "not-indexed": "This pool is not indexed by the analytics source yet.",
-  "no-days": "No daily fee history recorded for this pool yet.",
-};
-
+// Since task_189 the days come from Uniswap's own pool analytics, with The Graph as a backup; the
+// sentences live beside the truth table (feesPanelEmptyCopy in lib/charts/poolFees.ts) so they are
+// tested with it.
 export function PoolFeesPanel({ chainId, poolId, state }: { chainId: number; poolId: string; state: FeesPanelState }) {
   const title = "Pool fees · last 14 days";
 
   if (state.kind !== "ready") {
-    return <ChartFrame title={title} hint={POSITION_HINTS.poolFees} ariaLabel={`${title}: not available.`} empty={EMPTY[state.kind]} />;
+    return <ChartFrame title={title} hint={POSITION_HINTS.poolFees} ariaLabel={`${title}: not available.`} empty={feesPanelEmptyCopy(state)} />;
   }
 
   const s = state.series;

@@ -1,6 +1,7 @@
 import { resolvePoolApr, type PoolApr } from "@/lib/data/poolApr";
-import type { GatewayPoolFacts } from "@/lib/data/exploreGateway";
-import { PoolStatsRejected, type PoolCandidate, type PoolStats } from "@/lib/data/pools";
+import type { GatewayPoolDetail, GatewayPoolFacts } from "@/lib/data/exploreGateway";
+import { PoolStatsRejected, type PoolCandidate, type PoolDay, type PoolStats } from "@/lib/data/pools";
+import { v4SubgraphUrl } from "@config/subgraphs";
 import { fmtUsd } from "@/lib/format";
 
 // Что вообще известно про один пул — собранное из всех источников, которые могут ответить.
@@ -18,29 +19,54 @@ import { fmtUsd } from "@/lib/format";
 // страницы РАЗНЫЕ политики кэширования, и это единственное, что у них должно остаться разным.
 
 /**
- * То, что известно про пул без сабграфа. Каждое поле необязательно — и это не небрежность, а суть:
- * источники знают разное, и урезанная карточка обязана показывать «—» там, где не знает, вместо
- * правдоподобного нуля.
+ * What is known about the pool from the gateway (or, failing it, from discovery). Every field is
+ * optional — and that is the point, not carelessness: the sources know different things, and a card
+ * must leave out what it does not know rather than print a plausible zero.
  */
 export type PoolFacts = {
   currency0?: string;
   currency1?: string;
   symbol0?: string;
   symbol1?: string;
+  decimals0?: number;
+  decimals1?: number;
+  /** The PoolKey fee, verified against the poolId — never the gateway's effective fee. */
   fee?: number;
   tickSpacing?: number;
   hooks?: string;
   tvlUsd?: number;
+  tvlToken0?: number;
+  tvlToken1?: number;
+  volume24hUsd?: number;
+  /** Fees over the same 24 hours: volume × the gateway's effective fee. */
+  fees24hUsd?: number;
+  txCount?: number;
+  /** Unix seconds. */
+  createdAt?: number;
 };
 
+/** Where the backup index stands when it was needed: off (no key / key refused) or failed. */
+export type ReserveState = "off" | "failed";
+
 export type PoolView = {
-  /** Полная запись сабграфа, либо null. Никогда не синтезируется — см. комментарий в роуте. */
+  /**
+   * The subgraph's full record, or null. The Graph is a RESERVE since task_189: asked only when the
+   * per-pool gateway has no answer, so on a healthy day this is null and `facts` carries the pool.
+   * Never synthesised — see the comment in the route.
+   */
   pool: PoolStats | null;
-  /** Чем показать пул, когда сабграф не ответил. Отсутствует, если не знает никто. */
+  /** The pool as the gateway (or discovery) knows it. Absent when nobody does. */
   facts?: PoolFacts;
   apr?: PoolApr;
-  /** Сабграф упал, но что-то другое ответило. Не фатально — едет рядом с данными. */
+  /** Daily volume and fees, newest first — from the gateway, else from the reserve. */
+  days?: PoolDay[];
+  daysSource?: "gateway" | "subgraph";
+  /** The per-pool gateway was asked and did not answer (as opposed to not listing the pool). */
+  gatewayError?: string;
+  /** The reserve was asked and failed. Not fatal — rides along beside whatever did answer. */
   poolError?: string;
+  /** Set when the reserve was needed and is off or failed — so copy can say which. */
+  reserve?: ReserveState;
   /**
    * Set beside `poolError` when the index DID answer and its record was refused (task_125): the
    * page must not tell the reader the index is "not answering" when it answered a negative balance.
@@ -49,45 +75,96 @@ export type PoolView = {
 };
 
 export type PoolViewDeps = {
-  /** Обычно `fetchPool`, обёрнутый в кэш вызывающего. Бросает — это часть его контракта. */
+  /** The reserve: usually `fetchPool`, wrapped in the caller's cache. Throws — that is part of its contract. */
   loadPool: (chainId: number, poolId: string) => Promise<PoolStats | null>;
   loadGatewayAprs: (chainId: number) => Promise<Record<string, GatewayPoolFacts>>;
   /**
-   * Список пулов сети из discovery. Необязателен: роут его не запрашивает, потому что его формат
-   * ответа фиксирован и лишний поход наверх ему не нужен, а странице он нужен ради урезанной
-   * карточки.
+   * The per-pool gateway record (task_189) — the primary source. Optional so a caller that predates it
+   * keeps the old behaviour (the subgraph first); both the route and the page pass it.
+   */
+  loadGatewayPool?: (chainId: number, poolId: string) => Promise<GatewayPoolDetail | null>;
+  /**
+   * Whether the reserve can be asked at all on this chain (a configured subgraph id AND a key).
+   * Defaults to `v4SubgraphUrl`; injected by tests. False means `loadPool` is not called.
+   */
+  reserveOn?: (chainId: number) => boolean;
+  /**
+   * The chain's discovery list. Optional: the route does not need it, the page does — for the facts
+   * card when neither the gateway's per-pool record nor the reserve has the pool.
    */
   loadCandidates?: (chainId: number) => Promise<PoolCandidate[]>;
 };
+
+/** A Graph that refuses the key is OFF, not down: waiting will not bring it back (2026-10-22). */
+const KEY_REFUSED = /payment required|auth error|api key/i;
 
 export async function loadPoolView(
   chainId: number,
   poolId: string,
   deps: PoolViewDeps,
 ): Promise<PoolView> {
+  const wanted = poolId.toLowerCase();
+
+  // 1. The gateway's per-pool record — the primary since task_189.
+  let gateway: GatewayPoolDetail | null = null;
+  let gatewayError: string | undefined;
+  if (deps.loadGatewayPool) {
+    try {
+      gateway = await deps.loadGatewayPool(chainId, poolId);
+    } catch (e) {
+      gatewayError = e instanceof Error ? e.message : "gateway failed";
+    }
+  }
+
+  // 2. The reserve — only when the gateway had no answer, and only when it can be asked at all. A
+  //    caller without `loadGatewayPool` keeps the pre-189 order (its `gateway` is always null).
   let pool: PoolStats | null = null;
   let poolError: string | undefined;
   let reason: PoolView["reason"];
-  try {
-    pool = await deps.loadPool(chainId, poolId);
-  } catch (e) {
-    poolError = e instanceof Error ? e.message : "pool fetch failed";
-    if (e instanceof PoolStatsRejected) reason = e.reason;
+  let reserve: ReserveState | undefined;
+  if (!gateway) {
+    const reserveOn = deps.reserveOn ?? ((c: number) => !!v4SubgraphUrl(c));
+    if (deps.loadGatewayPool && !reserveOn(chainId)) {
+      reserve = "off";
+    } else {
+      try {
+        pool = await deps.loadPool(chainId, poolId);
+      } catch (e) {
+        poolError = e instanceof Error ? e.message : "pool fetch failed";
+        if (e instanceof PoolStatsRejected) reason = e.reason;
+        else reserve = KEY_REFUSED.test(poolError) ? "off" : "failed";
+      }
+    }
   }
 
-  const apr = await resolvePoolApr(chainId, poolId, pool, deps.loadGatewayAprs);
+  const apr = await resolvePoolApr(chainId, poolId, pool, deps.loadGatewayAprs, { gatewayPct: gateway?.aprPct });
 
-  // Метаданные ищутся, только когда сабграф не дал записи: если дал — она полнее по всем полям.
-  //
-  // Два источника, и порядок между ними важен. Список discovery богаче (он несёт `tickSpacing`,
-  // восстановленный из poolId), но узок: на Ethereum он отдаёт ОДИН пул — топ по TVL, — и пула
-  // конкретного менеджера в нём нет. А ведь именно этим путём сюда и приходят: карточка менеджера →
-  // панель комиссий → ссылка на пул. Гейтвейная карта APR, наоборот, покрывает сотню пулов сети и
-  // содержит пару и fee тем же запросом. Поэтому: сначала точный список, потом широкая карта.
+  // 3. Facts. The gateway record when there is one — it is the pool. Otherwise, with no reserve record
+  //    either, two narrower sources, and the order between them matters: the discovery list is richer
+  //    (it carries tickSpacing recovered from the poolId) but narrow; the ExploreStats map covers the
+  //    chain's top hundred and carries the pair in the same request.
   let facts: PoolFacts | undefined;
-  if (!pool) {
-    const wanted = poolId.toLowerCase();
-
+  if (gateway) {
+    facts = {
+      currency0: gateway.currency0,
+      currency1: gateway.currency1,
+      symbol0: gateway.symbol0,
+      symbol1: gateway.symbol1,
+      decimals0: gateway.decimals0,
+      decimals1: gateway.decimals1,
+      fee: gateway.fee,
+      tickSpacing: gateway.tickSpacing,
+      hooks: gateway.hooks,
+      tvlUsd: gateway.tvlUsd,
+      tvlToken0: gateway.tvlToken0,
+      tvlToken1: gateway.tvlToken1,
+      volume24hUsd: gateway.volume24hUsd,
+      fees24hUsd:
+        gateway.volume24hUsd !== undefined && gateway.feeTier !== undefined ? (gateway.volume24hUsd * gateway.feeTier) / 1e6 : undefined,
+      txCount: gateway.txCount,
+      createdAt: gateway.createdAt,
+    };
+  } else if (!pool) {
     if (deps.loadCandidates) {
       try {
         const c = (await deps.loadCandidates(chainId)).find((x) => x.poolId?.toLowerCase() === wanted);
@@ -104,8 +181,7 @@ export async function loadPoolView(
           };
         }
       } catch {
-        // Отказ discovery — это не отказ запроса: ниже есть второй источник, а APR и причина отказа
-        // сабграфа у вызывающего уже есть.
+        // A failed discovery is not a failed request: there is a second source below.
       }
     }
 
@@ -118,58 +194,80 @@ export async function loadPoolView(
             currency1: g.currency1,
             symbol0: g.symbol0,
             symbol1: g.symbol1,
-            // `fee` отсюда НЕ берётся намеренно. Гейтвей отдаёт эффективную комиссию, а не fee из
-            // `PoolKey` (это уже разбирали в task_021): для пула USDC/USDT он вернул 9, что
-            // отрисовалось бы как «0.0009 %» рядом с парой — правдоподобное и неверное число.
-            // Список discovery выше несёт настоящий fee, восстановленный сопоставлением с poolId;
-            // когда его нет, честнее не показать поле вовсе.
+            // `fee` is deliberately NOT taken from here: ExploreStats reports the effective fee, not
+            // the PoolKey's (task_021) — 9 for a USDC/USDT pool would print as "0.0009 %".
             hooks: g.hooks,
             tvlUsd: g.tvlUsd,
           };
         }
       } catch {
-        // Тот же принцип: нет второго источника — значит просто нечего показать.
+        // Same principle: no second source, nothing to show.
       }
     }
   }
 
-  return reason ? { pool, facts, apr, poolError, reason } : { pool, facts, apr, poolError };
+  const days = gateway ? gateway.days : pool?.days;
+  const daysSource = gateway ? "gateway" : pool ? "subgraph" : undefined;
+
+  return {
+    pool,
+    ...(facts ? { facts } : {}),
+    ...(apr ? { apr } : {}),
+    ...(days !== undefined ? { days, daysSource } : {}),
+    ...(gatewayError !== undefined ? { gatewayError } : {}),
+    ...(poolError !== undefined ? { poolError } : {}),
+    ...(reserve ? { reserve } : {}),
+    ...(reason ? { reason } : {}),
+  };
+}
+
+/** ", and the backup index (The Graph) is off" — or nothing, when the backup is not the story. */
+function backupClause(reserve: ReserveState | undefined): string {
+  if (reserve === "off") return ", and the backup index (The Graph) is off";
+  if (reserve === "failed") return ", and the backup index (The Graph) is not answering";
+  return "";
 }
 
 /**
- * What the pool page says under the facts when it cannot show fee history. Two different truths
- * (task_080): a chain with no analytics index at all, and a chain whose index is configured and is
- * not answering. The first is permanent, the second is a source outage, and the card used one
- * wording for both — blaming the chain for a broken index.
+ * What the pool page says under the facts when it cannot show daily history. Since task_189 the
+ * history is the gateway's first and the backup's second, so the sentence names both — and says the
+ * backup is OFF when it is (an unpaid key is not "temporarily unavailable"; nothing comes back by
+ * waiting a minute).
  */
-export function feeHistoryUnavailableCopy(indexConfigured: boolean, indexFailed: boolean, reason?: PoolView["reason"]): string {
-  const tail = "the fallback source reports only the last 24 hours. TVL and APR above come from that source.";
-  // The third truth (task_125): the index is up and answered, with a balance no pool can have.
-  // "Not answering" would send the reader to wait for a recovery that is not coming.
-  if (reason === "impossible-balance")
-    return "The index reports an impossible balance for this pool (a negative token amount), so its figures and fee history are not shown. TVL and APR above are from the explore gateway, which reports only the last 24 hours.";
-  // The fourth (task_155): the amounts are sane, and valued at our prices they come to more than any
-  // real pool holds — a token is mispriced, and the index's own USD history is no better.
-  if (reason === "implausible")
-    return "This pool's holdings value to an implausible TVL at current token prices (a token is mispriced), so its figures and fee history are not shown. TVL and APR above are from the explore gateway, which reports only the last 24 hours.";
-  if (!indexConfigured) return `Fee history is unavailable for this chain: it has no V4 analytics index, and ${tail}`;
-  return `Fee history is temporarily unavailable: this chain's V4 analytics index is ${indexFailed ? "not answering" : "not available right now"}, and ${tail}`;
+export function feeHistoryUnavailableCopy(a: {
+  /** The gateway serves this chain at all. */
+  gatewayServed: boolean;
+  /** The gateway was asked for this pool and did not answer. */
+  gatewayFailed: boolean;
+  reserve?: ReserveState;
+  reason?: PoolView["reason"];
+}): string {
+  // task_125: the backup answered with a balance no pool can have. "Not answering" would send the
+  // reader to wait for a recovery that is not coming.
+  if (a.reason === "impossible-balance")
+    return "The backup index reports an impossible balance for this pool (a negative token amount), so its figures and daily history are not shown.";
+  // task_155: the amounts are sane, and valued at our prices they come to more than any real pool holds.
+  if (a.reason === "implausible")
+    return "This pool's holdings in the backup index value to an implausible TVL at current token prices (a token is mispriced), so its figures and daily history are not shown.";
+  const backup = backupClause(a.reserve);
+  if (!a.gatewayServed) return `Daily history is not available on this network: Uniswap's pool analytics does not cover it${backup}.`;
+  if (a.gatewayFailed) return `Daily history could not be loaded: Uniswap's pool analytics did not answer${backup}.`;
+  return `Daily history is not available for this pool: Uniswap's pool analytics does not list it${backup}.`;
 }
 
 /**
- * What the pool page says when the index failed AND no other source knows the pool. Not "Failed to
- * load pool." — that names the page as the culprit, and the page is fine (task_116). The pool may
- * well exist: on Ethereum the gateway lists the top hundred, and the manager's own pool sat just
- * below that line while the subgraph was red.
+ * What the pool page says when no source knows the pool. Not "Failed to load pool." — that names the
+ * page as the culprit, and the page is fine (task_116).
  */
-export function poolUnavailableCopy(indexConfigured: boolean, reason?: PoolView["reason"]): string {
-  if (reason === "impossible-balance")
-    return "This pool cannot be shown: the index reports an impossible balance for it (a negative token amount), and no other source lists it.";
-  if (reason === "implausible")
-    return "This pool cannot be shown: its holdings value to an implausible TVL at current token prices, and no other source lists it.";
-  return indexConfigured
-    ? "This pool cannot be shown right now: the chain's V4 analytics index is not answering, and no other source lists it. Try again in a minute."
-    : "This pool cannot be shown: the chain has no V4 analytics index, and no other source lists it.";
+export function poolUnavailableCopy(a: { gatewayServed: boolean; gatewayFailed: boolean; reserve?: ReserveState; reason?: PoolView["reason"] }): string {
+  if (a.reason === "impossible-balance")
+    return "This pool cannot be shown: the backup index reports an impossible balance for it (a negative token amount), and Uniswap's pool analytics does not list it.";
+  if (a.reason === "implausible")
+    return "This pool cannot be shown: its holdings in the backup index value to an implausible TVL at current token prices, and Uniswap's pool analytics does not list it.";
+  const backup = backupClause(a.reserve);
+  if (!a.gatewayServed) return `This pool cannot be shown: Uniswap's pool analytics does not cover this network${backup}.`;
+  if (a.gatewayFailed) return `This pool cannot be shown right now: Uniswap's pool analytics did not answer${backup}.`;
+  return `This pool cannot be shown: Uniswap's pool analytics does not list it${backup}.`;
 }
 
 /**

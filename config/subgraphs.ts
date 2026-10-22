@@ -1,4 +1,5 @@
-// Uniswap V4 subgraph endpoints (The Graph decentralized network) for pool discovery.
+// Uniswap V4 subgraph endpoints (The Graph decentralized network) — the RESERVE pool-data source
+// since task_189 (see the note at the end of V4_SUBGRAPH_IDS).
 // Free tier: 100k queries/month. Build the URL with THEGRAPH_API_KEY (server-only — the subgraph is
 // queried server-side via /api/pools and /api/pool, so the key never reaches the client bundle).
 //
@@ -31,10 +32,11 @@ export const V4_SUBGRAPH_IDS: Record<number, string> = {
   // enabling it before that landed would have shipped wrong PoolKeys to a fourth chain.
   42161: "EpEZyTnADuwvqpMh7vcTPFHDN3MwqiUN9QHapCBPbRWW",
   //
-  // Note the subgraph is a *preference*, not a replacement: discoverPools tries it first and falls
-  // through to the gateway when it is missing, unhealthy or empty (config/discovery.ts +
-  // src/lib/data/{exploreGateway,discover}.ts). A subgraph going stale therefore costs latency, not
-  // availability.
+  // Since task_189 (2026-10-22) the subgraph is a RESERVE, not a preference: the key started answering
+  // "payment required" on all four chains and is not being paid for. Every reader asks the Uniswap
+  // explore gateway first and comes here only when the gateway has no answer and a key is set
+  // (config/discovery.ts + src/lib/data/{exploreGateway,discover,poolView}.ts). The ids and the key
+  // plumbing stay, so paying again just works.
 };
 
 // `key` is a parameter with the env as its default so callers that already hold an environment —

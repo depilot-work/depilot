@@ -20,6 +20,14 @@ export type HealthCheck = {
   /** A failing critical check degrades the service; a failing non-critical one is noise (testnets). */
   critical: boolean;
   detail?: string;
+  /**
+   * A reserve source (task_189): The Graph subgraphs, kept configured but used only when the Uniswap
+   * gateway has no answer. Always `ok: true` — a reserve that is off or failing is the expected state
+   * (the key is unpaid since 2026-10-22), so it must not reach `failed[]`, the log, or the synthetic
+   * checker's non-critical alarm. Its state is in `detail`: `reserve: indexed to block N`,
+   * `reserve, off: …` (no key / key refused) or `reserve, failing: …`.
+   */
+  reserve?: true;
 };
 
 export type HealthStatus = "ok" | "degraded" | "fail";
@@ -293,7 +301,7 @@ function gatewayErrorDetail(errors: { message?: string }[]): string {
 }
 
 /**
- * One probe per configured subgraph.
+ * One probe per configured subgraph. In reserve since task_189 — see {@link probeSubgraph}.
  *
  * The Graph key reaching the container is not a given: until task_056 the deploy job wrote a
  * variable name nothing read, so discovery ran for months on the gateway fallback alone. Probing
@@ -353,7 +361,25 @@ const INDEXING_ERRORS_GRACE_MS = 1_000;
  */
 export const SUBGRAPH_MAX_LAG_SECONDS = 1_800;
 
+/** A Graph that refuses the key, or has none, is OFF — not a failure to wait out (2026-10-22). */
+const RESERVE_OFF = /payment required|auth error|THEGRAPH_API_KEY not set|no subgraph/i;
+
+/**
+ * The `subgraph:<chain>` check as /api/health reports it since task_189: the subgraph is a reserve,
+ * so the check is always green and says in `detail` whether the reserve is usable, off, or failing.
+ * The verdict underneath is {@link probeSubgraphSource}, unchanged — the day the key is paid again,
+ * `reserve: indexed to block N` comes back by itself.
+ */
 export async function probeSubgraph(chainId: number, opts: ProbeOptions = {}): Promise<HealthCheck> {
+  const c = await probeSubgraphSource(chainId, opts);
+  const detail = c.ok
+    ? `reserve: ${c.detail ?? "ok"}`
+    : `reserve, ${RESERVE_OFF.test(c.detail ?? "") ? "off" : "failing"}: ${c.detail ?? "failed"}`;
+  return { ...c, ok: true, reserve: true, detail };
+}
+
+/** Whether the subgraph itself answers, judged as before task_189 — what `probeSubgraph` reports as reserve state. */
+export async function probeSubgraphSource(chainId: number, opts: ProbeOptions = {}): Promise<HealthCheck> {
   const { fetchImpl = fetch, env = process.env, timeoutMs = DEFAULT_TIMEOUT_MS, now = Date.now } = opts;
 
   return timed(`subgraph:${chainId}`, false, now, async () => {

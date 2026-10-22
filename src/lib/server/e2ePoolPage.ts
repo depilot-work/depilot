@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { PoolView } from "@/lib/data/poolView";
+import type { PoolFacts, PoolView } from "@/lib/data/poolView";
+import type { PoolDay } from "@/lib/data/pools";
 import { fromWirePool, type WirePoolStats } from "@/lib/data/poolCache";
 import type { PoolApr } from "@/lib/data/poolApr";
 
@@ -12,16 +13,27 @@ import type { PoolApr } from "@/lib/data/poolApr";
 // them (task_085).
 //
 // Under NEXT_PUBLIC_E2E=1 — the flag the suite builds with, never set in a production image — the
-// page reads a recorded `/api/pool` answer from `e2e/fixtures/pool-page.json` instead. The record is
-// real (Arbitrum USDC/USDT, 14 day rows) and whole, so the card has the height a live pool has.
+// page reads a recorded view from `e2e/fixtures/pool-page.json` instead. The record is real and whole,
+// so the card has the height a live pool has. Since task_189 it is the gateway's per-pool record
+// (`facts` + `days`) — the card a live pool now renders; a reserve-shaped record (`pool`) still works.
 // Anything else — a missing file, a production build — falls through to the live path.
 const FIXTURE = join(process.cwd(), "e2e", "fixtures", "pool-page.json");
 
 export function e2ePoolView(): PoolView | undefined {
   if (process.env.NEXT_PUBLIC_E2E !== "1") return undefined;
   try {
-    const raw = JSON.parse(readFileSync(FIXTURE, "utf8")) as { pool: WirePoolStats | null; apr?: PoolApr };
-    return { pool: raw.pool ? fromWirePool(raw.pool) : null, apr: raw.apr };
+    const raw = JSON.parse(readFileSync(FIXTURE, "utf8")) as {
+      pool?: WirePoolStats | null;
+      apr?: PoolApr;
+      facts?: PoolFacts;
+      days?: PoolDay[];
+    };
+    return {
+      pool: raw.pool ? fromWirePool(raw.pool) : null,
+      ...(raw.apr ? { apr: raw.apr } : {}),
+      ...(raw.facts ? { facts: raw.facts } : {}),
+      ...(raw.days ? { days: raw.days, daysSource: raw.pool ? ("subgraph" as const) : ("gateway" as const) } : {}),
+    };
   } catch {
     return undefined;
   }

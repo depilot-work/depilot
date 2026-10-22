@@ -1,7 +1,6 @@
 {
-  "_comment": "The pool page (/pool/\u2026) is server-rendered from the subgraph, which page.route cannot intercept, so under NEXT_PUBLIC_E2E=1 the page reads THIS record instead (task_085). A real record of Arbitrum USDC/USDT 0x09588c\u2026 as /api/pool answered it on 2026-09-21 (fee verified, task_122), kept whole: 14 day rows, so the table has the height a live pool has. Re-record only when the wire shape of /api/pool changes: node -e on the live route, then npm run test:visual:ci:update. `indexedAt` is deliberately absent: the index-age caption (task_121) compares it with the clock, and a fixture must not age.",
-  "pool": {
-    "poolId": "0x09588c415f6c809de684d3dd749e76d6bf0c12ac37d1d59a79e746013384a722",
+  "_comment": "Recorded 2026-10-22 from the Uniswap gateway's per-pool record (task_189): Arbitrum USDC/USDT 500/10, the view the pool page builds from fetchGatewayPool. Read only under NEXT_PUBLIC_E2E=1 (src/lib/server/e2ePoolPage.ts).",
+  "facts": {
     "currency0": "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
     "currency1": "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9",
     "symbol0": "USDC",
@@ -11,109 +10,89 @@
     "fee": 500,
     "tickSpacing": 10,
     "hooks": "0x0000000000000000000000000000000000000000",
-    "liquidity": "979943022682",
-    "tick": 4,
-    "token0Price": 0.9995751734436205,
-    "token1Price": 1.0004250071106868,
-    "tvlUsd": 3324.951216,
-    "tvlToken0": 965.865754,
-    "tvlToken1": 2359.085462,
-    "volumeUsd": 748540.651719599,
-    "feesUsd": 375.4452145113247,
-    "txCount": 2969,
-    "createdAt": 1738192321,
-    "days": [
-      {
-        "date": 1789948800,
-        "volumeUsd": 717.8497285528206,
-        "feesUsd": 0.44865608034551285,
-        "tvlUsd": 3324.947623
-      },
-      {
-        "date": 1789862400,
-        "volumeUsd": 346.6824355,
-        "feesUsd": 0.2166765221875,
-        "tvlUsd": 3324.396575
-      },
-      {
-        "date": 1789776000,
-        "volumeUsd": 788.4652405,
-        "feesUsd": 0.4927907753125,
-        "tvlUsd": 3324.241507
-      },
-      {
-        "date": 1789689600,
-        "volumeUsd": 719.6913395,
-        "feesUsd": 0.4498070871875,
-        "tvlUsd": 3323.711315
-      },
-      {
-        "date": 1789603200,
-        "volumeUsd": 75.6961255,
-        "feesUsd": 0.0473100784375,
-        "tvlUsd": 3323.433401
-      },
-      {
-        "date": 1789516800,
-        "volumeUsd": 555.035007,
-        "feesUsd": 0.346896879375,
-        "tvlUsd": 3323.263099
-      },
-      {
-        "date": 1789430400,
-        "volumeUsd": 118.478214,
-        "feesUsd": 0.07404888375,
-        "tvlUsd": 3322.91845
-      },
-      {
-        "date": 1789344000,
-        "volumeUsd": 159.63270675802067,
-        "feesUsd": 0.09977044172376293,
-        "tvlUsd": 3322.742605
-      },
-      {
-        "date": 1789257600,
-        "volumeUsd": 91.755231,
-        "feesUsd": 0.057347019375,
-        "tvlUsd": 3322.717619
-      },
-      {
-        "date": 1789171200,
-        "volumeUsd": 411.5835601828089,
-        "feesUsd": 0.2572397251142556,
-        "tvlUsd": 3322.703871
-      },
-      {
-        "date": 1788998400,
-        "volumeUsd": 149.9663885,
-        "feesUsd": 0.0937289928125,
-        "tvlUsd": 3322.416339
-      },
-      {
-        "date": 1788912000,
-        "volumeUsd": 44.1641825,
-        "feesUsd": 0.0276026140625,
-        "tvlUsd": 3322.29651
-      },
-      {
-        "date": 1788825600,
-        "volumeUsd": 164.50994803831168,
-        "feesUsd": 0.1028187175239448,
-        "tvlUsd": 3322.249988
-      },
-      {
-        "date": 1788739200,
-        "volumeUsd": 273.664951,
-        "feesUsd": 0.171040594375,
-        "tvlUsd": 3322.213029
-      }
-    ]
+    "tvlUsd": 3328.652584,
+    "tvlToken0": 686.935433,
+    "tvlToken1": 2641.717151,
+    "volume24hUsd": 0.0,
+    "fees24hUsd": 0.0,
+    "txCount": 3051,
+    "createdAt": 1738192321
   },
   "apr": {
-    "pct": 2.3785892020870327,
+    "pct": 0.0,
     "windowDays": 1,
-    "source": "subgraph",
-    "avgPct": 2.2627465397280573,
-    "avgWindowDays": 14
-  }
+    "source": "gateway"
+  },
+  "days": [
+    {
+      "date": 1792454400,
+      "volumeUsd": 1.0609100945718206,
+      "feesUsd": 0.0006630688091073879
+    },
+    {
+      "date": 1792368000,
+      "volumeUsd": 0.0,
+      "feesUsd": 0.0
+    },
+    {
+      "date": 1792281600,
+      "volumeUsd": 0.0,
+      "feesUsd": 0.0
+    },
+    {
+      "date": 1792195200,
+      "volumeUsd": 16.766831,
+      "feesUsd": 0.010479269375000001
+    },
+    {
+      "date": 1792108800,
+      "volumeUsd": 9.1750495,
+      "feesUsd": 0.0057344059375
+    },
+    {
+      "date": 1792022400,
+      "volumeUsd": 103.309513,
+      "feesUsd": 0.064568445625
+    },
+    {
+      "date": 1791936000,
+      "volumeUsd": 0.0,
+      "feesUsd": 0.0
+    },
+    {
+      "date": 1791849600,
+      "volumeUsd": 0.0,
+      "feesUsd": 0.0
+    },
+    {
+      "date": 1791763200,
+      "volumeUsd": 0.0,
+      "feesUsd": 0.0
+    },
+    {
+      "date": 1791676800,
+      "volumeUsd": 199.0667123376953,
+      "feesUsd": 0.12441669521105957
+    },
+    {
+      "date": 1791590400,
+      "volumeUsd": 0.0,
+      "feesUsd": 0.0
+    },
+    {
+      "date": 1791504000,
+      "volumeUsd": 49.95087,
+      "feesUsd": 0.03121929375
+    },
+    {
+      "date": 1791417600,
+      "volumeUsd": 406.305308,
+      "feesUsd": 0.2539408175
+    },
+    {
+      "date": 1791331200,
+      "volumeUsd": 0.0,
+      "feesUsd": 0.0
+    }
+  ]
 }

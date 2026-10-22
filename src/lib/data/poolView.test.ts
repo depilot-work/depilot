@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { feeHistoryUnavailableCopy, fmtDayTvl, indexAgeNotice, loadPoolView, poolUnavailableCopy } from "@/lib/data/poolView";
 import { PoolStatsRejected, type PoolCandidate, type PoolStats } from "@/lib/data/pools";
+import type { GatewayPoolDetail } from "@/lib/data/exploreGateway";
 
 // Этот файл существует ради одного класса ошибки: «источник не ответил» не должно превращаться в
 // «страница сломалась». Поэтому тесты проверяют не счастливый путь, а ступени вниз — и то, что
@@ -205,28 +206,119 @@ describe("loadPoolView", () => {
       },
       loadGatewayAprs: noAprs,
     });
-    expect(view).toEqual({ pool: null, facts: undefined, apr: undefined, poolError: "subgraph error" });
+    expect(view).toEqual({ pool: null, poolError: "subgraph error", reserve: "failed" });
   });
 });
 
-// task_080: one wording blamed the chain ("it has no index") for an index that exists and is down.
+// task_189: the gateway's per-pool record first; The Graph only when it has no answer.
+describe("loadPoolView — gateway first, The Graph in reserve (task_189)", () => {
+  const detail = (over: Partial<GatewayPoolDetail> = {}): GatewayPoolDetail => ({
+    poolId: POOL_ID,
+    currency0: "0x0000000000000000000000000000000000000001",
+    currency1: "0x0000000000000000000000000000000000000002",
+    symbol0: "USDC",
+    symbol1: "USDT",
+    feeTier: 125,
+    fee: 100,
+    tickSpacing: 1,
+    hooks: "0x0000000000000000000000000000000000000000",
+    tvlUsd: 2_000_000,
+    volume24hUsd: 800_000,
+    aprPct: 1.825,
+    txCount: 42,
+    createdAt: 1_738_000_000,
+    days: [{ date: 1_792_627_200, volumeUsd: 800_000, feesUsd: 100 }],
+    ...over,
+  });
+
+  it("never asks the reserve when the gateway knows the pool", async () => {
+    const loadPool = vi.fn(async () => stats());
+    const view = await loadPoolView(42161, POOL_ID, {
+      loadPool,
+      loadGatewayAprs: noAprs,
+      loadGatewayPool: async () => detail(),
+      reserveOn: () => true,
+    });
+    expect(loadPool).not.toHaveBeenCalled();
+    expect(view.pool).toBeNull();
+    expect(view.facts).toMatchObject({ symbol0: "USDC", fee: 100, tickSpacing: 1, txCount: 42, fees24hUsd: 100 });
+    expect(view.apr).toEqual({ pct: 1.825, windowDays: 1, source: "gateway" });
+    expect(view.daysSource).toBe("gateway");
+    expect(view.days).toHaveLength(1);
+    expect(view.reserve).toBeUndefined();
+  });
+
+  it("prefers the ExploreStats APR, the shelf's own number, over the per-pool one", async () => {
+    const view = await loadPoolView(42161, POOL_ID, {
+      loadPool: async () => null,
+      loadGatewayAprs: async () => ({ [POOL_ID]: { aprPct: 3 } }),
+      loadGatewayPool: async () => detail(),
+    });
+    expect(view.apr?.pct).toBe(3);
+  });
+
+  it("asks the reserve when the gateway does not list the pool, and takes its days", async () => {
+    const view = await loadPoolView(130, POOL_ID, {
+      loadPool: async () => stats(),
+      loadGatewayAprs: noAprs,
+      loadGatewayPool: async () => null,
+      reserveOn: () => true,
+    });
+    expect(view.pool?.symbol0).toBe("USDC");
+    expect(view.daysSource).toBe("subgraph");
+    expect(view.apr?.source).toBe("subgraph");
+  });
+
+  it("says the reserve is off without asking it when no key is configured", async () => {
+    const loadPool = vi.fn(async () => stats());
+    const view = await loadPoolView(42161, POOL_ID, {
+      loadPool,
+      loadGatewayAprs: noAprs,
+      loadGatewayPool: async () => {
+        throw new Error("explore gateway 503");
+      },
+      reserveOn: () => false,
+    });
+    expect(loadPool).not.toHaveBeenCalled();
+    expect(view).toMatchObject({ pool: null, gatewayError: "explore gateway 503", reserve: "off" });
+    expect(view.days).toBeUndefined();
+  });
+
+  it("calls a key the Graph refuses OFF, not failed — the 2026-10-22 state", async () => {
+    const view = await loadPoolView(42161, POOL_ID, {
+      loadPool: async () => {
+        throw new Error("auth error: payment required for subsequent requests for this API key");
+      },
+      loadGatewayAprs: noAprs,
+      loadGatewayPool: async () => null,
+      reserveOn: () => true,
+    });
+    expect(view.reserve).toBe("off");
+    expect(view.poolError).toMatch(/payment required/);
+  });
+});
+
+// task_080 → task_189: the copy names Uniswap's analytics first and the backup second, and says the
+// backup is OFF when it is — never "temporarily".
 describe("feeHistoryUnavailableCopy", () => {
-  it("says 'no index' only for a chain without one, and 'not answering' for a configured one that failed", () => {
-    expect(feeHistoryUnavailableCopy(false, false)).toMatch(/has no V4 analytics index/);
-    expect(feeHistoryUnavailableCopy(true, true)).toMatch(/temporarily unavailable.*not answering/);
-    expect(feeHistoryUnavailableCopy(true, false)).toMatch(/temporarily unavailable.*not available right now/);
-    expect(feeHistoryUnavailableCopy(true, true)).not.toMatch(/has no/);
+  it("forks on whether the gateway serves the chain, answered, or does not list the pool", () => {
+    expect(feeHistoryUnavailableCopy({ gatewayServed: false, gatewayFailed: false })).toMatch(/does not cover it\.$/);
+    expect(feeHistoryUnavailableCopy({ gatewayServed: true, gatewayFailed: true })).toMatch(/did not answer\.$/);
+    expect(feeHistoryUnavailableCopy({ gatewayServed: true, gatewayFailed: false, reserve: "off" })).toBe(
+      "Daily history is not available for this pool: Uniswap's pool analytics does not list it, and the backup index (The Graph) is off.",
+    );
+    expect(feeHistoryUnavailableCopy({ gatewayServed: true, gatewayFailed: false, reserve: "failed" })).toMatch(/backup index \(The Graph\) is not answering/);
+    expect(feeHistoryUnavailableCopy({ gatewayServed: true, gatewayFailed: true, reserve: "off" })).not.toMatch(/temporarily/);
   });
 
   it("names an impossible balance instead of an outage (task_125)", () => {
-    const copy = feeHistoryUnavailableCopy(true, true, "impossible-balance");
-    expect(copy).toMatch(/index reports an impossible balance for this pool/);
-    expect(copy).toMatch(/from the explore gateway/);
+    const copy = feeHistoryUnavailableCopy({ gatewayServed: true, gatewayFailed: false, reason: "impossible-balance" });
+    expect(copy).toMatch(/impossible balance for this pool/);
     expect(copy).not.toMatch(/not answering/);
   });
 
   it("names an implausible valuation as a mispriced token (task_155)", () => {
-    const copy = feeHistoryUnavailableCopy(true, true, "implausible");
+    const copy = feeHistoryUnavailableCopy({ gatewayServed: true, gatewayFailed: false, reason: "implausible" });
     expect(copy).toMatch(/implausible TVL at current token prices/);
     expect(copy).not.toMatch(/not answering|negative token amount/);
   });
@@ -256,15 +348,19 @@ describe("indexAgeNotice (task_121)", () => {
 });
 
 describe("poolUnavailableCopy (task_116)", () => {
-  it("blames the index, not the page, and forks on whether the chain has one", () => {
-    expect(poolUnavailableCopy(true)).toContain("index is not answering");
-    expect(poolUnavailableCopy(false)).toContain("no V4 analytics index");
-    expect(poolUnavailableCopy(true)).not.toContain("Failed");
+  it("blames the sources, not the page", () => {
+    expect(poolUnavailableCopy({ gatewayServed: true, gatewayFailed: true, reserve: "off" })).toBe(
+      "This pool cannot be shown right now: Uniswap's pool analytics did not answer, and the backup index (The Graph) is off.",
+    );
+    expect(poolUnavailableCopy({ gatewayServed: false, gatewayFailed: false })).toContain("does not cover this network");
+    expect(poolUnavailableCopy({ gatewayServed: true, gatewayFailed: false })).toContain("does not list it");
+    expect(poolUnavailableCopy({ gatewayServed: true, gatewayFailed: true })).not.toContain("Failed");
   });
 
   it("says the index answered wrong, not that it is down, on an impossible balance (task_125)", () => {
-    expect(poolUnavailableCopy(true, "impossible-balance")).toContain("impossible balance");
-    expect(poolUnavailableCopy(true, "impossible-balance")).not.toContain("not answering");
-    expect(poolUnavailableCopy(true, "implausible")).toContain("implausible TVL");
+    const a = { gatewayServed: true, gatewayFailed: false };
+    expect(poolUnavailableCopy({ ...a, reason: "impossible-balance" })).toContain("impossible balance");
+    expect(poolUnavailableCopy({ ...a, reason: "impossible-balance" })).not.toContain("not answering");
+    expect(poolUnavailableCopy({ ...a, reason: "implausible" })).toContain("implausible TVL");
   });
 });

@@ -8,7 +8,7 @@ import { priceOf, pricedTvlUsd, type TvlRejectReason } from "./tvlSanity";
 // feeAprPct is re-exported below with the SCALAR signature (feeAprFromDaily) for the discovery
 // modules, so the array form must arrive under a different local name — the audit (2026-08, 1.2)
 // found two copies of this formula precisely because the same name meant two things.
-import { feeAprFromDaily, feeAprLast24h, feeAprWindowAvg } from "@/lib/valuation";
+import { feeAprFromDaily, feeAprLast24h } from "@/lib/valuation";
 
 // A hookless pool candidate the create-flow can turn into a PoolConfig.
 export type PoolCandidate = {
@@ -31,11 +31,6 @@ export type PoolCandidate = {
   // collapsed to a constant, because it is what fmtAprWindow prints and because a source that can
   // only offer a longer window would have to say so rather than mislabel itself.
   aprWindowDays?: number;
-  // The smoothed figure beside the headline: mean daily fees over the whole loaded window (up to 14
-  // days), and the real number of days behind it. Undefined on the gateway, which has no per-day
-  // history. A 24h APR moves several-fold on one large swap; this is the number that does not.
-  aprAvgPct?: number;
-  aprAvgWindowDays?: number;
   // Which discovery source produced this candidate. "gateway" pools have tickSpacing recovered from
   // the poolId (0 if it could not be resolved) and no decimals (resolve on-chain when needed).
   source?: "subgraph" | "gateway";
@@ -283,7 +278,7 @@ async function subgraphData<T>(url: string, query: string, timeoutMs = SUBGRAPH_
  *
  * `rejected` is every window row our prices could not value (task_126): a token without a price, or
  * a token amount below zero. Neither is shown — not at $0, not at the index's figure — and neither
- * is dropped silently: discoverPools logs them, and backfills the negative ones the gateway knows.
+ * is dropped silently: discoverPools logs them.
  */
 export async function fetchHooklessPoolsIndexed(
   chainId: number,
@@ -411,12 +406,6 @@ export async function fetchHooklessPoolsIndexed(
     const d = days.get(p.poolId as string) ?? [];
     p.aprPct = feeAprLast24h(d, p.tvlUsd ?? 0, indexedAt);
     p.aprWindowDays = d.length ? 1 : undefined;
-    // The real window, not the 14 we asked for: a pool that has existed for three days is averaged
-    // over three, and that is exactly when the caller most needs to know the figure is thin. Calendar
-    // days, not rows — a quiet pool's last 14 rows can be a year old (task_156).
-    const avg = feeAprWindowAvg(d, p.tvlUsd ?? 0, indexedAt);
-    p.aprAvgPct = avg?.pct;
-    p.aprAvgWindowDays = avg?.windowDays;
   }
   return { pools: kept, indexedAt, rejected };
 }
@@ -424,7 +413,7 @@ export async function fetchHooklessPoolsIndexed(
 /**
  * Fourteen days of fees for the rows that made the shelf — one request, by id. The `orderBy` is not
  * decoration: without it the Arbitrum index answers `id_in` over 50 ids in 13 s, with it in 0.3 s
- * (measured 2026-09-28; Ethereum and Base are indifferent). Same in fetchNegativeTvlPoolIds.
+ * (measured 2026-09-28; Ethereum and Base are indifferent).
  */
 async function fetchFeeDays(url: string, ids: string[]): Promise<Map<string, { date: number; feesUsd: number }[]>> {
   const out = new Map<string, { date: number; feesUsd: number }[]>();
@@ -441,28 +430,6 @@ async function fetchFeeDays(url: string, ids: string[]): Promise<Map<string, { d
       p.id,
       (p.poolDayData ?? []).map((d) => ({ date: Number(d.date), feesUsd: Number(d.feesUSD) })),
     );
-  }
-  return out;
-}
-
-/**
- * Which of these pools the index holds with a token balance below zero (task_126). The pools with a
- * negative balance never reach the TVL-ordered window — USDT/USDS on Ethereum sits at −$51.5T — so
- * discoverPools asks about the gateway's pools that are missing from the shelf by id, and backfills
- * the ones this names. Throws like any subgraph call; the caller treats that as "none known".
- */
-export async function fetchNegativeTvlPoolIds(chainId: number, ids: string[]): Promise<Set<string>> {
-  const url = v4SubgraphUrl(chainId);
-  const out = new Set<string>();
-  if (!url || ids.length === 0) return out;
-  const query = `{
-    pools(first: ${ids.length}, orderBy: totalValueLockedUSD, orderDirection: desc, where: { id_in: ${JSON.stringify(ids.map((i) => i.toLowerCase()))} }) {
-      id totalValueLockedToken0 totalValueLockedToken1
-    }
-  }`;
-  const data = await subgraphData<{ pools?: { id: string; totalValueLockedToken0: string; totalValueLockedToken1: string }[] }>(url, query);
-  for (const p of data.pools ?? []) {
-    if (!(Number(p.totalValueLockedToken0) >= 0) || !(Number(p.totalValueLockedToken1) >= 0)) out.add(p.id.toLowerCase());
   }
   return out;
 }
