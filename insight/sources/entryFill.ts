@@ -50,8 +50,11 @@ export function withEntryFrom(
         data: answer.data.map((p) => {
           if (p.entryAmount0 !== undefined && p.entryAmount1 !== undefined) return p;
           const o = bySalt.get(p.salt.toLowerCase());
-          if (o?.entryAmount0 === undefined || o.entryAmount1 === undefined) return p;
-          return { ...p, entryAmount0: o.entryAmount0, entryAmount1: o.entryAmount1 };
+          // The openings of a reopened salt come from the same oracle row (task_188): the index has
+          // no amounts to cut them by.
+          const lives = p.lives === undefined && o?.lives !== undefined ? { lives: o.lives } : {};
+          if (o?.entryAmount0 === undefined || o.entryAmount1 === undefined) return { ...p, ...lives };
+          return { ...p, entryAmount0: o.entryAmount0, entryAmount1: o.entryAmount1, ...lives };
         }),
       };
     },

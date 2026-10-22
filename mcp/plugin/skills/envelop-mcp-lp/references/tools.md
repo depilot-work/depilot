@@ -55,7 +55,7 @@ The hosted tools and their parameters:
 
 | Hosted tool | Params | Returns |
 |---|---|---|
-| `insight/get_position_history` | `chainId`, `manager`, `salt?` | `{ source, indexed_to_block, degraded, positions[] }` — every position of the manager, or one by salt: `openedAt`, `poolId`, `lifetimeFees0/1`, `entryAmount0/1` (absent = unknown, never zero), `events[]` (`open`, `fees`, `reinvest`, `recenter`, `move`) |
+| `insight/get_position_history` | `chainId`, `manager`, `salt?` | `{ source, indexed_to_block, degraded, positions[] }` — every position of the manager, or one by salt: `openedAt`, `poolId`, `lifetimeFees0/1`, `entryAmount0/1` (absent = unknown, never zero), `events[]` (`open`, `fees`, `reinvest`, `recenter`, `move`), `lives[]?` (the openings of a reopened salt, oldest first: `openedAt`, `closedAt?`, `closed`, `poolId`, `entryAmount0/1`, `lifetimeFees0/1`) |
 | `insight/list_operators` | `chainId`, `manager` | `{ source, indexed_to_block, degraded, operators[], partial }` — `partial: true` only on the scan path, and it means a revoked operator may still be listed |
 | `insight/rank_pools` | `chainId`, `manager` | The manager's own pools by fee APR over the last complete day, best first, plus the ones that could not be scored and why |
 | `insight/suggest_move` | `chainId`, `manager`, `salt`, `minGainPct?` (default 1) | The full ranking, a `hold` verdict with its reason, or the numbers for a move: destination pool, ticks, liquidity — plus `bridge` (`poolId`, `sell`, `buy`) when the destination shares no currency and the manager (v2.2) can bridge to it |
@@ -80,7 +80,8 @@ re-derives every one of them against chain state and puts them through the polic
 claimable. Every `claim_fees`, `reinvest`, `recenter` and `move` resets them to zero.
 
 `lifetimeFees0`/`lifetimeFees1` from `insight/get_position_history` are what the position has **earned
-since it opened**, across every collection.
+since it opened**, across every collection. For a salt that was closed and reopened they cover every
+opening; the current opening's own figures are the last entry of `lives[]` with `closed: false`.
 
 So "how much has this position made?" is `insight/get_position_history`, always. Answering from
 `fees0` is wrong by everything ever collected — on a manager that compounds weekly that is almost the

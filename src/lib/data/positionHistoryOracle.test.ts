@@ -198,3 +198,47 @@ describe("fetchManagerHistory", () => {
     expect(calls).toHaveLength(1);
   });
 });
+
+describe("toOraclePositions — lives (task_188)", () => {
+  const LIFE = {
+    opened_block: 100,
+    opened_at: 1784711609,
+    closed_block: 200,
+    closed_at: 1784800000,
+    pool_id: LIVE.pool_id,
+    entry_amount0: "10",
+    entry_amount1: "20",
+    lifetime_fees0: "3",
+    lifetime_fees1: "0",
+  };
+
+  it("maps each opening; an open one has no closedAt and closed=false", () => {
+    const [p] = toOraclePositions([
+      { ...LIVE, lives: [LIFE, { ...LIFE, closed_block: null, closed_at: null, entry_amount0: null }] },
+    ]);
+    expect(p.lives).toEqual([
+      {
+        openedAt: 1784711609,
+        closedAt: 1784800000,
+        closed: true,
+        poolId: LIVE.pool_id,
+        entryAmount0: "10",
+        entryAmount1: "20",
+        lifetimeFees0: "3",
+        lifetimeFees1: "0",
+      },
+      // One unknown leg: no entry at all, never half a basket.
+      { openedAt: 1784711609, closed: false, poolId: LIVE.pool_id, lifetimeFees0: "3", lifetimeFees1: "0" },
+    ]);
+  });
+
+  it("null from the API (cannot cut) and an old API without the field are both 'absent'", () => {
+    expect(toOraclePositions([{ ...LIVE, lives: null }])[0].lives).toBeUndefined();
+    expect(toOraclePositions([LIVE])[0].lives).toBeUndefined();
+  });
+
+  it("one malformed opening drops the whole list: a list with a hole would cut fees wrongly", () => {
+    const [p] = toOraclePositions([{ ...LIVE, lives: [LIFE, { ...LIFE, lifetime_fees0: 1.5 }] }]);
+    expect(p.lives).toBeUndefined();
+  });
+});

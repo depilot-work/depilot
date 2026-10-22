@@ -91,3 +91,46 @@ describe("splitLives", () => {
     expect(earlier?.lifetimeFees0).toBe(0n);
   });
 });
+
+describe("splitLives — openings cut by the index (task_188)", () => {
+  const lives = (current: Partial<NonNullable<PositionHistory["lives"]>[number]> = {}) => [
+    { openedAt: T1, closed: true, entry: { amount0: 600n, amount1: 1_200n }, lifetimeFees0: 8n, lifetimeFees1: 8n },
+    { openedAt: T2, closed: false, entry: { amount0: 400n, amount1: 800n }, lifetimeFees0: 2n, lifetimeFees1: 4n, ...current },
+  ];
+
+  it("the current opening gets its own entry and fees from the index", () => {
+    const { current, earlier } = splitLives(reopened({ lives: lives() }), T2);
+    expect(current.entry).toEqual({ amount0: 400n, amount1: 800n });
+    expect([current.lifetimeFees0, current.lifetimeFees1]).toEqual([2n, 4n]);
+    expect([earlier?.lifetimeFees0, earlier?.lifetimeFees1]).toEqual([8n, 8n]);
+    expect(current.lives).toBeUndefined();
+  });
+
+  it("works without block times — the index's cut needs none (chains 130/8453)", () => {
+    const h = reopened({
+      events: [{ kind: "open" }, { kind: "fees", fees0: 10n, fees1: 12n }],
+      lives: lives(),
+    });
+    const { current, earlier } = splitLives(h, T2);
+    expect(current.lifetimeFees0).toBe(2n);
+    expect(current.entry?.amount0).toBe(400n);
+    expect(earlier?.lifetimeFees0).toBe(8n);
+  });
+
+  it("an opening with an unknown entry stays unknown, not the salt's sum", () => {
+    const { current } = splitLives(reopened({ lives: lives({ entry: undefined }) }), T2);
+    expect(current.entry).toBeUndefined();
+  });
+
+  it("one opening: the record is returned as is", () => {
+    const h = reopened({ lives: [lives()[1]] });
+    expect(splitLives(h, T2).current).toBe(h);
+  });
+
+  it("the index's last opening is closed while the chain says open — index behind, cut by time", () => {
+    const h = reopened({ lives: [lives()[0]] });
+    const { current } = splitLives(h, T2);
+    expect(current.entry).toBeUndefined();
+    expect(current.lifetimeFees0).toBe(2n);
+  });
+});
