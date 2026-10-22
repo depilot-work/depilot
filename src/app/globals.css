@@ -119,8 +119,45 @@ body {
     animation: uPulse 2s ease-in-out infinite;
   }
 
+  /* Configured-pool status dot (task_187). Colour = how the pool looks, pulse = the manager has a
+     position there. Shape carries the state too: bad has a ring, idle/unknown are hollow. */
+  .pool-dot {
+    @apply inline-block h-[8px] w-[8px] flex-none rounded-full;
+  }
+  .pool-dot--ok {
+    @apply bg-accent;
+    box-shadow: 0 0 6px theme("colors.accent");
+  }
+  .pool-dot--warn {
+    @apply bg-warn;
+    box-shadow: 0 0 6px theme("colors.warn");
+  }
+  .pool-dot--bad {
+    @apply bg-danger;
+    box-shadow:
+      0 0 0 2px theme("colors.s1"),
+      0 0 0 4px theme("colors.danger");
+  }
+  .pool-dot--idle {
+    @apply border-[1.5px] border-tx3 bg-transparent;
+  }
+  .pool-dot--unknown {
+    @apply border-[1.5px] border-dashed border-tx3 bg-transparent;
+  }
+  .pool-dot--pulse {
+    animation: uPulse 2s ease-in-out infinite;
+  }
+
   /* One-shot highlight applied to a pool card the moment Optimize fills it. */
   .optimize-flash {
     animation: uOptimizeFlash 1.1s ease-out;
+  }
+}
+
+/* Pulsing dots are decoration, not information — the state is in the colour/shape and the label. */
+@media (prefers-reduced-motion: reduce) {
+  .dot-live,
+  .pool-dot--pulse {
+    animation: none;
   }
 }

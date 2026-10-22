@@ -4,6 +4,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { fetchPoolQuery, poolQueryKey, type PoolQuery } from "@/hooks/usePool";
 import type { PoolApr } from "@/lib/data/poolApr";
+import type { PoolStatsRejectReason } from "@/lib/data/pools";
 import { hasPoolDiscovery } from "@config/discovery";
 
 // Fee APR for a set of pools at once, keyed by poolId.
@@ -21,6 +22,10 @@ export type PoolAprs = {
   get: (poolId: string) => PoolApr | undefined;
   /** False on chains with no discovery at all — the caller should render nothing, not a dash. */
   hasSource: boolean;
+  /** True while the pool's first answer is still in flight (never on a chain with no source). */
+  pending: (poolId: string) => boolean;
+  /** Set when the index answered and its record for the pool was refused (task_125 / task_155). */
+  rejected: (poolId: string) => PoolStatsRejectReason | undefined;
 };
 
 export function usePoolAprs(chainId: number, poolIds: readonly string[]): PoolAprs {
@@ -49,23 +54,36 @@ export function usePoolAprs(chainId: number, poolIds: readonly string[]): PoolAp
   // and same reason, as the one task_045 put into useAvgApr.
   const signature = ids
     .map((poolId, i) => {
-      const apr = results[i]?.data?.apr;
-      return `${poolId.toLowerCase()}=${apr?.pct ?? ""}:${apr?.windowDays ?? ""}:${apr?.source ?? ""}`;
+      const r = results[i];
+      const apr = r?.data?.apr;
+      // `pending` and `reason` ride in the same signature for the pool-status dot (task_187): it must
+      // tell "still loading" from "answered without an APR", and see a refused index record.
+      const pending = hasSource && !!r?.isPending ? "1" : "";
+      return `${poolId.toLowerCase()}=${apr?.pct ?? ""}:${apr?.windowDays ?? ""}:${apr?.source ?? ""}:${pending}:${r?.data?.reason ?? ""}`;
     })
     .join("|");
 
   const byPool = useMemo(() => {
     const m = new Map<string, PoolApr>();
+    const pending = new Set<string>();
+    const rejected = new Map<string, PoolStatsRejectReason>();
     for (const entry of signature ? signature.split("|") : []) {
       const [id, rest] = entry.split("=");
-      const [pct, windowDays, source] = (rest ?? "").split(":");
+      const [pct, windowDays, source, isPending, reason] = (rest ?? "").split(":");
       if (pct && source) m.set(id, { pct: Number(pct), windowDays: Number(windowDays) || 0, source: source as PoolApr["source"] });
+      if (isPending) pending.add(id);
+      if (reason) rejected.set(id, reason as PoolStatsRejectReason);
     }
-    return m;
+    return { m, pending, rejected };
   }, [signature]);
 
   return useMemo(
-    () => ({ get: (poolId: string) => byPool.get(poolId.toLowerCase()), hasSource }),
+    () => ({
+      get: (poolId: string) => byPool.m.get(poolId.toLowerCase()),
+      hasSource,
+      pending: (poolId: string) => byPool.pending.has(poolId.toLowerCase()),
+      rejected: (poolId: string) => byPool.rejected.get(poolId.toLowerCase()),
+    }),
     [byPool, hasSource],
   );
 }
