@@ -48,7 +48,7 @@ server registers — the prefix is not part of their name.
 |---|---|
 | What has this position earned since it opened? | `insight/get_position_history` — index first, then the Envelop oracle, then a log scan, with the source and the block it is current as of on every answer |
 | Who are this manager's operators? | `insight/list_operators` — an ordered fold in the index instead of a log scan that can silently miss a revocation |
-| What is the portfolio worth? | `list_positions` here for what a transaction is built from; the dollar figures live on the manager page in the app (see [product.md](product.md)) — neither server prices a portfolio |
+| What is a token worth, and what does an operation cost in gas? | `insight/get_prices` — token USD prices and the USD cost of a recenter, move, allocate, reinvest or claim at the chain's current gas price. Multiply `list_positions` amounts (raw base units ÷ 10^decimals) by these prices to value a portfolio |
 | Which of this manager's pools pays best, and should I move? | `insight/rank_pools` and `insight/suggest_move` — new, and the reason the split was worth doing |
 
 The hosted tools and their parameters:
@@ -57,11 +57,13 @@ The hosted tools and their parameters:
 |---|---|---|
 | `insight/get_position_history` | `chainId`, `manager`, `salt?` | `{ source, indexed_to_block, degraded, positions[] }` — every position of the manager, or one by salt: `openedAt`, `poolId`, `lifetimeFees0/1`, `entryAmount0/1` (absent = unknown, never zero), `events[]` (`open`, `fees`, `reinvest`, `recenter`, `move`), `lives[]?` (the openings of a reopened salt, oldest first: `openedAt`, `closedAt?`, `closed`, `poolId`, `entryAmount0/1`, `lifetimeFees0/1`) |
 | `insight/list_operators` | `chainId`, `manager` | `{ source, indexed_to_block, degraded, operators[], partial }` — `partial: true` only on the scan path, and it means a revoked operator may still be listed |
-| `insight/rank_pools` | `chainId`, `manager` | The manager's own pools by fee APR over the last 24 hours, best first, plus the ones that could not be scored and why. Each ranked pool carries `aprSource`: `gateway` (the Uniswap interface gateway's rolling 24h figure — the primary source) or `subgraph` (the last complete day, only for a pool the gateway does not list). No multi-day average |
+| `insight/rank_pools` | `chainId`, `manager` | `{ chainId, manager, ranked[], unranked[] }` — the manager's own pools by fee APR over the last 24 hours, best first. Each `ranked[]` row: `poolId`, `key`, `fee`, `tickSpacing`, `symbol0`/`symbol1`, `tvlUsd`, `feeAprPct` (annualised, %), `aprSource` — `gateway` (the Uniswap interface gateway's rolling 24h figure — the primary source) or `subgraph` (the last complete day, only for a pool the gateway does not list) — and `tick` (live). No multi-day average. `unranked[]` (`poolId`, `reason`) are the pools that could not be scored — a pool missing from the ranking is not a bad pool |
+| `insight/get_prices` | `chainId`, `tokens?` (up to 50 addresses) | `{ prices, source, pricesUpdatedAt, native?, gas?, unpriced?, stale?, degraded? }` — `prices` is lowercase address → USD (the Uniswap gateway's map; address zero = the native token, priced as the chain's WETH); `gas` is `{ gwei, updatedAt, opsUsd? }` where `opsUsd` is the typical USD cost of `recenter`, `move`, `allocate`, `reinvest`, `claim` at that gas price — an estimate to weigh an action with before simulating it; `propose_*`'s `estimatedGas` replaces it. `source: "none"` = a chain the gateway does not serve (testnets); `stale` = a refresh failed and an earlier copy is served |
 | `insight/suggest_move` | `chainId`, `manager`, `salt`, `minGainPct?` (default 1) | The full ranking, a `hold` verdict with its reason, or the numbers for a move: destination pool, ticks, liquidity — plus `bridge` (`poolId`, `sell`, `buy`) when the destination shares no currency and the manager (v2.2) can bridge to it |
 
-Every hosted answer carries `source` (`graph` = the index, `oracle` = the Envelop history API, `chain` =
-a log scan) and `indexed_to_block`. An index that has not reached the block you care about has not
+Every history and operators answer carries `source` (`graph` = the index, `oracle` = the Envelop history API,
+`chain` = a log scan, `lens` = the contract's own view through UniLens, one call that cannot lag — the
+operators of a v2.2 manager come from it) and `indexed_to_block`. An index that has not reached the block you care about has not
 answered about that block; `degraded` lists the sources ahead of the answering one and why each declined.
 
 A `move` event (a `propose_move`, on chain `moveLiquidity`) sits on both positions it touched: `direction: "out"` on the one the
