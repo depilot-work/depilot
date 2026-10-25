@@ -11,6 +11,7 @@ import { openEngineStore } from "./engine.store.js";
 // Static, not `await import()`: a dynamic import makes esbuild wrap modules in lazy initialisers, and
 // zod's classes were then used before they were defined ("Class2 is not a constructor" at start-up).
 import { cli } from "./run.js";
+import { registerEngineTools } from "./engine.tools.js";
 import {
   describeSource,
   generateWallet,
@@ -606,6 +607,9 @@ async function main() {
   execTool("claim_fees", "claimFees");
   execTool("reinvest", "reinvest");
   execTool("move", "move");
+
+  // ---------------- AUTOPILOT ENGINE (task_204) ----------------
+  registerEngineTools(server, { config, runtime, handle: handle as never, version: VERSION, requireWallet });
 
   // ---------------- WALLET TOOLS (manage the operator key itself) ----------------
   server.registerTool(

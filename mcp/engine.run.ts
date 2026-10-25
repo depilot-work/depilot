@@ -189,7 +189,7 @@ async function runManager(
   await act(d, rt, mr, mode, blocked, chosen, row, notes, events, obs);
 }
 
-async function whyBlocked(d: PassDeps, rt: ChainRuntime, mr: ManagerRun, mode: string, state: EngineState): Promise<string | undefined> {
+export async function whyBlocked(d: Pick<PassDeps, "settings">, rt: ChainRuntime, mr: ManagerRun, mode: string, state: EngineState): Promise<string | undefined> {
   if (mode !== "live") return undefined;
   const authorized = rt.authStatus.find((a) => a.manager.toLowerCase() === mr.address.toLowerCase())?.authorized ?? false;
   if (!authorized) return "our operator is not set on this manager";
@@ -204,6 +204,96 @@ async function whyBlocked(d: PassDeps, rt: ChainRuntime, mr: ManagerRun, mode: s
   return undefined;
 }
 
+export type SendOutcome =
+  | { kind: "refused"; error: string }
+  | { kind: "not_sent"; why: string }
+  | { kind: "sent"; tx: Hex; spentUsd?: number }
+  | { kind: "failed"; error: string; frozen: boolean };
+
+/**
+ * Propose, check the budget, send, and book the result in the engine state — the one path both the
+ * executor and the MCP server's execute_candidate take, so a candidate costs the same budget whoever
+ * sends it. Journal events and notifications are the caller's.
+ */
+export async function sendCandidate(a: {
+  store: EngineStore;
+  rt: ChainRuntime;
+  chainId: number;
+  manager: Address;
+  mode: "propose" | "live";
+  /** A reason this manager cannot send at all (whyBlocked), checked with the budget. */
+  blocked?: string;
+  c: Candidate;
+  budget: { opsPerDay: number; gasUsd?: number };
+  ethUsd?: number;
+  breakerFailures: number;
+  now: number;
+}): Promise<SendOutcome> {
+  const { store, rt, c, now } = a;
+  const mKey = managerKey(a.chainId, a.manager);
+  const salt = "salt" in c.spec ? c.spec.salt : undefined;
+
+  let intentId: Hex;
+  try {
+    intentId = (await proposeCandidate(rt, c.spec)).intentId;
+  } catch (e) {
+    return { kind: "refused", error: redactUrls((e as Error).message).slice(0, 400) };
+  }
+
+  // Budget: checked and the op reserved under the send lock, so the executor and the MCP server
+  // cannot both spend the last one. A send that then fails keeps its reservation — counting an op that
+  // never landed is the safe way to be wrong.
+  const over = await store.update((s) => {
+    const why =
+      a.blocked ??
+      (s.managers[mKey]?.frozen
+        ? `frozen: ${s.managers[mKey].frozen!.reason}`
+        : opsToday(s.managers[mKey]?.ops ?? [], now) >= a.budget.opsPerDay
+          ? `${a.budget.opsPerDay} ops on this manager in 24 h`
+          : a.budget.gasUsd !== undefined && c.costUsd !== undefined && gasToday(s.gas[String(a.chainId)], now) + c.costUsd > a.budget.gasUsd
+            ? `chain gas budget $${a.budget.gasUsd}/day would be exceeded`
+            : undefined);
+    if (!why && a.mode === "live") {
+      const m = (s.managers[mKey] ??= { ops: [], failures: 0 });
+      m.ops = [...m.ops.filter((t) => now - t < DAY), now];
+    }
+    return why;
+  });
+  if (a.mode !== "live" || over) return { kind: "not_sent", why: over ?? "propose mode" };
+
+  try {
+    const res = (await rt.writer.execute(intentId, opOf(c.spec.action))) as { txHash: Hex; status?: string; gasUsed?: bigint };
+    const gasPrice = await rt.clients.publicClient.getGasPrice().catch(() => undefined);
+    const spent =
+      res.gasUsed !== undefined && gasPrice !== undefined && a.ethUsd !== undefined ? (Number(res.gasUsed) * Number(gasPrice) * a.ethUsd) / 1e18 : c.costUsd;
+    const reverted = res.status === "reverted";
+    await store.update((s) => {
+      const m = (s.managers[mKey] ??= { ops: [], failures: 0 });
+      if (spent !== undefined) (s.gas[String(a.chainId)] ??= []).push({ t: now, usd: spent });
+      if (reverted) return;
+      m.failures = 0;
+      if (salt) {
+        const p = (s.positions[positionKey(a.chainId, a.manager, salt)] ??= { recenters: [] });
+        if (c.spec.action === "recenter") p.recenters = [...p.recenters.filter((t) => now - t < 7 * DAY), now];
+        if (c.spec.action === "reinvest") p.reinvestAt = now;
+        if (c.spec.action === "allocate_idle") p.allocatedAt = now;
+      }
+    });
+    if (reverted) throw new Error(`transaction ${res.txHash} reverted`);
+    return { kind: "sent", tx: res.txHash, spentUsd: spent };
+  } catch (e) {
+    const error = redactUrls((e as Error).message).slice(0, 400);
+    const frozen = await store.update((s) => {
+      const m = (s.managers[mKey] ??= { ops: [], failures: 0 });
+      m.failures += 1;
+      if (m.failures < a.breakerFailures) return false;
+      m.frozen = { at: now, reason: `${m.failures} failed sends in a row, last: ${error.slice(0, 120)}` };
+      return true;
+    });
+    return { kind: "failed", error, frozen };
+  }
+}
+
 async function act(
   d: PassDeps,
   rt: ChainRuntime,
@@ -216,87 +306,45 @@ async function act(
   events: Omit<JournalEvent, "seq" | "t" | "source">[],
   obs: ManagerObs & { prices: Record<string, number> },
 ) {
-  const { store, now } = d;
-  const mKey = managerKey(mr.chainId, mr.address);
   const salt = "salt" in c.spec ? c.spec.salt : undefined;
+  const what = `${c.spec.action} ${salt?.slice(0, 10) ?? ""}`;
   const base = { chainId: mr.chainId, manager: mr.address, salt, action: c.spec.action, candidateId: c.id, mode: mode as "propose" | "live" };
-
-  let intentId: Hex;
-  try {
-    intentId = (await proposeCandidate(rt, c.spec)).intentId;
-  } catch (e) {
-    const error = redactUrls((e as Error).message).slice(0, 400);
-    events.push({ ...base, kind: "failed", reason: c.reason, error: `proposal refused: ${error}` });
-    notes.push({ key: `refused:${c.id}`, text: `⚠️ ${row.label} ${c.spec.action} ${salt?.slice(0, 10) ?? ""} refused at proposal: ${error}` });
-    return;
-  }
-
-  // Budget: checked and the op reserved under the send lock, so the executor and the MCP server
-  // cannot both spend the last one. A send that then fails keeps its reservation — counting an op that
-  // never landed is the safe way to be wrong.
-  const budget = loadBudget(d, mr);
-  const over = await store.update((s) => {
-    const why =
-      blocked ??
-      (opsToday(s.managers[mKey]?.ops ?? [], now) >= budget.opsPerDay
-        ? `${budget.opsPerDay} ops on this manager in 24 h`
-        : budget.gasUsd !== undefined && c.costUsd !== undefined && gasToday(s.gas[String(mr.chainId)], now) + c.costUsd > budget.gasUsd
-          ? `chain gas budget $${budget.gasUsd}/day would be exceeded`
-          : undefined);
-    if (!why && mode === "live") {
-      const m = (s.managers[mKey] ??= { ops: [], failures: 0 });
-      m.ops = [...m.ops.filter((t) => now - t < DAY), now];
-    }
-    return why;
+  const r = await sendCandidate({
+    store: d.store,
+    rt,
+    chainId: mr.chainId,
+    manager: mr.address,
+    mode: mode as "propose" | "live",
+    blocked,
+    c,
+    budget: loadBudget(d, mr),
+    ethUsd: obs.prices[zeroAddress],
+    breakerFailures: d.settings.limits.breakerFailures,
+    now: d.now,
   });
-
-  if (mode !== "live" || over) {
-    events.push({ ...base, kind: "decision", reason: `${c.reason} — simulated OK, not sent: ${over ?? "propose mode"}` });
-    notes.push({ key: `sim:${c.id}`, text: `🧪 ${row.label} ${c.spec.action} ${salt?.slice(0, 10) ?? ""} simulated OK, not sent (${over ?? "propose mode"}) — ${c.reason}` });
-    return;
-  }
-
-  try {
-    const res = (await rt.writer.execute(intentId, opOf(c.spec.action))) as { txHash: Hex; status?: string; gasUsed?: bigint };
-    const gasPrice = await rt.clients.publicClient.getGasPrice().catch(() => undefined);
-    const ethUsd = obs.prices[zeroAddress];
-    const spent = res.gasUsed !== undefined && gasPrice !== undefined && ethUsd !== undefined ? (Number(res.gasUsed) * Number(gasPrice) * ethUsd) / 1e18 : c.costUsd;
-    const reverted = res.status === "reverted";
-    await store.update((s) => {
-      const m = (s.managers[mKey] ??= { ops: [], failures: 0 });
-      if (spent !== undefined) (s.gas[String(mr.chainId)] ??= []).push({ t: now, usd: spent });
-      if (reverted) return;
-      m.failures = 0;
-      if (salt) {
-        const p = (s.positions[positionKey(mr.chainId, mr.address, salt)] ??= { recenters: [] });
-        if (c.spec.action === "recenter") p.recenters = [...p.recenters.filter((t) => now - t < 7 * DAY), now];
-        if (c.spec.action === "reinvest") p.reinvestAt = now;
-        if (c.spec.action === "allocate_idle") p.allocatedAt = now;
-      }
-    });
-    if (reverted) throw new Error(`transaction ${res.txHash} reverted`);
-    row.sent = res.txHash;
-    events.push({ ...base, kind: "decision", reason: c.reason, tx: res.txHash });
-    await d.notify(`✅ ${row.label}: ${c.spec.action} ${salt?.slice(0, 10) ?? ""}\n${c.reason}\ntx ${res.txHash}${spent !== undefined ? ` · gas ${usd(spent)}` : ""}`);
-  } catch (e) {
-    const error = redactUrls((e as Error).message).slice(0, 400);
-    let frozen = false;
-    await store.update((s) => {
-      const m = (s.managers[mKey] ??= { ops: [], failures: 0 });
-      m.failures += 1;
-      if (m.failures >= d.settings.limits.breakerFailures) {
-        m.frozen = { at: now, reason: `${m.failures} failed sends in a row, last: ${error.slice(0, 120)}` };
-        frozen = true;
-      }
-    });
-    events.push({ ...base, kind: "failed", reason: c.reason, error });
-    await d.notify(
-      `❌ ${row.label}: ${c.spec.action} ${salt?.slice(0, 10) ?? ""} failed\n${error}${frozen ? `\n🧊 Manager frozen. \`envelop-mcp-lp autopilot unfreeze ${mr.chainId} ${mr.address}\` to resume.` : ""}`,
-    );
+  switch (r.kind) {
+    case "refused":
+      events.push({ ...base, kind: "failed", reason: c.reason, error: `proposal refused: ${r.error}` });
+      notes.push({ key: `refused:${c.id}`, text: `⚠️ ${row.label} ${what} refused at proposal: ${r.error}` });
+      return;
+    case "not_sent":
+      events.push({ ...base, kind: "decision", reason: `${c.reason} — simulated OK, not sent: ${r.why}` });
+      notes.push({ key: `sim:${c.id}`, text: `🧪 ${row.label} ${what} simulated OK, not sent (${r.why}) — ${c.reason}` });
+      return;
+    case "sent":
+      row.sent = r.tx;
+      events.push({ ...base, kind: "decision", reason: c.reason, tx: r.tx });
+      await d.notify(`✅ ${row.label}: ${what}\n${c.reason}\ntx ${r.tx}${r.spentUsd !== undefined ? ` · gas ${usd(r.spentUsd)}` : ""}`);
+      return;
+    case "failed":
+      events.push({ ...base, kind: "failed", reason: c.reason, error: r.error });
+      await d.notify(
+        `❌ ${row.label}: ${what} failed\n${r.error}${r.frozen ? `\n🧊 Manager frozen. \`envelop-mcp-lp autopilot unfreeze ${mr.chainId} ${mr.address}\` to resume.` : ""}`,
+      );
   }
 }
 
-function loadBudget(d: PassDeps, mr: ManagerRun): { opsPerDay: number; gasUsd?: number } {
+export function loadBudget(d: Pick<PassDeps, "mcp" | "settings" | "packageVersion">, mr: ManagerRun): { opsPerDay: number; gasUsd?: number } {
   const chain = d.mcp.chains[mr.chainId];
   const entry = chain ? findManager(chain, mr.address) : undefined;
   const s = loadStrategy(mr.strategy, {

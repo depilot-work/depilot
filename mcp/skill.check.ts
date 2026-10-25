@@ -36,7 +36,8 @@ const PLUGIN_DIR = "plugin";
 const SKILL_DIR = `${PLUGIN_DIR}/skills/envelop-mcp-lp`;
 const read = (p: string) => readFileSync(join(here, p), "utf8");
 
-const server = read("server.ts");
+// Tools are registered in server.ts and, for the autopilot engine, in engine.tools.ts (task_204).
+const server = read("server.ts") + "\n" + read("engine.tools.ts");
 const skill = read(`${SKILL_DIR}/SKILL.md`);
 const tools = read(`${SKILL_DIR}/references/tools.md`);
 const errors = read(`${SKILL_DIR}/references/errors.md`);
@@ -78,7 +79,7 @@ for (const name of [...documented].sort()) {
 
 // 2. PolicyError reasons -----------------------------------------------------------------------
 const reasons = new Set<string>();
-for (const file of ["policy.ts", "write.ts", "server.ts"]) {
+for (const file of ["policy.ts", "write.ts", "server.ts", "engine.tools.ts", "wallet.ts"]) {
   for (const m of read(file).matchAll(/new PolicyError\(\s*"([a-z_]+)"/g)) reasons.add(m[1]);
 }
 

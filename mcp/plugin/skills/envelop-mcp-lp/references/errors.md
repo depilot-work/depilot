@@ -39,7 +39,11 @@ them matches. Then:
 | `no_legs` | `legs: []` | Build at least one leg |
 | `too_many_legs` | More legs than `maxLegsPerCall` (default 8) | Report the limit. Don't split the call to dodge it |
 | `amount_exceeds_cap` | A token amount is over `policy.maxAmountPerTx` for that token | Report it. Only the owner can raise the cap, in the config |
-| `rate_limited` | `maxOpsPerHour` (default 20) reached on that chain | Wait. The window is rolling and per chain; a wallet switch does **not** reset it |
+| `rate_limited` | `maxOpsPerHour` (default 20) reached on that chain | Wait. The window is rolling and per chain, kept on disk and shared with the `run` executor; neither a restart nor a wallet switch resets it |
+| `engine_disabled` | An autopilot tool with `engine.enabled: false` in the config | The engine's state is off; turn it back on to use `get_brief` and the rest |
+| `candidate_gone` | `execute_candidate` with an id the engine does not produce now — the price, the state or the budget moved | `list_candidates` again and choose from what is there now |
+| `candidate_refused` | The candidate's proposal was refused (any reason in this table, or a simulation revert) | Read the reason; holding is the default answer |
+| `candidate_failed` | The send failed; after `breakerFailures` in a row the manager is frozen | Check the error and the tx; `envelop-mcp-lp autopilot unfreeze <chainId> <manager>` once it is understood |
 | `execute_disabled` | `"execute": false` for that chain | Propose only. Broadcasting needs the human to flip it in the config and reconnect |
 | `no_wallet` | A signing tool (`propose_*`, `execute_*`, `get_wallet`) with no keystore and no `OPERATOR_PRIVATE_KEY`; reads never raise it | See [wallet.md](wallet.md) — `generate_wallet` or `import_wallet` |
 | `no_allocate_from` | `from` passed to a Volatile manager | Volatile draws from idle balances; drop `from` |
