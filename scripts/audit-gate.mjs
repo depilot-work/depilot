@@ -29,6 +29,25 @@ const ACCEPTED = {
     reason: "нижняя копия под viem внутри стека wagmi 2",
     clearedBy: "миграция wagmi 2 → 3, hygiene.md п.7",
   },
+  // task_208 (2026-10-25): GHSA-mrhx-c7xc-m3w5 закрыт только в zod 4.6.6, у zod 3 исправления нет.
+  // zod 3 тянут коннекторы кошельков стека wagmi 2 и валидируют им собственные конфиги в браузере;
+  // перевод на zod 4 ломает их API. Остальные имена ниже помечены только из-за этой копии zod
+  // (их собственные viem/abitype подняты overrides в package.json).
+  zod: { reason: "zod 3 под коннекторами wagmi 2, у ветки 3.x исправления нет", clearedBy: "миграция wagmi 2 → 3, hygiene.md п.7" },
+  ...Object.fromEntries(
+    [
+      "@coinbase/cdp-sdk",
+      "@reown/appkit",
+      "@reown/appkit-controllers",
+      "@reown/appkit-pay",
+      "@reown/appkit-scaffold-ui",
+      "@reown/appkit-ui",
+      "@reown/appkit-utils",
+      "@reown/appkit-wallet",
+      "@wagmi/connectors",
+      "@walletconnect/ethereum-provider",
+    ].map((name) => [name, { reason: "уязвим только через zod 3 / axios стека wagmi 2", clearedBy: "миграция wagmi 2 → 3, hygiene.md п.7" }]),
+  ),
 };
 
 /**
