@@ -62,6 +62,8 @@ export type ManagerRec = {
   failures: number;
   frozen?: { at: number; reason: string };
   movedAt?: number;
+  /** Last time a brain looked at this manager (the heartbeat signal). */
+  judgedAt?: number;
 };
 
 export type PositionRec = {

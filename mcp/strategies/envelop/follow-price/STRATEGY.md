@@ -8,9 +8,9 @@ For Volatile managers. The rules decide almost everything; a brain is asked only
   range must sit there) and is `2 × sigmas × hourly volatility × √horizonHours` wide, rounded to the
   pool's tick spacing, never under `minSpacings` spacings and never over `maxPct` %. Until a day of
   price samples exists the width stays what it was.
-- **Recenter for width** when the position is in range but more than `ratioAbove` times wider, or
-  under `ratioBelow` times as wide, as the target — only if the fees it would add pay the gas back
-  within `paybackDays`.
+- **Narrow** a position that is in range but more than `ratioAbove` times wider than the target —
+  only if the fees it would add pay the gas back within `paybackDays`. A range narrower than
+  `ratioBelow` × the target is not touched while it earns; its next recenter uses the target width.
 - **Allocate idle** balances above `minUsd` onto a position that sits on the reference, after any
   recenter of it.
 - Every action waits `cooldownHours` after the last one on the same position and must pay its gas

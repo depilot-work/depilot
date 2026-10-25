@@ -13,6 +13,11 @@
   overrides inside their limits, a budget that can only be tightened, a sha256 pin. Shipped:
   `envelop/follow-price` (Volatile) and `envelop/compound` (Stable) in `strategies/`. The autopilot's
   settings (`autopilot.json`) are a separate file from the MCP config.
+- Signals and candidates (task_202): pool tick samples → hourly volatility → a target width; recenter
+  around the oracle reference (an operator's range must sit there — the refusal the task_193 bot hit
+  on 2026-10-24); narrowing a range far wider than the target; idle onto a position that is in range
+  and on the reference; reinvest when fees pay the gas. Every candidate must pay its cost back several
+  times within days at the position's own fee rate (insight history), and carries a stable id.
 
 - Skill: `insight/get_prices` (insight 0.5.0) — token USD prices and the typical USD cost of each operator
   operation at the chain's gas price; provenance `lens` documented; `insight/rank_pools` row fields
