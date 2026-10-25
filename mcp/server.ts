@@ -8,6 +8,9 @@ import { PolicyError } from "./policy.js";
 import { SimulateError, type AllocLegInput } from "./write.js";
 import { Runtime } from "./runtime.js";
 import { openEngineStore } from "./engine.store.js";
+// Static, not `await import()`: a dynamic import makes esbuild wrap modules in lazy initialisers, and
+// zod's classes were then used before they were defined ("Class2 is not a constructor" at start-up).
+import { cli } from "./run.js";
 import {
   describeSource,
   generateWallet,
@@ -67,6 +70,12 @@ const log = (msg: string) => console.error(`[envelop-mcp-lp] ${msg}`);
 
 async function main() {
   const argv = process.argv.slice(2);
+  // `run` and `autopilot …` are the executor (task_203): same package, same bundle, no MCP transport.
+  if (argv[0] === "run" || argv[0] === "autopilot") {
+    await cli(argv, VERSION);
+    // A pass leaves keep-alive sockets behind; a timer-started run must end when the pass does.
+    process.exit(0);
+  }
   const located = findConfigPath(argv);
 
   let cfg: McpConfig | null = null;

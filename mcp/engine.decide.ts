@@ -220,6 +220,7 @@ export function decide(m: ManagerObs, s: ResolvedStrategy): Decision {
   const e = { gasCoverMultiple: 2, paybackDays: 3, cooldownHours: 4, ...s.economics };
   const now = m.now;
   const recenterSoon = new Set<string>();
+  const blockedPools = new Set<string>();
 
   const push = (c: Omit<Candidate, "id">) => out.candidates.push({ ...c, id: candidateId(c.spec) });
   const hold = (signal: SignalName, reason: string, salt?: Hex) => out.holds.push({ signal, reason, salt });
@@ -233,7 +234,9 @@ export function decide(m: ManagerObs, s: ResolvedStrategy): Decision {
     out.positions[key] = { outSince };
 
     if (p.ref?.blocked) {
-      if (sig.oracle_stale) fire("oracle_stale", p.ref.blocked, p.salt);
+      // Once per pool: every position in it is blocked for the same reason.
+      if (sig.oracle_stale && !blockedPools.has(p.poolId)) fire("oracle_stale", `pool ${p.poolId.slice(0, 10)}: ${p.ref.blocked}`);
+      blockedPools.add(p.poolId);
       continue; // an operator can do nothing in this pool until the feed answers
     }
 

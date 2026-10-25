@@ -49,6 +49,9 @@ const WalletSchema = z.object({
   // passphrase" — a deliberate, supported choice (see wallet.ts).
   password: z.string().optional(),
   passwordFile: z.string().optional(),
+  // "os": the password is in the operating system's store (macOS Keychain, libsecret, Windows DPAPI —
+  // see secrets.ts), under the keystore's file name. Tried after the env var, before passwordFile.
+  passwordStore: z.enum(["os"]).optional(),
   // scrypt cost for keystores WE generate. r=8, p=1 are fixed (geth standard); see wallet.ts.
   scrypt: z.object({ n: z.number().int().positive().default(262_144) }).prefault({}),
 });

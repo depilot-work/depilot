@@ -1,10 +1,11 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import * as Keystore from "ox/Keystore";
 import { generatePrivateKey, nonceManager, privateKeyToAccount } from "viem/accounts";
 import { formatEther, getAddress, type Account, type Address, type Hex, type PublicClient } from "viem";
 import { resolveUserPath, xdgConfigDir, type McpConfig, type WalletConfig } from "./config.js";
+import { readSecret } from "./secrets.js";
 
 // ---------------------------------------------------------------------------------------------
 // Encrypted operator wallets (Web3 Secret Storage / keystore v3).
@@ -89,6 +90,17 @@ export function resolvePassword(cfg: McpConfig): { password: string; warning?: s
   const wallet = walletConfig(cfg);
   const fromEnv = process.env.OPERATOR_KEYSTORE_PASSWORD;
   if (fromEnv) return { password: fromEnv };
+
+  if (wallet.passwordStore === "os") {
+    const file = pickActiveFile(cfg);
+    const stored = file ? readSecret(basename(file), { dir: walletDir(cfg) }) : undefined;
+    if (stored !== undefined) return { password: stored };
+    if (!wallet.passwordFile) {
+      throw new Error(
+        `wallet.passwordStore is "os" but no password is stored for ${file ? basename(file) : "the active keystore"} — run \`envelop-mcp-lp autopilot password\` to store it.`,
+      );
+    }
+  }
 
   if (wallet.passwordFile) {
     const path = resolveUserPath(cfg, wallet.passwordFile);

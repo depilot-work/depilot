@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased — skill 4.5.0: prices and gas from insight; the engine's shared state
+## 1.6.0 — the autopilot: strategies, the `run` executor, a shared engine — skill 4.5.0
+
+- `envelop-mcp-lp run [--once|--loop]` (task_203): one pass over the managers in `autopilot.json` —
+  observe, decide by the strategy, send at most one candidate per manager through the same
+  propose → simulate → execute path as the tools, under the send lock and the shared daily budget
+  (ops per manager, gas USD per chain), with a gas-price ceiling, a circuit breaker and a stop file.
+  Modes `propose` (simulate, never send — the default) and `live`. Telegram notifications optional.
+- `envelop-mcp-lp autopilot install|uninstall|status|password|unfreeze`: a systemd user timer, a
+  launchd agent or a Task Scheduler task running `run --once`, pointed at a copy of the package
+  outside the npx cache; `password` stores the keystore password in the OS store (macOS Keychain,
+  libsecret, Windows DPAPI) for `wallet.passwordStore: "os"`.
+- Brains: `rules` (default — what a rule hands to a judge is held and reported), `session` (an open
+  Claude Code session decides), `api` (task_206: the user's Anthropic key, structured output over
+  opaque candidate labels; anything unexpected holds; daily call cap).
+- The build refuses a bundle that does not start.
 
 - Engine state on disk (task_200): `state.json`, `journal.jsonl` and tick samples in a per-user
   directory (`~/.local/state/envelop-mcp-lp`, `%LOCALAPPDATA%\envelop-mcp-lp`,
