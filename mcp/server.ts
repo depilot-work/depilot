@@ -7,6 +7,11 @@ import { resolveOperatorAccount, envPrivateKey } from "./signer.js";
 import { PolicyError } from "./policy.js";
 import { SimulateError, type AllocLegInput } from "./write.js";
 import { Runtime } from "./runtime.js";
+import { openEngineStore } from "./engine.store.js";
+// Static, not `await import()`: a dynamic import makes esbuild wrap modules in lazy initialisers, and
+// zod's classes were then used before they were defined ("Class2 is not a constructor" at start-up).
+import { cli } from "./run.js";
+import { registerEngineTools } from "./engine.tools.js";
 import {
   describeSource,
   generateWallet,
@@ -66,6 +71,12 @@ const log = (msg: string) => console.error(`[envelop-mcp-lp] ${msg}`);
 
 async function main() {
   const argv = process.argv.slice(2);
+  // `run` and `autopilot …` are the executor (task_203): same package, same bundle, no MCP transport.
+  if (argv[0] === "run" || argv[0] === "autopilot") {
+    await cli(argv, VERSION);
+    // A pass leaves keep-alive sockets behind; a timer-started run must end when the pass does.
+    process.exit(0);
+  }
   const located = findConfigPath(argv);
 
   let cfg: McpConfig | null = null;
@@ -310,7 +321,7 @@ async function main() {
   }
   // Always present: reads need only the public client, so a fresh install can read before it has a key
   // (task_129). The wallet is what is optional, and only the signing tools ask for it.
-  const runtime = new Runtime(config, initial?.account ?? null, initial?.source ?? null);
+  const runtime = new Runtime(config, initial?.account ?? null, initial?.source ?? null, openEngineStore(config, "mcp"));
 
   type SigningRuntime = Runtime & { account: Account; source: WalletSource };
   const requireWallet = (): SigningRuntime => {
@@ -596,6 +607,9 @@ async function main() {
   execTool("claim_fees", "claimFees");
   execTool("reinvest", "reinvest");
   execTool("move", "move");
+
+  // ---------------- AUTOPILOT ENGINE (task_204) ----------------
+  registerEngineTools(server, { config, runtime, handle: handle as never, version: VERSION, requireWallet });
 
   // ---------------- WALLET TOOLS (manage the operator key itself) ----------------
   server.registerTool(

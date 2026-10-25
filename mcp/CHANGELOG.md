@@ -1,6 +1,37 @@
 # Changelog
 
-## Unreleased — skill 4.5.0: prices and gas from insight
+## 1.6.0 — the autopilot: strategies, the `run` executor, a shared engine — skill 4.5.0
+
+- `envelop-mcp-lp run [--once|--loop]` (task_203): one pass over the managers in `autopilot.json` —
+  observe, decide by the strategy, send at most one candidate per manager through the same
+  propose → simulate → execute path as the tools, under the send lock and the shared daily budget
+  (ops per manager, gas USD per chain), with a gas-price ceiling, a circuit breaker and a stop file.
+  Modes `propose` (simulate, never send — the default) and `live`. Telegram notifications optional.
+- `envelop-mcp-lp autopilot install|uninstall|status|password|unfreeze`: a systemd user timer, a
+  launchd agent or a Task Scheduler task running `run --once`, pointed at a copy of the package
+  outside the npx cache; `password` stores the keystore password in the OS store (macOS Keychain,
+  libsecret, Windows DPAPI) for `wallet.passwordStore: "os"`.
+- Brains: `rules` (default — what a rule hands to a judge is held and reported), `session` (an open
+  Claude Code session decides), `api` (task_206: the user's Anthropic key, structured output over
+  opaque candidate labels; anything unexpected holds; daily call cap).
+- The build refuses a bundle that does not start.
+
+- Engine state on disk (task_200): `state.json`, `journal.jsonl` and tick samples in a per-user
+  directory (`~/.local/state/envelop-mcp-lp`, `%LOCALAPPDATA%\envelop-mcp-lp`,
+  `~/Library/Application Support/envelop-mcp-lp`; `ENVELOP_MCP_LP_STATE` or `engine.stateDir` to move
+  it, `engine.enabled: false` to keep everything in memory). `maxOpsPerHour` now counts across
+  restarts and across every process using the key; a send takes a cross-process lock (`send.lock`)
+  and picks its nonce past both the node's pending count and the last one this key used, so the
+  server and the coming `run` executor cannot sign at once. Every send is a `sent` journal event.
+- Strategy format v1 (task_201): `strategy.json` + `STRATEGY.md`, no code; bounded parameters a user
+  overrides inside their limits, a budget that can only be tightened, a sha256 pin. Shipped:
+  `envelop/follow-price` (Volatile) and `envelop/compound` (Stable) in `strategies/`. The autopilot's
+  settings (`autopilot.json`) are a separate file from the MCP config.
+- Signals and candidates (task_202): pool tick samples → hourly volatility → a target width; recenter
+  around the oracle reference (an operator's range must sit there — the refusal the task_193 bot hit
+  on 2026-10-24); narrowing a range far wider than the target; idle onto a position that is in range
+  and on the reference; reinvest when fees pay the gas. Every candidate must pay its cost back several
+  times within days at the position's own fee rate (insight history), and carries a stable id.
 
 - Skill: `insight/get_prices` (insight 0.5.0) — token USD prices and the typical USD cost of each operator
   operation at the chain's gas price; provenance `lens` documented; `insight/rank_pools` row fields

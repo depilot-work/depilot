@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
 import { build } from "esbuild";
 
 // Bundle the server into ONE self-contained file for npm distribution.
@@ -41,6 +42,7 @@ const missingSkillFiles = [
   "references/tools.md",
   "references/errors.md",
   "references/wallet.md",
+  "references/autopilot.md",
 ].filter((rel) => !existsSync(join(here, "plugin", "skills", "envelop-mcp-lp", rel)));
 if (missingSkillFiles.length) {
   console.error(`\nRefusing to ship — plugin/skills/envelop-mcp-lp is incomplete:\n  ${missingSkillFiles.join("\n  ")}`);
@@ -101,6 +103,24 @@ if (leaks.length) {
   process.exit(1);
 }
 console.log("secret scan: clean");
+
+// The bundle must start. Every test runs the sources through vitest, none runs this file, and a module
+// order the bundler gets wrong only shows when the bundle is executed — 1.6.0's first build died at
+// load with "Class2 is not a constructor" while 287 tests passed. Unconfigured, with stdin closed, the
+// server prints "ready" and exits on EOF.
+{
+  const run = spawnSync(process.execPath, [outfile, "--config", join(here, "dist", "no-such-config.json")], {
+    input: "",
+    timeout: 20_000,
+    encoding: "utf8",
+    env: { ...process.env, MCP_CONFIG: "" },
+  });
+  if (!/ready/.test(run.stderr ?? "")) {
+    console.error(`\nRefusing to ship — the bundle does not start:\n${(run.stderr || run.stdout || String(run.error)).slice(0, 1500)}`);
+    process.exit(1);
+  }
+  console.log("start check: ok");
+}
 
 if (process.env.BUILD_METAFILE) {
   const inputs = Object.entries(result.metafile.inputs)

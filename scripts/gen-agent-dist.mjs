@@ -38,6 +38,7 @@ const src = join(root, "mcp", "plugin", "skills", SKILL);
 // file that is not meant to ship (a stray note, an editor backup) must not silently ship.
 const FILES = [
   "SKILL.md",
+  "references/autopilot.md",
   "references/errors.md",
   "references/product.md",
   "references/setup.md",

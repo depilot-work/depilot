@@ -1,0 +1,36 @@
+{
+  "schema": "envelop.strategy/1",
+  "id": "envelop/follow-price",
+  "version": "1.0.0",
+  "publisher": "envelop",
+  "title": "Follow the price",
+  "requires": { "envelop-mcp-lp": ">=1.6.0 <2.0.0", "managerTypes": ["volatile"] },
+  "objective": {
+    "kind": "follow_price",
+    "text": "Keep every position earning: when the price leaves a position's range and stays out, move the range back around the price at a width sized to the pool's volatility. Put idle balances to work in a position that sits on the price. Never trade on a guess about direction."
+  },
+  "signals": {
+    "out_of_range": { "mode": "rule", "params": { "hysteresisFrac": { "default": 0.1, "min": 0, "max": 0.5 }, "dwellMin": { "default": 45, "min": 10, "max": 1440 } } },
+    "width_off_target": { "mode": "rule", "params": { "ratioAbove": { "default": 2, "min": 1.2, "max": 10 }, "ratioBelow": { "default": 0.5, "min": 0.1, "max": 0.9 } } },
+    "idle_above": { "mode": "rule", "params": { "minUsd": { "default": 5, "min": 0.5, "max": 100000 } } },
+    "recenter_churn": { "mode": "judge", "params": { "perDay": { "default": 3, "min": 1, "max": 24 } } },
+    "oracle_stale": { "mode": "rule", "params": {} },
+    "heartbeat": { "mode": "judge", "params": { "hours": { "default": 24, "min": 1, "max": 168 } } }
+  },
+  "actions": ["recenter", "allocate_idle", "notify", "hold"],
+  "width": {
+    "sigmas": { "default": 2, "min": 0.5, "max": 6 },
+    "volWindowHours": { "default": 72, "min": 24, "max": 168 },
+    "horizonHours": { "default": 24, "min": 1, "max": 168 },
+    "minSpacings": { "default": 4, "min": 1, "max": 1000 },
+    "maxPct": { "default": 30, "min": 1, "max": 100 }
+  },
+  "economics": {
+    "paybackDays": { "default": 3, "min": 0.5, "max": 30 },
+    "gasCoverMultiple": { "default": 2, "min": 1, "max": 20 },
+    "cooldownHours": { "default": 4, "min": 0.5, "max": 168 }
+  },
+  "budget": { "opsPerDay": 10, "gasUsdPerDay": { "1": 2, "130": 0.5, "8453": 0.5, "42161": 1 } },
+  "escalate": ["firstOpOnChain"],
+  "guidance": "STRATEGY.md"
+}
