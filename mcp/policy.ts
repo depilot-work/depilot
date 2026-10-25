@@ -16,10 +16,33 @@ export class PolicyError extends Error {
 // Default-deny guard between the LLM and gas. The contract already bounds WHAT an operator can do
 // (allocate/recenter/claim/reinvest, guarded swaps); this bounds HOW MUCH and HOW OFTEN, on limits the
 // operator owns — the model cannot argue past them because they're checked on typed values, not prose.
-export class PolicyGuard {
-  private opTimestamps: number[] = [];
+/**
+ * Where the ops/hour window lives. Without one it is this guard's own memory, which resets with the
+ * process; the engine store (task_200) keeps it on disk, so the MCP server and the `run` executor —
+ * and every timer-started run — count against the same hour.
+ */
+export interface OpWindow {
+  count(since: number): number;
+  record(t: number): void;
+}
 
-  constructor(private cfg: ChainConfig) {}
+function memoryWindow(): OpWindow {
+  let ts: number[] = [];
+  return {
+    count: (since) => (ts = ts.filter((t) => t >= since)).length,
+    record: (t) => void ts.push(t),
+  };
+}
+
+export class PolicyGuard {
+  private readonly window: OpWindow;
+
+  constructor(
+    private cfg: ChainConfig,
+    window?: OpWindow,
+  ) {
+    this.window = window ?? memoryWindow();
+  }
 
   // Manager must be explicitly whitelisted in mcp.config.json.
   requireManager(address: string): ManagerEntry {
@@ -59,9 +82,7 @@ export class PolicyGuard {
 
   // Rolling 1-hour rate limit across ALL executed writes.
   requireRateLimit(nowMs: number): void {
-    const windowStart = nowMs - 3_600_000;
-    this.opTimestamps = this.opTimestamps.filter((t) => t >= windowStart);
-    if (this.opTimestamps.length >= this.cfg.policy.maxOpsPerHour) {
+    if (this.window.count(nowMs - 3_600_000) >= this.cfg.policy.maxOpsPerHour) {
       throw new PolicyError(
         "rate_limited",
         `Rate limit: ${this.cfg.policy.maxOpsPerHour} ops/hour reached. Try again later.`,
@@ -70,7 +91,7 @@ export class PolicyGuard {
   }
 
   recordOp(nowMs: number): void {
-    this.opTimestamps.push(nowMs);
+    this.window.record(nowMs);
   }
 
   requireExecuteEnabled(): void {

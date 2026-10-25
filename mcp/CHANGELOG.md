@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased — skill 4.5.0: prices and gas from insight
+## Unreleased — skill 4.5.0: prices and gas from insight; the engine's shared state
+
+- Engine state on disk (task_200): `state.json`, `journal.jsonl` and tick samples in a per-user
+  directory (`~/.local/state/envelop-mcp-lp`, `%LOCALAPPDATA%\envelop-mcp-lp`,
+  `~/Library/Application Support/envelop-mcp-lp`; `ENVELOP_MCP_LP_STATE` or `engine.stateDir` to move
+  it, `engine.enabled: false` to keep everything in memory). `maxOpsPerHour` now counts across
+  restarts and across every process using the key; a send takes a cross-process lock (`send.lock`)
+  and picks its nonce past both the node's pending count and the last one this key used, so the
+  server and the coming `run` executor cannot sign at once. Every send is a `sent` journal event.
 
 - Skill: `insight/get_prices` (insight 0.5.0) — token USD prices and the typical USD cost of each operator
   operation at the chain's gas price; provenance `lens` documented; `insight/rank_pools` row fields

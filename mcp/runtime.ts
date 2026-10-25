@@ -8,6 +8,7 @@ import { PolicyGuard } from "./policy.js";
 import { Reader } from "./reads.js";
 import { checkOperatorAuthorized, type OperatorStatus } from "./signer.js";
 import { Writer } from "./write.js";
+import type { EngineStore } from "./engine.store.js";
 import { describeSource, nativeBalance, writeState, type WalletBalance, type WalletSource } from "./wallet.js";
 
 // One process serves every configured chain. Per-chain state (clients, reader, writer, policy) is built
@@ -40,6 +41,8 @@ export class Runtime {
     readonly cfg: McpConfig,
     account: Account | null,
     source: WalletSource | null,
+    /** Shared on-disk budget, journal and send lock (task_200); absent = per-process memory only. */
+    readonly engine?: EngineStore,
   ) {
     this.account = account;
     this.source = source;
@@ -65,8 +68,8 @@ export class Runtime {
     const addrs = resolveAddresses(chain);
     const clients = makeClients(chainId, resolveRpcUrl(chain), this.account, chain.nativeSymbol);
     const reader = new Reader(clients.publicClient, chainId, addrs);
-    const policy = new PolicyGuard(chain);
-    const writer = new Writer(clients, reader, chain, this.store, policy);
+    const policy = new PolicyGuard(chain, this.engine?.opWindow(chainId));
+    const writer = new Writer(clients, reader, chain, this.store, policy, this.engine?.sendGuard());
 
     const runtime: ChainRuntime = { chain, addrs, clients, reader, writer, policy, authStatus: [] };
     this.chains.set(chainId, runtime);

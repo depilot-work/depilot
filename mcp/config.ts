@@ -92,6 +92,10 @@ const ConfigSchema = z.object({
     .object({ origin: z.url(), enabled: z.boolean().default(false) })
     .optional(),
   chains: z.record(z.string(), ChainSchema).default({}),
+  // The engine's shared state (task_200): budget windows, journal, tick samples and the send lock that
+  // keeps this server and the `run` executor from signing at the same time. Default directory per OS
+  // (engine.fs.ts); `enabled: false` keeps everything in this process's memory, as before 1.6.
+  engine: z.object({ stateDir: z.string().optional(), enabled: z.boolean().default(true) }).prefault({}),
 });
 
 export type ManagerType = z.infer<typeof ManagerEntrySchema>["type"];
@@ -123,6 +127,7 @@ export type McpConfig = {
   policy: PolicyConfig;
   intentTtlBlocks: number;
   frontend?: { origin: string; enabled: boolean };
+  engine?: { stateDir?: string; enabled: boolean };
   chains: Record<number, ChainConfig>;
 };
 
@@ -223,6 +228,7 @@ export function loadConfig(argv?: readonly string[]): McpConfig | null {
     policy: data.policy,
     intentTtlBlocks: data.intentTtlBlocks,
     frontend: data.frontend,
+    engine: data.engine,
     chains,
   };
 }

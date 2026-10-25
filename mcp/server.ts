@@ -7,6 +7,7 @@ import { resolveOperatorAccount, envPrivateKey } from "./signer.js";
 import { PolicyError } from "./policy.js";
 import { SimulateError, type AllocLegInput } from "./write.js";
 import { Runtime } from "./runtime.js";
+import { openEngineStore } from "./engine.store.js";
 import {
   describeSource,
   generateWallet,
@@ -310,7 +311,7 @@ async function main() {
   }
   // Always present: reads need only the public client, so a fresh install can read before it has a key
   // (task_129). The wallet is what is optional, and only the signing tools ask for it.
-  const runtime = new Runtime(config, initial?.account ?? null, initial?.source ?? null);
+  const runtime = new Runtime(config, initial?.account ?? null, initial?.source ?? null, openEngineStore(config, "mcp"));
 
   type SigningRuntime = Runtime & { account: Account; source: WalletSource };
   const requireWallet = (): SigningRuntime => {

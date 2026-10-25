@@ -184,6 +184,21 @@ function stableFloorBps(slippageBps: number): number {
   return Math.min(slippageBps, DEFAULT_STABLE_FLOOR_BPS);
 }
 
+/**
+ * Cross-process side of a send (task_200), implemented by the engine store. Absent, the Writer behaves
+ * as before: one process, viem's in-memory nonce manager, nothing written to disk.
+ */
+export interface SendGuard {
+  /** Run `fn` holding the operator key's send lock (other processes wait). */
+  run<T>(purpose: string, fn: () => Promise<T>): Promise<T>;
+  /** Throws if the lock was taken over while held — checked right before signing. */
+  verify(): void;
+  /** The nonce to sign with, given the node's pending count. */
+  nextNonce(chainId: number, address: Address, pending: number): number;
+  /** Called under the lock once the node has the transaction. */
+  sent(info: { chainId: number; address: Address; nonce: number; manager: Address; op: string; hash: Hex }): void;
+}
+
 export class Writer {
   constructor(
     private clients: Clients,
@@ -191,6 +206,7 @@ export class Writer {
     private cfg: ChainConfig,
     private store: IntentStore,
     private policy: PolicyGuard,
+    private guard?: SendGuard,
   ) {}
 
   /**
@@ -899,11 +915,18 @@ export class Writer {
   //
   // Every check below — the broadcast guard, the rate limit, the simulation — is only meaningful if
   // nothing else is between it and the send, so the whole body runs under the per-chain lock.
-  execute(intentId: string, expectedOp?: string) {
-    return this.serialize(() => this.executeSerialized(intentId, expectedOp));
+  //
+  // With a SendGuard the part from the checks to the node accepting the transaction also runs under
+  // the cross-process lock, and the nonce is chosen there; the receipt is awaited after the lock is
+  // released — on Ethereum that can be minutes, and the other process should not wait for it.
+  async execute(intentId: string, expectedOp?: string) {
+    const sent = await this.serialize(() =>
+      this.guard ? this.guard.run(`execute ${expectedOp ?? ""}`.trim(), () => this.send(intentId, expectedOp)) : this.send(intentId, expectedOp),
+    );
+    return this.confirm(sent);
   }
 
-  private async executeSerialized(intentId: string, expectedOp?: string) {
+  private async send(intentId: string, expectedOp?: string) {
     const intent = this.store.get(intentId);
     if (!intent) throw new PolicyError("intent_not_found", `No proposed intent ${intentId}. Propose again.`);
     // First, before anything is counted or marked: further down the op is recorded against the rate limit
@@ -950,6 +973,16 @@ export class Writer {
     this.policy.recordOp(Date.now());
     intent.broadcast = { at: Date.now() };
 
+    // Across processes the in-memory nonce manager knows nothing of the other signer, and a load-balanced
+    // RPC may not show its pending transaction yet: take the larger of the node's pending count and the
+    // last nonce this key recorded.
+    let nonce: number | undefined;
+    if (this.guard) {
+      const pending = await this.clients.publicClient.getTransactionCount({ address: this.account.address, blockTag: "pending" });
+      nonce = this.guard.nextNonce(intent.chainId, this.account.address, pending);
+      this.guard.verify();
+    }
+
     let hash: Hex;
     try {
       hash = await signer.writeContract({
@@ -959,6 +992,7 @@ export class Writer {
         args: intent.args as unknown[],
         chain: this.clients.chain,
         account: this.account,
+        ...(nonce !== undefined ? { nonce } : {}),
       });
     } catch (err) {
       // The one failure that PROVES nothing left this process: a local account signs itself, so viem
@@ -977,7 +1011,13 @@ export class Writer {
     }
     intent.broadcast.hash = hash;
     this.store.delete(intent.id);
+    if (this.guard && nonce !== undefined) {
+      this.guard.sent({ chainId: intent.chainId, address: this.account.address, nonce, manager: intent.manager, op: intent.op, hash });
+    }
+    return { intent, hash };
+  }
 
+  private async confirm({ intent, hash }: { intent: Intent; hash: Hex }) {
     // Best-effort confirmation + event decode.
     let receiptInfo: Record<string, unknown> = { status: "submitted" };
     try {
