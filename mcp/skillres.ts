@@ -24,6 +24,7 @@ export const SKILL_FILES = [
   "references/tools.md",
   "references/errors.md",
   "references/wallet.md",
+  "references/autopilot.md",
 ] as const;
 
 export const SKILL_TITLES: Record<string, string> = {
@@ -33,6 +34,7 @@ export const SKILL_TITLES: Record<string, string> = {
   "references/tools.md": "Every tool: parameters, defaults, result shapes",
   "references/errors.md": "Every policy reason and revert errorName, with the fix",
   "references/wallet.md": "Operator keystores: create, adopt, hot-swap, rotate",
+  "references/autopilot.md": "Autopilot: strategies, the run executor, a session as the brain",
 };
 
 /** The first candidate directory that actually holds a SKILL.md, or null. */

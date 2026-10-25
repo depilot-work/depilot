@@ -42,6 +42,7 @@ const missingSkillFiles = [
   "references/tools.md",
   "references/errors.md",
   "references/wallet.md",
+  "references/autopilot.md",
 ].filter((rel) => !existsSync(join(here, "plugin", "skills", "envelop-mcp-lp", rel)));
 if (missingSkillFiles.length) {
   console.error(`\nRefusing to ship — plugin/skills/envelop-mcp-lp is incomplete:\n  ${missingSkillFiles.join("\n  ")}`);
