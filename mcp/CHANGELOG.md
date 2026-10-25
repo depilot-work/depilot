@@ -9,6 +9,10 @@
   restarts and across every process using the key; a send takes a cross-process lock (`send.lock`)
   and picks its nonce past both the node's pending count and the last one this key used, so the
   server and the coming `run` executor cannot sign at once. Every send is a `sent` journal event.
+- Strategy format v1 (task_201): `strategy.json` + `STRATEGY.md`, no code; bounded parameters a user
+  overrides inside their limits, a budget that can only be tightened, a sha256 pin. Shipped:
+  `envelop/follow-price` (Volatile) and `envelop/compound` (Stable) in `strategies/`. The autopilot's
+  settings (`autopilot.json`) are a separate file from the MCP config.
 
 - Skill: `insight/get_prices` (insight 0.5.0) — token USD prices and the typical USD cost of each operator
   operation at the chain's gas price; provenance `lens` documented; `insight/rank_pools` row fields

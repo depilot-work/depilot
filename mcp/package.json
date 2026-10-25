@@ -28,6 +28,7 @@
   "files": [
     "dist/",
     "plugin/",
+    "strategies/",
     "README.md",
     "envelop-mcp-lp.example.json",
     "LICENSE"

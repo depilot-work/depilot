@@ -1,0 +1,24 @@
+{
+  "schema": "envelop.strategy/1",
+  "id": "envelop/compound",
+  "version": "1.0.0",
+  "publisher": "envelop",
+  "title": "Compound fees",
+  "requires": { "envelop-mcp-lp": ">=1.6.0 <2.0.0", "managerTypes": ["stable"] },
+  "objective": {
+    "kind": "compound",
+    "text": "Reinvest earned fees into the positions once they are worth several times the gas, and put idle stablecoins to work. Stable ranges are fixed by the manager; nothing here changes them."
+  },
+  "signals": {
+    "fees_over_gas": { "mode": "rule", "params": { "multiple": { "default": 5, "min": 1.5, "max": 100 } } },
+    "idle_above": { "mode": "rule", "params": { "minUsd": { "default": 5, "min": 0.5, "max": 100000 } } },
+    "heartbeat": { "mode": "judge", "params": { "hours": { "default": 24, "min": 1, "max": 168 } } }
+  },
+  "actions": ["reinvest", "allocate_idle", "notify", "hold"],
+  "economics": {
+    "cooldownHours": { "default": 24, "min": 1, "max": 720 }
+  },
+  "budget": { "opsPerDay": 4, "gasUsdPerDay": { "1": 2, "130": 0.5, "8453": 0.5, "42161": 1 } },
+  "escalate": ["firstOpOnChain"],
+  "guidance": "STRATEGY.md"
+}
