@@ -17,7 +17,7 @@ import { backendFor, writeSecret } from "./secrets.js";
 
 // The executor's command line (task_203). Same package, same bundle as the MCP server:
 //
-//   envelop-mcp-lp run [--once | --loop] [--summary] [--autopilot <file>] [--config <mcp.json>] [--env-file <file>]
+//   envelop-mcp-lp run [--once | --loop] [--summary] [--autopilot <file>] [--config <mcp.json>] [--rpc-env <file>]
 //   envelop-mcp-lp autopilot install [--interval <min>] | uninstall | status | password | unfreeze <chainId> <manager>
 //
 // `run --once` is what a timer starts; `--loop` is for a terminal or a container. The MCP config says
@@ -77,7 +77,8 @@ function brainFor(s: AutopilotSettings, notify: (t: string) => Promise<void>): B
 }
 
 async function runCommand(argv: string[], version: string) {
-  const envFile = flag(argv, "--env-file");
+  // Not `--env-file`: Node 20 takes that flag for itself even after the script name, and fails on it.
+  const envFile = flag(argv, "--rpc-env");
   if (envFile) loadEnvFile(envFile);
   const settingsPath = expandHome(flag(argv, "--autopilot") ?? defaultAutopilotPath());
   const settings = loadAutopilotSettings(settingsPath);
@@ -267,8 +268,8 @@ function installPlan(argv: string[]): InstallPlan {
   const cfg = findConfigPath(argv);
   runArgs.push("--config", cfg.path);
   runArgs.push("--autopilot", expandHome(flag(argv, "--autopilot") ?? defaultAutopilotPath()));
-  const envFile = flag(argv, "--env-file");
-  if (envFile) runArgs.push("--env-file", resolve(expandHome(envFile)));
+  const envFile = flag(argv, "--rpc-env");
+  if (envFile) runArgs.push("--rpc-env", resolve(expandHome(envFile)));
   const bundle = argv.includes("--dry") ? fileURLToPath(import.meta.url) : installCopy();
   const node = process.execPath;
   if (process.platform === "linux") return systemdUnits({ node, bundle, runArgs, intervalMin, home: homedir() });
@@ -374,7 +375,7 @@ async function autopilotCommand(argv: string[]) {
       return;
     }
     default:
-      throw new Error("usage: envelop-mcp-lp autopilot install [--interval 10] [--env-file f] [--dry] | uninstall | status | password | unfreeze <chainId> <manager>");
+      throw new Error("usage: envelop-mcp-lp autopilot install [--interval 10] [--rpc-env f] [--dry] | uninstall | status | password | unfreeze <chainId> <manager>");
   }
 }
 

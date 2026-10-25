@@ -22,7 +22,7 @@ skill is not installed). Ask one question at a time and wait for the answer; nev
 6. **Write** `autopilot.json` (path from the skill: `~/.config/envelop-mcp-lp/autopilot.json`, or
    `%APPDATA%\envelop-mcp-lp\autopilot.json`). Show it before writing.
 7. **Try it:** `npx @envelop/mcp-lp run --once` and read the result with the user (`autopilot status`).
-8. **Schedule:** `npx @envelop/mcp-lp autopilot install [--env-file <file with *_RPC_URL=…>]`, then on
+8. **Schedule:** `npx @envelop/mcp-lp autopilot install [--rpc-env <file with *_RPC_URL=…>]`, then on
    Linux suggest `loginctl enable-linger $USER`. Show `autopilot status` after the first timer run.
 
 Remind the user: an operator can never withdraw; the autopilot only recenters, allocates idle and

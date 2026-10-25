@@ -67,7 +67,7 @@ npx @envelop/mcp-lp autopilot password    # store the keystore password in the O
 npx @envelop/mcp-lp autopilot unfreeze <chainId> <manager>
 ```
 
-`install` copies the package out of the npx cache and points the unit at that copy; `--env-file`
+`install` copies the package out of the npx cache and points the unit at that copy; `--rpc-env`
 passes a file of `*_RPC_URL=` lines to every run. On Linux a user timer needs
 `loginctl enable-linger $USER` to run while you are logged out. Stop everything at once with the stop
 file named in `stopFile`, or `autopilot uninstall`.
