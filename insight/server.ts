@@ -9,6 +9,7 @@ import { openIndexDb } from "./indexDb.js";
 import { makeReads, historyToJson, operatorsToJson } from "./service/reads.js";
 import { makeLens } from "./service/lens.js";
 import { rankPools, suggestMove, type ContractClient } from "./service/strategy.js";
+import { makePrices, type GasClient } from "./service/prices.js";
 import { indexedToBlock } from "./sources/graphHistory.js";
 import { NoSourceAnswered } from "./sources/types.js";
 import { SCHEME, SKILL_FILES, SKILL_TITLES, instructions, readSkillFile, skillDir } from "./skill.js";
@@ -31,6 +32,7 @@ const index = config.index ? openIndexDb(config.index.dsn, { caFile: config.inde
 const clients = makeClients();
 const reads = makeReads({ config, db: index, clients });
 const lens = makeLens(clients as unknown as Map<number, ContractClient>);
+const prices = makePrices({ clientFor: (chainId) => clients.get(chainId) as unknown as GasClient | undefined });
 // Call counts for the hosted server (task_171): on the shared volume when there is one, so a deploy does
 // not reset the week the duty report compares against.
 const usage = makeUsage({ file: process.env.INSIGHT_USAGE_FILE?.trim() || "/data/insight-usage.json" });
@@ -49,7 +51,7 @@ const zManager = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Manager NFT c
 const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
 
 // Keep equal to insight/package.json and server.json (the registry job checks those two, not this).
-const VERSION = "0.4.2";
+const VERSION = "0.5.0";
 
 function buildMcpServer() {
   const server = new McpServer({ name: "envelop-lp-insight", version: VERSION }, { instructions: instructions(VERSION) });
@@ -147,6 +149,26 @@ function buildMcpServer() {
     },
     async ({ chainId, manager, salt, minGainPct }) =>
       json(await suggestMove(chainId, manager as Address, salt as Hex, { lens, minGainPct })),
+  );
+
+  server.registerTool(
+    "get_prices",
+    {
+      title: "USD prices and gas cost",
+      description:
+        "What things are worth on a chain: token USD prices (the Uniswap gateway's map; the native token, " +
+        "address zero, priced as the chain's WETH), the gas price, and the typical USD cost of each operator " +
+        "operation at it (recenter, move, allocate, reinvest, claim). For weighing whether an operation " +
+        "pays before simulating it — a simulation's own gas estimate is better once there is one. " +
+        "`tokens` narrows the map and lists the ones it cannot price; `stale` marks a copy served while a " +
+        "refresh fails.",
+      inputSchema: {
+        chainId: zChainId,
+        tokens: z.array(z.string().regex(/^0x[0-9a-fA-F]{40}$/)).max(50).optional().describe("Token addresses to price; all known when omitted"),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    async ({ chainId, tokens }) => json(await prices(chainId, tokens)),
   );
 
   return server;
@@ -265,6 +287,16 @@ async function handleRest(url: URL, res: ServerResponse) {
     const [, chainId, manager] = operators;
     const a = await reads.operators({ chainId: Number(chainId), manager: manager as Address });
     return send(res, 200, operatorsToJson(a));
+  }
+
+  const priceRoute = url.pathname.match(/^\/v2\/prices\/(\d+)$/);
+  if (priceRoute) {
+    const tokens = (url.searchParams.get("tokens") ?? "")
+      .split(",")
+      .map((t) => t.trim())
+      .filter((t) => /^0x[0-9a-fA-F]{40}$/.test(t))
+      .slice(0, 50);
+    return send(res, 200, await prices(Number(priceRoute[1]), tokens.length ? tokens : undefined));
   }
 
   // Aggregate call counts per UTC day (task_171) — what the duty weekly reads for "Агенты".

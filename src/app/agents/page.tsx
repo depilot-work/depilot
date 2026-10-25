@@ -48,8 +48,9 @@ const PLUGIN_INSTALL = `/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}\n/plug
 const TOOLS = [
   ["get_position_history", "Every position of a manager: when it opened, its pool, its realised fees and its events."],
   ["list_operators", "Who may currently act on a manager. They can rebalance; they can never withdraw."],
-  ["rank_pools", "The manager's own pools, scored by fee APR over the last complete day."],
+  ["rank_pools", "The manager's own pools, scored by fee APR over the last 24 hours."],
   ["suggest_move", "Whether moving a position to one of those pools is worth it, as numbers — never as calldata."],
+  ["get_prices", "Token USD prices and what a recenter, move or reinvest costs in gas right now."],
 ];
 
 export default function AgentsPage() {

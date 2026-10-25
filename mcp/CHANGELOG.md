@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — skill 4.5.0: prices and gas from insight
+
+- Skill: `insight/get_prices` (insight 0.5.0) — token USD prices and the typical USD cost of each operator
+  operation at the chain's gas price; provenance `lens` documented; `insight/rank_pools` row fields
+  (`feeAprPct`, `tvlUsd`, `tick`, `symbol0/1`, `unranked[]`) listed (stablelp-ui task_199).
+
 ## 1.5.1 — skill 4.4.1: the openings of a reopened salt
 
 - Skill: `insight/get_position_history` documents `lives[]`. A salt closed to zero and opened again
