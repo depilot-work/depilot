@@ -41,6 +41,14 @@ export default defineConfig({
         },
       },
       {
+        // CI scripts that make decisions (scripts/audit-gate.mjs, task_214).
+        test: {
+          name: "scripts",
+          environment: "node",
+          include: ["scripts/**/*.test.mjs"],
+        },
+      },
+      {
         resolve: { alias },
         test: {
           name: "mcp",
