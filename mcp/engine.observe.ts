@@ -8,6 +8,7 @@ import { managerKey, positionKey } from "./engine.store.js";
 import type { IdleObs, ManagerObs, PositionObs } from "./engine.decide.js";
 import { hourlyVolatility } from "./engine.decide.js";
 import type { ResolvedStrategy } from "./strategy.js";
+import { redactUrls } from "./json.js";
 
 // Everything decide() needs about one manager, read once per pass (task_202): the positions and idle
 // balances from the chain (UniLens), the oracle reference per pool, the pool tick (recorded as a sample
@@ -119,7 +120,7 @@ export async function observe(args: {
               : undefined;
         refs.set(poolId, { tick: r.tick, tickExact: r.tickExact, maxMidOffsetBps: r.maxMidOffsetBps, blocked });
       } catch (e) {
-        refs.set(poolId, { blocked: `oracle read failed: ${(e as Error).message.slice(0, 120)}` });
+        refs.set(poolId, { blocked: `oracle read failed: ${redactUrls((e as Error).message).slice(0, 120)}` }); // task_212: viem puts the RPC URL (key) in the message
       }
     }
     if (store && args.sample && !sampled.has(poolId)) {

@@ -18,7 +18,7 @@ import { backendFor, writeSecret } from "./secrets.js";
 // The executor's command line (task_203). Same package, same bundle as the MCP server:
 //
 //   envelop-mcp-lp run [--once | --loop] [--summary] [--autopilot <file>] [--config <mcp.json>] [--rpc-env <file>]
-//   envelop-mcp-lp autopilot install [--interval <min>] | uninstall | status | password | unfreeze <chainId> <manager>
+//   envelop-mcp-lp autopilot install [--interval <min>] | uninstall | status | password | unfreeze <chainId> <manager> | reset-nonce <chainId>
 //
 // `run --once` is what a timer starts; `--loop` is for a terminal or a container. The MCP config says
 // what the key may do, autopilot.json what the autopilot wants to do (engine.config.ts).
@@ -341,6 +341,9 @@ async function autopilotCommand(argv: string[]) {
       for (const [k, m] of Object.entries(s.managers)) {
         console.log(`${k}: ${m.ops.filter((t) => Date.now() - t < 86_400_000).length} ops in 24 h${m.frozen ? `, FROZEN: ${m.frozen.reason}` : ""}`);
       }
+      for (const [k, u] of Object.entries(s.unconfirmed)) {
+        console.log(`${k}: send ${u.tx} (${u.action}) not confirmed since ${new Date(u.at).toISOString()} — the next pass settles it`);
+      }
       for (const e of store.journal(Math.max(0, s.journalSeq - 15), 15).events) {
         console.log(`#${e.seq} ${new Date(e.t).toISOString()} ${e.kind} ${e.action ?? ""} ${e.reason ?? e.error ?? e.tx ?? ""}`.slice(0, 220));
       }
@@ -362,6 +365,23 @@ async function autopilotCommand(argv: string[]) {
       console.log("unfrozen");
       return;
     }
+    case "reset-nonce": {
+      // task_211: forget the nonces this key recorded on a chain (and an unsettled send there), so the
+      // next send takes the node's pending count. For a hole the executor could not settle on its own.
+      const [chainId] = rest.filter((a) => !a.startsWith("--"));
+      const mcp = loadConfig(rest.slice(1));
+      const store = mcp && openEngineStore(mcp, "cli");
+      if (!store || !chainId || !/^\d+$/.test(chainId)) throw new Error("usage: autopilot reset-nonce <chainId>");
+      const dropped = await store.update((s) => {
+        const keys = Object.keys(s.nonces).filter((k) => k.startsWith(`${chainId}:`));
+        for (const k of keys) store.forgetNonce(s, Number(chainId), k.slice(chainId.length + 1));
+        for (const k of Object.keys(s.unconfirmed)) if (k.startsWith(`${chainId}:`)) delete s.unconfirmed[k];
+        return keys;
+      });
+      await store.append([{ kind: "notify", chainId: Number(chainId), reason: "nonce record reset by hand" }]);
+      console.log(dropped.length ? `reset: ${dropped.join(", ")}` : "no nonce recorded on that chain");
+      return;
+    }
     case "password": {
       const mcp = loadConfig(rest) as McpConfig | null;
       if (!mcp) throw new Error("No MCP config.");
@@ -375,7 +395,7 @@ async function autopilotCommand(argv: string[]) {
       return;
     }
     default:
-      throw new Error("usage: envelop-mcp-lp autopilot install [--interval 10] [--rpc-env f] [--dry] | uninstall | status | password | unfreeze <chainId> <manager>");
+      throw new Error("usage: envelop-mcp-lp autopilot install [--interval 10] [--rpc-env f] [--dry] | uninstall | status | password | unfreeze <chainId> <manager> | reset-nonce <chainId>");
   }
 }
 

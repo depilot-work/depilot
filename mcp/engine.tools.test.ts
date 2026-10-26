@@ -13,12 +13,12 @@ import type { Runtime } from "./runtime.js";
 
 type Handler = (a: Record<string, unknown>) => Promise<unknown>;
 
-function server(over: { mode?: string; ops?: number[] } = {}) {
+function server(over: { mode?: string; ops?: number[]; world?: Parameters<typeof world>[0] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "tools-"));
   const settingsPath = join(dir, "autopilot.json");
   writeFileSync(settingsPath, JSON.stringify({ mode: over.mode ?? "live", managers: [{ chainId: 42161, address: MANAGER, strategy: "envelop/follow-price" }] }));
   const store = new EngineStore(join(dir, "state"), { source: "mcp" });
-  const w = world();
+  const w = world(over.world);
   const runtime = { ...(w.runtime as object), engine: store } as unknown as Runtime;
   const tools: Record<string, Handler> = {};
   const fake = { registerTool: (name: string, _meta: unknown, h: Handler) => void (tools[name] = h) };
@@ -94,5 +94,28 @@ describe("engine tools", () => {
     const p = (await tools.get_journal({ after: 1, limit: 1 })) as { events: { seq: number; kind: string }[]; next: number };
     expect(p.events.map((e) => e.kind)).toEqual(["judge"]);
     expect(p.next).toBe(2);
+  });
+
+  it("get_brief and get_journal carry no RPC key when the oracle read fails (task_212)", async () => {
+    const { tools, store } = server({
+      world: { oracleReference: async () => Promise.reject(new Error("HTTP request failed.\n\nURL: https://arb-mainnet.g.alchemy.com/v2/SECRETKEY")) },
+    });
+    await seed(store);
+    // An event written before the backstop existed, straight into the file, is redacted on the way out too.
+    writeFileSync(store.journalPath, JSON.stringify({ seq: 1, t: NOW, kind: "failed", source: "old", error: "URL: https://x.example/v2/SECRETKEY" }) + "\n");
+    const brief = JSON.stringify(await tools.get_brief({ chainId: 42161, manager: MANAGER }));
+    expect(brief).toMatch(/oracle read failed/);
+    expect(brief).not.toContain("SECRETKEY");
+    expect(JSON.stringify(await tools.get_journal({ after: 0, limit: 10 }))).not.toContain("SECRETKEY");
+  });
+
+  it("execute_candidate reports a send without a receipt as unconfirmed, not sent (task_211)", async () => {
+    const { tools, store } = server({ world: { execute: async () => ({ txHash: `0x${"cd".repeat(32)}`, status: "pending" }) } });
+    await seed(store);
+    const { candidates } = (await tools.list_candidates({ chainId: 42161, manager: MANAGER })) as { candidates: { candidateId: string }[] };
+    const r = (await tools.execute_candidate({ chainId: 42161, manager: MANAGER, candidateId: candidates[0].candidateId, why: "t" })) as { kind: string };
+    expect(r.kind).toBe("unconfirmed");
+    expect(store.read().unconfirmed[managerKey(42161, MANAGER)]).toBeDefined();
+    expect(store.read().positions[positionKey(42161, MANAGER, SALT)].recenters).toEqual([]);
   });
 });

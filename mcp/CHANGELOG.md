@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.6.2 — a send without a receipt is not a success; no RPC key in the journal — skill 4.6.3
+
+- A send whose receipt does not come within the Writer's 120 s wait is `unconfirmed` (task_211), not
+  `sent`: no ✅, the breaker is not reset, no cooldown starts, and the manager sends nothing more
+  until the next `run` pass looks it up by hash — mined (✅ once, or ❌ if it reverted) or dropped
+  from the mempool (❌, counted toward the breaker). `execute_candidate` answers
+  `{ kind: "unconfirmed", tx }`; `get_brief` shows it; `autopilot status` lists it.
+- No nonce hole after a dropped send (task_211): the nonce recorded for the key no longer wins over
+  the node's pending count when the node does not know that transaction any more (asked with
+  `getTransaction`, after a 60 s grace for a lagging RPC; any other RPC error keeps the old,
+  cautious rule). A settled drop gives its nonce back. `autopilot reset-nonce <chainId>` forgets the
+  recorded nonces by hand. `execute_*` results carry the `nonce` and `from` the guard signed with.
+- No RPC key in the journal, `get_brief` or Telegram (task_212): an oracle read error (viem puts the
+  provider URL, key in its path, into the message) is redacted where it is caught, and as a backstop
+  every journal event written, every note sent, and the `get_brief` / `list_candidates` /
+  `get_journal` results pass through `redactUrls`.
+
 ## 1.6.1 — the journal keeps changes — skill 4.6.2
 
 - `run` no longer writes the same held decision on every pass (task_215): a pool without an oracle

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { BrainConfig } from "./engine.config.js";
 import type { Brain, BrainInput } from "./engine.run.js";
+import { redactUrls } from "./json.js";
 
 // Brain C (task_206): a model behind the user's own API key decides what the rules hand to a judge —
 // recenter churn, the daily heartbeat, an escalation. Optional, never the default, and never `claude -p`
@@ -131,7 +132,7 @@ export function apiBrain(
         if (i < 0) return { choice: "hold", why: `answer named ${label}, which was not offered` };
         return { choice: input.candidates[i].id, why: parsed.data.reason };
       } catch (e) {
-        await deps.notify?.(`⚠️ brain: ${(e as Error).message.slice(0, 200)} — holding`);
+        await deps.notify?.(`⚠️ brain: ${redactUrls((e as Error).message).slice(0, 200)} — holding`);
         return undefined;
       }
     },

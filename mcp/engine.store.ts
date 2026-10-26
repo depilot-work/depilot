@@ -5,6 +5,7 @@ import { readJson, readJsonl, writeFileAtomic } from "./engine.fs.js";
 import type { SendGuard } from "./write.js";
 import { defaultStateDir } from "./engine.fs.js";
 import { expandHome, type McpConfig } from "./config.js";
+import { redactDeep } from "./json.js";
 
 // The engine's memory on disk (task_200), shared by every process that signs with the operator key:
 // the MCP server and the `run` executor. Before this, every limit lived in a process — PolicyGuard's
@@ -22,6 +23,8 @@ import { expandHome, type McpConfig } from "./config.js";
 // budget cannot be spent twice. Reads take no lock: whole-file writes are atomic renames.
 
 const DAY = 86_400_000;
+/** How long a send's own nonce record beats the node's pending count without asking the node about it. */
+export const NONCE_GRACE_MS = 60_000;
 export const TICKS_KEEP_MS = 8 * DAY;
 
 export type JournalKind =
@@ -76,6 +79,19 @@ export type PositionRec = {
   movedAt?: number;
 };
 
+export type UnconfirmedSend = {
+  tx: string;
+  at: number;
+  action: string;
+  salt?: string;
+  candidateId?: string;
+  /** The sender and nonce, when the Writer signed with an explicit one (the engine's send guard). */
+  from?: string;
+  nonce?: number;
+  /** When a "still in the mempool" note last went out. */
+  notedAt?: number;
+};
+
 export type EngineState = {
   version: 1;
   journalSeq: number;
@@ -83,6 +99,13 @@ export type EngineState = {
   policyOps: Record<string, number[]>;
   /** `${chainId}:${address}` → the last nonce this key used. */
   nonces: Record<string, number>;
+  /** `${chainId}:${address}` → the transaction that used that nonce (task_211: is it still in the mempool?). */
+  lastSent: Record<string, { nonce: number; hash: string; at: number }>;
+  /**
+   * managerKey → a send whose receipt did not come within the Writer's wait (task_211). Not a success
+   * and not a failure yet: the next pass looks it up by hash. While it stands the manager sends nothing.
+   */
+  unconfirmed: Record<string, UnconfirmedSend>;
   managers: Record<string, ManagerRec>;
   positions: Record<string, PositionRec>;
   /** chainId → USD of gas spent (ms, usd), the per-chain daily budget. */
@@ -101,6 +124,8 @@ export const emptyEngineState = (): EngineState => ({
   journalSeq: 0,
   policyOps: {},
   nonces: {},
+  lastSent: {},
+  unconfirmed: {},
   managers: {},
   positions: {},
   gas: {},
@@ -177,7 +202,8 @@ export class EngineStore {
     if (!events.length) return [];
     return this.updateHeld((s) => {
       const t = this.now();
-      const out = events.map((e) => ({ seq: ++s.journalSeq, t, source: this.source, ...e }) as JournalEvent);
+      // redactDeep: the backstop for an error text that reached an event without redactUrls (task_212).
+      const out = events.map((e) => ({ seq: ++s.journalSeq, t, source: this.source, ...redactDeep(e) }) as JournalEvent);
       this.rotateIfLarge();
       appendFileSync(this.journalPath, out.map((e) => JSON.stringify(e)).join("\n") + "\n", { mode: 0o600 });
       return out;
@@ -261,17 +287,42 @@ export class EngineStore {
 
   // ---- nonce ----
 
-  /** The nonce to sign with: past both the node's pending count and anything this key sent before. */
-  nextNonce(chainId: number, address: string, pending: number): number {
-    const last = this.read().nonces[`${chainId}:${address.toLowerCase()}`];
-    return last === undefined ? pending : Math.max(pending, last + 1);
+  /**
+   * The nonce to sign with: past both the node's pending count and anything this key sent before —
+   * unless the node has not seen the last one and it is gone (task_211). A load-balanced RPC may lag
+   * behind a send by a few seconds, so the recorded nonce wins while that send is fresh or still known
+   * to the node (`known`, the Writer's getTransaction); a send the node no longer knows was dropped from
+   * the mempool, and signing past it would queue every later transaction behind the hole. Without
+   * `known`, or on any doubt, the old rule holds.
+   */
+  async nextNonce(chainId: number, address: string, pending: number, known?: (hash: string) => Promise<boolean>): Promise<number> {
+    const k = `${chainId}:${address.toLowerCase()}`;
+    const s = this.read();
+    const last = s.nonces[k];
+    if (last === undefined || pending > last) return pending;
+    const sent = s.lastSent[k];
+    if (!known || !sent || sent.nonce !== last || this.now() - sent.at < NONCE_GRACE_MS) return last + 1;
+    return (await known(sent.hash)) ? last + 1 : pending;
   }
 
-  recordNonce(chainId: number, address: string, nonce: number) {
+  recordNonce(chainId: number, address: string, nonce: number, hash?: string) {
     this.updateHeld((s) => {
       const k = `${chainId}:${address.toLowerCase()}`;
+      if (hash && nonce >= (s.nonces[k] ?? -1)) s.lastSent[k] = { nonce, hash, at: this.now() };
       s.nonces[k] = Math.max(s.nonces[k] ?? -1, nonce);
     });
+  }
+
+  /**
+   * Forget this key's nonces from `nonce` up — a send with that nonce was dropped, or `autopilot
+   * reset-nonce` (nonce 0): the next send takes the node's pending count. Mutates `s` (under the lock).
+   */
+  forgetNonce(s: EngineState, chainId: number, address: string, nonce = 0) {
+    const k = `${chainId}:${address.toLowerCase()}`;
+    if (s.lastSent[k] && s.lastSent[k].nonce >= nonce) delete s.lastSent[k];
+    if (s.nonces[k] === undefined || s.nonces[k] < nonce) return;
+    if (nonce <= 0) delete s.nonces[k];
+    else s.nonces[k] = nonce - 1;
   }
 
   /** The Writer's side of this store: the send lock, the nonce, and a `sent` journal event. */
@@ -279,9 +330,9 @@ export class EngineStore {
     return {
       run: (purpose, fn) => this.lock.run(purpose, fn),
       verify: () => this.lock.verify(),
-      nextNonce: (chainId, address, pending) => this.nextNonce(chainId, address, pending),
+      nextNonce: (chainId, address, pending, known) => this.nextNonce(chainId, address, pending, known),
       sent: ({ chainId, address, nonce, manager, op, hash }) => {
-        this.recordNonce(chainId, address, nonce);
+        this.recordNonce(chainId, address, nonce, hash);
         this.appendHeld([{ kind: "sent", chainId, manager, action: op, tx: hash }]);
       },
     };

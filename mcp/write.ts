@@ -193,8 +193,11 @@ export interface SendGuard {
   run<T>(purpose: string, fn: () => Promise<T>): Promise<T>;
   /** Throws if the lock was taken over while held — checked right before signing. */
   verify(): void;
-  /** The nonce to sign with, given the node's pending count. */
-  nextNonce(chainId: number, address: Address, pending: number): number;
+  /**
+   * The nonce to sign with, given the node's pending count. `known(hash)` asks the node whether a
+   * transaction is still known to it (task_211: a dropped send must not leave a hole).
+   */
+  nextNonce(chainId: number, address: Address, pending: number, known?: (hash: string) => Promise<boolean>): number | Promise<number>;
   /** Called under the lock once the node has the transaction. */
   sent(info: { chainId: number; address: Address; nonce: number; manager: Address; op: string; hash: Hex }): void;
 }
@@ -979,7 +982,7 @@ export class Writer {
     let nonce: number | undefined;
     if (this.guard) {
       const pending = await this.clients.publicClient.getTransactionCount({ address: this.account.address, blockTag: "pending" });
-      nonce = this.guard.nextNonce(intent.chainId, this.account.address, pending);
+      nonce = await this.guard.nextNonce(intent.chainId, this.account.address, pending, (hash) => this.knownToNode(hash as Hex));
       this.guard.verify();
     }
 
@@ -1014,10 +1017,23 @@ export class Writer {
     if (this.guard && nonce !== undefined) {
       this.guard.sent({ chainId: intent.chainId, address: this.account.address, nonce, manager: intent.manager, op: intent.op, hash });
     }
-    return { intent, hash };
+    return { intent, hash, nonce };
   }
 
-  private async confirm({ intent, hash }: { intent: Intent; hash: Hex }) {
+  /**
+   * Whether the node still knows a transaction (mined or in its mempool). Only a definite "not found"
+   * answers no; any other RPC error answers yes, which keeps the old, cautious nonce rule (task_211).
+   */
+  private async knownToNode(hash: Hex): Promise<boolean> {
+    try {
+      await this.clients.publicClient.getTransaction({ hash });
+      return true;
+    } catch (e) {
+      return (e as Error).name !== "TransactionNotFoundError";
+    }
+  }
+
+  private async confirm({ intent, hash, nonce }: { intent: Intent; hash: Hex; nonce?: number }) {
     // Best-effort confirmation + event decode.
     let receiptInfo: Record<string, unknown> = { status: "submitted" };
     try {
@@ -1030,7 +1046,9 @@ export class Writer {
       receiptInfo = { status: "pending", note: "Broadcast; receipt not confirmed within timeout." };
     }
 
-    return { op: intent.op, manager: intent.manager, txHash: hash, ...receiptInfo };
+    // `nonce`/`from`: with the engine's send guard the nonce was chosen here, and a send that stays
+    // `pending` is looked up — and, if dropped, its nonce given back — by them (task_211).
+    return { op: intent.op, manager: intent.manager, txHash: hash, ...(nonce !== undefined ? { nonce, from: this.account.address } : {}), ...receiptInfo };
   }
 
   // ---- internals ----

@@ -34,6 +34,11 @@ and the ones below it work without it:
   day while it lasts and as `cleared` when it is gone; when the last pass ran is `get_brief`'s
   `lastPass`), tick samples, `send.lock`. The server and the executor share it: one budget, one
   nonce sequence, never two sends at once.
+- **A send without a receipt** in 120 s is `unconfirmed` (⏳), not sent: the breaker is not reset and
+  no cooldown starts, and the manager sends nothing more until the next pass settles it by hash —
+  mined (✅ once, or ❌ if reverted) or dropped from the mempool (❌, counts toward the breaker, and
+  its nonce is given back so the next send does not queue behind a hole). `get_brief` shows it as
+  `unconfirmed`. If a nonce hole is ever left anyway: `autopilot reset-nonce <chainId>`.
 
 ## autopilot.json
 
@@ -67,6 +72,7 @@ npx @envelop/mcp-lp autopilot install     # timer every 10 min: systemd (Linux),
 npx @envelop/mcp-lp autopilot status      # last pass, budget, frozen managers, last journal lines
 npx @envelop/mcp-lp autopilot password    # store the keystore password in the OS store, then set wallet.passwordStore: "os"
 npx @envelop/mcp-lp autopilot unfreeze <chainId> <manager>
+npx @envelop/mcp-lp autopilot reset-nonce <chainId>   # forget this key's recorded nonces there: the next send takes the node's
 ```
 
 `install` copies the package out of the npx cache and points the unit at that copy; `--rpc-env`

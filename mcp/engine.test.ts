@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Abi, Address, Hex } from "viem";
 import { FileLock, LockBusy } from "./engine.lock.js";
-import { EngineStore, TICKS_KEEP_MS } from "./engine.store.js";
+import { EngineStore, NONCE_GRACE_MS, TICKS_KEEP_MS } from "./engine.store.js";
 import { defaultStateDir } from "./engine.fs.js";
 import { PolicyGuard } from "./policy.js";
 import { computeIntentId, IntentStore, type Intent } from "./intents.js";
@@ -150,11 +150,45 @@ describe("EngineStore", () => {
     const d = dir();
     const s = new EngineStore(d, { source: "run" });
     const A = "0x1111111111111111111111111111111111111111";
-    expect(s.nextNonce(1, A, 5)).toBe(5);
+    expect(await s.nextNonce(1, A, 5)).toBe(5);
     await s.lock.run("t", async () => s.recordNonce(1, A, 7));
-    expect(s.nextNonce(1, A, 5)).toBe(8);
-    expect(s.nextNonce(1, A, 12)).toBe(12);
-    expect(s.nextNonce(42161, A, 0)).toBe(0);
+    expect(await s.nextNonce(1, A, 5)).toBe(8);
+    expect(await s.nextNonce(1, A, 12)).toBe(12);
+    expect(await s.nextNonce(42161, A, 0)).toBe(0);
+  });
+
+  // task_211: a send the node accepted and then dropped must not leave a hole every later send queues behind.
+  it("gives a dropped send's nonce back, keeps one still in the mempool or too fresh to judge", async () => {
+    let t = 1_800_000_000_000;
+    const s = new EngineStore(dir(), { source: "run", now: () => t });
+    const A = "0x1111111111111111111111111111111111111111";
+    const H = `0x${"ee".repeat(32)}`;
+    await s.lock.run("t", async () => s.recordNonce(1, A, 7, H));
+    const gone = vi.fn(async () => false);
+    // Fresh: a lagging RPC may simply not show it yet — the record wins, the node is not even asked.
+    expect(await s.nextNonce(1, A, 7, gone)).toBe(8);
+    expect(gone).not.toHaveBeenCalled();
+    t += NONCE_GRACE_MS + 1;
+    expect(await s.nextNonce(1, A, 7, async () => true)).toBe(8); // still in the mempool
+    expect(await s.nextNonce(1, A, 7, gone)).toBe(7); // dropped: fill the hole
+    expect(gone).toHaveBeenCalledWith(H);
+    expect(await s.nextNonce(1, A, 7)).toBe(8); // no way to ask: the old rule
+    expect(await s.nextNonce(1, A, 9, gone)).toBe(9); // the node is past it: nothing to ask
+    // forgetNonce (a settled drop, or reset-nonce) hands the choice back to the node.
+    await s.update((st) => s.forgetNonce(st, 1, A, 7));
+    expect(s.read().nonces["1:" + A]).toBe(6);
+    expect(s.read().lastSent["1:" + A]).toBeUndefined();
+    expect(await s.nextNonce(1, A, 7)).toBe(7);
+    await s.update((st) => s.forgetNonce(st, 1, A));
+    expect(s.read().nonces["1:" + A]).toBeUndefined();
+  });
+
+  it("redacts URLs in every journal event it writes (task_212 backstop)", async () => {
+    const s = new EngineStore(dir(), { source: "run" });
+    await s.append([{ kind: "failed", reason: "x", error: "HTTP request failed.\n\nURL: https://arb-mainnet.g.alchemy.com/v2/SECRETKEY", data: { u: ["https://rpc.example/v2/SECRETKEY"] } }]);
+    const raw = readFileSync(s.journalPath, "utf8");
+    expect(raw).not.toContain("SECRETKEY");
+    expect(raw).toContain("arb-mainnet.g.alchemy.com");
   });
 
   it("keeps eight days of tick samples", () => {
@@ -188,7 +222,11 @@ describe("Writer with the engine's send guard", () => {
     intentTtlBlocks: 200,
   };
 
-  function writerOn(store: EngineStore, pending: number) {
+  function writerOn(
+    store: EngineStore,
+    pending: number,
+    opts: { getTransaction?: () => Promise<unknown>; waitForTransactionReceipt?: () => Promise<unknown> } = {},
+  ) {
     let n = 0;
     const writeContract = vi.fn(async (_req: { nonce?: number }) => `0x${(++n).toString(16).padStart(64, "0")}` as Hex);
     const clients = {
@@ -197,7 +235,8 @@ describe("Writer with the engine's send guard", () => {
         getBlockNumber: async () => 1000n,
         getTransactionCount: async () => pending,
         simulateContract: async () => ({ request: {} }),
-        waitForTransactionReceipt: async () => ({ status: "success", blockNumber: 1001n, gasUsed: 1n, logs: [] }),
+        waitForTransactionReceipt: opts.waitForTransactionReceipt ?? (async () => ({ status: "success", blockNumber: 1001n, gasUsed: 1n, logs: [] })),
+        getTransaction: opts.getTransaction ?? (async () => ({})),
       },
       walletClient: { account: { address: "0x1111111111111111111111111111111111111111" }, writeContract },
     };
@@ -234,5 +273,27 @@ describe("Writer with the engine's send guard", () => {
     const sent = new EngineStore(d, { source: "x" }).journal().events.filter((e) => e.kind === "sent");
     expect(sent).toHaveLength(3);
     expect(new EngineStore(d, { source: "x" }).read().policyOps["42161"]).toHaveLength(3);
+  });
+
+  it("signs into the hole a dropped send left, and says which nonce a send it could not confirm used (task_211)", async () => {
+    const d = dir();
+    let t = 1_800_000_000_000;
+    const store = new EngineStore(d, { source: "run", now: () => t });
+    const notFound = Object.assign(new Error("Transaction not found"), { name: "TransactionNotFoundError" });
+    const a = writerOn(store, 3, {
+      getTransaction: async () => Promise.reject(notFound),
+      waitForTransactionReceipt: async () => Promise.reject(new Error("Timed out while waiting for transaction")),
+    });
+    const r1 = await a.writer.execute(a.put(`0x${"01".repeat(32)}`));
+    expect(r1).toMatchObject({ status: "pending", nonce: 3, from: "0x1111111111111111111111111111111111111111" });
+    // The node still says 3 pending and does not know the transaction: it was dropped.
+    t += NONCE_GRACE_MS + 1;
+    await a.writer.execute(a.put(`0x${"02".repeat(32)}`));
+    expect(a.writeContract.mock.calls.map((c) => c[0].nonce)).toEqual([3, 3]);
+    // Another RPC error is not proof of a drop: the cautious rule (past the record) holds.
+    const b = writerOn(store, 3, { getTransaction: async () => Promise.reject(new Error("HTTP request failed")) });
+    t += NONCE_GRACE_MS + 1;
+    await b.writer.execute(b.put(`0x${"03".repeat(32)}`));
+    expect(b.writeContract.mock.calls[0][0].nonce).toBe(4);
   });
 });

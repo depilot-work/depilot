@@ -2,9 +2,9 @@ import { existsSync } from "node:fs";
 import { zeroAddress, type Address, type Hex } from "viem";
 import { expandHome, findManager, type McpConfig } from "./config.js";
 import type { Runtime, ChainRuntime } from "./runtime.js";
-import { redactUrls } from "./json.js";
+import { redactDeep, redactUrls } from "./json.js";
 import type { AutopilotSettings, ManagerRun } from "./engine.config.js";
-import { managerKey, positionKey, type EngineState, type EngineStore, type JournalEvent } from "./engine.store.js";
+import { managerKey, positionKey, type EngineState, type EngineStore, type JournalEvent, type UnconfirmedSend } from "./engine.store.js";
 import { decide, type Candidate, type Decision, type ManagerObs } from "./engine.decide.js";
 import { observe, type InsightClient } from "./engine.observe.js";
 import { opOf, proposeCandidate } from "./engine.act.js";
@@ -88,6 +88,10 @@ export async function runPass(d: PassDeps): Promise<PassResult> {
     }
     result.sent += row.sent ? 1 : 0;
   }
+
+  // Text built from errors is redacted before it is compared, kept or sent (task_212 backstop).
+  for (const n of notes) n.text = redactUrls(n.text);
+  for (let i = 0; i < events.length; i++) events[i] = redactDeep(events[i]);
 
   // Throttled notes: a held candidate or a refusal repeats every pass while its condition holds.
   const fresh = await store.update((s) => {
@@ -191,6 +195,7 @@ async function runManager(
   for (const c of strategy.clamped) notes.push({ key: `clamp:${mr.chainId}:${mr.address}:${c}`, text: `ℹ️ ${row.label}: override clamped — ${c}` });
 
   const rt = await d.runtime.get(mr.chainId);
+  await settleUnconfirmed(d, rt, mr, row, notes, events);
   const state = store.read();
   const obs = await observe({ rt, entry, strategy, insight: d.insight, store, state, now, sample: true });
   row.positions = obs.positions.length;
@@ -265,7 +270,29 @@ export type SendOutcome =
   | { kind: "refused"; error: string }
   | { kind: "not_sent"; why: string }
   | { kind: "sent"; tx: Hex; spentUsd?: number }
+  /** The node took it, the receipt did not come within the Writer's wait (task_211): settled next pass. */
+  | { kind: "unconfirmed"; tx: Hex; spentUsd?: number }
   | { kind: "failed"; error: string; frozen: boolean };
+
+/** A landed send: the breaker resets and the position's cooldowns start at the time it was sent. */
+function bookSuccess(s: EngineState, chainId: number, manager: string, action: string, salt: string | undefined, at: number) {
+  const m = (s.managers[managerKey(chainId, manager)] ??= { ops: [], failures: 0 });
+  m.failures = 0;
+  if (!salt) return;
+  const p = (s.positions[positionKey(chainId, manager, salt)] ??= { recenters: [] });
+  if (action === "recenter") p.recenters = [...p.recenters.filter((t) => at - t < 7 * DAY), at];
+  if (action === "reinvest") p.reinvestAt = at;
+  if (action === "allocate_idle") p.allocatedAt = at;
+}
+
+/** A failed send counts toward the circuit breaker; returns whether the manager is now frozen. */
+function bookFailure(s: EngineState, chainId: number, manager: string, error: string, breakerFailures: number, now: number): boolean {
+  const m = (s.managers[managerKey(chainId, manager)] ??= { ops: [], failures: 0 });
+  m.failures += 1;
+  if (m.failures < breakerFailures) return false;
+  m.frozen = { at: now, reason: `${m.failures} failed sends in a row, last: ${error.slice(0, 120)}` };
+  return true;
+}
 
 /**
  * Propose, check the budget, send, and book the result in the engine state — the one path both the
@@ -305,7 +332,9 @@ export async function sendCandidate(a: {
       a.blocked ??
       (s.managers[mKey]?.frozen
         ? `frozen: ${s.managers[mKey].frozen!.reason}`
-        : opsToday(s.managers[mKey]?.ops ?? [], now) >= a.budget.opsPerDay
+        : s.unconfirmed[mKey]
+          ? `the last send ${s.unconfirmed[mKey].tx} is not confirmed yet`
+          : opsToday(s.managers[mKey]?.ops ?? [], now) >= a.budget.opsPerDay
           ? `${a.budget.opsPerDay} ops on this manager in 24 h`
           : a.budget.gasUsd !== undefined && c.costUsd !== undefined && gasToday(s.gas[String(a.chainId)], now) + c.costUsd > a.budget.gasUsd
             ? `chain gas budget $${a.budget.gasUsd}/day would be exceeded`
@@ -319,36 +348,102 @@ export async function sendCandidate(a: {
   if (a.mode !== "live" || over) return { kind: "not_sent", why: over ?? "propose mode" };
 
   try {
-    const res = (await rt.writer.execute(intentId, opOf(c.spec.action))) as { txHash: Hex; status?: string; gasUsed?: bigint };
+    const res = (await rt.writer.execute(intentId, opOf(c.spec.action))) as { txHash: Hex; status?: string; gasUsed?: bigint; nonce?: number; from?: string };
     const gasPrice = await rt.clients.publicClient.getGasPrice().catch(() => undefined);
     const spent =
       res.gasUsed !== undefined && gasPrice !== undefined && a.ethUsd !== undefined ? (Number(res.gasUsed) * Number(gasPrice) * a.ethUsd) / 1e18 : c.costUsd;
     const reverted = res.status === "reverted";
+    // Only a receipt says success. Without one (the Writer's wait ran out: `pending`) the send is booked
+    // as unconfirmed — no breaker reset, no cooldown — and the next pass looks it up (task_211).
+    const confirmed = res.status === "success";
     await store.update((s) => {
-      const m = (s.managers[mKey] ??= { ops: [], failures: 0 });
       if (spent !== undefined) (s.gas[String(a.chainId)] ??= []).push({ t: now, usd: spent });
       if (reverted) return;
-      m.failures = 0;
-      if (salt) {
-        const p = (s.positions[positionKey(a.chainId, a.manager, salt)] ??= { recenters: [] });
-        if (c.spec.action === "recenter") p.recenters = [...p.recenters.filter((t) => now - t < 7 * DAY), now];
-        if (c.spec.action === "reinvest") p.reinvestAt = now;
-        if (c.spec.action === "allocate_idle") p.allocatedAt = now;
-      }
+      if (confirmed) return bookSuccess(s, a.chainId, a.manager, c.spec.action, salt, now);
+      s.unconfirmed[mKey] = {
+        tx: res.txHash,
+        at: now,
+        action: c.spec.action,
+        ...(salt ? { salt } : {}),
+        candidateId: c.id,
+        ...(res.from !== undefined && res.nonce !== undefined ? { from: res.from, nonce: res.nonce } : {}),
+      };
     });
     if (reverted) throw new Error(`transaction ${res.txHash} reverted`);
-    return { kind: "sent", tx: res.txHash, spentUsd: spent };
+    return { kind: confirmed ? "sent" : "unconfirmed", tx: res.txHash, spentUsd: spent };
   } catch (e) {
     const error = redactUrls((e as Error).message).slice(0, 400);
-    const frozen = await store.update((s) => {
-      const m = (s.managers[mKey] ??= { ops: [], failures: 0 });
-      m.failures += 1;
-      if (m.failures < a.breakerFailures) return false;
-      m.frozen = { at: now, reason: `${m.failures} failed sends in a row, last: ${error.slice(0, 120)}` };
-      return true;
-    });
+    const frozen = await store.update((s) => bookFailure(s, a.chainId, a.manager, error, a.breakerFailures, now));
     return { kind: "failed", error, frozen };
   }
+}
+
+/** How long a send may sit in the mempool before a human is told (and again each time this passes). */
+export const UNCONFIRMED_NOTE_MS = 30 * 60_000;
+
+/**
+ * Settle a send the Writer could not confirm (task_211), at the start of the manager's next pass: a
+ * receipt books it as sent (once) or as a failure; a transaction the node still knows waits; one the
+ * node no longer knows was dropped — a failure toward the breaker, and its nonce is given back so the
+ * next send fills the hole instead of queueing behind it. An RPC error leaves it for the next pass.
+ */
+export async function settleUnconfirmed(
+  d: Pick<PassDeps, "store" | "settings" | "notify" | "now">,
+  rt: ChainRuntime,
+  mr: ManagerRun,
+  row: { label: string },
+  notes: { key: string; text: string }[],
+  events: PendingEvent[],
+): Promise<void> {
+  const mKey = managerKey(mr.chainId, mr.address);
+  const u: UnconfirmedSend | undefined = d.store.read().unconfirmed[mKey];
+  if (!u) return;
+  const pc = rt.clients.publicClient;
+  const hash = u.tx as Hex;
+  const notFound = (e: unknown, name: string) => {
+    if ((e as Error).name === name) return undefined;
+    throw e;
+  };
+  let receipt: { status: string } | undefined;
+  let known = true;
+  try {
+    receipt = await pc.getTransactionReceipt({ hash }).catch((e) => notFound(e, "TransactionReceiptNotFoundError"));
+    if (!receipt) known = (await pc.getTransaction({ hash }).catch((e) => notFound(e, "TransactionNotFoundError"))) !== undefined;
+  } catch {
+    return; // the RPC did not answer: ask again next pass
+  }
+  const what = `${u.action} ${u.salt?.slice(0, 10) ?? ""}`;
+  const base = { chainId: mr.chainId, manager: mr.address, salt: u.salt, action: u.action, candidateId: u.candidateId, tx: u.tx };
+
+  if (!receipt && known) {
+    if (d.now - (u.notedAt ?? u.at) < UNCONFIRMED_NOTE_MS) return;
+    await d.store.update((s) => void (s.unconfirmed[mKey] && (s.unconfirmed[mKey].notedAt = d.now)));
+    notes.push({ key: `unconfirmed:${u.tx}:${d.now}`, text: `⏳ ${row.label}: ${what} tx ${u.tx} still not mined after ${Math.round((d.now - u.at) / 60_000)} min — the manager sends nothing until it is` });
+    return;
+  }
+  if (receipt?.status === "success") {
+    await d.store.update((s) => {
+      if (!s.unconfirmed[mKey]) return; // settled by another process
+      delete s.unconfirmed[mKey];
+      bookSuccess(s, mr.chainId, mr.address, u.action, u.salt, u.at);
+    });
+    events.push({ ...base, kind: "decision", reason: "confirmed after the wait" });
+    await d.notify(`✅ ${row.label}: ${what} confirmed
+tx ${u.tx}`);
+    return;
+  }
+  const error = receipt ? `transaction ${u.tx} reverted` : `transaction ${u.tx} was dropped from the mempool (never mined)`;
+  const frozen = await d.store.update((s) => {
+    if (!s.unconfirmed[mKey]) return undefined;
+    delete s.unconfirmed[mKey];
+    if (!receipt && u.from !== undefined && u.nonce !== undefined) d.store.forgetNonce(s, mr.chainId, u.from, u.nonce);
+    return bookFailure(s, mr.chainId, mr.address, error, d.settings.limits.breakerFailures, d.now);
+  });
+  if (frozen === undefined) return;
+  events.push({ ...base, kind: "failed", error });
+  await d.notify(
+    `❌ ${row.label}: ${what} failed\n${error}${frozen ? `\n🧊 Manager frozen. \`envelop-mcp-lp autopilot unfreeze ${mr.chainId} ${mr.address}\` to resume.` : ""}`,
+  );
 }
 
 async function act(
@@ -392,6 +487,11 @@ async function act(
       row.sent = r.tx;
       events.push({ ...base, kind: "decision", reason: c.reason, tx: r.tx });
       await d.notify(`✅ ${row.label}: ${what}\n${c.reason}\ntx ${r.tx}${r.spentUsd !== undefined ? ` · gas ${usd(r.spentUsd)}` : ""}`);
+      return;
+    case "unconfirmed":
+      row.sent = r.tx;
+      events.push({ ...base, kind: "decision", reason: `${c.reason} — sent, not confirmed within the wait`, tx: r.tx });
+      await d.notify(`⏳ ${row.label}: ${what} sent, not confirmed within 120 s — checked again next pass\n${c.reason}\ntx ${r.tx}`);
       return;
     case "failed":
       events.push({ ...base, kind: "failed", reason: c.reason, error: r.error });

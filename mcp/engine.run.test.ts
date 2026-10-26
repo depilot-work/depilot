@@ -1,11 +1,11 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EngineStore, emptyEngineState, positionKey, managerKey } from "./engine.store.js";
 import { AutopilotSchema } from "./engine.config.js";
 import { JOURNAL_REPEAT_MS, onlyChanges, runPass, rulesBrain, type Brain } from "./engine.run.js";
-import { H, MANAGER, NOW, SALT, mcp, world } from "./engine.testkit.js";
+import { H, MANAGER, NOW, SALT, TX, mcp, notFound, world } from "./engine.testkit.js";
 
 // The executor's pass end to end with a fake chain and a fake insight; the store is real (a temp dir),
 // so what is checked is what a second process — the MCP server, the duty check — would read.
@@ -122,6 +122,94 @@ describe("runPass", () => {
     const w = world();
     await seedOut(t.store);
     expect((await pass(t, w)).managers).toHaveLength(0);
+  });
+});
+
+// task_211: a send the Writer could not confirm is neither a success nor forgotten.
+describe("a send without a receipt (task_211)", () => {
+  const OP = "0x1111111111111111111111111111111111111111";
+  const nk = `42161:${OP}`;
+  const pendingSend = async () => ({ txHash: TX, status: "pending", note: "Broadcast; receipt not confirmed within timeout.", nonce: 5, from: OP });
+  const MIN = 60_000;
+
+  async function firstPass(w: ReturnType<typeof world>) {
+    const s = setup();
+    await seedOut(s.store);
+    await s.store.update((st) => {
+      st.nonces[nk] = 5;
+      st.lastSent[nk] = { nonce: 5, hash: TX, at: NOW };
+    });
+    await pass(s, w);
+    return s;
+  }
+
+  it("is booked unconfirmed, not sent: no ✅, no breaker reset, no cooldown", async () => {
+    const w = world({ execute: pendingSend, getTransaction: async () => ({}) });
+    const s = await firstPass(w);
+    const st = s.store.read();
+    expect(s.notes.some((n) => n.startsWith("✅"))).toBe(false);
+    expect(s.notes.some((n) => n.startsWith("⏳") && n.includes(TX))).toBe(true);
+    expect(st.unconfirmed[managerKey(42161, MANAGER)]).toMatchObject({ tx: TX, nonce: 5, from: OP, action: "recenter" });
+    expect(st.positions[positionKey(42161, MANAGER, SALT)].recenters).toEqual([]);
+    expect(st.managers[managerKey(42161, MANAGER)].ops).toEqual([NOW]); // the op is still spent
+  });
+
+  it("a dropped send fails toward the breaker, gives its nonce back, and two of them freeze the manager", async () => {
+    const w = world({ execute: pendingSend }); // the node knows neither a receipt nor the transaction
+    const s = await firstPass(w);
+    await pass(s, w, { now: NOW + 10 * MIN });
+    const st = s.store.read();
+    const m = st.managers[managerKey(42161, MANAGER)];
+    expect(m.failures).toBe(1);
+    expect(st.nonces[nk]).toBe(4); // the next send takes the node's pending count: no hole
+    expect(st.lastSent[nk]).toBeUndefined();
+    expect(s.notes.some((n) => n.startsWith("❌") && /dropped from the mempool/.test(n))).toBe(true);
+    expect(s.store.journal().events.some((e) => e.kind === "failed" && e.tx === TX && /dropped/.test(e.error ?? ""))).toBe(true);
+    // The same pass sent again (still pending) — and the pass after finds it dropped too.
+    expect(w.execute).toHaveBeenCalledTimes(2);
+    await pass(s, w, { now: NOW + 20 * MIN });
+    expect(s.store.read().managers[managerKey(42161, MANAGER)].frozen?.reason).toMatch(/2 failed sends/);
+    expect(s.notes.join()).toMatch(/🧊/);
+  });
+
+  it("a send mined after the wait is booked as sent once, and nothing is sent while it is pending", async () => {
+    let mined = false;
+    const w = world({
+      execute: pendingSend,
+      getTransaction: async () => ({}),
+      getTransactionReceipt: async () => (mined ? { status: "success" } : Promise.reject(notFound("TransactionReceiptNotFoundError"))),
+    });
+    const s = await firstPass(w);
+    await pass(s, w, { now: NOW + 10 * MIN });
+    expect(w.execute).toHaveBeenCalledTimes(1); // still in the mempool: the manager waits
+    expect(s.notes.filter((n) => n.startsWith("⏳"))).toHaveLength(1);
+    await pass(s, w, { now: NOW + 40 * MIN });
+    expect(s.notes.filter((n) => /⏳ .*still not mined after 40 min/.test(n))).toHaveLength(1);
+    mined = true;
+    await pass(s, w, { now: NOW + 50 * MIN });
+    await pass(s, w, { now: NOW + 60 * MIN });
+    const st = s.store.read();
+    expect(s.notes.filter((n) => /confirmed/.test(n) && n.startsWith("✅"))).toHaveLength(1);
+    expect(st.positions[positionKey(42161, MANAGER, SALT)].recenters).toEqual([NOW]);
+    expect(st.managers[managerKey(42161, MANAGER)].failures).toBe(0);
+    expect(st.unconfirmed).toEqual({});
+    expect(w.execute).toHaveBeenCalledTimes(1);
+  });
+});
+
+// task_212: an RPC error while reading the oracle reference carries the provider URL with its key.
+describe("an oracle read error (task_212)", () => {
+  it("leaves no RPC key in the journal, the state or the notes", async () => {
+    const s = setup();
+    const w = world({ oracleReference: async () => Promise.reject(new Error("HTTP request failed.\n\nURL: https://arb-mainnet.g.alchemy.com/v2/SECRETKEY\nRequest body: {}")) });
+    await seedOut(s.store);
+    await pass(s, w);
+    const journal = readFileSync(s.store.journalPath, "utf8");
+    expect(journal).toMatch(/oracle read failed/);
+    expect(journal).toContain("arb-mainnet.g.alchemy.com");
+    expect(journal).not.toContain("SECRETKEY");
+    expect(readFileSync(s.store.statePath, "utf8")).not.toContain("SECRETKEY");
+    expect(s.notes.join("\n")).not.toContain("SECRETKEY");
   });
 });
 

@@ -24,13 +24,33 @@ export const mcp = {
   chains: { 42161: { chainId: 42161, execute: true, managers: [{ address: MANAGER, type: "volatile" }], policy: {}, intentTtlBlocks: 200 } },
 } as unknown as McpConfig;
 
-export function world(opts: { tick?: number; execute?: () => Promise<unknown>; authorized?: boolean } = {}) {
+export const notFound = (name: "TransactionNotFoundError" | "TransactionReceiptNotFoundError") => Object.assign(new Error(name), { name });
+
+export function world(
+  opts: {
+    tick?: number;
+    execute?: () => Promise<unknown>;
+    authorized?: boolean;
+    /** The oracle read (task_212: make it throw). */
+    oracleReference?: () => Promise<unknown>;
+    /** The node's view of a sent transaction (task_211). Default: not found. */
+    getTransactionReceipt?: () => Promise<unknown>;
+    getTransaction?: () => Promise<unknown>;
+  } = {},
+) {
   const execute = vi.fn(opts.execute ?? (async () => ({ txHash: TX, status: "success", gasUsed: 400_000n })));
   const proposeRecenter = vi.fn(async () => ({ intentId: "0x01" as Hex }));
   const rt = {
     chain: { chainId: 42161, execute: true, managers: [{ address: MANAGER, type: "volatile" }], policy: { defaultSlippageBps: 50 } },
     authStatus: [{ manager: MANAGER, authorized: opts.authorized ?? true }],
-    clients: { publicClient: { getGasPrice: async () => 10_000_000n, readContract: async ({ address }: { address: string }) => (address === USDC ? 6 : 18) } },
+    clients: {
+      publicClient: {
+        getGasPrice: async () => 10_000_000n,
+        readContract: async ({ address }: { address: string }) => (address === USDC ? 6 : 18),
+        getTransactionReceipt: vi.fn(opts.getTransactionReceipt ?? (async () => Promise.reject(notFound("TransactionReceiptNotFoundError")))),
+        getTransaction: vi.fn(opts.getTransaction ?? (async () => Promise.reject(notFound("TransactionNotFoundError")))),
+      },
+    },
     reader: {
       portfolio: async () => [
         {
@@ -48,7 +68,7 @@ export function world(opts: { tick?: number; execute?: () => Promise<unknown>; a
         },
       ],
       managerConfig: async () => ({ managed: [], extra: [] }),
-      oracleReference: async () => ({ tick: opts.tick ?? 1000, tickExact: opts.tick ?? 1000, maxMidOffsetBps: 10, missing: [], stale: [] }),
+      oracleReference: opts.oracleReference ?? (async () => ({ tick: opts.tick ?? 1000, tickExact: opts.tick ?? 1000, maxMidOffsetBps: 10, missing: [], stale: [] })),
     },
     writer: { proposeRecenter, execute },
   };

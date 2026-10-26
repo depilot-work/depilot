@@ -33,6 +33,20 @@ export function redactUrls(text: string): string {
   });
 }
 
+/**
+ * `redactUrls` over every string inside a JSON-like value (task_212) — the backstop where text built
+ * from errors leaves the process: a journal line, a tool result, a notification. A catch that forgot
+ * `redactUrls` at its source is caught here. Non-plain objects and bigints pass through untouched.
+ */
+export function redactDeep<T>(value: T): T {
+  if (typeof value === "string") return redactUrls(value) as T;
+  if (Array.isArray(value)) return value.map((v) => redactDeep(v)) as T;
+  if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, redactDeep(v)])) as T;
+  }
+  return value;
+}
+
 // Structured error envelope — `isError` lets the agent see the failure and correct, instead of the
 // server throwing an opaque protocol error. `reason`/`errorName` are machine-readable.
 export function fail(payload: { error: string; reason?: string; errorName?: string; [k: string]: unknown }) {

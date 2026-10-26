@@ -4,6 +4,7 @@ import { getAddress, zeroAddress, type Address } from "viem";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { findManager, type McpConfig } from "./config.js";
 import { PolicyError } from "./policy.js";
+import { redactDeep, redactUrls } from "./json.js";
 import type { Runtime } from "./runtime.js";
 import { defaultAutopilotPath, loadAutopilotSettings, AutopilotSchema, type AutopilotSettings, type ManagerRun } from "./engine.config.js";
 import { decide, type Candidate } from "./engine.decide.js";
@@ -108,7 +109,8 @@ export function registerEngineTools(
       const st = requireStore().read();
       const m = st.managers[managerKey(chainId, manager)];
       const budget = loadBudget({ mcp: config, settings: a.s, packageVersion: version }, a.mr);
-      return {
+      // redactDeep: `fired`/`holds` carry text built from RPC errors (task_212).
+      return redactDeep({
         chainId,
         manager,
         strategy: { id: a.strategy.id, version: a.strategy.version, sha256: a.strategy.sha256, objective: a.strategy.objective.text, guidance: a.strategy.guidance },
@@ -137,7 +139,8 @@ export function registerEngineTools(
           frozen: m?.frozen,
         },
         journal: { path: requireStore().journalPath, lastSeq: st.journalSeq },
-      };
+        ...(st.unconfirmed?.[managerKey(chainId, manager)] ? { unconfirmed: st.unconfirmed[managerKey(chainId, manager)] } : {}),
+      });
     }),
   );
 
@@ -152,7 +155,7 @@ export function registerEngineTools(
     },
     handle(async ({ chainId, manager }: { chainId: number; manager: Address }) => {
       const a = await assess(chainId, manager);
-      return { chainId, manager, candidates: a.decision.candidates.map(candidateView), holds: a.decision.holds };
+      return redactDeep({ chainId, manager, candidates: a.decision.candidates.map(candidateView), holds: a.decision.holds });
     }),
   );
 
@@ -194,15 +197,15 @@ export function registerEngineTools(
       const salt = "salt" in c.spec ? c.spec.salt : undefined;
       await st.append([
         {
-          kind: r.kind === "sent" ? "decision" : r.kind === "not_sent" ? "decision" : "failed",
+          kind: r.kind === "sent" || r.kind === "unconfirmed" || r.kind === "not_sent" ? "decision" : "failed",
           chainId,
           manager,
           salt,
           action: c.spec.action,
           candidateId,
           mode,
-          reason: `session: ${why}${r.kind === "not_sent" ? ` — not sent: ${r.why}` : ""}`,
-          ...(r.kind === "sent" ? { tx: r.tx } : {}),
+          reason: `session: ${why}${r.kind === "not_sent" ? ` — not sent: ${r.why}` : r.kind === "unconfirmed" ? " — sent, not confirmed within the wait (the next executor pass settles it)" : ""}`,
+          ...(r.kind === "sent" || r.kind === "unconfirmed" ? { tx: r.tx } : {}),
           ...(r.kind === "refused" || r.kind === "failed" ? { error: r.error } : {}),
         },
       ]);
@@ -222,7 +225,7 @@ export function registerEngineTools(
       inputSchema: { after: z.number().int().nonnegative().default(0), limit: z.number().int().min(1).max(500).default(100) },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    handle(async ({ after, limit }: { after: number; limit: number }) => ({ path: requireStore().journalPath, ...requireStore().journal(after, limit) })),
+    handle(async ({ after, limit }: { after: number; limit: number }) => redactDeep({ path: requireStore().journalPath, ...requireStore().journal(after, limit) })),
   );
 
   server.registerTool(
@@ -247,7 +250,7 @@ export function registerEngineTools(
           try {
             budget = loadBudget({ mcp: config, settings: s, packageVersion: version }, mr);
           } catch (e) {
-            budget = { error: (e as Error).message };
+            budget = { error: redactUrls((e as Error).message) };
           }
           return {
             chainId: mr.chainId,

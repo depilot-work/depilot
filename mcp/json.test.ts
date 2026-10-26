@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fail, ok, redactUrls, toJson } from "./json.js";
+import { fail, ok, redactDeep, redactUrls, toJson } from "./json.js";
 
 // The provider RPC URL carries the operator's API key, usually in the PATH. viem folds its
 // metaMessages — which include `URL: …` — into Error.message and strips only basic-auth userinfo, so
@@ -81,5 +81,13 @@ describe("toJson / ok", () => {
     const r = ok({ n: 1n });
     expect(r).not.toHaveProperty("isError");
     expect(JSON.parse(r.content[0].text)).toEqual({ n: "1" });
+  });
+});
+
+describe("redactDeep (task_212)", () => {
+  it("redacts every string in nested objects and arrays, and leaves the rest alone", () => {
+    const out = redactDeep({ a: "URL: https://arb-mainnet.g.alchemy.com/v2/KEY1", b: [{ c: "https://x.example/KEY2" }], n: 1, big: 2n });
+    expect(toJson(out)).not.toMatch(/KEY1|KEY2/);
+    expect(out).toEqual({ a: "URL: arb-mainnet.g.alchemy.com", b: [{ c: "x.example" }], n: 1, big: 2n });
   });
 });
