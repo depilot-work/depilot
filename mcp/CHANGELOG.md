@@ -7,7 +7,8 @@
   it appears or changes (its numbers aside), once a day while it lasts, and as `cleared` when it is
   gone; sends, failed sends and a brain's answers are always written. A pass that changed nothing
   writes no `run` line — the time of the last pass stays in `get_brief`'s `lastPass` and in
-  `autopilot status`.
+  `autopilot status`. Pool-level conditions (`oracle_stale`) carry their `pool`, so two pools of one
+  manager are two conditions (task_216).
 
 ## 1.6.0 — the autopilot: strategies, the `run` executor, a shared engine — skill 4.5.0
 

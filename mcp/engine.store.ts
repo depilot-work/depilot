@@ -47,6 +47,8 @@ export type JournalEvent = {
   chainId?: number;
   manager?: string;
   salt?: string;
+  /** The pool a pool-level signal is about (`oracle_stale`). */
+  pool?: string;
   action?: string;
   mode?: "propose" | "live";
   reason?: string;

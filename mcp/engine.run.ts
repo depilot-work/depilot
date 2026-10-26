@@ -129,11 +129,14 @@ export function onlyChanges(s: EngineState, events: PendingEvent[], ran: Readonl
   const out: PendingEvent[] = [];
   const seen = new Set<string>();
   for (const e of events) {
-    const key = repeatKey(e);
+    let key = repeatKey(e);
     if (!key) {
       out.push(e);
       continue;
     }
+    // Two conditions this pass under one key would overwrite each other and both look new every pass
+    // (task_216: two pools without a feed on one manager). The pass order is stable, so a counter is.
+    for (let n = 2, base = key; seen.has(key); n++) key = `${base}#${n}`;
     seen.add(key);
     const sig = `${e.reason ?? ""}|${e.error ?? ""}`.replace(/\d+(\.\d+)?/g, "#");
     const prev = s.journaled[key];
@@ -142,13 +145,18 @@ export function onlyChanges(s: EngineState, events: PendingEvent[], ran: Readonl
     out.push(e);
   }
   for (const [key, prev] of Object.entries(s.journaled)) {
-    const [kind, chainId, manager, salt, action] = key.split("|");
+    const parts = key.split("|");
+    if (parts.length !== 6) {
+      delete s.journaled[key]; // a 1.6.1 key without the pool: forget it, the condition is written once more
+      continue;
+    }
+    const [kind, chainId, manager, salt, pool, action] = parts;
     // A manager whose pass failed said nothing about its conditions: they are not cleared.
     if (seen.has(key) || !ran.has(managerKey(Number(chainId), manager))) continue;
     delete s.journaled[key];
     // A judge event is an ask (the daily heartbeat), not a state: nothing to clear.
     if (kind === "decision")
-      out.push({ kind: "decision", chainId: Number(chainId), manager, ...(salt ? { salt } : {}), action, reason: `cleared — was: ${prev.reason}` });
+      out.push({ kind: "decision", chainId: Number(chainId), manager, ...(salt ? { salt } : {}), ...(pool ? { pool } : {}), action: action.split("#")[0], reason: `cleared — was: ${prev.reason}` });
   }
   return out;
 }
@@ -157,7 +165,7 @@ function repeatKey(e: PendingEvent): string | undefined {
   if (e.tx || e.action === "brain" || e.chainId === undefined || !e.manager) return undefined;
   if (e.kind === "failed" && e.candidateId && !e.error?.startsWith("proposal refused")) return undefined; // a failed send
   if (e.kind !== "decision" && e.kind !== "judge" && e.kind !== "failed") return undefined;
-  return [e.kind, e.chainId, e.manager.toLowerCase(), e.salt?.toLowerCase() ?? "", e.action ?? ""].join("|");
+  return [e.kind, e.chainId, e.manager.toLowerCase(), e.salt?.toLowerCase() ?? "", e.pool?.toLowerCase() ?? "", e.action ?? ""].join("|");
 }
 
 async function runManager(
@@ -200,7 +208,7 @@ async function runManager(
     }
   });
   for (const f of decision.fired) {
-    events.push({ kind: f.mode === "judge" ? "judge" : "decision", chainId: mr.chainId, manager: mr.address, salt: f.salt, action: f.signal, reason: f.detail, mode });
+    events.push({ kind: f.mode === "judge" ? "judge" : "decision", chainId: mr.chainId, manager: mr.address, salt: f.salt, ...(f.pool ? { pool: f.pool } : {}), action: f.signal, reason: f.detail, mode });
   }
 
   const blocked = await whyBlocked(d, rt, mr, mode, state);

@@ -154,6 +154,27 @@ describe("onlyChanges (task_215)", () => {
     expect(Object.keys(s.journaled)).toHaveLength(1);
   });
 
+  it("tells two pools of one manager apart, and two events under one key do not thrash (task_216)", () => {
+    const s = emptyEngineState();
+    const a = { ...stale, pool: "0x04b7dd02aa", reason: "pool 0x04b7dd02: no oracle feed" };
+    const b = { ...stale, pool: "0x05dbb214bb", reason: "pool 0x05dbb214: no oracle feed" };
+    expect(onlyChanges(s, [a, b], ran, NOW)).toHaveLength(2);
+    expect(onlyChanges(s, [a, b], ran, NOW + 1)).toEqual([]);
+    expect(onlyChanges(s, [a], ran, NOW + 2)).toEqual([expect.objectContaining({ pool: "0x05dbb214bb", action: "oracle_stale", reason: expect.stringMatching(/^cleared/) })]);
+    const t = emptyEngineState();
+    const x = { ...stale, reason: "x feed" };
+    const y = { ...stale, reason: "y feed" };
+    expect(onlyChanges(t, [x, y], ran, NOW)).toHaveLength(2);
+    expect(onlyChanges(t, [x, y], ran, NOW + 1)).toEqual([]);
+  });
+
+  it("forgets a key written by 1.6.1 without throwing", () => {
+    const s = emptyEngineState();
+    s.journaled[`decision|42161|${M}||oracle_stale`] = { sig: "x", t: NOW, reason: "x" };
+    expect(onlyChanges(s, [], ran, NOW + 1)).toEqual([]);
+    expect(s.journaled).toEqual({});
+  });
+
   it("a pass that changed nothing writes no run line, and the last pass is still known", async () => {
     const s = setup({ mode: "propose" });
     const w = world();

@@ -154,7 +154,7 @@ export type Candidate = {
   judge?: SignalName;
 };
 
-export type Fired = { signal: SignalName; salt?: Hex; detail: string; mode: "rule" | "judge" };
+export type Fired = { signal: SignalName; salt?: Hex; pool?: Hex; detail: string; mode: "rule" | "judge" };
 
 export type Decision = {
   fired: Fired[];
@@ -224,7 +224,7 @@ export function decide(m: ManagerObs, s: ResolvedStrategy): Decision {
 
   const push = (c: Omit<Candidate, "id">) => out.candidates.push({ ...c, id: candidateId(c.spec) });
   const hold = (signal: SignalName, reason: string, salt?: Hex) => out.holds.push({ signal, reason, salt });
-  const fire = (signal: SignalName, detail: string, salt?: Hex) => out.fired.push({ signal, salt, detail, mode: sig[signal]?.mode ?? "rule" });
+  const fire = (signal: SignalName, detail: string, salt?: Hex, pool?: Hex) => out.fired.push({ signal, salt, pool, detail, mode: sig[signal]?.mode ?? "rule" });
 
   for (const p of m.positions) {
     const key = p.salt.toLowerCase();
@@ -235,7 +235,7 @@ export function decide(m: ManagerObs, s: ResolvedStrategy): Decision {
 
     if (p.ref?.blocked) {
       // Once per pool: every position in it is blocked for the same reason.
-      if (sig.oracle_stale && !blockedPools.has(p.poolId)) fire("oracle_stale", `pool ${p.poolId.slice(0, 10)}: ${p.ref.blocked}`);
+      if (sig.oracle_stale && !blockedPools.has(p.poolId)) fire("oracle_stale", `pool ${p.poolId.slice(0, 10)}: ${p.ref.blocked}`, undefined, p.poolId);
       blockedPools.add(p.poolId);
       continue; // an operator can do nothing in this pool until the feed answers
     }
