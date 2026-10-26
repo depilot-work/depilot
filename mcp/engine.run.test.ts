@@ -2,9 +2,9 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { EngineStore, positionKey, managerKey } from "./engine.store.js";
+import { EngineStore, emptyEngineState, positionKey, managerKey } from "./engine.store.js";
 import { AutopilotSchema } from "./engine.config.js";
-import { runPass, rulesBrain, type Brain } from "./engine.run.js";
+import { JOURNAL_REPEAT_MS, onlyChanges, runPass, rulesBrain, type Brain } from "./engine.run.js";
 import { H, MANAGER, NOW, SALT, mcp, world } from "./engine.testkit.js";
 
 // The executor's pass end to end with a fake chain and a fake insight; the store is real (a temp dir),
@@ -122,5 +122,46 @@ describe("runPass", () => {
     const w = world();
     await seedOut(t.store);
     expect((await pass(t, w)).managers).toHaveLength(0);
+  });
+});
+
+describe("onlyChanges (task_215)", () => {
+  const M = MANAGER.toLowerCase();
+  const ran = new Set([managerKey(42161, MANAGER)]);
+  const stale = { kind: "decision" as const, chainId: 42161, manager: MANAGER, action: "oracle_stale", reason: "pool 0x1b2c9a12: no oracle feed" };
+  const idle = (days: number) => ({ kind: "decision" as const, chainId: 42161, manager: MANAGER, action: "hold", reason: `idle_above: 2× back in ${days} d` });
+
+  it("writes a condition once, again when it changes beyond its numbers, daily while it lasts, and when it clears", () => {
+    const s = emptyEngineState();
+    expect(onlyChanges(s, [stale, idle(4394.9)], ran, NOW)).toHaveLength(2);
+    expect(onlyChanges(s, [stale, idle(4415.8)], ran, NOW + 10 * 60_000)).toEqual([]);
+    const changed = { ...stale, reason: "pool 0x1b2c9a12: oracle answer is stale" };
+    expect(onlyChanges(s, [changed, idle(4420)], ran, NOW + 20 * 60_000)).toEqual([changed]);
+    expect(onlyChanges(s, [changed, idle(4420)], ran, NOW + 20 * 60_000 + JOURNAL_REPEAT_MS)).toHaveLength(2);
+    const cleared = onlyChanges(s, [idle(4420)], ran, NOW + 20 * 60_000 + JOURNAL_REPEAT_MS + 1);
+    expect(cleared).toEqual([expect.objectContaining({ action: "oracle_stale", manager: M, reason: expect.stringMatching(/^cleared — was: pool 0x1b2c9a12/) })]);
+    expect(onlyChanges(s, [stale], ran, NOW + 20 * 60_000 + JOURNAL_REPEAT_MS + 2)).toHaveLength(2); // back again, and idle cleared
+  });
+
+  it("always writes sends, failed sends and a brain's answer; keeps conditions of a manager whose pass failed", () => {
+    const s = emptyEngineState();
+    const sent = { kind: "decision" as const, chainId: 42161, manager: MANAGER, action: "recenter", reason: "out", tx: "0xabc" };
+    const failedSend = { kind: "failed" as const, chainId: 42161, manager: MANAGER, action: "recenter", candidateId: "c_1", error: "reverted" };
+    const brain = { kind: "decision" as const, chainId: 42161, manager: MANAGER, action: "brain", reason: "hold: waiting" };
+    for (let i = 0; i < 2; i++) expect(onlyChanges(s, [sent, failedSend, brain], ran, NOW + i)).toHaveLength(3);
+    onlyChanges(s, [stale], ran, NOW);
+    expect(onlyChanges(s, [], new Set(), NOW + 1)).toEqual([]);
+    expect(Object.keys(s.journaled)).toHaveLength(1);
+  });
+
+  it("a pass that changed nothing writes no run line, and the last pass is still known", async () => {
+    const s = setup({ mode: "propose" });
+    const w = world();
+    await seedOut(s.store);
+    await pass(s, w);
+    const after1 = s.store.journal().events.length;
+    await pass(s, w, { now: NOW + 10 * 60_000 });
+    expect(s.store.journal().events.slice(after1)).toEqual([]);
+    expect(s.store.read().heartbeat).toBe(NOW + 10 * 60_000);
   });
 });

@@ -90,6 +90,8 @@ export type EngineState = {
   lastSummaryDay?: string;
   /** Note key → when it last went out (repeating notes are throttled). */
   noted: Record<string, number>;
+  /** Repeating journal event key → what was last written and when (task_215: the journal keeps changes). */
+  journaled: Record<string, { sig: string; t: number; reason: string }>;
 };
 
 export const emptyEngineState = (): EngineState => ({
@@ -101,6 +103,7 @@ export const emptyEngineState = (): EngineState => ({
   positions: {},
   gas: {},
   noted: {},
+  journaled: {},
 });
 
 export const managerKey = (chainId: number, manager: string) => `${chainId}:${manager.toLowerCase()}`;

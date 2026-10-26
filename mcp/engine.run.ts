@@ -12,8 +12,8 @@ import { loadStrategy, type ResolvedStrategy } from "./strategy.js";
 
 // One pass of the executor (task_203): for every manager in autopilot.json — observe, decide, let the
 // brain settle what the rules hand it, and send at most one candidate per manager through the Writer
-// (re-simulated, under the send lock, against the shared budget). Every decision lands in the journal;
-// sends, failures and anything a human should look at go to the notifier.
+// (re-simulated, under the send lock, against the shared budget). Every send and every change of a decision
+// lands in the journal (a condition that holds is not repeated, `onlyChanges`); sends, failures and anything a human should look at go to the notifier.
 //
 // The brain only ever chooses among candidates the engine built, or holds. The contract is the outer
 // fence (an operator cannot withdraw; its swaps are checked against the price oracle), the policy and
@@ -99,8 +99,10 @@ export async function runPass(d: PassDeps): Promise<PassResult> {
   });
   if (fresh.length) await d.notify(`LP autopilot (${settings.mode})\n${fresh.map((n) => n.text).join("\n")}`);
 
-  events.push({ kind: "run", data: { managers: result.managers.length, sent: result.sent, mode: settings.mode } });
-  await store.append(events);
+  const ran = new Set(result.managers.flatMap((m, i) => (m.error ? [] : [managerKey(settings.managers[i].chainId, settings.managers[i].address)])));
+  const changes = await store.update((s) => onlyChanges(s, events, ran, now));
+  // A pass that changed nothing writes nothing; its time is in state.heartbeat (`lastPass`).
+  if (changes.length) await store.append([...changes, { kind: "run", data: { managers: result.managers.length, sent: result.sent, mode: settings.mode } }]);
 
   const today = new Date(now).toISOString().slice(0, 10);
   const due = d.summary || (new Date(now).getUTCHours() >= settings.notify.summaryHourUtc && store.read().lastSummaryDay !== today);
@@ -109,6 +111,53 @@ export async function runPass(d: PassDeps): Promise<PassResult> {
     await store.update((s) => void (s.lastSummaryDay = today));
   }
   return result;
+}
+
+type PendingEvent = Omit<JournalEvent, "seq" | "t" | "source">;
+
+/** How long an unchanged condition stays out of the journal before it is written again. */
+export const JOURNAL_REPEAT_MS = DAY;
+
+/**
+ * The journal keeps changes (task_215). A condition that holds — a pool without a feed, idle that does
+ * not pay, the same refusal — used to be written on every pass, six lines each ten minutes. Now it is
+ * written when it appears, when it changes in anything but its numbers, once a day while it lasts,
+ * and once more as `cleared` when it is gone. A send, a failed send and a brain's answer are always
+ * written: each is an event, not a condition.
+ */
+export function onlyChanges(s: EngineState, events: PendingEvent[], ran: ReadonlySet<string>, now: number): PendingEvent[] {
+  const out: PendingEvent[] = [];
+  const seen = new Set<string>();
+  for (const e of events) {
+    const key = repeatKey(e);
+    if (!key) {
+      out.push(e);
+      continue;
+    }
+    seen.add(key);
+    const sig = `${e.reason ?? ""}|${e.error ?? ""}`.replace(/\d+(\.\d+)?/g, "#");
+    const prev = s.journaled[key];
+    if (prev && prev.sig === sig && now - prev.t < JOURNAL_REPEAT_MS) continue;
+    s.journaled[key] = { sig, t: now, reason: (e.reason ?? e.error ?? "").slice(0, 200) };
+    out.push(e);
+  }
+  for (const [key, prev] of Object.entries(s.journaled)) {
+    const [kind, chainId, manager, salt, action] = key.split("|");
+    // A manager whose pass failed said nothing about its conditions: they are not cleared.
+    if (seen.has(key) || !ran.has(managerKey(Number(chainId), manager))) continue;
+    delete s.journaled[key];
+    // A judge event is an ask (the daily heartbeat), not a state: nothing to clear.
+    if (kind === "decision")
+      out.push({ kind: "decision", chainId: Number(chainId), manager, ...(salt ? { salt } : {}), action, reason: `cleared — was: ${prev.reason}` });
+  }
+  return out;
+}
+
+function repeatKey(e: PendingEvent): string | undefined {
+  if (e.tx || e.action === "brain" || e.chainId === undefined || !e.manager) return undefined;
+  if (e.kind === "failed" && e.candidateId && !e.error?.startsWith("proposal refused")) return undefined; // a failed send
+  if (e.kind !== "decision" && e.kind !== "judge" && e.kind !== "failed") return undefined;
+  return [e.kind, e.chainId, e.manager.toLowerCase(), e.salt?.toLowerCase() ?? "", e.action ?? ""].join("|");
 }
 
 async function runManager(

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.6.1 — the journal keeps changes — skill 4.6.2
+
+- `run` no longer writes the same held decision on every pass (task_215): a pool without an oracle
+  feed or idle that does not pay was six journal lines every ten minutes. A condition is written when
+  it appears or changes (its numbers aside), once a day while it lasts, and as `cleared` when it is
+  gone; sends, failed sends and a brain's answers are always written. A pass that changed nothing
+  writes no `run` line — the time of the last pass stays in `get_brief`'s `lastPass` and in
+  `autopilot status`.
+
 ## 1.6.0 — the autopilot: strategies, the `run` executor, a shared engine — skill 4.5.0
 
 - `envelop-mcp-lp run [--once|--loop]` (task_203): one pass over the managers in `autopilot.json` —
