@@ -24,15 +24,23 @@ import { appendFile } from "node:fs/promises";
  */
 export function appendLine(file: string | undefined, line: string): void {
   if (!file) return;
-  appendFile(file, line + "\n").catch((err: unknown) => {
+  // Chained per file (task_209): two `appendFile` calls in a row run in parallel on the thread pool,
+  // and the later line could land first — the refusal journal came out with its burst summary before
+  // the burst. Each write starts when the previous one to the same file has settled.
+  const write = (tails.get(file) ?? Promise.resolve()).then(() => appendFile(file, line + "\n")).catch((err: unknown) => {
     // Swallowed, still — but not silently: the first failure per process and file is printed, or a
     // sink that cannot be written is indistinguishable from one nothing is written to (task_110).
     if (warned.has(file)) return;
     warned.add(file);
     console.warn(JSON.stringify({ evt: "sink.append.failed", t: Date.now(), file, reason: err instanceof Error ? err.message : String(err) }));
   });
+  tails.set(file, write);
+  void write.then(() => {
+    if (tails.get(file) === write) tails.delete(file);
+  });
 }
 const warned = new Set<string>();
+const tails = new Map<string, Promise<void>>();
 
 /** То же для объекта. Сериализация здесь, чтобы вызывающие не расходились в формате. */
 export function appendRecord(file: string | undefined, record: unknown): void {

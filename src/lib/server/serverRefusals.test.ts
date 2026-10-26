@@ -58,4 +58,13 @@ describe("appendLine", () => {
     expect(JSON.parse(warn.mock.calls[0][0] as string)).toMatchObject({ evt: "sink.append.failed" });
     warn.mockRestore();
   });
+
+  it("keeps the order of lines written in a row (task_209)", async () => {
+    const { appendLine } = await import("@/lib/server/ndjson");
+    const file = join(dir, "order.ndjson");
+    for (let i = 0; i < 200; i++) appendLine(file, String(i));
+    const read = async () => (await readFile(file, "utf8").catch(() => "")).trim().split("\n");
+    await vi.waitFor(async () => expect(await read()).toHaveLength(200), { timeout: 5_000 });
+    expect((await read()).map(Number)).toEqual(Array.from({ length: 200 }, (_, i) => i));
+  });
 });
