@@ -51,7 +51,7 @@ const zManager = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Manager NFT c
 const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
 
 // Keep equal to insight/package.json and server.json (the registry job checks those two, not this).
-const VERSION = "0.5.0";
+const VERSION = "0.5.1";
 
 function buildMcpServer() {
   const server = new McpServer({ name: "envelop-lp-insight", version: VERSION }, { instructions: instructions(VERSION) });
@@ -160,8 +160,9 @@ function buildMcpServer() {
         "address zero, priced as the chain's WETH), the gas price, and the typical USD cost of each operator " +
         "operation at it (recenter, move, allocate, reinvest, claim). For weighing whether an operation " +
         "pays before simulating it — a simulation's own gas estimate is better once there is one. " +
-        "`tokens` narrows the map and lists the ones it cannot price; `stale` marks a copy served while a " +
-        "refresh fails.",
+        "`tokens` narrows the map and lists the ones it cannot price; `derived` names known stablecoins the " +
+        "gateway left unpriced, priced from a stablecoin they are pooled with; `stale` marks a copy served " +
+        "while a refresh fails.",
       inputSchema: {
         chainId: zChainId,
         tokens: z.array(z.string().regex(/^0x[0-9a-fA-F]{40}$/)).max(50).optional().describe("Token addresses to price; all known when omitted"),

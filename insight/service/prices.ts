@@ -45,6 +45,11 @@ export type PricesAnswer = {
   pricesUpdatedAt?: number;
   /** Tokens asked for by `tokens` that the map does not price. */
   unpriced?: string[];
+  /**
+   * Known stablecoins the gateway did not price, priced from a gateway-priced stablecoin they are
+   * pooled with (task_196). Present only when there are any (among `tokens`, when given).
+   */
+  derived?: string[];
   native?: { usd: number };
   gas?: {
     gwei: number;
@@ -59,7 +64,7 @@ export type PricesAnswer = {
 
 export type PricesDeps = {
   clientFor: (chainId: number) => GasClient | undefined;
-  fetchPrices?: (chainId: number) => Promise<{ prices: Record<string, number>; source: "gateway" | "none" }>;
+  fetchPrices?: (chainId: number) => Promise<{ prices: Record<string, number>; source: "gateway" | "none"; derived?: string[] }>;
   now?: () => number;
 };
 
@@ -68,7 +73,7 @@ type Cached<T> = { at: number; value: T };
 export function makePrices(deps: PricesDeps) {
   const fetchPrices = deps.fetchPrices ?? fetchGatewayTokenPricesStrict;
   const now = deps.now ?? Date.now;
-  const priceCache = new Map<number, Cached<{ prices: Record<string, number>; source: "gateway" | "none" }>>();
+  const priceCache = new Map<number, Cached<{ prices: Record<string, number>; source: "gateway" | "none"; derived: string[] }>>();
   const gasCache = new Map<number, Cached<bigint>>();
 
   async function priceMap(chainId: number) {
@@ -80,7 +85,7 @@ export function makePrices(deps: PricesDeps) {
       for (const [k, v] of Object.entries(fresh.prices)) prices[k.toLowerCase()] = v;
       const weth = WETH_BY_CHAIN[chainId]?.toLowerCase();
       if (weth && prices[weth] !== undefined) prices[zeroAddress] = prices[weth];
-      const entry = { at: now(), value: { prices, source: fresh.source } };
+      const entry = { at: now(), value: { prices, source: fresh.source, derived: (fresh.derived ?? []).map((a) => a.toLowerCase()) } };
       priceCache.set(chainId, entry);
       return { ...entry, stale: false };
     } catch (e) {
@@ -122,12 +127,14 @@ export function makePrices(deps: PricesDeps) {
       }
     }
     const nativeUsd = all[zeroAddress];
+    const derived = ("value" in p && p.value ? p.value.derived : []).filter((a) => prices[a] !== undefined);
     const out: PricesAnswer = {
       chainId,
       prices,
       source: "value" in p && p.value ? p.value.source : "gateway",
       ...("at" in p && p.at !== undefined ? { pricesUpdatedAt: p.at } : {}),
       ...(unpriced?.length ? { unpriced } : {}),
+      ...(derived.length ? { derived } : {}),
       ...(nativeUsd !== undefined ? { native: { usd: nativeUsd } } : {}),
     };
     if ("value" in g && g.value !== undefined) {

@@ -87,7 +87,11 @@ a Linux desktop, DPAPI on Windows — a scheduled task must then run as that use
 ## A session as the brain
 
 With `brain.kind: "session"` the executor keeps acting on rules and, when a `judge` signal fires,
-holds and writes a `judge` event to the journal. An open Claude Code session can take those:
+holds and writes a `judge` event to the journal. The first operation of the autopilot on a chain
+(`escalate: ["firstOpOnChain"]`, both built-in strategies) comes the same way: a `judge` event with
+`action: "first_op_on_chain"` and the reason `first operation on this chain — candidates: c_…`;
+nothing is sent on that chain until you execute one. A held condition is written when it appears and
+once a day while it lasts. An open Claude Code session can take those:
 
 1. Arm a monitor on the journal — the path is in `get_brief`'s `journal.path`:
    `tail -n0 -F <path> | grep --line-buffered '"kind":"judge"'`. Monitors stop after ~30 minutes in

@@ -23,6 +23,30 @@ describe("fetchGatewayTokenPrices", () => {
     expect(await fetchGatewayTokenPrices(8453)).toEqual({ "0xaaa": 2 });
   });
 
+  // task_196: the gateway returned USDS with price null in both its pools (Ethereum, 2026-10-23).
+  it("prices a known stablecoin the gateway left out from the stablecoin it is pooled with, and nothing else", async () => {
+    const USDT = "0xdac17f958d2ee523a2206206994597c13d831ec7";
+    const USDS = "0xdc035d45d973e3ec169d2276ddab16f1e407384f";
+    const WETH = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+    const XYZ = "0x00000000000000000000000000000000000000ff";
+    mockFetch({
+      stats: {
+        poolStats: [
+          { token0: { address: USDT, price: { value: 1.0002 } }, token1: { address: USDS, price: null } },
+          { token0: { address: WETH, price: { value: 2300 } }, token1: { address: XYZ, price: null } },
+        ],
+      },
+    });
+    expect(await fetchGatewayTokenPricesStrict(1)).toEqual({ prices: { [USDT]: 1.0002, [USDS]: 1.0002, [WETH]: 2300 }, source: "gateway", derived: [USDS] });
+  });
+
+  it("does not price a stablecoin from a volatile partner", async () => {
+    const USDS = "0xdc035d45d973e3ec169d2276ddab16f1e407384f";
+    const WETH = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+    mockFetch({ stats: { poolStats: [{ token0: { address: WETH, price: { value: 2300 } }, token1: { address: USDS } }] } });
+    expect(await fetchGatewayTokenPricesStrict(1)).toEqual({ prices: { [WETH]: 2300 }, source: "gateway" });
+  });
+
   it("returns {} for a chain without a gateway, without fetching", async () => {
     const fn = mockFetch({});
     expect(await fetchGatewayTokenPrices(1301)).toEqual({});

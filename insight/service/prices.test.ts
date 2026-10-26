@@ -47,6 +47,16 @@ describe("insight get_prices", () => {
     expect(a.unpriced).toEqual(["0x0000000000000000000000000000000000000001"]);
   });
 
+  it("passes on which stablecoins were derived, narrowed to the asked tokens (task_196)", async () => {
+    const getPrices = makePrices({
+      now: () => 1,
+      fetchPrices: async () => ({ prices: { [USDC]: 1, [WETH_ARB]: 4000 }, source: "gateway", derived: [USDC.toUpperCase().replace("0X", "0x")] }),
+      clientFor: () => undefined,
+    });
+    expect((await getPrices(42161)).derived).toEqual([USDC]);
+    expect((await getPrices(42161, [WETH_ARB])).derived).toBeUndefined();
+  });
+
   it("caches prices five minutes and gas thirty seconds", async () => {
     const { getPrices, calls, advance } = setup();
     await getPrices(42161);

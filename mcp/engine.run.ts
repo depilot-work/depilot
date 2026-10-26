@@ -234,12 +234,25 @@ async function runManager(
     if (answer) {
       events.push({ kind: "decision", chainId: mr.chainId, manager: mr.address, action: "brain", reason: `${answer.choice}: ${answer.why}`.slice(0, 500), mode });
       chosen = answer.choice === "hold" ? undefined : decision.candidates.find((c) => c.id === answer.choice);
-    } else if (decision.candidates.some((c) => c.judge)) {
-      const held = decision.candidates.filter((c) => c.judge);
-      notes.push({
-        key: `judge:${mKey}:${held.map((c) => c.id).join(",")}`,
-        text: `🤔 ${row.label}: ${asked.join("; ")} — held ${held.length} candidate(s) for a decision${d.brain.kind === "session" ? " (session: execute_candidate)" : ""}`,
-      });
+    } else {
+      if (decision.candidates.some((c) => c.judge)) {
+        const held = decision.candidates.filter((c) => c.judge);
+        notes.push({
+          key: `judge:${mKey}:${held.map((c) => c.id).join(",")}`,
+          text: `🤔 ${row.label}: ${asked.join("; ")} — held ${held.length} candidate(s) for a decision${d.brain.kind === "session" ? " (session: execute_candidate)" : ""}`,
+        });
+      }
+      // The first op on a chain is escalated to a brain that is not `rules`. A session only learns of it
+      // from a `judge` event (its Monitor waits for one) — without it the op was held silently, every
+      // pass (task_213). The journal writes it when it appears and once a day while it waits.
+      if (firstOnChain && d.brain.kind !== "rules" && plain.length) {
+        const ids = plain.map((c) => c.id);
+        events.push({ kind: "judge", chainId: mr.chainId, manager: mr.address, action: "first_op_on_chain", reason: `first operation on this chain — candidates: ${ids.join(", ")}`, mode });
+        notes.push({
+          key: `first-held:${mKey}:${ids.join(",")}`,
+          text: `🔔 ${row.label}: first operation of the autopilot on chain ${mr.chainId} waits for a decision${d.brain.kind === "session" ? ` — session: execute_candidate ${ids[0]}` : ""}`,
+        });
+      }
     }
   }
   if (firstOnChain && d.brain.kind === "rules" && chosen) notes.push({ key: `first:${mr.chainId}`, text: `🔔 ${row.label}: first operation of the autopilot on chain ${mr.chainId}` });

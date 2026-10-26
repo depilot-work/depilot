@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EngineStore, emptyEngineState, positionKey, managerKey } from "./engine.store.js";
 import { AutopilotSchema } from "./engine.config.js";
-import { JOURNAL_REPEAT_MS, onlyChanges, runPass, rulesBrain, type Brain } from "./engine.run.js";
+import { JOURNAL_REPEAT_MS, onlyChanges, runPass, rulesBrain, sessionBrain, type Brain } from "./engine.run.js";
 import { H, MANAGER, NOW, SALT, TX, mcp, notFound, world } from "./engine.testkit.js";
 
 // The executor's pass end to end with a fake chain and a fake insight; the store is real (a temp dir),
@@ -122,6 +122,36 @@ describe("runPass", () => {
     const w = world();
     await seedOut(t.store);
     expect((await pass(t, w)).managers).toHaveLength(0);
+  });
+});
+
+// task_213: the first op on a chain is escalated; a session must be woken for it, not left out.
+describe("the first operation on a chain under the session brain (task_213)", () => {
+  it("writes a judge event with the candidate and one note, and sends nothing", async () => {
+    const s = setup();
+    const w = world();
+    await seedOut(s.store);
+    await pass(s, w, { brain: sessionBrain });
+    expect(w.execute).not.toHaveBeenCalled();
+    const judge = s.store.journal().events.filter((e) => e.kind === "judge" && e.action === "first_op_on_chain");
+    expect(judge).toHaveLength(1);
+    expect(judge[0].reason).toMatch(/^first operation on this chain — candidates: c_[0-9a-f]{16}/);
+    expect(s.notes.filter((n) => /🔔 .*waits for a decision — session: execute_candidate c_/.test(n))).toHaveLength(1);
+    // The next pass: the condition holds — no second event (onlyChanges) and no second note (throttle).
+    await pass(s, w, { brain: sessionBrain, now: NOW + 10 * 60_000 });
+    expect(s.store.journal().events.filter((e) => e.kind === "judge" && e.action === "first_op_on_chain")).toHaveLength(1);
+    expect(s.notes.filter((n) => /🔔/.test(n))).toHaveLength(1);
+    expect(w.execute).not.toHaveBeenCalled();
+  });
+
+  it("rules still send the first op with a note, and nothing is held", async () => {
+    const s = setup();
+    const w = world();
+    await seedOut(s.store);
+    await pass(s, w);
+    expect(w.execute).toHaveBeenCalledTimes(1);
+    expect(s.notes.join()).toMatch(/🔔 .*first operation of the autopilot on chain 42161$/m);
+    expect(s.store.journal().events.some((e) => e.action === "first_op_on_chain")).toBe(false);
   });
 });
 

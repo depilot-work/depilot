@@ -9,7 +9,7 @@ import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 // values each subgraph row by its token amounts × this map instead of trusting the index's own TVL.
 // One cache entry for both — discovery must not ask the gateway a second time for the same map.
 
-export type PricesPayload = { prices: Record<string, number>; source: "gateway" | "none"; updatedAt: number };
+export type PricesPayload = { prices: Record<string, number>; source: "gateway" | "none"; updatedAt: number; /** Stablecoins priced from a pooled stablecoin, not by the gateway (task_196). */ derived?: string[] };
 // Memory over a file in SNAPSHOT_DIR, the same two-tier cushion /api/pools uses (task_115).
 export const lastGoodPrices = new Cushion<PricesPayload>();
 export const pricesKey = (chainId: number) => `token-prices,${chainId}`;

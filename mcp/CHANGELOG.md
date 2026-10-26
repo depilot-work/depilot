@@ -1,6 +1,13 @@
 # Changelog
 
-## 1.6.2 — a send without a receipt is not a success; no RPC key in the journal — skill 4.6.3
+## 1.6.2 — a send without a receipt is not a success; no RPC key in the journal — skill 4.6.4
+
+- `brain: session`: the first operation of the autopilot on a chain (`firstOpOnChain`) is no longer
+  held silently (task_213) — a `judge` event `first_op_on_chain` naming the candidates, and a 🔔 note
+  with the `execute_candidate` id.
+- Prices (insight 0.5.1, task_196): a known stablecoin the Uniswap gateway leaves unpriced takes the
+  price of a gateway-priced stablecoin it is pooled with, and is named in `derived` — a USDT/USDS
+  position no longer reads "value unknown" and holds. Volatile tokens are never priced this way.
 
 - A send whose receipt does not come within the Writer's 120 s wait is `unconfirmed` (task_211), not
   `sent`: no ✅, the breaker is not reset, no cooldown starts, and the manager sends nothing more
