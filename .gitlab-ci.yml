@@ -469,14 +469,16 @@ mcp-registry:
   tags:
     - envbuilder
   needs: [deploy]
+  # Runs after EVERY deploy, not only when server.json changed (task_210). `changes:` compares with
+  # the previous push, not with what the registry has: when the bump's pipeline went red before
+  # deploy (#420, 0.5.0), no later push touched server.json and the job was never created again —
+  # the registry stayed at 0.4.2 while prod served 0.5.0. registry-publish.sh is idempotent: a version
+  # already in the registry is one GET and "already published — nothing to do". Do not put `changes:`
+  # back "to save a run". Same paths as `deploy`, because `needs: [deploy]` requires that job to exist.
   rules:
     - if: '$CI_COMMIT_BRANCH == "master"'
       changes:
-        paths:
-          - insight/server.json
-          - insight/registry-publish.sh
-          - public/.well-known/mcp-registry-auth
-          - .gitlab-ci.yml
+        paths: *ci_paths
   allow_failure: true
   script:
     # Root inside the container, because `apk add` needs it (as the runner's uid it dies with
