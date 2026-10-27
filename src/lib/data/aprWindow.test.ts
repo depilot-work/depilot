@@ -117,7 +117,7 @@ describe("fee APR window, across surfaces", () => {
   it("the pool page builds its headline with the shared helper, not its own average", async () => {
     // Source check, in the manner of the task_075 window test: this surface computes inline instead
     // of calling resolvePoolApr, so nothing else can catch it drifting back to a 14-day headline.
-    const src = await readFile(resolve(process.cwd(), "src/app/pool/[chainId]/[poolId]/page.tsx"), "utf8");
+    const src = await readFile(resolve(process.cwd(), "src/app/(app)/pool/[chainId]/[poolId]/page.tsx"), "utf8");
     // The third argument is the index's clock (task_121); the helper and its first two inputs are the invariant.
     expect(src).toMatch(/feeAprLast24h\(pool\.days, pool\.tvlUsd, pool\.indexedAt\)/);
     expect(src).toMatch(/aprWindowSuffix\(1\)/);

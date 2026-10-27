@@ -1,7 +1,9 @@
 import Link from "next/link";
+import { SiteShell } from "@/components/SiteShell";
 
-// 404 rendered inside the site shell (header/footer stay).
-export default function NotFound() {
+// 404 card. The root not-found renders outside both route groups, so it brings the marketing header;
+// the app group's own not-found keeps the app header for notFound() thrown under /manager or /pool.
+export function NotFoundCard() {
   return (
     <div className="mx-auto max-w-[560px] space-y-5 py-16 text-center">
       <div className="font-display text-[64px] font-bold leading-none text-accent">404</div>
@@ -15,5 +17,13 @@ export default function NotFound() {
         </Link>
       </div>
     </div>
+  );
+}
+
+export default function NotFound() {
+  return (
+    <SiteShell>
+      <NotFoundCard />
+    </SiteShell>
   );
 }

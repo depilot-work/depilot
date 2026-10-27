@@ -1,31 +1,22 @@
-"use client";
-
-import { useChainId, useReadContracts } from "wagmi";
 import type { Address } from "viem";
-import { StableLPManagerAbi } from "@abi/index";
-import { deploymentAddresses, isChainDeployed } from "@/lib/contracts";
-import { CHAIN_BY_ID, type SupportedChainId } from "@config/chains";
+import { deploymentAddresses } from "@/lib/contracts";
+import { CHAIN_BY_ID } from "@config/chains";
 import { fmtBps, shortAddr, explorerAddrUrl } from "@/lib/format";
 import { CopyButton } from "@/components/CopyButton";
 
-// Landing "Protocol Treasury" block. The treasury + fee are immutable on the manager implementation
-// (all clones share them), so we read PROTOCOL_TREASURY() / PROTOCOL_FEE_BPS() straight off the impl
-// — no manager needed. Follows the selected network; falls back to mainnet so the block always shows.
-export function TreasurySection() {
-  const connected = useChainId();
-  const chainId = isChainDeployed(connected) ? connected : 1;
-  const impl = deploymentAddresses(chainId).impl;
-  const explorer = CHAIN_BY_ID[chainId]?.blockExplorers?.default?.url;
+// `PROTOCOL_FEE_BPS` is a contract constant (uniswap-smart-wallet BaseLPManager.sol:56).
+const PROTOCOL_FEE_BPS = 1000;
 
-  const q = useReadContracts({
-    contracts: [
-      { abi: StableLPManagerAbi, address: impl, functionName: "PROTOCOL_TREASURY", chainId: chainId as SupportedChainId },
-      { abi: StableLPManagerAbi, address: impl, functionName: "PROTOCOL_FEE_BPS", chainId: chainId as SupportedChainId },
-    ],
-    query: { enabled: !!impl },
-  });
-  const treasury = q.data?.[0]?.result as Address | undefined;
-  const feeBps = Number(q.data?.[1]?.result ?? 1000n);
+// Landing "Protocol Treasury" block, rendered on the server from the deployment record (task_178): it
+// used to read PROTOCOL_TREASURY() / PROTOCOL_FEE_BPS() off the impl through wagmi, which put the
+// wallet stack and the manager ABIs on the landing page. The treasury is immutable on the impl and is
+// the chain's FeeRedeemer (checked on all five chains 2026-10-27), so `deployments.json` already has
+// it. The landing has no network picker any more, so it shows Ethereum's.
+export function TreasurySection() {
+  const chainId = 1;
+  const treasury = deploymentAddresses(chainId).feeRedeemer as Address | undefined;
+  const explorer = CHAIN_BY_ID[chainId]?.blockExplorers?.default?.url;
+  const feeBps = PROTOCOL_FEE_BPS;
   const url = treasury ? explorerAddrUrl(explorer, treasury) : undefined;
 
   return (
