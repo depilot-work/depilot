@@ -77,10 +77,12 @@ function cachedDiscover(chainId: number, stableOnly: boolean) {
       // design and worth a durable line: it means the primary was down or empty for this chain, and
       // `tried` says how each source answered. The subgraph-over-gateway carry of task_164 is gone with
       // the reversal — a fresh gateway answer is now always the one that goes out.
-      if (wire.source === "subgraph" && wire.pools.length > 0) {
+      // The same for the known-pools source (task_195): every listing was empty and the shelf stands on
+      // the local list. On Base that is the normal state today, so the line is hourly there.
+      if ((wire.source === "subgraph" || wire.source === "onchain") && wire.pools.length > 0) {
         logHealthLine(
           JSON.stringify({
-            evt: "discovery.reserve.served",
+            evt: wire.source === "subgraph" ? "discovery.reserve.served" : "discovery.onchain.served",
             t: Date.now(),
             chainId,
             key,

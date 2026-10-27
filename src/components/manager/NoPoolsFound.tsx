@@ -9,6 +9,7 @@ const PROBE_LABEL: Record<DiscoveryProbe, string> = {
   subgraph: "the backup Uniswap v4 index (The Graph)",
   explore: "Uniswap's Explore listing",
   topV4: "Uniswap's v4 pool list",
+  onchain: "the known pools on this network, read on-chain",
 };
 
 function joinWords(items: string[]): string {

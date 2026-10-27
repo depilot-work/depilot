@@ -33,7 +33,8 @@ export type PoolCandidate = {
   aprWindowDays?: number;
   // Which discovery source produced this candidate. "gateway" pools have tickSpacing recovered from
   // the poolId (0 if it could not be resolved) and no decimals (resolve on-chain when needed).
-  source?: "subgraph" | "gateway";
+  // "onchain" is a known pool confirmed live through StateView (task_195): no TVL, no APR.
+  source?: "subgraph" | "gateway" | "onchain";
 };
 
 const ZERO_HOOKS: Address = "0x0000000000000000000000000000000000000000";
