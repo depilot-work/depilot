@@ -7,6 +7,18 @@ import { poolIdOf } from "@/lib/planner/allocate";
 const prices = vi.hoisted(() => ({ map: {} as Record<string, number> }));
 vi.mock("@/lib/server/tokenPrices", () => ({ tokenPricesUsd: async () => prices.map }));
 
+// The on-chain known-pools source (task_195). Off unless a test turns it on, so the gateway and reserve
+// suites below see the chain exactly as before; `states` answers per poolId, a thrown value is an RPC failure.
+const chain = vi.hoisted(() => ({ readable: false, states: {} as Record<string, unknown> }));
+vi.mock("@/lib/server/poolStateRpc", () => ({
+  canReadPoolState: () => chain.readable,
+  loadPoolStateRpc: async (_c: number, id: string) => {
+    const st = chain.states[id.toLowerCase()];
+    if (st instanceof Error) throw st;
+    return st ?? null;
+  },
+}));
+
 // Real hookless USDC/USDT0 V4 pool (Unichain) — its poolId lets tickSpacing be recovered to 1.
 const USDC = "0x078D782b760474a361dDA0AF3839290b0EF57AD6";
 const USDT0 = "0x9151434b16b9763660705744891fA906F660EcC5";
@@ -37,6 +49,8 @@ const TOP_V4 = {
 afterEach(() => {
   vi.unstubAllGlobals();
   prices.map = {};
+  chain.readable = false;
+  chain.states = {};
 });
 
 describe("discoverPools gateway fallback (Base)", () => {
@@ -410,4 +424,71 @@ describe("discoverPools values the subgraph shelf itself (task_126)", () => {
     warn.mockRestore();
   });
 
+});
+
+describe("discoverPools falls back to known pools read on-chain (task_195)", () => {
+  // The live Base case: ExploreStats has no V4, the interface GraphQL answers Forbidden (topV4 null).
+  const emptyGateway = () =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) =>
+        String(url).includes("/v1/graphql")
+          ? new Response(JSON.stringify({ data: { topV4Pools: null }, errors: [{ message: "Forbidden" }] }), { status: 200 })
+          : new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 }),
+      ),
+    );
+  const live = { sqrtPriceX96: 2n ** 96n, tick: 0, lpFee: 7, liquidity: 10n ** 12n };
+  // The poolIds the 2026-10-27 StateView sweep read for these keys — the config must hash to them.
+  const USDC_USDT_7 = "0xf13203ddbf2c9816a79b656a1a952521702715d92fea465b84ae2ed6e94a7f22";
+  const DAI_USDC_500 = "0xe000cf0bb619e837a8efcfa287bb09f71f996c75ca76c3d19307fcfc9cd0716a";
+
+  it("serves the live known pools when every listing is empty, and names the source", async () => {
+    emptyGateway();
+    chain.readable = true;
+    chain.states = { [USDC_USDT_7]: live, [DAI_USDC_500]: live };
+    const r = await discoverPools(8453, { stableOnly: true });
+    expect(r.source).toBe("onchain");
+    expect(r.tried).toEqual(["explore", "topV4", "onchain"]);
+    expect(r.pools.map((p) => p.poolId)).toEqual([DAI_USDC_500, USDC_USDT_7]); // the list's order
+    expect(r.pools[1]).toMatchObject({ symbol0: "USDC", symbol1: "USDT", fee: 7, tickSpacing: 1, source: "onchain" });
+    expect(r.pools[1].tvlUsd).toBeUndefined();
+  });
+
+  it("drops a known pool with no active liquidity or no pool at all", async () => {
+    emptyGateway();
+    chain.readable = true;
+    chain.states = { [USDC_USDT_7]: { ...live, liquidity: 0n } };
+    const r = await discoverPools(8453, { stableOnly: true });
+    expect(r.pools).toEqual([]);
+    expect(r.probes.at(-1)).toMatchObject({ source: "onchain", outcome: "empty" });
+  });
+
+  it("moves on to the reserve when the chain does not answer", async () => {
+    vi.stubEnv("THEGRAPH_API_KEY", "test-key");
+    prices.map = { [USDC.toLowerCase()]: 1, [USDT0.toLowerCase()]: 1 };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL) => {
+        const u = String(url);
+        if (u.includes("gateway.thegraph.com")) return new Response(JSON.stringify(SUBGRAPH_POOLS), { status: 200 });
+        if (u.includes("/v1/graphql")) return new Response(JSON.stringify({ data: { topV4Pools: null } }), { status: 200 });
+        return new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 });
+      }),
+    );
+    chain.readable = true;
+    chain.states = { [DAI_USDC_500]: new Error("rpc 503") };
+    const r = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
+    expect(r.source).toBe("subgraph");
+    expect(r.tried).toEqual(["explore", "topV4", "onchain", "subgraph"]);
+    expect(r.probes[2]).toMatchObject({ source: "onchain", outcome: "error", detail: "rpc 503" });
+    vi.unstubAllEnvs();
+  });
+
+  it("is not asked for the Volatile shelf", async () => {
+    emptyGateway();
+    chain.readable = true;
+    chain.states = { [USDC_USDT_7]: live };
+    const r = await discoverPools(8453, { stableOnly: false });
+    expect(r.tried).toEqual(["explore", "topV4"]);
+  });
 });

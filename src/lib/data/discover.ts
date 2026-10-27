@@ -1,5 +1,8 @@
 import { v4SubgraphUrl } from "@config/subgraphs";
 import { GATEWAY_CHAINS } from "@config/discovery";
+import { knownStablePools } from "@config/knownPools";
+import { canReadPoolState, loadPoolStateRpc } from "@/lib/server/poolStateRpc";
+import { poolIdOf } from "@/lib/planner/allocate";
 import { tokenPricesUsd } from "@/lib/server/tokenPrices";
 import { fetchHooklessPoolsIndexed, MAX_LP_FEE, type PoolCandidate, type TvlRejection } from "./pools";
 import { fetchGatewayPools, fetchTopV4Pools } from "./exploreGateway";
@@ -16,14 +19,20 @@ import { fetchGatewayPools, fetchTopV4Pools } from "./exploreGateway";
 // GraphQL `topV4Pools` (V4-only). ExploreStats first (it also carries volume → fee APR), topV4Pools
 // when it yields no V4 — Base, at times, whose V4 pools sat below ExploreStats' cross-version TVL
 // cutoff. See src/lib/data/exploreGateway.ts.
+//
+// Between the gateway and the reserve sits a third, local source (task_195): for the Stable product, a
+// short list of known pools per chain (config/knownPools.ts), each confirmed live through StateView.
+// Base needs it: its stable pools are under ExploreStats' cutoff, `topV4Pools` answers `Forbidden`,
+// and the reserve is unpaid. It carries no TVL or APR: on-chain, a V4 pool has active liquidity but
+// no balance of its own.
 
-export type DiscoverySource = "subgraph" | "gateway" | "none";
+export type DiscoverySource = "subgraph" | "gateway" | "onchain" | "none";
 
 // The individual upstreams, so a "nothing found" answer can name where we actually looked instead of
 // leaving the user to guess whether the chain is unsupported, the app is broken, or the pools really
 // are not there. Base is the live example: ExploreStats returns no V4 for it and the V4-native
 // fallback answers null, so the honest message is "we asked both of these, they came back empty".
-export type DiscoveryProbe = "subgraph" | "explore" | "topV4";
+export type DiscoveryProbe = "subgraph" | "explore" | "topV4" | "onchain";
 
 /**
  * How one upstream answered — not just that it was asked. `cache.revalidate.failed` used to record
@@ -127,6 +136,17 @@ export async function discoverPools(
     if (top.length > 0) return result("gateway", top);
   }
 
+  // Known pools, confirmed live on-chain (task_195). Only for the Stable shelf and only where the
+  // server can read the chain. An RPC failure moves on to the reserve, like a gateway error does.
+  if (stableOnly && knownStablePools(chainId).length > 0 && canReadPoolState(chainId)) {
+    try {
+      const pools = await probe("onchain", () => liveKnownPools(chainId));
+      if (pools.length > 0) return result("onchain", pools.slice(0, first));
+    } catch {
+      // recorded in `probes`; the reserve is next
+    }
+  }
+
   // The reserve: the subgraph, only when the gateway had nothing and a key is configured. A Graph
   // that answers "payment required" costs one failed request per discovery cycle (hourly), and the
   // probe's outcome says so in the log line instead of a silent fall-through.
@@ -156,6 +176,23 @@ export async function discoverPools(
   if (gatewayError !== undefined) throw gatewayError;
   return result(gatewayAvailable ? "gateway" : "none", []);
 }
+
+/**
+ * The chain's known stable pools that StateView reports initialised with active liquidity, in the
+ * list's own order. One failed read fails the whole probe: a half-read list would quietly drop pools.
+ */
+async function liveKnownPools(chainId: number): Promise<PoolCandidate[]> {
+  const known = knownStablePools(chainId);
+  const ids = known.map((k) => poolIdOf({ ...k, hooks: ZERO_HOOKS }));
+  const states = await Promise.all(ids.map((id) => loadPoolStateRpc(chainId, id)));
+  return known.flatMap((k, i) => {
+    const st = states[i];
+    if (!st || st.liquidity === 0n) return [];
+    return [{ poolId: ids[i], ...k, hooks: ZERO_HOOKS, source: "onchain" as const }];
+  });
+}
+
+const ZERO_HOOKS = "0x0000000000000000000000000000000000000000" as const;
 
 /**
  * One `discovery.tvl.rejected` line per reason, shaped like `discovery.fee.rejected`: what the shelf
