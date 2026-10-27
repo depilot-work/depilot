@@ -108,15 +108,24 @@ for (const m of product.matchAll(/unisafe\.envelop\.is(\/[a-z<>/\][a-zA-Z]*)/g))
 
 check(routes.size > 3, `only ${routes.size} app routes scraped from product.md — the regex has rotted`);
 
+// A route group — `(app)`, `(marketing)` (task_178) — is a directory that is not a URL segment, so a page
+// may sit under src/app itself or under any one of them.
+const APP_ROOT = join(here, "../src/app");
+const appRoots = [
+  APP_ROOT,
+  ...readdirSync(APP_ROOT, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && /^\(.+\)$/.test(d.name))
+    .map((d) => join(APP_ROOT, d.name)),
+];
+
 for (const route of [...routes].sort()) {
-  // src/app/manager/[chainId]/[address]/withdraw ← manager/[param]/[param]/withdraw
+  // src/app/(app)/manager/[chainId]/[address]/withdraw ← manager/[param]/[param]/withdraw
   const dir = route
     .split("/")
     .map((s) => (s === "[param]" ? "*" : s))
-    .join("/");
-  const candidates = dir.includes("*")
-    ? [join(here, "../src/app", dir.replace("*/*", "[chainId]/[address]"))]
-    : [join(here, "../src/app", dir)];
+    .join("/")
+    .replace("*/*", "[chainId]/[address]");
+  const candidates = appRoots.map((root) => join(root, dir));
   check(
     candidates.some((c) => existsSync(c)),
     `product.md links /${route}, but there is no such page under src/app (looked for ${candidates.join(", ")})`,
