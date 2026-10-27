@@ -1,12 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import "./globals.css";
-import { Providers } from "./providers";
-import { Header } from "@/components/Header";
-import { SiteNotice } from "@/components/SiteNotice";
 import { Footer } from "@/components/Footer";
 import { JsonLd, organizationSchema, websiteSchema } from "@/components/seo/JsonLd";
-import { GoogleTagManager } from "@next/third-parties/google";
+import { GlobalReporting } from "@/components/GlobalReporting";
+import { DeferredGtm } from "@/components/seo/DeferredGtm";
+import { gtmInitSnippet } from "@/lib/gtmLoader";
 import { APP_DESCRIPTION, APP_KEYWORDS, APP_NAME, APP_SUMMARY, APP_TAGLINE, BASE_APP_ID, ENVELOP_URL, GTM_ID, SITE_URL } from "@config/app";
 
 // Redesign typography: Space Grotesk (display), Hanken Grotesk (body), JetBrains Mono (data).
@@ -67,22 +66,20 @@ export const viewport: Viewport = { themeColor: "#0C0F14", colorScheme: "dark" }
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`${display.variable} ${sans.variable} ${mono.variable}`}>
-      {GTM_ID && <GoogleTagManager gtmId={GTM_ID} />}
       <body className="flex min-h-screen flex-col bg-bg font-sans text-tx antialiased">
+        {/* dataLayer bootstrap first, so track() calls queue; gtm.js itself loads late (task_178). */}
+        {GTM_ID && <script id="gtm-init" dangerouslySetInnerHTML={{ __html: gtmInitSnippet() }} />}
+        {GTM_ID && <DeferredGtm gtmId={GTM_ID} />}
+        <GlobalReporting />
         <a
           href="#main"
           className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[100] focus:rounded-md focus:bg-accent focus:px-3 focus:py-2 focus:text-[#03110C]"
         >
           Skip to content
         </a>
-        <Providers>
-          <SiteNotice />
-          <Header />
-          <main id="main" className="mx-auto w-full max-w-[1160px] flex-1 px-7 py-12">
-            {children}
-          </main>
-          <Footer />
-        </Providers>
+        {/* Header and <main> come from the route group: wallet providers only under (app). */}
+        {children}
+        <Footer />
         <JsonLd data={organizationSchema()} />
         <JsonLd data={websiteSchema()} />
       </body>

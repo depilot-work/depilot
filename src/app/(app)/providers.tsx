@@ -1,12 +1,11 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { WagmiProvider } from "wagmi";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { wagmiConfig } from "@/lib/wagmi";
 import { ModeProvider } from "@/mode/ModeProvider";
 import { ToastProvider } from "@/components/ui/Toast";
-import { installGlobalReporting } from "@/lib/report";
 
 // TanStack Query's own defaults are tuned for cheap REST: staleTime 0, refetchOnWindowFocus true,
 // retry 3. Against a JSON-RPC proxy that is wrong on every count — alt-tabbing back to the app
@@ -18,12 +17,17 @@ const queryDefaults = {
   queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: 1 },
 };
 
-export function Providers({ children }: { children: ReactNode }) {
-  const [queryClient] = useState(() => new QueryClient({ defaultOptions: queryDefaults }));
+// One client per browser tab, not per mount: the providers live in the (app) route group layout
+// (task_178), which unmounts on a trip to the landing page — the read cache must survive /app → / → /app.
+// On the server a fresh one per render, so requests never share data (TanStack's getQueryClient pattern).
+let browserClient: QueryClient | undefined;
+function getQueryClient() {
+  if (typeof window === "undefined") return new QueryClient({ defaultOptions: queryDefaults });
+  return (browserClient ??= new QueryClient({ defaultOptions: queryDefaults }));
+}
 
-  // Window-level listeners, mounted once here rather than per page: a throw outside render and an
-  // unawaited rejection — most wallet and RPC failures — reach no React boundary at all.
-  useEffect(() => installGlobalReporting(), []);
+export function Providers({ children }: { children: ReactNode }) {
+  const queryClient = getQueryClient();
 
   return (
     <WagmiProvider config={wagmiConfig}>

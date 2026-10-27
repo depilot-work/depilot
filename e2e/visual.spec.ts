@@ -1,6 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
 import { installApiFixtures, RECORDING, type Fixtures } from "./apiFixtures";
-import { SITE_NOTICE_KEY } from "../src/components/SiteNotice";
 
 // Baseline UI screenshots. Volatile bits (live financial numbers, the pulsing status dot, external
 // token icons, the on-chain NFT image) are masked or blocked so the diff reflects LAYOUT changes only
@@ -30,7 +29,7 @@ const ROUTES: Record<string, string> = {
   "manager-withdraw": `/manager/1/${MANAGER}/withdraw`,
   "manager-operators": `/manager/1/${MANAGER}/operators`,
   pool: `/pool/1/${POOL_ID}`,
-  // Hard-coded chart models, no live data — see src/app/(e2e)/charts/page.tsx. This is the only route
+  // Hard-coded chart models, no live data — see src/app/(app)/(e2e)/charts/page.tsx. This is the only route
   // whose plot interiors are NOT masked below, and therefore the only pixel coverage the chart
   // geometry has. E2E-gated, so it 404s in a production build.
   //
@@ -99,8 +98,6 @@ async function snap(page: Page, id: string, path: string, mode: string, maskPlot
 
 let fixtures: Fixtures;
 test.beforeEach(async ({ page }) => {
-  // A temporary site notice (task_182) must not shift every baseline: dismiss it before load.
-  await page.addInitScript((key) => window.localStorage.setItem(key, "1"), SITE_NOTICE_KEY);
   fixtures = await prepare(page);
 });
 test.afterEach(async () => {
