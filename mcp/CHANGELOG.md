@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — skill 4.6.5
+
+- insight 0.6.0 (task_217): `insight/list_managers` (`owner`) and `GET /v2/managers/{owner}` — every
+  Stable and Volatile manager a wallet owns, on every chain the Envelop oracle indexes, with the app link.
+  The way in when an agent knows the owner and not the managers; an oracle that cannot answer is an
+  error (503), never an empty list.
+
 ## 1.6.2 — a send without a receipt is not a success; no RPC key in the journal — skill 4.6.4
 
 - `brain: session`: the first operation of the autopilot on a chain (`firstOpOnChain`) is no longer
