@@ -8,7 +8,7 @@ export function MarketingHeader() {
     <header className={headerClass}>
       <SiteBrand />
       <nav aria-label="Main" className="flex items-center gap-1.5 sm:gap-2.5">
-        <Link href="/app" className="btn-accent">
+        <Link href="/app" prefetch={false} className="btn-accent">
           Open the app
         </Link>
       </nav>
