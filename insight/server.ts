@@ -10,6 +10,7 @@ import { makeReads, historyToJson, operatorsToJson } from "./service/reads.js";
 import { makeLens } from "./service/lens.js";
 import { rankPools, suggestMove, type ContractClient } from "./service/strategy.js";
 import { makePrices, type GasClient } from "./service/prices.js";
+import { listOwnedManagers } from "./service/owners.js";
 import { indexedToBlock } from "./sources/graphHistory.js";
 import { NoSourceAnswered } from "./sources/types.js";
 import { SCHEME, SKILL_FILES, SKILL_TITLES, instructions, readSkillFile, skillDir } from "./skill.js";
@@ -48,10 +49,11 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
 
 const zChainId = z.number().int().positive().describe("EVM chain id, e.g. 42161 for Arbitrum One");
 const zManager = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Manager NFT contract address");
+const zOwner = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Wallet address that owns the managers (an EOA or a smart account)");
 const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
 
 // Keep equal to insight/package.json and server.json (the registry job checks those two, not this).
-const VERSION = "0.5.1";
+const VERSION = "0.6.0";
 
 function buildMcpServer() {
   const server = new McpServer({ name: "envelop-lp-insight", version: VERSION }, { instructions: instructions(VERSION) });
@@ -86,6 +88,21 @@ function buildMcpServer() {
       const a = await reads.positionHistory({ chainId, manager: manager as Address, salt: salt as Hex | undefined });
       return json(historyToJson(a));
     },
+  );
+
+  server.registerTool(
+    "list_managers",
+    {
+      title: "Managers a wallet owns",
+      description:
+        "Every unisafe LP manager (Stable and Volatile) the wallet currently owns, on every chain the Envelop " +
+        "oracle indexes, with the app link for each — the way in when you know the owner and not the " +
+        "managers. Other Envelop wNFTs the wallet holds are left out. An empty list means it owns none; when " +
+        "the oracle cannot answer this is an error, not an empty list.",
+      inputSchema: { owner: zOwner },
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    async ({ owner }) => json(await listOwnedManagers(owner as Address)),
   );
 
   server.registerTool(
@@ -265,6 +282,11 @@ function readBody(req: IncomingMessage, limit: number): Promise<string | undefin
 }
 
 async function handleRest(url: URL, res: ServerResponse) {
+  // The managers a wallet owns (task_217). One segment after /managers, so it never collides with the
+  // per-manager routes below, which all start with a chain id.
+  const owned = url.pathname.match(/^\/v2\/managers\/(0x[0-9a-fA-F]{40})$/);
+  if (owned) return send(res, 200, await listOwnedManagers(owned[1] as Address));
+
   const history = url.pathname.match(/^\/v2\/managers\/(\d+)\/(0x[0-9a-fA-F]{40})\/history$/);
   if (history) {
     const [, chainId, manager] = history;

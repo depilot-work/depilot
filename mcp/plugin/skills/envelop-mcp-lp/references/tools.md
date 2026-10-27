@@ -46,6 +46,7 @@ server registers — the prefix is not part of their name.
 
 | Question | What answers it now |
 |---|---|
+| Which managers does this wallet own? | `insight/list_managers` — every Stable and Volatile manager the address owns now, on every indexed chain, with the app link; the start when you know the owner, not the manager |
 | What has this position earned since it opened? | `insight/get_position_history` — index first, then the Envelop oracle, then a log scan, with the source and the block it is current as of on every answer |
 | Who are this manager's operators? | `insight/list_operators` — an ordered fold in the index instead of a log scan that can silently miss a revocation |
 | What is a token worth, and what does an operation cost in gas? | `insight/get_prices` — token USD prices and the USD cost of a recenter, move, allocate, reinvest or claim at the chain's current gas price. Multiply `list_positions` amounts (raw base units ÷ 10^decimals) by these prices to value a portfolio |
@@ -55,6 +56,7 @@ The hosted tools and their parameters:
 
 | Hosted tool | Params | Returns |
 |---|---|---|
+| `insight/list_managers` | `owner` | `{ owner, source, managers[] }` — each row `chainId`, `manager`, `product` (`stable` / `volatile`), `implementation?`, `createdBlock?`, `url` (the manager's page in the app). Current owner only: a manager transferred away is the recipient's. Other Envelop wNFTs the wallet holds are left out. `[]` = owns none; an oracle that cannot answer is an error (HTTP 503), never `[]` |
 | `insight/get_position_history` | `chainId`, `manager`, `salt?` | `{ source, indexed_to_block, degraded, positions[] }` — every position of the manager, or one by salt: `openedAt`, `poolId`, `lifetimeFees0/1`, `entryAmount0/1` (absent = unknown, never zero), `events[]` (`open`, `fees`, `reinvest`, `recenter`, `move`), `lives[]?` (the openings of a reopened salt, oldest first: `openedAt`, `closedAt?`, `closed`, `poolId`, `entryAmount0/1`, `lifetimeFees0/1`) |
 | `insight/list_operators` | `chainId`, `manager` | `{ source, indexed_to_block, degraded, operators[], partial }` — `partial: true` only on the scan path, and it means a revoked operator may still be listed |
 | `insight/rank_pools` | `chainId`, `manager` | `{ chainId, manager, ranked[], unranked[] }` — the manager's own pools by fee APR over the last 24 hours, best first. Each `ranked[]` row: `poolId`, `key`, `fee`, `tickSpacing`, `symbol0`/`symbol1`, `tvlUsd`, `feeAprPct` (annualised, %), `aprSource` — `gateway` (the Uniswap interface gateway's rolling 24h figure — the primary source) or `subgraph` (the last complete day, only for a pool the gateway does not list) — and `tick` (live). No multi-day average. `unranked[]` (`poolId`, `reason`) are the pools that could not be scored — a pool missing from the ranking is not a bad pool |

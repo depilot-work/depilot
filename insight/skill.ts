@@ -50,7 +50,7 @@ export function instructions(serverVersion: string): string {
   const v = skillVersionOf(skillDir);
   return (
     `envelop-lp-insight ${serverVersion} — read-only history and analytics for Envelop unisafe Uniswap v4 ` +
-    `LP managers: what a position has earned since it opened, who a manager's operators are, which of its ` +
+    `LP managers: which managers a wallet owns, what a position has earned since it opened, who a manager's operators are, which of its ` +
     `pools pays best and whether moving is worth it. Holds no keys and cannot sign.\n\n` +
     `Not here: allocate, recenter, move, claim, reinvest — anything that becomes a transaction. Those are ` +
     `the local \`envelop-mcp-lp\` server's (it holds the operator key and re-derives every number you pass ` +
