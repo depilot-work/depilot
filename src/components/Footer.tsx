@@ -29,7 +29,7 @@ export function Footer() {
           <Link href="/#faq" className="hover:text-tx">
             FAQ
           </Link>
-          <Link href="/app" className="hover:text-tx">
+          <Link href="/app" prefetch={false} className="hover:text-tx">
             App
           </Link>
         </nav>

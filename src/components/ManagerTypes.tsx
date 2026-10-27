@@ -84,7 +84,7 @@ export function ManagerTypes() {
           <span className="font-semibold text-tx">Same wallet either way.</span> Your own singleton ERC-721,
           non-custodial, hookless Uniswap v4 pools only, no deposit or withdrawal fee, 10% only on the fees you earn.
           Volatile managers are live on the same four networks as Stable — Ethereum, Unichain, Arbitrum and Base.{" "}
-          <Link href="/app" className="text-accent underline underline-offset-2">
+          <Link href="/app" prefetch={false} className="text-accent underline underline-offset-2">
             Already have a Manager? Open the app →
           </Link>
         </div>

@@ -60,7 +60,7 @@ export default function HomePage() {
             transaction to deploy, across Ethereum, Unichain, Arbitrum and Base. Withdraw to any address, anytime.
           </p>
           <div className="mt-7 flex flex-wrap items-center gap-3">
-            <Link href="/app" className="btn-accent">
+            <Link href="/app" prefetch={false} className="btn-accent">
               Open the app
             </Link>
             <Link href="#how-it-works" className="btn-secondary">
