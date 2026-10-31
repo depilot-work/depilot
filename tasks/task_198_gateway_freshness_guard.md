@@ -1,5 +1,7 @@
 # task_198 — данные шлюза Uniswap без проверки свежести: Arbitrum пять суток на снимке от 10-20, автопилот двигает деньги по нему
 
+heal: ok
+
 **Источник:** контур качества, находка `qa-workspace/quality/findings/2026-10-25-arbitrum-gateway-stats-frozen-since-10-20.md`
 (S2, домен A). **Область:** `src/lib/data/gatewayPrices.ts`, `src/lib/data/exploreGateway.ts`, `src/lib/server/health.ts`,
 `insight/service/strategy.ts`, `mcp/autopilot.ts`, `mcp/autopilot.decide.ts`, тесты. Связано с task_189 (шлюз
