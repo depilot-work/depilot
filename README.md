@@ -1,5 +1,7 @@
 # stablelp-ui
 
+[![mcptry](https://mcptry.com/badge/is.envelop.unisafe/insight)](https://mcptry.com/servers/is.envelop.unisafe/insight)
+
 Frontend dApp for **StableLPManager** — an NFT-owned Uniswap V4 stable-LP manager
 (contracts: `envelop/protocol-v2/uniswap-smart-wallet`).
 
