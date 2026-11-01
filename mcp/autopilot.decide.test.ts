@@ -87,3 +87,26 @@ describe("budgets", () => {
     expect(gasUsdToday([{ t: NOW - 30 * H, usd: 9 }, { t: NOW - H, usd: 1.5 }], NOW)).toBe(1.5);
   });
 });
+
+// task_198: Arbitrum's gateway froze; four bit-equal samples confirmed two live moves.
+describe("decideMove on a frozen gateway", () => {
+  const M = { minGainPts: 5, samplesRequired: 3, horizonDays: 7, costCoverMultiple: 3, cooldownDays: 5, impactFrac: 0.001 };
+  const frozen = (t: number) => ({ t, aprs: { "0xa": 10, "0xb": 185.14 } });
+  const base = { fromPoolId: "0xA", toPoolId: "0xB", valueUsd: 5000, gasUsd: 0.2, swapFeePips: 500, now: NOW };
+
+  it("three bit-equal samples are one confirmation", () => {
+    expect(gainRun([frozen(NOW - 40 * H), frozen(NOW - 20 * H), frozen(NOW)], "0xa", "0xb")).toHaveLength(1);
+  });
+  it("holds, naming the frozen data, instead of moving", () => {
+    const d = decideMove({ ...base, samples: [frozen(NOW - 60 * H), frozen(NOW - 40 * H), frozen(NOW - 20 * H), frozen(NOW)] }, M);
+    expect(d.action).toBe("hold");
+    expect(d.reason).toMatch(/gateway data from .* 4 identical APR samples, 1\/3 distinct/);
+    expect(d.reason).not.toMatch(/samples for both pools so far/);
+  });
+  it("an equal pair inside an otherwise moving series counts once", () => {
+    const s = (t: number, a: number, b: number) => ({ t, aprs: { "0xa": a, "0xb": b } });
+    const samples = [s(NOW - 60 * H, 10, 30), s(NOW - 40 * H, 12, 28), s(NOW - 20 * H, 12, 28), s(NOW, 11, 31)];
+    expect(gainRun(samples, "0xa", "0xb")).toEqual([20, 16, 20]);
+    expect(decideMove({ ...base, samples }, M).action).toBe("move");
+  });
+});

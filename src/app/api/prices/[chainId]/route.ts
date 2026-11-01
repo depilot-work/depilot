@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { EmptyPrices } from "@/lib/data/gatewayPrices";
+import { EmptyPrices, gatewayStale } from "@/lib/data/gatewayPrices";
 import { parseChainId } from "@/lib/server/chainRoute";
 import { cachedPrices, lastGoodPrices, pricesKey } from "@/lib/server/tokenPrices";
 
@@ -24,8 +24,9 @@ export async function GET(_req: Request, props: { params: Promise<{ chainId: str
   try {
     const data = await cachedPrices(chainId);
     lastGoodPrices.set(pricesKey(chainId), data);
+    // A gateway snapshot older than GATEWAY_STALE_MS is still served, but marked `stale` (task_198).
     return NextResponse.json(
-      { chainId, ...data },
+      { chainId, ...data, ...(gatewayStale(data.dataAt, Date.now()) ? { stale: true } : {}) },
       { headers: { "cache-control": "public, max-age=300, stale-while-revalidate=3600" } },
     );
   } catch (e) {

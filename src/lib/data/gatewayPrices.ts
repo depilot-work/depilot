@@ -5,8 +5,38 @@ import { stablecoinsFor } from "@config/stablecoins";
 // ExploreStats endpoint the pool discovery uses: every pool carries per-token `price.value` in USD, so
 // one fetch yields a token-address → USD map covering the chain's most liquid tokens. Server-side only
 // (gateway headers stay off the client). Returns {} on an unsupported chain.
-type GwToken = { address?: string; price?: { value?: number } };
+type GwSeriesEnd = { end?: number | string | null } | null;
+type GwToken = { address?: string; price?: { value?: number } | null; priceHistoryHour?: GwSeriesEnd; priceHistoryDay?: GwSeriesEnd };
 type GwPool = { token0: GwToken; token1: GwToken };
+
+/**
+ * How old the gateway's numbers may be before they stop counting as current (task_198). ExploreStats
+ * froze on Arbitrum from 2026-10-20 09:11Z: 200, every pool present, the same prices and volumes for
+ * days. The hourly price series is refreshed with the snapshot, so its `end` is the data's own clock.
+ */
+export const GATEWAY_STALE_MS = 3 * 3_600_000;
+
+/** The newest `priceHistoryHour.end` (else `priceHistoryDay.end`) in the answer, epoch ms; undefined if none. */
+export function gatewayDataAt(pools: readonly { token0?: GwToken | null; token1?: GwToken | null }[]): number | undefined {
+  const endOf = (h: GwSeriesEnd | undefined) => {
+    const v = Number(h?.end);
+    return Number.isFinite(v) && v > 0 ? v * 1000 : undefined;
+  };
+  let hour: number | undefined;
+  let day: number | undefined;
+  for (const p of pools) {
+    for (const t of [p.token0, p.token1]) {
+      const h = endOf(t?.priceHistoryHour);
+      const d = endOf(t?.priceHistoryDay);
+      if (h !== undefined && (hour === undefined || h > hour)) hour = h;
+      if (d !== undefined && (day === undefined || d > day)) day = d;
+    }
+  }
+  return hour ?? day;
+}
+
+/** The data is known to be older than the threshold. Unknown age is not stale (other answer shapes). */
+export const gatewayStale = (dataAt: number | undefined, now: number) => dataAt !== undefined && now - dataAt > GATEWAY_STALE_MS;
 
 export async function fetchGatewayTokenPrices(chainId: number): Promise<Record<string, number>> {
   return (await gatewayPriceMap(chainId)).prices;
@@ -21,7 +51,7 @@ export async function fetchGatewayTokenPrices(chainId: number): Promise<Record<s
  * with. Only stable/stable: a volatile token's missing price stays missing (task_078 — a missing
  * price must not read as anything), and a stablecoin paired only with volatile tokens too.
  */
-export async function gatewayPriceMap(chainId: number): Promise<{ prices: Record<string, number>; derived: string[] }> {
+export async function gatewayPriceMap(chainId: number): Promise<{ prices: Record<string, number>; derived: string[]; dataAt?: number }> {
   const url = exploreStatsUrl(chainId);
   if (!url) return { prices: {}, derived: [] };
   const res = await fetch(url, { headers: EXPLORE_HEADERS });
@@ -52,7 +82,8 @@ export async function gatewayPriceMap(chainId: number): Promise<{ prices: Record
       derived.push(a);
     }
   }
-  return { prices: out, derived };
+  const dataAt = gatewayDataAt(pools);
+  return { prices: out, derived, ...(dataAt !== undefined ? { dataAt } : {}) };
 }
 
 /** The gateway answered, and the answer priced nothing. Distinct from "no gateway for this chain". */
@@ -72,9 +103,11 @@ export class EmptyPrices extends Error {
  */
 export async function fetchGatewayTokenPricesStrict(
   chainId: number,
-): Promise<{ prices: Record<string, number>; source: "gateway" | "none"; derived?: string[] }> {
+): Promise<{ prices: Record<string, number>; source: "gateway" | "none"; derived?: string[]; dataAt?: number }> {
   if (!exploreStatsUrl(chainId)) return { prices: {}, source: "none" };
-  const { prices, derived } = await gatewayPriceMap(chainId);
+  const { prices, derived, dataAt } = await gatewayPriceMap(chainId);
   if (Object.keys(prices).length === 0) throw new EmptyPrices(chainId);
-  return { prices, source: "gateway", ...(derived.length ? { derived } : {}) };
+  // `dataAt` travels with the map so the route and the health probe can tell a frozen upstream from a
+  // quiet market (task_198). The map is still served: without it every position reads "value unknown".
+  return { prices, source: "gateway", ...(derived.length ? { derived } : {}), ...(dataAt !== undefined ? { dataAt } : {}) };
 }

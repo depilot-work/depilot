@@ -3,6 +3,7 @@ import { deploymentAddresses } from "@/lib/contracts";
 import { v4SubgraphUrl, V4_SUBGRAPH_IDS } from "@config/subgraphs";
 import { GATEWAY_CHAINS, POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 import { recentPoolFetchError } from "@/lib/data/poolCache";
+import { GATEWAY_STALE_MS, gatewayStale } from "@/lib/data/gatewayPrices";
 import { hostOf, throttleDelayMs, upstreamsFor } from "@/lib/server/rpcUpstream";
 
 // The probes behind GET /api/health. They answer the question the landing page cannot: not "did
@@ -592,10 +593,14 @@ export async function probePrices(chainId: number, opts: ProbeOptions = {}): Pro
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return { ok: false, detail: `prices HTTP ${res.status}` };
-    const body = (await res.json()) as { prices?: Record<string, number>; source?: string; stale?: boolean };
+    const body = (await res.json()) as { prices?: Record<string, number>; source?: string; stale?: boolean; dataAt?: number };
     const count = body.prices ? Object.keys(body.prices).length : 0;
     if (count === 0) return { ok: false, detail: `no prices (source ${body.source ?? "?"})` };
-    return { ok: true, detail: `${count} tokens priced${body.stale ? " (stale)" : ""}` };
+    // The gateway's own clock (task_198): a frozen upstream answers 200 with every token priced.
+    const dataAt = typeof body.dataAt === "number" ? body.dataAt : undefined;
+    const age = dataAt !== undefined ? `; gateway data ${((now() - dataAt) / 3_600_000).toFixed(1)} h old (${new Date(dataAt).toISOString()})` : "";
+    if (gatewayStale(dataAt, now())) return { ok: false, detail: `${count} tokens priced${age}, over ${GATEWAY_STALE_MS / 3_600_000} h` };
+    return { ok: true, detail: `${count} tokens priced${body.stale ? " (stale)" : ""}${age}` };
   });
 }
 

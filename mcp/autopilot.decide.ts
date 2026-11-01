@@ -129,13 +129,25 @@ export function decideReinvest(
 
 export type AprSample = { t: number; aprs: Record<string, number> };
 
+/** Two samples carry the very same numbers for every pool: the upstream did not move between them. */
+export function sameAprs(a: AprSample["aprs"], b: AprSample["aprs"]): boolean {
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  return ka.every((k) => Object.is(a[k], b[k]));
+}
+
 /**
  * The gain of `toPoolId` over `fromPoolId` in each of the latest samples, newest first. A sample that
- * scored neither pool breaks the run: an unknown is not a confirmation.
+ * scored neither pool breaks the run: an unknown is not a confirmation. A sample whose APRs equal the
+ * newer one's, bit for bit, is the same gateway snapshot read again (task_198: Arbitrum's ExploreStats
+ * froze for five days and four equal samples confirmed two moves) and does not count a second time.
  */
 export function gainRun(samples: readonly AprSample[], fromPoolId: string, toPoolId: string): number[] {
   const out: number[] = [];
+  let newer: AprSample | undefined;
   for (const s of [...samples].sort((a, b) => b.t - a.t)) {
+    if (newer && sameAprs(s.aprs, newer.aprs)) continue;
+    newer = s;
     const from = s.aprs[fromPoolId.toLowerCase()];
     const to = s.aprs[toPoolId.toLowerCase()];
     if (from === undefined || to === undefined) break;
@@ -168,6 +180,16 @@ export function decideMove(p: MoveInput, r: MoveRules): Decision<"move"> {
   }
   const run = gainRun(p.samples, p.fromPoolId, p.toPoolId).slice(0, r.samplesRequired);
   if (run.length < r.samplesRequired) {
+    // The newest samples repeat one snapshot: say so, it is a frozen upstream rather than a young run.
+    const sorted = [...p.samples].sort((a, b) => b.t - a.t);
+    let same = 1;
+    while (same < sorted.length && sameAprs(sorted[same].aprs, sorted[0].aprs)) same++;
+    if (same > 1) {
+      return {
+        action: "hold",
+        reason: `gateway data from ${new Date(sorted[same - 1].t).toISOString()} or earlier: ${same} identical APR samples, ${run.length}/${r.samplesRequired} distinct`,
+      };
+    }
     return { action: "hold", reason: `${run.length}/${r.samplesRequired} APR samples for both pools so far` };
   }
   const weakest = Math.min(...run);
