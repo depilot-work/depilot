@@ -179,7 +179,8 @@ function buildMcpServer() {
         "pays before simulating it — a simulation's own gas estimate is better once there is one. " +
         "`tokens` narrows the map and lists the ones it cannot price; `derived` names known stablecoins the " +
         "gateway left unpriced, priced from a stablecoin they are pooled with; `stale` marks a copy served " +
-        "while a refresh fails.",
+        "while a refresh fails; `gatewayStale: true` means the gateway's snapshot (`gatewayDataAt`) is over 3 hours " +
+        "old, so the prices are that frozen snapshot's, not current.",
       inputSchema: {
         chainId: zChainId,
         tokens: z.array(z.string().regex(/^0x[0-9a-fA-F]{40}$/)).max(50).optional().describe("Token addresses to price; all known when omitted"),

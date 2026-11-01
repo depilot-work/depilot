@@ -438,3 +438,86 @@ describe("rankingPrices", () => {
   });
 });
 
+// task_219: a frozen gateway (ExploreStats on Arbitrum since 2026-10-20 09:11:37Z) is named as such.
+describe("rankPools / suggestMove on a frozen gateway", () => {
+  const FROZEN_AT = Date.parse("2026-10-20T09:11:37Z");
+  const FRESH_AT = Date.now() - 10 * 60_000;
+  // What fetchGatewayPoolAprs returns for a frozen snapshot: TVL kept, APR withheld.
+  const frozenRow = (tvlUsd: number): GatewayPoolFacts => ({ tvlUsd, aprPct: undefined, aprStale: true, dataAt: FROZEN_AT, symbol0: "USDC", symbol1: "USDT" });
+  const freshRow = (tvlUsd: number, aprPct: number): GatewayPoolFacts => ({ tvlUsd, aprPct, dataAt: FRESH_AT, symbol0: "USDC", symbol1: "USDT" });
+  const frozen = async () => ({ [POOL_LOW.toLowerCase()]: frozenRow(2_000_000), [POOL_HIGH.toLowerCase()]: frozenRow(500_000) });
+  const reserve = async (_c: number, poolId: string) =>
+    poolId === POOL_LOW
+      ? stats({ fee: 500, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 10 }] })
+      : stats({ fee: 3000, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 500 }] });
+  const lensLive = (positionFee = 500): LensReader => {
+    const lens = lensWith([500, 3000], positionFee);
+    return {
+      ...lens,
+      managerConfig: async (c, m) => {
+        const cfg = await lens.managerConfig(c, m);
+        return { ...cfg, pools: cfg.pools.map((p) => ({ ...p, sqrtPriceX96: getSqrtRatioAtTick(600) })) };
+      },
+    };
+  };
+
+  it("names a frozen snapshot as the reason, not 'no TVL'", async () => {
+    const r = await rankPools(42161, MANAGER, { lens: lensWith([500, 3000]), gateway: frozen, stats: async () => null });
+    expect(r.ranked).toEqual([]);
+    for (const u of r.unranked) {
+      expect(u.reason).toBe("stats lookup failed: gateway data frozen since 2026-10-20T09:11:37.000Z; subgraph: not configured");
+      expect(u.reason).not.toMatch(/no TVL/);
+    }
+    expect(r.gatewayStale).toBe(true);
+    expect(r.gatewayDataAt).toBe("2026-10-20T09:11:37.000Z");
+    expect(r.caveats?.[0]).toMatch(/stale.*frozen since 2026-10-20T09:11:37/);
+  });
+
+  it("ranks on the reserve and marks its TVL as valued from the frozen snapshot", async () => {
+    const r = await rankPools(42161, MANAGER, { lens: lensWith([500, 3000]), gateway: frozen, stats: reserve });
+    expect(r.ranked.map((p) => [p.fee, p.aprSource, p.tvlStale])).toEqual([
+      [3000, "subgraph", true],
+      [500, "subgraph", true],
+    ]);
+    expect(r.gatewayStale).toBe(true);
+    expect(r.caveats).toHaveLength(1);
+  });
+
+  it("holds instead of suggesting a move, and says the gateway is frozen", async () => {
+    const s = await suggestMove(42161, MANAGER, SALT, { lens: lensLive(500), gateway: frozen, stats: reserve });
+    expect(s.move).toBeUndefined();
+    expect(s.holdReason).toMatch(/^gateway data frozen since 2026-10-20T09:11:37\.000Z/);
+    expect(s.caveats.some((c) => /frozen since/.test(c))).toBe(true);
+  });
+
+  it("holds with the frozen reason when nothing could be scored besides", async () => {
+    const s = await suggestMove(42161, MANAGER, SALT, { lens: lensLive(500), gateway: frozen, stats: async () => null });
+    expect(s.move).toBeUndefined();
+    expect(s.ranking.unranked.map((u) => u.reason)).not.toContain(expect.stringMatching(/no TVL/));
+  });
+
+  it("keeps the fresh behaviour: no stale flag, no extra caveat, a move suggested", async () => {
+    const r = await rankPools(42161, MANAGER, {
+      lens: lensWith([500, 3000]),
+      gateway: async () => ({ [POOL_LOW.toLowerCase()]: freshRow(1_000_000, 2), [POOL_HIGH.toLowerCase()]: freshRow(1_000_000, 8) }),
+    });
+    expect(r.gatewayStale).toBe(false);
+    expect(r.gatewayDataAt).toBe(new Date(FRESH_AT).toISOString());
+    expect(r.caveats).toBeUndefined();
+    expect(r.ranked.every((p) => p.tvlStale === undefined)).toBe(true);
+
+    const s = await suggestMove(42161, MANAGER, SALT, {
+      lens: lensLive(500),
+      gateway: async () => ({ [POOL_LOW.toLowerCase()]: freshRow(1_000_000, 2), [POOL_HIGH.toLowerCase()]: freshRow(1_000_000, 8) }),
+    });
+    expect(s.move).toMatchObject({ toPoolId: POOL_HIGH, gainPct: 6 });
+    expect(s.caveats.some((c) => /frozen/.test(c))).toBe(false);
+  });
+
+  it("still suggests a move ranked wholly on the subgraph when the gateway is not stale", async () => {
+    const s = await suggestMove(42161, MANAGER, SALT, { lens: lensLive(500), gateway: async () => ({}), stats: reserve });
+    expect(s.ranking.gatewayStale).toBeUndefined();
+    expect(s.move?.toPoolId).toBe(POOL_HIGH);
+  });
+});
+

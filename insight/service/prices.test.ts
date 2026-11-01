@@ -108,3 +108,46 @@ describe("insight get_prices", () => {
     expect(a.gas?.opsUsd).toBeUndefined();
   });
 });
+
+// task_219: a gateway that answers 200 with the same old snapshot is frozen, not failing.
+describe("insight get_prices: gateway freshness", () => {
+  const FROZEN_AT = Date.parse("2026-10-20T09:11:37Z");
+  const NOW = FROZEN_AT + 286.2 * 3_600_000;
+  const withSnapshot = (dataAt: number | undefined, now = NOW) => {
+    let t = now;
+    const getPrices = makePrices({
+      now: () => t,
+      fetchPrices: async () => ({ prices: { [USDC]: 1, [WETH_ARB]: 4000 }, source: "gateway", ...(dataAt !== undefined ? { dataAt } : {}) }),
+      clientFor: () => undefined,
+    });
+    return { getPrices, advance: (ms: number) => (t += ms) };
+  };
+
+  it("marks a frozen snapshot gatewayStale with its clock, still serving the prices", async () => {
+    const a = await withSnapshot(FROZEN_AT).getPrices(42161);
+    expect(a.gatewayStale).toBe(true);
+    expect(a.gatewayDataAt).toBe("2026-10-20T09:11:37.000Z");
+    expect(a.prices[USDC]).toBe(1);
+    // `stale` keeps its own meaning: no refresh failed.
+    expect(a.stale).toBeUndefined();
+  });
+
+  it("does not mark a fresh snapshot", async () => {
+    const a = await withSnapshot(NOW - 20 * 60_000).getPrices(42161);
+    expect(a.gatewayStale).toBe(false);
+    expect(a.gatewayDataAt).toBe(new Date(NOW - 20 * 60_000).toISOString());
+  });
+
+  it("judges a cached copy at answer time", async () => {
+    const { getPrices, advance } = withSnapshot(NOW - 2 * 3_600_000 - 59 * 60_000);
+    expect((await getPrices(42161)).gatewayStale).toBe(false);
+    advance(2 * 60_000);
+    expect((await getPrices(42161)).gatewayStale).toBe(true);
+  });
+
+  it("says nothing about freshness when the answer has no clock", async () => {
+    const a = await withSnapshot(undefined).getPrices(42161);
+    expect(a.gatewayStale).toBeUndefined();
+    expect(a.gatewayDataAt).toBeUndefined();
+  });
+});

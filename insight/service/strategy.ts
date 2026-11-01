@@ -1,7 +1,7 @@
 import type { Address, Hex } from "viem";
 import { feeAprLast24h } from "@/lib/valuation";
 import { fetchPool, rangeAroundTick, type PoolStats } from "@/lib/data/pools";
-import { fetchGatewayTokenPrices } from "@/lib/data/gatewayPrices";
+import { fetchGatewayTokenPrices, gatewayPriceMap, gatewayStale } from "@/lib/data/gatewayPrices";
 import { fetchGatewayPoolAprs, type GatewayPoolFacts } from "@/lib/data/exploreGateway";
 import { GATEWAY_CHAINS } from "@config/discovery";
 import { getTickAtSqrtRatio, poolIdOf } from "@/lib/planner/allocate";
@@ -52,6 +52,11 @@ export type RankedPool = {
   feeAprPct?: number;
   /** Which source `feeAprPct` and `tvlUsd` came from. */
   aprSource?: "gateway" | "subgraph";
+  /**
+   * `tvlUsd` (and so `feeAprPct`) was valued with the prices of a gateway snapshot older than
+   * GATEWAY_STALE_MS (task_219). Present only when true.
+   */
+  tvlStale?: boolean;
   /** Live tick, used to centre a destination range. */
   tick?: number;
 };
@@ -64,6 +69,12 @@ export type Ranking = {
   ranked: RankedPool[];
   /** Pools that could not be scored, and why — a pool missing from a ranking is not a bad pool. */
   unranked: Unranked[];
+  /** The gateway snapshot's own clock for this chain (ISO, UTC), when it carried one (task_219). */
+  gatewayDataAt?: string;
+  /** The gateway's snapshot for this chain is older than GATEWAY_STALE_MS: its APRs, TVLs and prices are frozen. */
+  gatewayStale?: boolean;
+  /** What the ranking cannot vouch for; present only when there is something to say. */
+  caveats?: string[];
 };
 
 export type ContractClient = {
@@ -165,8 +176,17 @@ async function rankWithConfig(
   // and only when a key is configured — `fetchPool` answers null without one, before any request. Its
   // TVL is valued by the app's own price map (task_155), fetched only if the reserve is actually used.
   let prices: Promise<Record<string, number>> | undefined;
+  // The map's own clock, kept so a reserve TVL valued with a frozen snapshot's prices says so (task_219).
+  let pricesDataAt: number | undefined;
+  const loadPrices = (c: number) =>
+    rankingPrices(c, (cc) =>
+      gatewayPriceMap(cc).then((m) => {
+        pricesDataAt = m.dataAt;
+        return m.prices;
+      }),
+    );
   const fetchStats =
-    deps.stats ?? ((c: number, id: string) => fetchPool(c, id, { prices: (prices ??= rankingPrices(c)) }));
+    deps.stats ?? ((c: number, id: string) => fetchPool(c, id, { prices: (prices ??= loadPrices(c)) }));
   const [config, gw] = await Promise.all([
     deps.lens.managerConfig(chainId, manager),
     rankingGatewayStats(chainId, deps.gateway).then(
@@ -204,7 +224,10 @@ async function rankWithConfig(
       ? undefined
       : gw.error
         ? `gateway: ${gw.error}`
-        : row
+        : row?.aprStale
+          ? // A frozen snapshot withholds the APR (task_218); the pool may well have liquidity (task_219).
+            frozenSince(row.dataAt)
+          : row
           ? "gateway lists it with no TVL"
           : "not listed by the Uniswap gateway";
     const withGateway = (why: string) => (gatewayWhy ? `${gatewayWhy}; subgraph: ${why}` : why);
@@ -248,8 +271,32 @@ async function rankWithConfig(
   }
 
   ranked.sort((a, b) => (b.feeAprPct ?? 0) - (a.feeAprPct ?? 0));
-  return { ranking: { chainId, manager, ranked, unranked }, config };
+
+  // Freshness of the gateway for this chain (task_219). The pool map and the price map are the same
+  // ExploreStats snapshot; either one known to be old makes every figure valued from it old.
+  const rows = Object.values(gw.rows);
+  const rowsDataAt = rows.reduce<number | undefined>((m, r) => (r.dataAt !== undefined && (m === undefined || r.dataAt > m) ? r.dataAt : m), undefined);
+  const rowsStale = rows.some((r) => r.aprStale);
+  const pricesStale = gatewayStale(pricesDataAt, Date.now());
+  const stale = rowsStale || pricesStale;
+  const dataAt = rowsStale ? rowsDataAt : pricesStale ? pricesDataAt : (rowsDataAt ?? pricesDataAt);
+  const ranking: Ranking = { chainId, manager, ranked, unranked };
+  if (dataAt !== undefined) ranking.gatewayDataAt = isoAt(dataAt);
+  if (dataAt !== undefined || stale) ranking.gatewayStale = stale;
+  if (stale) {
+    // A reserve TVL is valued with the gateway's price map — the same frozen snapshot.
+    for (const p of ranked) if (p.aprSource === "subgraph") p.tvlStale = true;
+    ranking.caveats = [staleCaveat(dataAt)];
+  }
+  return { ranking, config };
 }
+
+const isoAt = (ms: number) => new Date(ms).toISOString();
+
+const frozenSince = (dataAt: number | undefined) => `gateway data frozen${dataAt !== undefined ? ` since ${isoAt(dataAt)}` : ""}`;
+
+const staleCaveat = (dataAt: number | undefined) =>
+  `The Uniswap gateway's data for this chain is stale (${frozenSince(dataAt)}): its APRs are withheld and its TVLs and token prices are that old snapshot's. Pools are ranked on the subgraph reserve where it answered, and any TVL valued with the gateway's prices (\`tvlStale\`) is as old as the snapshot.`;
 
 export type MoveSuggestion = {
   chainId: number;
@@ -287,7 +334,7 @@ export type MoveSuggestion = {
  * these is a way the number can be right and the decision still wrong. They are returned with every
  * suggestion because the one time they are omitted is the time they mattered.
  */
-const CAVEATS = [
+const BASE_CAVEATS = [
   "Fee APR is the last 24 hours annualised (the Uniswap gateway's figure; the subgraph's last complete day for a pool the gateway does not list), not a forecast — a pool that paid well yesterday may not today.",
   "Fees already earned are realised by the move, not carried: the destination starts from zero.",
   "The comparison ignores impermanent loss and any price divergence between the two pools.",
@@ -340,7 +387,8 @@ export async function suggestMove(
   const currentPoolId = poolIdOf(position.key);
 
   const { ranking, config } = await rankWithConfig(chainId, manager, deps);
-  const current = ranking.ranked.find((p) => p.poolId.toLowerCase() === currentPoolId.toLowerCase());
+  const CAVEATS = ranking.caveats ? [...BASE_CAVEATS, ...ranking.caveats] : BASE_CAVEATS;
+  const current =ranking.ranked.find((p) => p.poolId.toLowerCase() === currentPoolId.toLowerCase());
   // Asked only when some better-paying pool shares nothing with the position: the answer is one more
   // pair of eth_getCode reads, and a failed read means "cannot bridge" — it can only under-suggest.
   const needsAsk = ranking.ranked.some((p) => !sharesCurrency(position.key, p.key));
@@ -382,6 +430,21 @@ export async function suggestMove(
       ? `the position is already in the best-paying pool it can reach; ${betterButUnreachable.poolId} pays more but shares no currency with it, ${why}, so a move could not be funded`
       : "the position is already in the best-paying pool of this manager";
     return { chainId, manager, from, holdReason, ranking, caveats: CAVEATS };
+  }
+  // A comparison standing on a frozen gateway snapshot — its APR, or a TVL valued with its prices — is
+  // not a reason to move real liquidity (task_219). Err only towards holding: an unscored current pool
+  // on a frozen chain holds for this reason too.
+  const onFrozen = (p: RankedPool | undefined) => !p || p.aprSource === "gateway" || !!p.tvlStale;
+  if (ranking.gatewayStale && (onFrozen(best) || onFrozen(current))) {
+    const at = ranking.gatewayDataAt ? Date.parse(ranking.gatewayDataAt) : undefined;
+    return {
+      chainId,
+      manager,
+      from,
+      holdReason: `${frozenSince(at)}: the pools' figures on this chain are valued from that snapshot, so no move is suggested until it refreshes`,
+      ranking,
+      caveats: CAVEATS,
+    };
   }
   if (current?.feeAprPct === undefined) {
     // Without a figure for where it is now there is no gain to measure. Refusing beats comparing

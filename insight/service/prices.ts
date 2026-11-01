@@ -1,5 +1,5 @@
 import { zeroAddress } from "viem";
-import { fetchGatewayTokenPricesStrict } from "@/lib/data/gatewayPrices";
+import { fetchGatewayTokenPricesStrict, gatewayStale } from "@/lib/data/gatewayPrices";
 import { WETH_BY_CHAIN } from "@config/tokens";
 
 /**
@@ -57,6 +57,14 @@ export type PricesAnswer = {
     /** Typical USD cost of each operator operation at this gas price; absent without a native price. */
     opsUsd?: Record<OpName, number>;
   };
+  /**
+   * The gateway snapshot's own clock (ISO, UTC), when the answer carries one (task_219). Distinct from
+   * `pricesUpdatedAt`, which is when this server last fetched it: a frozen gateway answers every fetch
+   * with the same old snapshot.
+   */
+  gatewayDataAt?: string;
+  /** `gatewayDataAt` is older than GATEWAY_STALE_MS (3 h): the prices are the frozen snapshot's. */
+  gatewayStale?: boolean;
   /** Set when a refresh failed and an earlier copy is being served, or a part could not be read. */
   stale?: boolean;
   degraded?: string[];
@@ -64,7 +72,7 @@ export type PricesAnswer = {
 
 export type PricesDeps = {
   clientFor: (chainId: number) => GasClient | undefined;
-  fetchPrices?: (chainId: number) => Promise<{ prices: Record<string, number>; source: "gateway" | "none"; derived?: string[] }>;
+  fetchPrices?: (chainId: number) => Promise<{ prices: Record<string, number>; source: "gateway" | "none"; derived?: string[]; dataAt?: number }>;
   now?: () => number;
 };
 
@@ -73,7 +81,7 @@ type Cached<T> = { at: number; value: T };
 export function makePrices(deps: PricesDeps) {
   const fetchPrices = deps.fetchPrices ?? fetchGatewayTokenPricesStrict;
   const now = deps.now ?? Date.now;
-  const priceCache = new Map<number, Cached<{ prices: Record<string, number>; source: "gateway" | "none"; derived: string[] }>>();
+  const priceCache = new Map<number, Cached<{ prices: Record<string, number>; source: "gateway" | "none"; derived: string[]; dataAt?: number }>>();
   const gasCache = new Map<number, Cached<bigint>>();
 
   async function priceMap(chainId: number) {
@@ -85,7 +93,7 @@ export function makePrices(deps: PricesDeps) {
       for (const [k, v] of Object.entries(fresh.prices)) prices[k.toLowerCase()] = v;
       const weth = WETH_BY_CHAIN[chainId]?.toLowerCase();
       if (weth && prices[weth] !== undefined) prices[zeroAddress] = prices[weth];
-      const entry = { at: now(), value: { prices, source: fresh.source, derived: (fresh.derived ?? []).map((a) => a.toLowerCase()) } };
+      const entry = { at: now(), value: { prices, source: fresh.source, derived: (fresh.derived ?? []).map((a) => a.toLowerCase()), dataAt: fresh.dataAt } };
       priceCache.set(chainId, entry);
       return { ...entry, stale: false };
     } catch (e) {
@@ -127,6 +135,7 @@ export function makePrices(deps: PricesDeps) {
       }
     }
     const nativeUsd = all[zeroAddress];
+    const dataAt = "value" in p && p.value ? p.value.dataAt : undefined;
     const derived = ("value" in p && p.value ? p.value.derived : []).filter((a) => prices[a] !== undefined);
     const out: PricesAnswer = {
       chainId,
@@ -136,6 +145,8 @@ export function makePrices(deps: PricesDeps) {
       ...(unpriced?.length ? { unpriced } : {}),
       ...(derived.length ? { derived } : {}),
       ...(nativeUsd !== undefined ? { native: { usd: nativeUsd } } : {}),
+      // Judged at answer time, not fetch time: a cached copy ages too (task_219).
+      ...(dataAt !== undefined ? { gatewayDataAt: new Date(dataAt).toISOString(), gatewayStale: gatewayStale(dataAt, now()) } : {}),
     };
     if ("value" in g && g.value !== undefined) {
       const wei = Number(g.value);
