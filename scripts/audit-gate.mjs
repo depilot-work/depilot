@@ -20,6 +20,7 @@ import { pathToFileURL } from "node:url";
 
 const WAGMI2 = "миграция wagmi 2 → 3, hygiene.md п.7";
 const ZOD3 = "GHSA-mrhx-c7xc-m3w5";
+const DECODE_URI = "GHSA-qr28-fpjm-wq7f";
 const AXIOS = ["GHSA-3pq3-5fj3-cg6v", "GHSA-542g-h47m-68v8", "GHSA-gcfj-64vw-6mp9", "GHSA-m8m8-qj5v-23w3", "GHSA-mghh-pgcx-3jjj", "GHSA-x97p-jq2g-jp4f"];
 
 /**
@@ -47,7 +48,14 @@ export const ACCEPTED = [
     "@reown/appkit-wallet",
     "@wagmi/connectors",
     "@walletconnect/ethereum-provider",
-  ].map((name) => ({ dir: ".", name, advisories: [ZOD3], reason: "уязвим только через zod 3 стека wagmi 2", clearedBy: WAGMI2 })),
+  ].map((name) => ({ dir: ".", name, advisories: [ZOD3, DECODE_URI], reason: "уязвим только через zod 3 / query-string стека wagmi 2", clearedBy: WAGMI2 })),
+  // 2026-11-01: GHSA-qr28-fpjm-wq7f — квадратичный разбор percent-кодировки в decode-uri-component
+  // ≤0.5.0. Тянет query-string 7 из @walletconnect/utils (коннектор WalletConnect, разбор wc:-URI в
+  // браузере пользователя — DoS своей же вкладки). Исправление — только 0.5.1, ESM-only, а query-string
+  // 7 — CJS; подменять override'ом под коннектором кошелька не стали. Уходит с wagmi 3 (query-string 9.4.2+).
+  ...["@walletconnect/core", "@walletconnect/sign-client", "@walletconnect/universal-provider", "@walletconnect/utils", "query-string", "decode-uri-component"].map(
+    (name) => ({ dir: ".", name, advisories: [DECODE_URI], reason: "decode-uri-component 0.2 под query-string 7 коннектора WalletConnect (wagmi 2)", clearedBy: WAGMI2 }),
+  ),
 ];
 
 /**
