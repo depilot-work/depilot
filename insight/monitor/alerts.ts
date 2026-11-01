@@ -164,6 +164,19 @@ export function html(e: Pick<Entry, "text" | "links">): string {
  * Split only where Telegram forces it (4096 characters), on line boundaries. The parts are Telegram HTML
  * (send with `parse_mode: "HTML"`); the limit counts the text after parsing, so markup only adds slack.
  */
+/**
+ * Two streams (owner, 2026-11-01): the state of a position — out of range, pool off the oracle, spot
+ * swing, idle balance — is information for the owner of the position, not an incident that needs a
+ * decision, so it does not go to the duty chat (Envelop-WatchDog). Only "the monitor cannot see"
+ * (`rpc`, `read`) and a sequencer down stay there. Positions go to their own chat when one is set.
+ */
+export const POSITION_KINDS: ReadonlySet<Kind> = new Set<Kind>(["range", "oracle", "spot", "idle"]);
+
+/** The part of a step whose entries satisfy `keep`; `next` is shared (the caller rolls back by key). */
+export function pick(s: Step, keep: (e: Pick<Entry, "kind">) => boolean): Step {
+  return { next: s.next, fired: s.fired.filter(keep), reminders: s.reminders.filter(keep), resolved: s.resolved.filter(keep) };
+}
+
 export function render(s: Step, now: number, title = "unisafe · позиции"): string[] {
   const lines: string[] = [];
   if (s.fired.length) {

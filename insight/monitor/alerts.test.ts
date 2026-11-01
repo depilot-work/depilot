@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Address, Hex } from "viem";
 import { getSqrtRatioAtTick } from "@/lib/planner/allocate";
-import { chunk, html, migrateOpen, render, step, type Open } from "./alerts.js";
+import { chunk, html, migrateOpen, pick, POSITION_KINDS, render, step, type Open } from "./alerts.js";
 import { evaluateManager, mergeConditions, observedBy, type CheckConfig, type Condition, type Kind, type ManagerSnap, type TokenInfo } from "./checks.js";
 
 const c = (key: string, dwellSec = 600, text = key): Condition => ({ key, kind: "range", dwellSec, text });
@@ -255,5 +255,18 @@ describe("html (task_175)", () => {
 
   it("renders an entry without links (an older state file) as plain escaped text", () => {
     expect(html({ text: "a < b" })).toBe("a &lt; b");
+  });
+});
+
+describe("streams (2026-11-01: position states are not duty alerts)", () => {
+  it("position kinds and duty kinds split, rendered under their own titles", () => {
+    const mk = (key: string, kind: Kind): Condition => ({ key, kind, dwellSec: 0, text: key });
+    const s = step({}, [mk("o", "oracle"), mk("r", "range"), mk("rpc", "rpc"), mk("seq", "sequencer")], () => true, 0, 3600);
+    const duty = pick(s, (e) => !POSITION_KINDS.has(e.kind));
+    const pos = pick(s, (e) => POSITION_KINDS.has(e.kind));
+    expect(duty.fired.map((e) => e.key).sort()).toEqual(["rpc", "seq"]);
+    expect(pos.fired.map((e) => e.key).sort()).toEqual(["o", "r"]);
+    expect(render(pos, 0, "unisafe · позиции (к сведению)")[0]).toMatch(/^🔴 unisafe · позиции \(к сведению\): 2 новых/);
+    expect(render(duty, 0, "unisafe · монитор")[0]).toBe("🔴 unisafe · монитор: 2 новых\n• rpc\n• seq");
   });
 });

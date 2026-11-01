@@ -4,9 +4,9 @@ import { dirname, join } from "node:path";
 import { CHAIN_BY_ID } from "@config/chains";
 import { makeClients } from "./config.js";
 import { evaluateManager, managerLinks, mergeConditions, observedBy, short, type CheckConfig, type Condition, type Kind } from "./monitor/checks.js";
-import { migrateOpen, render, step, type Open, type Step } from "./monitor/alerts.js";
+import { migrateOpen, pick, POSITION_KINDS, render, step, type Entry, type Open, type Step } from "./monitor/alerts.js";
 import { discover, readChain, type Discovery, type MonitorClient } from "./monitor/collect.js";
-import { telegramSender } from "./monitor/telegram.js";
+import { telegramSender, type Sender } from "./monitor/telegram.js";
 import { counted, firstDelayMs, formatCounter, gate, newCounter, nextDelayMs, pacedFetch, type RpcCounter } from "./monitor/pace.js";
 
 /**
@@ -77,7 +77,21 @@ function saveState(s: State) {
   renameSync(tmp, STATE_FILE);
 }
 
-const send = telegramSender({ token: env.TG_TOKEN, chat: env.TG_CHAT, sendLog: join(dirname(STATE_FILE), "monitor.sendlog"), html: true });
+const sendLog = join(dirname(STATE_FILE), "monitor.sendlog");
+// TG_CHAT is the duty chat (Envelop-WatchDog): only "the monitor is blind" and a sequencer down.
+// Position states go to MONITOR_POSITIONS_TG_CHAT; unset — log only (see POSITION_KINDS).
+const streams: { title: string; send: Sender; keep: (e: Pick<Entry, "kind">) => boolean }[] = [
+  {
+    title: "unisafe · монитор",
+    send: telegramSender({ token: env.TG_TOKEN, chat: env.TG_CHAT, sendLog, html: true }),
+    keep: (e) => !POSITION_KINDS.has(e.kind),
+  },
+  {
+    title: "unisafe · позиции (к сведению)",
+    send: telegramSender({ token: env.TG_TOKEN, chat: env.MONITOR_POSITIONS_TG_CHAT, sendLog, html: true }),
+    keep: (e) => POSITION_KINDS.has(e.kind),
+  },
+];
 // One counter per chain, reset every cycle; the transport's fetch and the client wrapper both write it.
 const counters = new Map<number, RpcCounter>();
 const counterOf = (chainId: number) => {
@@ -175,14 +189,16 @@ async function cycle(state: State): Promise<State> {
  * the next cycle tries again instead of a lost 🔴 being recorded as sent.
  */
 async function deliver(s: Step, prev: Open, now: number): Promise<Open> {
-  const parts = render(s, now);
-  let ok = true;
-  for (const p of parts) ok = (await send(p)) && ok;
-  if (ok) return s.next;
   const next = { ...s.next };
-  for (const f of s.fired) if (next[f.key]) next[f.key] = { ...next[f.key], notifiedAt: undefined, lastNotified: undefined };
-  for (const r of s.reminders) if (next[r.key]) next[r.key] = { ...next[r.key], lastNotified: prev[r.key]?.lastNotified };
-  for (const r of s.resolved) next[r.key] = prev[r.key];
+  for (const st of streams) {
+    const part = pick(s, st.keep);
+    let ok = true;
+    for (const p of render(part, now, st.title)) ok = (await st.send(p)) && ok;
+    if (ok) continue;
+    for (const f of part.fired) if (next[f.key]) next[f.key] = { ...next[f.key], notifiedAt: undefined, lastNotified: undefined };
+    for (const r of part.reminders) if (next[r.key]) next[r.key] = { ...next[r.key], lastNotified: prev[r.key]?.lastNotified };
+    for (const r of part.resolved) next[r.key] = prev[r.key];
+  }
   return next;
 }
 
