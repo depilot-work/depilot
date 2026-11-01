@@ -6,21 +6,25 @@ import { SiteBrand, headerClass } from "@/components/SiteBrand";
 import { AccountMenu } from "@/components/AccountMenu";
 import { NetworkSelector } from "@/components/NetworkSelector";
 import { track } from "@/lib/analytics";
+import { connectTransition } from "@/lib/walletTransition";
 
 export function Header() {
-  const { address, isConnected, connector, chainId } = useAccount();
+  const { address, isConnected, connector, chainId, status } = useAccount();
   const { connect, connectors, isPending } = useConnect();
   const { disconnect } = useDisconnect();
 
   const injected = connectors.find((c) => c.type === "injected") ?? connectors[0];
 
-  // Analytics: emit on the connect/disconnect state transition (no wallet address is sent).
-  const wasConnected = useRef(false);
+  // Analytics: wallet_connect = the user connected a wallet in this tab (connecting → connected), not
+  // wagmi's auto-reconnect on page load (reconnecting → connected). The first render is never a
+  // transition: the ref starts at the current status. No wallet address is sent. See walletTransition.ts.
+  const prevStatus = useRef(status);
   useEffect(() => {
-    if (isConnected && !wasConnected.current) track("wallet_connect", { connector: connector?.type, chain_id: chainId });
-    else if (!isConnected && wasConnected.current) track("wallet_disconnect", { chain_id: chainId });
-    wasConnected.current = isConnected;
-  }, [isConnected, connector, chainId]);
+    const event = connectTransition(prevStatus.current, status);
+    prevStatus.current = status;
+    if (event === "wallet_connect") track("wallet_connect", { connector: connector?.type, chain_id: chainId });
+    else if (event === "wallet_disconnect") track("wallet_disconnect", { chain_id: chainId });
+  }, [status, connector, chainId]);
 
   return (
     <header className={headerClass}>
