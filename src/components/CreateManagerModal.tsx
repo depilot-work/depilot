@@ -39,7 +39,7 @@ import { chainShort } from "@config/chainMeta";
 import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
 import { TxFeedback } from "@/components/ui/TxFeedback";
-import { fmtAprWindow, fmtFeePct, fmtUsd, shortAddr } from "@/lib/format";
+import { fmtAprWindow, fmtDateTime, fmtFeePct, fmtUsd, shortAddr, staleAprHint } from "@/lib/format";
 import { nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import type { Product } from "@/lib/product";
 // Presets are parked: the cards stay visible as a roadmap but select nothing. They used to be a
@@ -364,7 +364,14 @@ export function CreateManagerModal({
                 {/* Keeps its own height whatever the Selected list below holds; capped by the viewport
                     too, so that on a phone Selected and the Review button still fit beside it. */}
                 <div data-testid="available-pools" className="max-h-[min(260px,34dvh)] space-y-1.5 overflow-y-auto">
-                {discovery.stale && !discovery.isLoading && (
+                {discovery.aprStale && !discovery.isLoading ? (
+                  // A frozen gateway snapshot (task_218): the list and TVL stand, the APR is withheld.
+                  <Notice tone="warn">
+                    Uniswap&apos;s pool data has not updated
+                    {discovery.dataAt !== undefined ? ` since ${fmtDateTime(discovery.dataAt / 1000)}` : ""}, so APR is
+                    hidden until it does. TVL is from that snapshot.
+                  </Notice>
+                ) : discovery.stale && !discovery.isLoading && (
                   <Notice tone="warn">
                     Showing the last list we could fetch — Uniswap&apos;s pool data source is
                     temporarily unavailable, so a pool may be missing.
@@ -395,7 +402,13 @@ export function CreateManagerModal({
                         <TokenGlyphStack tokens={[{ address: c.currency0, symbol: c.symbol0 ?? "?" }, { address: c.currency1, symbol: c.symbol1 ?? "?" }]} chainId={chainId} size={22} />
                         <span className="font-display text-[13px] font-semibold">{c.symbol0}/{c.symbol1}</span>
                         <span className="num text-[11px] text-tx3">{fmtFeePct(c.fee)}</span>
-                        <span className="num text-[11px] text-accent">{fmtAprWindow(c.aprPct, c.aprWindowDays)}</span>
+                        {c.aprStale ? (
+                          <span className="num text-[11px] text-tx3" title={staleAprHint(c.dataAt)} data-testid="apr-stale">
+                            {fmtAprWindow(undefined)}
+                          </span>
+                        ) : (
+                          <span className="num text-[11px] text-accent">{fmtAprWindow(c.aprPct, c.aprWindowDays)}</span>
+                        )}
                         {c.tvlUsd != null && (
                           <span className="num ml-auto text-[11px] text-tx3" title="Pool TVL">
                             {fmtUsd(c.tvlUsd)}

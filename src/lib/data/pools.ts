@@ -31,6 +31,11 @@ export type PoolCandidate = {
   // collapsed to a constant, because it is what fmtAprWindow prints and because a source that can
   // only offer a longer window would have to say so rather than mislabel itself.
   aprWindowDays?: number;
+  // The source's data is older than it may be to count as current (task_218 — the gateway snapshot
+  // frozen on Arbitrum since 2026-10-20): `aprPct`/`aprWindowDays` are withheld, not printed as today's.
+  aprStale?: boolean;
+  // When the source's data was true (epoch ms), where the source carries its own clock (the gateway).
+  dataAt?: number;
   // Which discovery source produced this candidate. "gateway" pools have tickSpacing recovered from
   // the poolId (0 if it could not be resolved) and no decimals (resolve on-chain when needed).
   // "onchain" is a known pool confirmed live through StateView (task_195): no TVL, no APR.

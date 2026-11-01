@@ -500,9 +500,20 @@ export async function probeDiscovery(chainId: number, opts: ProbeOptions & { sta
       updatedAt?: number;
       indexedAt?: number;
       carriedFrom?: number;
+      dataAt?: number;
     };
     const count = Array.isArray(body.pools) ? body.pools.length : 0;
     if (count === 0) return { ok: false, detail: `no pools (source ${body.source ?? "?"})` };
+
+    // Возраст ДАННЫХ шлюза, а не нашего снимка (task_218): «snapshot 15m old» двенадцать дней читался
+    // как свежесть, пока ExploreStats по Arbitrum стоял на 10-20. Пробу не краснит — она критична и про
+    // то, есть ли витрина, а витрина есть (APR скрыт, TVL на месте). Красная проба той же причины —
+    // некритичная `prices:<chain>`: тот же снимок, тот же порог.
+    const dataAt = typeof body.dataAt === "number" ? body.dataAt : undefined;
+    const gwAge =
+      dataAt === undefined
+        ? ""
+        : `, gateway data ${((now() - dataAt) / 3_600_000).toFixed(1)} h old${gatewayStale(dataAt, now()) ? ` (${new Date(dataAt).toISOString()}), APR withheld` : ""}`;
 
     // «snapshot 35m old» — возраст НАШЕГО снимка; когда индекс под ним стоит, эта фраза читается
     // как свежесть данных. Возраст самих данных — `indexedAt` (task_121): дописывается, когда он за
@@ -534,9 +545,9 @@ export async function probeDiscovery(chainId: number, opts: ProbeOptions & { sta
     // себе продукт не ломает — пулы отдаются. Поэтому красным он делает пробу, а не весь отчёт: у
     // `aggregate` одна красная критичная проба из нескольких даёт `degraded`, а не `fail`.
     if (ageMin !== null && ageMin * 60_000 > 2 * POOLS_REVALIDATE_SECONDS * 1000) {
-      return { ok: false, detail: `${source}${age}${behind} — stale beyond 2x TTL` };
+      return { ok: false, detail: `${source}${age}${behind}${gwAge} — stale beyond 2x TTL` };
     }
-    return { ok: true, detail: `${source}${age}${behind}` };
+    return { ok: true, detail: `${source}${age}${behind}${gwAge}` };
   });
 }
 

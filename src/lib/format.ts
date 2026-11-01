@@ -108,6 +108,13 @@ export function fmtDate(tsSeconds: number): string {
   return new Date(tsSeconds * 1000).toISOString().slice(0, 10);
 }
 
+// Why an APR cell reads "—" when the source is frozen (task_218): the hint names since when.
+// `dataAtMs` is epoch ms, as `/api/pools` answers it; unknown → no date rather than a wrong one.
+export function staleAprHint(dataAtMs?: number): string {
+  const since = typeof dataAtMs === "number" && Number.isFinite(dataAtMs) ? ` since ${fmtDateTime(dataAtMs / 1000)}` : "";
+  return `Uniswap data has not updated${since} — APR hidden until it does`;
+}
+
 // Unix seconds -> "YYYY-MM-DD HH:MM UTC" (for hover hints).
 export function fmtDateTime(tsSeconds: number): string {
   return `${new Date(tsSeconds * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;

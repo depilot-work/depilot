@@ -6,7 +6,7 @@ import { Stat, Field } from "@/components/ui/DataRow";
 import { unstable_cache } from "next/cache";
 import { SUPPORTED_CHAINS } from "@config/chains";
 import { GATEWAY_CHAINS, POOLS_REVALIDATE_SECONDS } from "@config/discovery";
-import { aprWindowSuffix, fmtDate, fmtUsd, shortAddr } from "@/lib/format";
+import { aprWindowSuffix, fmtDate, fmtUsd, shortAddr, staleAprHint } from "@/lib/format";
 import { feeAprLast24h } from "@/lib/valuation";
 import { type PoolDay, type PoolStats } from "@/lib/data/pools";
 import { discoverPools } from "@/lib/data/discover";
@@ -101,6 +101,7 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
           poolId={poolId}
           facts={view.facts}
           apr={view.apr}
+          aprStaleSince={view.aprStaleSince}
           state={view.state}
           days={view.daysSource === "gateway" ? view.days : undefined}
           historyUnavailable={feeHistoryUnavailableCopy(sourceState)}
@@ -140,6 +141,7 @@ function FactsPoolCard({
   poolId,
   facts,
   apr,
+  aprStaleSince,
   state,
   days,
   historyUnavailable,
@@ -148,6 +150,8 @@ function FactsPoolCard({
   poolId: Hex;
   facts: PoolFacts;
   apr?: PoolApr;
+  /** The gateway snapshot is frozen and its APR withheld (task_218); epoch ms of that snapshot. */
+  aprStaleSince?: number;
   /** Price, tick and liquidity from the chain (task_191); absent when it could not be read. */
   state?: PoolChainState;
   /** The gateway's daily history, newest first; undefined when there is none. */
@@ -193,7 +197,11 @@ function FactsPoolCard({
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="TVL" value={facts.tvlUsd !== undefined ? fmtUsd(facts.tvlUsd) : "—"} />
-        <Stat label="Fee APR" value={apr ? `${apr.pct.toFixed(2)}%${aprWindowSuffix(apr.windowDays)}` : "—"} />
+        <Stat
+          label="Fee APR"
+          value={apr ? `${apr.pct.toFixed(2)}%${aprWindowSuffix(apr.windowDays)}` : "—"}
+          note={!apr && aprStaleSince !== undefined ? staleAprHint(aprStaleSince) : undefined}
+        />
         {facts.volume24hUsd !== undefined && <Stat label="Volume 24h" value={fmtUsd(facts.volume24hUsd)} />}
         {facts.fees24hUsd !== undefined && <Stat label="Fees 24h" value={fmtUsd(facts.fees24hUsd)} />}
       </div>

@@ -61,6 +61,14 @@ export type DiscoveryResult = {
    * route's `updatedAt` is when WE took the snapshot; this is when the DATA was true (task_121).
    */
   indexedAt?: number;
+  /**
+   * The gateway snapshot's own clock (epoch ms), on the ExploreStats source only — the gateway's
+   * counterpart of `indexedAt` (task_218). Arbitrum's snapshot stood at 2026-10-20 09:11Z for days
+   * while `updatedAt` said "15 minutes ago".
+   */
+  dataAt?: number;
+  /** `dataAt` is older than GATEWAY_STALE_MS: every row's APR is withheld (`aprStale`). */
+  aprStale?: boolean;
 };
 
 export const DEFAULT_FIRST = 50;
@@ -126,7 +134,15 @@ export async function discoverPools(
   if (gatewayAvailable) {
     try {
       const pools = await probe("explore", () => fetchGatewayPools(chainId, { first, minTvlUsd, stableOnly }));
-      if (pools.length > 0) return result("gateway", pools);
+      if (pools.length > 0) {
+        // One snapshot, one clock: every row carries the same `dataAt` (gatewayCandidates).
+        const dataAt = pools.reduce<number | undefined>((m, p) => (p.dataAt !== undefined && (m === undefined || p.dataAt > m) ? p.dataAt : m), undefined);
+        return {
+          ...result("gateway", pools),
+          ...(dataAt !== undefined ? { dataAt } : {}),
+          ...(pools.some((p) => p.aprStale) ? { aprStale: true } : {}),
+        };
+      }
     } catch (e) {
       gatewayError = e;
     }

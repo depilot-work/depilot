@@ -8,6 +8,7 @@ import {
 import { stablecoinsFor } from "@config/stablecoins";
 import { feeAprPct, isV4PoolId, looksStable, type PoolCandidate, type PoolDay } from "./pools";
 import { ZERO_HOOKS, resolvePoolKeyParams, verifyPoolKey, yieldToLoop } from "./poolKey";
+import { gatewayDataAt, gatewayStale } from "./gatewayPrices";
 
 export { resolvePoolKeyParams } from "./poolKey";
 
@@ -24,7 +25,16 @@ export { resolvePoolKeyParams } from "./poolKey";
 // matched nothing and discarded ~80% of every chain's pools. We therefore brute-force the fee too —
 // see {@link resolvePoolKeyParams}.
 
-type GwToken = { address: string; symbol?: string; decimals?: number; price?: { value?: number } };
+type GwSeriesEnd = { end?: number | string | null } | null;
+type GwToken = {
+  address: string;
+  symbol?: string;
+  decimals?: number;
+  price?: { value?: number };
+  // The snapshot's own clock (task_198/218): read by gatewayDataAt, not by the pool readers.
+  priceHistoryHour?: GwSeriesEnd;
+  priceHistoryDay?: GwSeriesEnd;
+};
 const NATIVE = "0x0000000000000000000000000000000000000000";
 // The gateway returns native ETH with an EMPTY address; V4 keys native as address(0).
 const addrOf = (t: { address?: string | null }): string =>
@@ -68,8 +78,13 @@ export async function fetchGatewayPoolStats(chainId: number): Promise<GatewayPoo
 export async function gatewayCandidates(
   chainId: number,
   pools: GatewayPoolStat[],
-  opts: { first?: number; minTvlUsd?: number; stableOnly?: boolean; onlyIds?: ReadonlySet<string> } = {},
+  opts: { first?: number; minTvlUsd?: number; stableOnly?: boolean; onlyIds?: ReadonlySet<string>; now?: number } = {},
 ): Promise<PoolCandidate[]> {
+  // How old the snapshot is, once per answer (task_218). ExploreStats froze on Arbitrum on 2026-10-20
+  // and kept answering 200 with the same volumes: an APR from it is a number from that day printed as
+  // today's. TVL stays (the shelf's order and the positions stand on it); the APR is withheld.
+  const dataAt = gatewayDataAt(pools);
+  const aprStale = gatewayStale(dataAt, opts.now ?? Date.now());
   const allow = stablecoinsFor(chainId);
   const allowSet = allow ? new Set(allow.map((a) => a.toLowerCase())) : null;
   const minTvl = opts.minTvlUsd ?? 0;
@@ -115,7 +130,7 @@ export async function gatewayCandidates(
       // Fee APR from 1-day volume: dailyFees = volume1Day * feeRate (fee is feeTier in 1e-6). This
       // uses the gateway's *reported* fee, not the recovered PoolKey fee: where the two differ the
       // reported one is the effective fee actually charged, so it estimates earned fees better.
-      const aprPct = feeAprPct((p.volume1Day?.value ?? 0) * (gatewayFee / 1e6), tvl);
+      const aprPct = aprStale ? undefined : feeAprPct((p.volume1Day?.value ?? 0) * (gatewayFee / 1e6), tvl);
       out.push({
         poolId: p.id as Hex,
         currency0: c0,
@@ -131,6 +146,8 @@ export async function gatewayCandidates(
         aprPct,
         // Only when there is an APR to qualify: feeAprPct returns undefined on zero/absent TVL.
         aprWindowDays: aprPct == null ? undefined : 1,
+        ...(aprStale ? { aprStale: true } : {}),
+        ...(dataAt !== undefined ? { dataAt } : {}),
         source: "gateway",
       });
     } catch {
@@ -171,9 +188,13 @@ export type GatewayPoolFacts = {
   symbol1?: string;
   fee?: number;
   hooks?: string;
+  /** The snapshot is older than GATEWAY_STALE_MS: `aprPct` withheld (task_218). */
+  aprStale?: boolean;
+  /** The snapshot's own clock, epoch ms, when the answer carries one. */
+  dataAt?: number;
 };
 
-export async function fetchGatewayPoolAprs(chainId: number): Promise<Record<string, GatewayPoolFacts>> {
+export async function fetchGatewayPoolAprs(chainId: number, now: number = Date.now()): Promise<Record<string, GatewayPoolFacts>> {
   const url = exploreStatsUrl(chainId);
   if (!url) return {};
 
@@ -181,20 +202,26 @@ export async function fetchGatewayPoolAprs(chainId: number): Promise<Record<stri
   if (!res.ok) throw new Error(`explore gateway ${res.status}`);
   const json = (await res.json()) as { stats?: { poolStats?: GwPool[] } };
 
+  const pools = json.stats?.poolStats ?? [];
+  // The same freshness rule as the shelf (task_218): a frozen snapshot gives TVL, not an APR.
+  const dataAt = gatewayDataAt(pools);
+  const aprStale = gatewayStale(dataAt, now);
   const out: Record<string, GatewayPoolFacts> = {};
-  for (const p of json.stats?.poolStats ?? []) {
+  for (const p of pools) {
     if (p.protocolVersion !== "V4") continue;
     if (!isV4PoolId(p.id)) continue; // bytes32 ⇒ V4; a V2/V3 address must never answer for a poolId
     const tvl = p.totalLiquidity?.value;
     out[p.id.toLowerCase()] = {
       tvlUsd: tvl,
-      aprPct: feeAprPct((p.volume1Day?.value ?? 0) * (Number(p.feeTier ?? 0) / 1e6), tvl),
+      aprPct: aprStale ? undefined : feeAprPct((p.volume1Day?.value ?? 0) * (Number(p.feeTier ?? 0) / 1e6), tvl),
       currency0: p.token0?.address,
       currency1: p.token1?.address,
       symbol0: p.token0?.symbol,
       symbol1: p.token1?.symbol,
       fee: p.feeTier === undefined ? undefined : Number(p.feeTier),
       hooks: p.hook?.address,
+      ...(aprStale ? { aprStale: true } : {}),
+      ...(dataAt !== undefined ? { dataAt } : {}),
     };
   }
   return out;

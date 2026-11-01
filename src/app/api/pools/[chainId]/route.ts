@@ -5,6 +5,7 @@ import { discoverPools, type DiscoveryProbe, type DiscoveryResult } from "@/lib/
 import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 import { logHealthLine } from "@/lib/server/healthLog";
 import { Cushion } from "@/lib/server/cushion";
+import { gatewayStale } from "@/lib/data/gatewayPrices";
 
 // Hourly-cached, server-side stable/stable V4 pool discovery for the create flow. The browser GETs
 // /api/pools/<chainId>; the result is recomputed at most once per hour (Next Data Cache), so the
@@ -126,7 +127,9 @@ export async function GET(req: Request, props: { params: Promise<{ chainId: stri
     const data = await cachedDiscover(chainId, stableOnly);
     lastGood.set(key, data);
     return NextResponse.json(
-      { chainId, ...data },
+      // The gateway's own clock decides `stale` here, as on /api/prices (task_198/218): a frozen
+      // snapshot answers 200 with every pool present, and only `dataAt` says since when.
+      { chainId, ...data, ...(gatewayStale(data.dataAt, Date.now()) ? { stale: true } : {}) },
       {
         // Let the browser/CDN reuse for a few minutes; revalidation happens server-side hourly.
         headers: { "cache-control": "public, max-age=300, stale-while-revalidate=3600" },

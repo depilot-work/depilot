@@ -60,6 +60,11 @@ export type PoolView = {
   facts?: PoolFacts;
   apr?: PoolApr;
   /**
+   * No APR, because the ExploreStats snapshot that would give it is frozen (task_218): epoch ms of
+   * that snapshot. Absent whenever `apr` is present.
+   */
+  aprStaleSince?: number;
+  /**
    * The pool's live state from the chain (StateView, task_191): price, current tick, active liquidity.
    * Absent when the chain cannot be read here or the pool is not initialised.
    */
@@ -159,6 +164,17 @@ export async function loadPoolView(
   }
 
   const apr = await resolvePoolApr(chainId, poolId, pool, deps.loadGatewayAprs, { gatewayPct: gateway?.aprPct });
+  // "—" for a reason the page can name: the map knows the pool but withheld its APR as too old.
+  let aprStaleSince: number | undefined;
+  if (!apr) {
+    try {
+      const g = (await deps.loadGatewayAprs(chainId))[wanted];
+      // `aprStale` is only ever set from a known clock (gatewayStale), so `dataAt` is there with it.
+      if (g?.aprStale && g.dataAt !== undefined) aprStaleSince = g.dataAt;
+    } catch {
+      // No map, no reason to give: the plain "—" stands.
+    }
+  }
 
   // 3. Facts. The gateway record when there is one — it is the pool. Otherwise, with no reserve record
   //    either, two narrower sources, and the order between them matters: the discovery list is richer
@@ -238,6 +254,7 @@ export async function loadPoolView(
     ...(state ? { state } : {}),
     ...(stateError !== undefined ? { stateError } : {}),
     ...(apr ? { apr } : {}),
+    ...(aprStaleSince !== undefined ? { aprStaleSince } : {}),
     ...(days !== undefined ? { days, daysSource } : {}),
     ...(gatewayError !== undefined ? { gatewayError } : {}),
     ...(poolError !== undefined ? { poolError } : {}),
