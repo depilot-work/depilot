@@ -38,6 +38,25 @@ export function gatewayDataAt(pools: readonly { token0?: GwToken | null; token1?
 /** The data is known to be older than the threshold. Unknown age is not stale (other answer shapes). */
 export const gatewayStale = (dataAt: number | undefined, now: number) => dataAt !== undefined && now - dataAt > GATEWAY_STALE_MS;
 
+type AprRow = { aprPct?: number; aprWindowDays?: number; aprStale?: boolean };
+
+/**
+ * Withhold the APR of an answer whose snapshot is stale at `now` (task_221). Discovery already does
+ * this (gatewayCandidates), but /api/pools caches its answer for POOLS_REVALIDATE_SECONDS: a snapshot
+ * that crossed GATEWAY_STALE_MS inside that hour kept printing its APR under a `stale` banner. The
+ * route re-decides on the request's clock, in discovery's shape: each row loses `aprPct` and
+ * `aprWindowDays` and gains `aprStale: true`, and so does the answer. A fresh answer, or one with no
+ * clock of its own (`dataAt` absent — on-chain, subgraph), comes back unchanged.
+ */
+export function withholdStaleApr<R extends AprRow, T extends { dataAt?: number; pools: R[]; aprStale?: boolean }>(data: T, now: number): T {
+  if (!gatewayStale(data.dataAt, now)) return data;
+  const pools = data.pools.map((p) => {
+    const { aprPct: _apr, aprWindowDays: _window, ...rest } = p;
+    return { ...rest, aprStale: true } as R;
+  });
+  return { ...data, pools, aprStale: true };
+}
+
 export async function fetchGatewayTokenPrices(chainId: number): Promise<Record<string, number>> {
   return (await gatewayPriceMap(chainId)).prices;
 }
