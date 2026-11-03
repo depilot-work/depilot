@@ -1,127 +1,97 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Address } from "viem";
-import { fetchGatewayPool, fetchGatewayPoolAprs, fetchGatewayStablePools, fetchTopV4Pools, resolvePoolKeyParams } from "./exploreGateway";
+import { fetchGatewayPool, fetchGatewayPoolAprs, fetchGatewayPools, fetchGatewayStablePools, resolvePoolKeyParams } from "./exploreGateway";
 
-// Real Unichain USDC/USDT0 V4 pool — used to verify tickSpacing is recovered from the poolId.
+// The Uniswap data API (data.v2 ListPools, task_222). Rows are shaped like the live answer of
+// 2026-11-03: full enum names, tokens with checksummed addresses (native = address(0)), the pool's own
+// feeTier/tickSpacing/hookAddress, `stats.apr` in percent, no prices and no data clock.
+
+// Real Unichain USDC/USDT0 V4 pool: (USDC, USDT0, 100, 1, hooks=0) hashes to this id.
 const USDC = "0x078D782b760474a361dDA0AF3839290b0EF57AD6";
 const USDT0 = "0x9151434b16b9763660705744891fA906F660EcC5";
 const USDC_USDT0_ID = "0x77ea9d2be50eb3e82b62db928a1bcc573064dd2a14f5026847e755518c8659c9";
+const ZERO = "0x0000000000000000000000000000000000000000";
 
-function gwToken(address: string, symbol: string, price = 1.0) {
-  return { address, symbol, price: { value: price } };
-}
-
-const FIXTURE = {
-  stats: {
-    poolStats: [
-      {
-        id: USDC_USDT0_ID,
-        protocolVersion: "V4",
-        feeTier: 100,
-        hook: { address: "" }, // hookless
-        totalLiquidity: { value: 600_000 },
-        token0: gwToken(USDC, "USDC"),
-        token1: gwToken(USDT0, "USDT0"),
-      },
-      {
-        id: "0x" + "11".repeat(32),
-        protocolVersion: "V4",
-        feeTier: 500,
-        hook: { address: "0x1234000000000000000000000000000000000000" }, // hooked → excluded
-        totalLiquidity: { value: 9_000_000 },
-        token0: gwToken(USDC, "USDC"),
-        token1: gwToken(USDT0, "USDT0"),
-      },
-      {
-        id: "0x" + "22".repeat(32),
-        protocolVersion: "V4",
-        feeTier: 3000,
-        hook: { address: "" },
-        totalLiquidity: { value: 5_000_000 },
-        token0: gwToken("0x4200000000000000000000000000000000000006", "WETH", 3000), // non-stable → excluded
-        token1: gwToken(USDC, "USDC"),
-      },
-      {
-        id: "0x" + "33".repeat(32),
-        protocolVersion: "V3", // not V4 → excluded
-        feeTier: 100,
-        hook: { address: "" },
-        totalLiquidity: { value: 8_000_000 },
-        token0: gwToken(USDC, "USDC"),
-        token1: gwToken(USDT0, "USDT0"),
-      },
-      {
-        id: "0x" + "44".repeat(32),
-        protocolVersion: "V4",
-        feeTier: 100,
-        hook: { address: "" },
-        totalLiquidity: { value: 100 }, // below minTvl → excluded
-        token0: gwToken(USDC, "USDC"),
-        token1: gwToken(USDT0, "USDT0"),
-      },
-      {
-        // Hookless, stable/stable, plenty of TVL — but the poolId matches no tickSpacing in range, so
-        // resolveTickSpacing returns 0. Shipping it would hand the create flow a pool whose default
-        // range computes to NaN. Must be dropped here, exactly as fetchTopV4Pools already does.
-        id: "0x" + "55".repeat(32),
-        protocolVersion: "V4",
-        feeTier: 100,
-        hook: { address: "" },
-        totalLiquidity: { value: 7_000_000 },
-        token0: gwToken(USDC, "USDC"),
-        token1: gwToken(USDT0, "USDT0"),
-      },
-    ],
-  },
+type Row = {
+  pool: Record<string, unknown> & { poolId: string };
+  stats?: Record<string, number>;
 };
+const tok = (address: string, symbol: string, decimals = 6) => ({ chainId: 130, address, symbol, decimals, name: symbol, type: "TOKEN_TYPE_ERC20" });
+const row = (poolId: string, over: Partial<Row["pool"]> = {}, stats: Record<string, number> = { tvl: 600_000 }): Row => ({
+  pool: { chainId: 130, poolId, token0: tok(USDC, "USDC"), token1: tok(USDT0, "USDT0"), protocolVersion: "PROTOCOL_VERSION_V4", tickSpacing: 1, feeTier: 100, effectiveFee: 100, hookAddress: ZERO, ...over },
+  stats,
+});
+const page = (rows: Row[], nextPageToken?: string) => ({ pools: rows, ...(nextPageToken ? { page: { nextPageToken } } : { page: {} }) });
+const answer = (body: unknown, status = 200) => vi.fn(async () => new Response(JSON.stringify(body), { status }));
+const bodies = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls.map((c) => JSON.parse(String((c as unknown as [string, RequestInit])[1].body)));
+
+const LIST = page([
+  row(USDC_USDT0_ID),
+  row("0x" + "11".repeat(32), { hookAddress: "0x1234000000000000000000000000000000000000" }, { tvl: 9_000_000 }), // hooked → excluded
+  row("0x" + "22".repeat(32), { token0: tok("0x4200000000000000000000000000000000000006", "WETH", 18), feeTier: 3000, tickSpacing: 60 }, { tvl: 5_000_000 }), // non-stable
+  row("0x" + "33".repeat(20), {}, { tvl: 8_000_000 }), // a 20-byte id is not a V4 pool
+  row("0x" + "44".repeat(32), {}, { tvl: 100 }), // below minTvl
+  // Hookless, stable/stable, plenty of TVL — but nothing reproduces the poolId. Shipping it would hand
+  // the create flow a pool whose key is a guess.
+  row("0x" + "55".repeat(32), {}, { tvl: 7_000_000 }),
+  row("0x" + "66".repeat(32), { protocolVersion: "PROTOCOL_VERSION_V3" }, { tvl: 7_000_000 }), // a V3 row that slipped the filter
+]);
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("fetchGatewayStablePools", () => {
-  it("keeps only hookless stable/stable V4 pools and recovers tickSpacing from the poolId", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(FIXTURE), { status: 200 })));
+  it("keeps only hookless stable/stable V4 pools whose reported key reproduces the poolId", async () => {
+    vi.stubGlobal("fetch", answer(LIST));
 
     const pools = await fetchGatewayStablePools(130, { minTvlUsd: 1_000 });
 
-    // Only the resolvable pool survives — never a candidate with tickSpacing 0.
     expect(pools).toHaveLength(1);
-    expect(pools.every((x) => Number.isInteger(x.tickSpacing) && x.tickSpacing > 0)).toBe(true);
     const p = pools[0];
     expect(p.poolId).toBe(USDC_USDT0_ID);
     expect(p.source).toBe("gateway");
-    expect(p.hooks).toBe("0x0000000000000000000000000000000000000000");
+    expect(p.hooks).toBe(ZERO);
     expect(p.fee).toBe(100);
-    expect(p.tickSpacing).toBe(1); // recovered by matching the poolId
-    // currency0 < currency1 (USDC < USDT0), symbols aligned to the sorted order
+    expect(p.tickSpacing).toBe(1);
     expect(BigInt(p.currency0) < BigInt(p.currency1)).toBe(true);
     expect([p.symbol0, p.symbol1].sort()).toEqual(["USDC", "USDT0"]);
-    // ExploreStats only carries a 1-day volume, so any APR it yields is a single-day figure.
+  });
+
+  it("asks ListPools for hookless V4 by their full enum names, TVL-ordered", async () => {
+    const fn = answer(LIST);
+    vi.stubGlobal("fetch", fn);
+    await fetchGatewayStablePools(130);
+    const [url, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://entry-gateway.backend-prod.api.uniswap.org/data.v2.DataApiService/ListPools");
+    expect(init.headers).toEqual({ "content-type": "application/json", "connect-protocol-version": "1" });
+    expect(bodies(fn)[0]).toEqual({
+      chainIds: [130],
+      sort: { orderBy: "POOLS_ORDER_BY_TVL" },
+      filter: { protocolVersions: ["PROTOCOL_VERSION_V4"], hooks: ZERO },
+      page: { pageSize: 100 },
+    });
+  });
+
+  it("takes the service's APR (percent) as the 24h fee APR", async () => {
+    vi.stubGlobal("fetch", answer(page([row(USDC_USDT0_ID, {}, { tvl: 1_000_000, volume1d: 10_000_000, apr: 30.4 })])));
+    const [p] = await fetchGatewayStablePools(130, { minTvlUsd: 1_000 });
+    expect(p.aprPct).toBe(30.4);
     expect(p.aprWindowDays).toBe(1);
   });
 
-  it("labels the APR window as 24h when a volume produces a non-zero APR", async () => {
-    const fixture = {
-      stats: {
-        poolStats: [
-          {
-            id: USDC_USDT0_ID,
-            protocolVersion: "V4",
-            feeTier: 100,
-            hook: { address: "" },
-            totalLiquidity: { value: 1_000_000 },
-            volume1Day: { value: 10_000_000 },
-            token0: gwToken(USDC, "USDC"),
-            token1: gwToken(USDT0, "USDT0"),
-          },
-        ],
-      },
-    };
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(fixture), { status: 200 })));
-
+  it("falls back to volume × charged fee over TVL when the service gives no APR", async () => {
+    vi.stubGlobal("fetch", answer(page([row(USDC_USDT0_ID, {}, { tvl: 1_000_000, volume1d: 10_000_000 })])));
     const [p] = await fetchGatewayStablePools(130, { minTvlUsd: 1_000 });
     // dailyFees = 10e6 * 100/1e6 = 1000; 1000 / 1e6 * 365 * 100 = 36.5%
     expect(p.aprPct).toBeCloseTo(36.5, 6);
-    expect(p.aprWindowDays).toBe(1);
+  });
+
+  it("stamps every row with the time the answer arrived", async () => {
+    vi.stubGlobal("fetch", answer(LIST));
+    const before = Date.now();
+    const [p] = await fetchGatewayStablePools(130);
+    expect(p.dataAt).toBeGreaterThanOrEqual(before);
+    expect(p.dataAt).toBeLessThanOrEqual(Date.now());
+    expect(p.aprStale).toBeUndefined();
   });
 
   it("returns [] for a chain the gateway does not serve", async () => {
@@ -129,77 +99,36 @@ describe("fetchGatewayStablePools", () => {
     expect(await fetchGatewayStablePools(1301)).toEqual([]);
     expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock?.calls?.length ?? 0).toBe(0);
   });
-});
 
-// topV4Pools ids are base64 "V4Pool:<CHAIN>_0x<poolId>". Encode fixtures the same way the gateway does.
-const v4NodeId = (poolId: string) => btoa(`V4Pool:UNICHAIN_${poolId}`);
-const gqlToken = (address: string, symbol: string, decimals = 6) => ({ address, symbol, decimals });
-
-const TOP_V4_FIXTURE = {
-  data: {
-    topV4Pools: [
-      {
-        // real hookless USDC/USDT0 pool → tickSpacing recovered to 1 from the poolId
-        id: v4NodeId(USDC_USDT0_ID),
-        feeTier: 100,
-        totalLiquidity: { value: 600_000 },
-        token0: gqlToken(USDC, "USDC"),
-        token1: gqlToken(USDT0, "USDT0"),
-      },
-      {
-        // hooked/exotic: poolId never matches keccak(key, hooks=0) → tickSpacing 0 → skipped
-        id: v4NodeId("0x" + "11".repeat(32)),
-        feeTier: 500,
-        totalLiquidity: { value: 9_000_000 },
-        token0: gqlToken(USDC, "USDC"),
-        token1: gqlToken(USDT0, "USDT0"),
-      },
-      {
-        // below minTvl → excluded
-        id: v4NodeId("0x" + "44".repeat(32)),
-        feeTier: 100,
-        totalLiquidity: { value: 100 },
-        token0: gqlToken(USDC, "USDC"),
-        token1: gqlToken(USDT0, "USDT0"),
-      },
-    ],
-  },
-};
-
-describe("fetchTopV4Pools", () => {
-  it("decodes the poolId, recovers tickSpacing, and keeps only hookless stable pools", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify(TOP_V4_FIXTURE), { status: 200 })),
-    );
-
-    const pools = await fetchTopV4Pools(130, { minTvlUsd: 1_000, stableOnly: true });
-
-    expect(pools).toHaveLength(1);
-    const p = pools[0];
-    expect(p.poolId).toBe(USDC_USDT0_ID); // base64 node id decoded to bytes32
-    expect(p.source).toBe("gateway");
-    expect(p.hooks).toBe("0x0000000000000000000000000000000000000000");
-    expect(p.fee).toBe(100);
-    expect(p.tickSpacing).toBe(1); // recovered by matching the poolId
-    expect(p.aprPct).toBeUndefined(); // topV4Pools carries no volume
-    expect(p.aprWindowDays).toBeUndefined(); // …so there is no window to label either
-    expect(BigInt(p.currency0) < BigInt(p.currency1)).toBe(true);
-  });
-
-  it("returns [] for a chain with no gateway Chain enum, without fetching", async () => {
-    vi.stubGlobal("fetch", vi.fn());
-    expect(await fetchTopV4Pools(1301)).toEqual([]);
-    expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock?.calls?.length ?? 0).toBe(0);
-  });
-
-  it("never throws — returns [] on an upstream error", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 502 })));
-    expect(await fetchTopV4Pools(8453)).toEqual([]);
+  it("throws the service's status — a retired API reads as 410, not as 'no pools'", async () => {
+    vi.stubGlobal("fetch", answer({ code: "GONE" }, 410));
+    await expect(fetchGatewayStablePools(130)).rejects.toThrow("uniswap data api 410");
   });
 });
 
-// Real ExploreStats rows captured 2026-07-28. `gatewayFee` is what the endpoint reported; the
+describe("fetchGatewayPools paging", () => {
+  it("follows nextPageToken and stops when the service has no more", async () => {
+    const fn = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(page([row("0x" + "55".repeat(32))], "tok-2")), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(page([row(USDC_USDT0_ID)])), { status: 200 }));
+    vi.stubGlobal("fetch", fn);
+    const pools = await fetchGatewayPools(130, { stableOnly: false });
+    expect(pools.map((p) => p.poolId)).toEqual([USDC_USDT0_ID]);
+    expect(bodies(fn).map((b) => b.page)).toEqual([{ pageSize: 100 }, { pageSize: 100, pageToken: "tok-2" }]);
+  });
+
+  it("fails the whole answer when a later page fails — half a list would drop pools silently", async () => {
+    const fn = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(page([row(USDC_USDT0_ID)], "tok-2")), { status: 200 }))
+      .mockResolvedValueOnce(new Response("{}", { status: 503 }));
+    vi.stubGlobal("fetch", fn);
+    await expect(fetchGatewayPools(130, { stableOnly: false })).rejects.toThrow("uniswap data api 503");
+  });
+});
+
+// Real ExploreStats rows captured 2026-07-28 (the brute-force recovery is still the fallback, task_222). `gatewayFee` is what the endpoint reported; the
 // expectation is the PoolKey that actually hashes to the poolId. On Ethereum/Arbitrum/Base the two
 // diverge — the gateway reports an *effective* fee — which is what used to drop ~80% of the pools
 // on those chains, leaving Arbitrum Stable and Base Stable empty in the create wizard.
@@ -315,77 +244,53 @@ describe("resolvePoolKeyParams", () => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// fetchGatewayPoolAprs — the by-poolId lookup behind the position card's APR on chains with no
-// healthy V4 analytics subgraph (task_056). It is the discovery reader with every discovery filter
-// removed, and each of those removals is a behaviour worth pinning: a manager's pool has to be
-// findable here whatever it trades and however small it is.
+// fetchGatewayPoolAprs — the by-poolId lookup behind the position card's APR (task_056). The
+// discovery reader with every discovery filter removed: a manager's pool has to be findable here
+// whatever it trades and however small it is.
 // ---------------------------------------------------------------------------------------------
 
 describe("fetchGatewayPoolAprs", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  const ETH_USDC_ARB = "0x864abca0a6202dba775b9d60ac017c5b1b6b8b0b8b0b8b0b8b0b8b0b8b0b8b0b";
+  const ETH_USDC_ARB = "0x864abca0a6202dba5b8868772308da953ff125b0f95015adbf89aaf579e903a8";
   const TINY_ID = "0x" + "22".repeat(32);
+  const HOOKED_ID = "0x" + "77".repeat(32);
+  const aprList = page([
+    row(ETH_USDC_ARB.toUpperCase().replace("0X", "0x"), { token0: tok(ZERO, "ETH", 18), feeTier: 500, tickSpacing: 10, effectiveFee: 625 }, { tvl: 4_000_000, volume1d: 200_000_000, apr: 22.7 }),
+    // Dust and non-stable — still answers, the caller already holds a position in it.
+    row(TINY_ID, { token0: tok("0x00000000000000000000000000000000000000aa", "FOO", 18), feeTier: 3000 }, { tvl: 40, volume1d: 4 }),
+    row(HOOKED_ID, { hookAddress: "0x1234000000000000000000000000000000000000" }, { tvl: 1_000, apr: 5 }),
+    row("0x1111111111111111111111111111111111111111", {}, { tvl: 9_000_000 }), // 20-byte id: never answers for a poolId
+  ]);
 
-  const aprFixture = {
-    stats: {
-      poolStats: [
-        {
-          id: ETH_USDC_ARB,
-          protocolVersion: "V4",
-          feeTier: 500,
-          hook: { address: "" },
-          totalLiquidity: { value: 4_000_000 },
-          volume1Day: { value: 200_000_000 },
-          token0: gwToken("0x0000000000000000000000000000000000000000", "ETH", 3000),
-          token1: gwToken(USDC, "USDC"),
-        },
-        {
-          // Dust, non-stable, and far below any discovery cutoff — still has to answer, because the
-          // caller already holds a position in it and is asking about that specific pool.
-          id: TINY_ID,
-          protocolVersion: "V4",
-          feeTier: 3000,
-          hook: { address: "" },
-          totalLiquidity: { value: 40 },
-          volume1Day: { value: 4 },
-          token0: gwToken("0x00000000000000000000000000000000000000aa", "FOO", 7),
-          token1: gwToken(USDC, "USDC"),
-        },
-        {
-          // V3 rows share the response and are keyed by a 20-byte address; they must never answer
-          // for a bytes32 poolId.
-          id: "0x1111111111111111111111111111111111111111",
-          protocolVersion: "V3",
-          feeTier: 500,
-          totalLiquidity: { value: 9_000_000 },
-          volume1Day: { value: 9_000_000 },
-          token0: gwToken(USDC, "USDC"),
-          token1: gwToken(USDT0, "USDT0"),
-        },
-      ],
-    },
-  };
+  it("keys V4 pools by lowercase poolId with the service's APR and TVL", async () => {
+    vi.stubGlobal("fetch", answer(aprList));
+    const map = await fetchGatewayPoolAprs(42161, 1_000);
+    expect(map[ETH_USDC_ARB]).toEqual({
+      tvlUsd: 4_000_000,
+      aprPct: 22.7,
+      currency0: ZERO,
+      currency1: USDT0,
+      symbol0: "ETH",
+      symbol1: "USDT0",
+      fee: 500,
+      hooks: undefined,
+      dataAt: 1_000,
+    });
+  });
 
-  it("keys V4 pools by lowercase poolId and computes the same APR as discovery", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(aprFixture), { status: 200 })));
-
+  it("keeps pools every discovery filter would have dropped — dust, non-stable, hooked", async () => {
+    vi.stubGlobal("fetch", answer(aprList));
     const map = await fetchGatewayPoolAprs(42161);
-    // dailyFees = 200e6 * 500/1e6 = 100_000; 100_000 / 4e6 * 365 * 100 = 912.5%
-    expect(map[ETH_USDC_ARB.toLowerCase()]?.aprPct).toBeCloseTo(912.5, 6);
-    expect(map[ETH_USDC_ARB.toLowerCase()]?.tvlUsd).toBe(4_000_000);
+    expect(map).toHaveProperty(TINY_ID);
+    expect(map[HOOKED_ID]?.hooks).toBe("0x1234000000000000000000000000000000000000");
+    // The hooked rows are wanted here: the ask carries no hooks filter.
+    expect(bodies(globalThis.fetch as ReturnType<typeof vi.fn>)[0].filter).toEqual({ protocolVersions: ["PROTOCOL_VERSION_V4"] });
   });
 
-  it("keeps pools every discovery filter would have dropped — dust, non-stable, unranked", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(aprFixture), { status: 200 })));
-    expect(await fetchGatewayPoolAprs(42161)).toHaveProperty(TINY_ID.toLowerCase());
-  });
-
-  it("never answers for a non-V4 pool", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(aprFixture), { status: 200 })));
+  it("never answers for a non-V4 id", async () => {
+    vi.stubGlobal("fetch", answer(aprList));
     const map = await fetchGatewayPoolAprs(42161);
     expect(map["0x1111111111111111111111111111111111111111"]).toBeUndefined();
-    expect(Object.keys(map)).toHaveLength(2);
+    expect(Object.keys(map)).toHaveLength(3);
   });
 
   it("returns {} without a request for a chain the gateway does not serve", async () => {
@@ -395,72 +300,59 @@ describe("fetchGatewayPoolAprs", () => {
   });
 
   it("throws on an upstream error rather than reporting no APR anywhere", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 503 })));
-    await expect(fetchGatewayPoolAprs(42161)).rejects.toThrow(/explore gateway 503/);
+    vi.stubGlobal("fetch", answer("nope", 503));
+    await expect(fetchGatewayPoolAprs(42161)).rejects.toThrow(/uniswap data api 503/);
   });
 });
 
-// task_189: the per-pool record that made the gateway the primary source for the pool page and the
-// fee bars. Shape recorded from the live gateway (Arbitrum ETH/USDC 500, 2026-10-22).
+// task_189 → task_222: the per-pool record behind the pool page. data.v2 has no daily series, token
+// balances, tx count or creation time — those come back empty and the page leaves their fields out.
 describe("fetchGatewayPool", () => {
   const ETH_USDC_ID = "0x864abca0a6202dba5b8868772308da953ff125b0f95015adbf89aaf579e903a8";
   const ARB_USDC = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831";
-  const DAY = 86_400;
-  const T = 1_792_627_200; // 2026-10-22 00:00Z
-  const record = (over: Record<string, unknown> = {}) => ({
-    data: {
-      v4Pool: {
-        poolId: ETH_USDC_ID,
-        feeTier: 625,
-        tickSpacing: 10,
-        createdAtTimestamp: 1_738_198_556,
-        txCount: 5_169_365,
-        totalLiquidity: { value: 6_969_894.74 },
-        volume24h: { value: 2_461_551.22 },
-        hook: null,
-        token0: { address: null, symbol: "ETH", decimals: 18 },
-        token1: { address: ARB_USDC, symbol: "USDC", decimals: 6 },
-        token0Supply: 1256.96,
-        token1Supply: 3_919_604.89,
-        historicalVolume: Array.from({ length: 30 }, (_, i) => ({ timestamp: T - (29 - i) * DAY, value: 1_000_000 + i })),
-        ...over,
-      },
-    },
-  });
+  const record = (over: Partial<Row["pool"]> = {}) =>
+    page([
+      row(ETH_USDC_ID, { chainId: 42161, token0: tok(ZERO, "ETH", 18), token1: tok(ARB_USDC, "USDC"), feeTier: 500, tickSpacing: 10, effectiveFee: 625, ...over }, { tvl: 6_969_894.74, volume1d: 2_461_551.22, apr: 23.08 }),
+    ]);
   const stub = (body: unknown, status = 200) => {
-    const fn = vi.fn(async () => new Response(JSON.stringify(body), { status }));
+    const fn = answer(body, status);
     vi.stubGlobal("fetch", fn);
     return fn;
   };
 
-  it("reads the pool, verifies the PoolKey fee behind the effective one, and keeps 14 days newest first", async () => {
+  it("finds the pool by poolId and verifies its reported key", async () => {
     const fn = stub(record());
     const p = await fetchGatewayPool(42161, ETH_USDC_ID.toUpperCase().replace("0X", "0x"));
-    expect(p).toMatchObject({
+    expect(p).toEqual({
       poolId: ETH_USDC_ID,
-      currency0: "0x0000000000000000000000000000000000000000",
+      currency0: ZERO,
+      currency1: ARB_USDC,
       symbol0: "ETH",
+      symbol1: "USDC",
       decimals0: 18,
-      feeTier: 625,
-      fee: 500, // 625 is the effective fee; the poolId reproduces 500/10
+      decimals1: 6,
+      feeTier: 625, // what a swap pays
+      fee: 500, // the PoolKey fee, verified against the poolId
       tickSpacing: 10,
-      hooks: "0x0000000000000000000000000000000000000000",
-      txCount: 5_169_365,
-      createdAt: 1_738_198_556,
-      tvlToken0: 1256.96,
+      hooks: ZERO,
+      tvlUsd: 6_969_894.74,
+      volume24hUsd: 2_461_551.22,
+      aprPct: 23.08,
+      days: [],
+      dataAt: expect.any(Number), // when the answer arrived — the read side judges it (withholdStaleFacts)
     });
-    expect(p!.aprPct).toBeCloseTo(((2_461_551.22 * 0.000625) / 6_969_894.74) * 365 * 100, 9);
-    expect(p!.days).toHaveLength(14);
-    expect(p!.days[0]).toEqual({ date: T, volumeUsd: 1_000_029, feesUsd: 1_000_029 * 0.000625 });
-    expect(p!.days[13].date).toBe(T - 13 * DAY);
-    // One POST to the interface GraphQL, the poolId lowercased, with the gateway's headers.
-    const [url, init] = fn.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toContain("/v1/graphql");
-    expect(JSON.parse(String(init.body)).variables).toEqual({ chain: "ARBITRUM", poolId: ETH_USDC_ID });
+    expect(bodies(fn)[0]).toEqual({
+      chainIds: [42161],
+      sort: { orderBy: "POOLS_ORDER_BY_TVL" },
+      filter: { protocolVersions: ["PROTOCOL_VERSION_V4"], searchQuery: ETH_USDC_ID, includeSpam: true },
+      page: { pageSize: 5 },
+    });
   });
 
-  it("answers null for a pool the gateway does not know — a null pool beside a GraphQL error", async () => {
-    stub({ data: { v4Pool: null }, errors: [{ message: "internal server error" }] });
+  it("answers null when the search finds no pool with exactly this id", async () => {
+    stub(page([row("0x" + "99".repeat(32))]));
+    expect(await fetchGatewayPool(42161, ETH_USDC_ID)).toBeNull();
+    stub(page([]));
     expect(await fetchGatewayPool(42161, ETH_USDC_ID)).toBeNull();
   });
 
@@ -473,13 +365,22 @@ describe("fetchGatewayPool", () => {
 
   it("throws on a transport failure — 'did not answer' is not 'not listed'", async () => {
     stub({}, 503);
-    await expect(fetchGatewayPool(42161, ETH_USDC_ID)).rejects.toThrow("explore gateway 503");
+    await expect(fetchGatewayPool(42161, ETH_USDC_ID)).rejects.toThrow("uniswap data api 503");
   });
 
-  it("leaves the fee out when no key reproduces the poolId, rather than print the effective one", async () => {
-    stub(record({ poolId: "0x" + "12".repeat(32) }));
-    const p = await fetchGatewayPool(42161, "0x" + "12".repeat(32));
+  it("leaves the fee out when no key reproduces the poolId, rather than print the reported one", async () => {
+    const id = "0x" + "12".repeat(32);
+    stub(page([row(id, { chainId: 42161, token0: tok(ZERO, "ETH", 18), token1: tok(ARB_USDC, "USDC"), feeTier: 500, tickSpacing: 10 })]));
+    const p = await fetchGatewayPool(42161, id);
     expect(p?.fee).toBeUndefined();
     expect(p?.tickSpacing).toBe(10);
+  });
+
+  it("keeps a hooked pool's hook and verifies nothing it cannot", async () => {
+    const id = "0x" + "13".repeat(32);
+    stub(page([row(id, { hookAddress: "0x1234000000000000000000000000000000000000" })]));
+    const p = await fetchGatewayPool(130, id);
+    expect(p?.hooks).toBe("0x1234000000000000000000000000000000000000");
+    expect(p?.fee).toBeUndefined();
   });
 });

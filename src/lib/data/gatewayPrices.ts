@@ -1,39 +1,21 @@
-import { exploreStatsUrl, EXPLORE_HEADERS } from "@config/discovery";
+import { GATEWAY_CHAINS } from "@config/discovery";
 import { stablecoinsFor } from "@config/stablecoins";
+import { getTokenPrices, listV4Pools } from "./dataApiV2";
 
-// Uniswap-API token USD prices (the PRIMARY pricing source). Reuses the same explore-gateway
-// ExploreStats endpoint the pool discovery uses: every pool carries per-token `price.value` in USD, so
-// one fetch yields a token-address → USD map covering the chain's most liquid tokens. Server-side only
-// (gateway headers stay off the client). Returns {} on an unsupported chain.
-type GwSeriesEnd = { end?: number | string | null } | null;
-type GwToken = { address?: string; price?: { value?: number } | null; priceHistoryHour?: GwSeriesEnd; priceHistoryDay?: GwSeriesEnd };
-type GwPool = { token0: GwToken; token1: GwToken };
+// Uniswap token USD prices (the PRIMARY pricing source), from the data.v2 DataApiService (task_222):
+// the tokens of the chain's top V4 pools plus its stablecoin allowlist, priced by GetTokens. Server-side
+// only. Returns {} on an unsupported chain.
 
 /**
  * How old the gateway's numbers may be before they stop counting as current (task_198). ExploreStats
- * froze on Arbitrum from 2026-10-20 09:11Z: 200, every pool present, the same prices and volumes for
- * days. The hourly price series is refreshed with the snapshot, so its `end` is the data's own clock.
+ * froze on Arbitrum from 2026-10-20 09:11Z (200, the same prices for days) and was retired on
+ * 2026-11-02. data.v2 carries no data clock, so `dataAt` is now the time of the last successful answer:
+ * "stale" means the service has not answered for this long and the cache is serving that answer.
  */
 export const GATEWAY_STALE_MS = 3 * 3_600_000;
 
-/** The newest `priceHistoryHour.end` (else `priceHistoryDay.end`) in the answer, epoch ms; undefined if none. */
-export function gatewayDataAt(pools: readonly { token0?: GwToken | null; token1?: GwToken | null }[]): number | undefined {
-  const endOf = (h: GwSeriesEnd | undefined) => {
-    const v = Number(h?.end);
-    return Number.isFinite(v) && v > 0 ? v * 1000 : undefined;
-  };
-  let hour: number | undefined;
-  let day: number | undefined;
-  for (const p of pools) {
-    for (const t of [p.token0, p.token1]) {
-      const h = endOf(t?.priceHistoryHour);
-      const d = endOf(t?.priceHistoryDay);
-      if (h !== undefined && (hour === undefined || h > hour)) hour = h;
-      if (d !== undefined && (day === undefined || d > day)) day = d;
-    }
-  }
-  return hour ?? day;
-}
+/** How many ListPools pages (100 each) the price map draws its tokens from. */
+export const PRICE_POOL_PAGES = 3;
 
 /** The data is known to be older than the threshold. Unknown age is not stale (other answer shapes). */
 export const gatewayStale = (dataAt: number | undefined, now: number) => dataAt !== undefined && now - dataAt > GATEWAY_STALE_MS;
@@ -63,31 +45,24 @@ export async function fetchGatewayTokenPrices(chainId: number): Promise<Record<s
 
 /**
  * The map plus the tokens in it that were derived rather than priced by the gateway (task_196). The
- * gateway sometimes returns a known stablecoin with `price: null` in every pool it is in (USDS on
- * Ethereum from 2026-10-23): it then vanished from the map, and every position holding it read as
- * "value unknown" — the autopilot held instead of recentering it. A token on the chain's stablecoin
- * allowlist that the gateway did not price takes the price of a gateway-priced stablecoin it is pooled
- * with. Only stable/stable: a volatile token's missing price stays missing (task_078 — a missing
- * price must not read as anything), and a stablecoin paired only with volatile tokens too.
+ * gateway sometimes leaves a known stablecoin unpriced (USDS on Ethereum from 2026-10-23): it then
+ * vanished from the map, and every position holding it read as "value unknown" — the autopilot held
+ * instead of recentering it. A token on the chain's stablecoin allowlist that the gateway did not price
+ * takes the price of a gateway-priced stablecoin it is pooled with. Only stable/stable: a volatile
+ * token's missing price stays missing (task_078 — a missing price must not read as anything), and a
+ * stablecoin paired only with volatile tokens too.
  */
-export async function gatewayPriceMap(chainId: number): Promise<{ prices: Record<string, number>; derived: string[]; dataAt?: number }> {
-  const url = exploreStatsUrl(chainId);
-  if (!url) return { prices: {}, derived: [] };
-  const res = await fetch(url, { headers: EXPLORE_HEADERS });
-  if (!res.ok) throw new Error(`explore gateway ${res.status}`);
-  const json = (await res.json()) as { stats?: { poolStats?: GwPool[] } };
-  const pools = json.stats?.poolStats ?? [];
-
-  const out: Record<string, number> = {};
-  for (const p of pools) {
-    for (const t of [p.token0, p.token1]) {
-      const a = (t?.address || "").toLowerCase();
-      const v = t?.price?.value;
-      if (a && typeof v === "number" && Number.isFinite(v) && v > 0 && !(a in out)) out[a] = v;
-    }
-  }
-
+export async function gatewayPriceMap(
+  chainId: number,
+  now: () => number = Date.now,
+): Promise<{ prices: Record<string, number>; derived: string[]; dataAt?: number }> {
+  if (!GATEWAY_CHAINS.has(chainId)) return { prices: {}, derived: [] };
+  const pools = (await listV4Pools(chainId, { pages: PRICE_POOL_PAGES })).map((r) => r.pool);
   const stables = new Set((stablecoinsFor(chainId) ?? []).map((a) => a.toLowerCase()));
+  const addresses = new Set<string>(stables);
+  for (const p of pools) for (const t of [p.token0, p.token1]) if (t?.address) addresses.add(t.address.toLowerCase());
+  const out = await getTokenPrices(chainId, [...addresses]);
+
   const derived: string[] = [];
   for (const p of pools) {
     const a0 = (p.token0?.address || "").toLowerCase();
@@ -101,8 +76,8 @@ export async function gatewayPriceMap(chainId: number): Promise<{ prices: Record
       derived.push(a);
     }
   }
-  const dataAt = gatewayDataAt(pools);
-  return { prices: out, derived, ...(dataAt !== undefined ? { dataAt } : {}) };
+  // No clock in the answer: the moment it arrived is its "as of" (see GATEWAY_STALE_MS).
+  return { prices: out, derived, dataAt: now() };
 }
 
 /** The gateway answered, and the answer priced nothing. Distinct from "no gateway for this chain". */
@@ -115,7 +90,7 @@ export class EmptyPrices extends Error {
 /**
  * The price map the route is allowed to cache. A chain without a gateway (Unichain Sepolia) has no
  * prices by configuration and `{}` is its honest answer. A gateway chain answering `{}` is a failed
- * fetch wearing a 200 — ExploreStats has been seen returning an empty `poolStats` — and caching it
+ * fetch wearing a 200 — ExploreStats was seen returning an empty `poolStats` — and caching it
  * for an hour valued every volatile token on the chain at nothing (task_078). So that case throws:
  * unstable_cache does not store a rejected promise, the last good map keeps serving, and the next
  * request retries.
@@ -123,7 +98,7 @@ export class EmptyPrices extends Error {
 export async function fetchGatewayTokenPricesStrict(
   chainId: number,
 ): Promise<{ prices: Record<string, number>; source: "gateway" | "none"; derived?: string[]; dataAt?: number }> {
-  if (!exploreStatsUrl(chainId)) return { prices: {}, source: "none" };
+  if (!GATEWAY_CHAINS.has(chainId)) return { prices: {}, source: "none" };
   const { prices, derived, dataAt } = await gatewayPriceMap(chainId);
   if (Object.keys(prices).length === 0) throw new EmptyPrices(chainId);
   // `dataAt` travels with the map so the route and the health probe can tell a frozen upstream from a

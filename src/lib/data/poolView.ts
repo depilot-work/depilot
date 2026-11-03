@@ -1,5 +1,6 @@
 import { resolvePoolApr, type PoolApr } from "@/lib/data/poolApr";
-import type { GatewayPoolDetail, GatewayPoolFacts } from "@/lib/data/exploreGateway";
+import { withholdStaleFacts, type GatewayPoolDetail, type GatewayPoolFacts } from "@/lib/data/exploreGateway";
+import { gatewayStale } from "@/lib/data/gatewayPrices";
 import { PoolStatsRejected, type PoolCandidate, type PoolDay, type PoolStats } from "@/lib/data/pools";
 import { v4SubgraphUrl } from "@config/subgraphs";
 import type { PoolChainState } from "@/lib/data/poolState";
@@ -122,6 +123,10 @@ export async function loadPoolView(
   deps: PoolViewDeps,
 ): Promise<PoolView> {
   const wanted = poolId.toLowerCase();
+  // The gateway's answers are judged on this request's clock (task_222): the cache may hold one from
+  // before the service stopped answering, and its APR must not print as today's.
+  const now = Date.now();
+  const loadGatewayAprs = (c: number) => deps.loadGatewayAprs(c).then((m) => withholdStaleFacts(m, now));
 
   // 0. The chain, started first and awaited last: it answers in parallel with every source below.
   const stateP: Promise<{ state?: PoolChainState; stateError?: string }> = deps.loadPoolState
@@ -163,12 +168,13 @@ export async function loadPoolView(
     }
   }
 
-  const apr = await resolvePoolApr(chainId, poolId, pool, deps.loadGatewayAprs, { gatewayPct: gateway?.aprPct });
+  const gatewayPct = gateway && !gatewayStale(gateway.dataAt, now) ? gateway.aprPct : undefined;
+  const apr = await resolvePoolApr(chainId, poolId, pool, loadGatewayAprs, { gatewayPct });
   // "—" for a reason the page can name: the map knows the pool but withheld its APR as too old.
   let aprStaleSince: number | undefined;
   if (!apr) {
     try {
-      const g = (await deps.loadGatewayAprs(chainId))[wanted];
+      const g = (await loadGatewayAprs(chainId))[wanted];
       // `aprStale` is only ever set from a known clock (gatewayStale), so `dataAt` is there with it.
       if (g?.aprStale && g.dataAt !== undefined) aprStaleSince = g.dataAt;
     } catch {
@@ -178,8 +184,8 @@ export async function loadPoolView(
 
   // 3. Facts. The gateway record when there is one — it is the pool. Otherwise, with no reserve record
   //    either, two narrower sources, and the order between them matters: the discovery list is richer
-  //    (it carries tickSpacing recovered from the poolId) but narrow; the ExploreStats map covers the
-  //    chain's top hundred and carries the pair in the same request.
+  //    (it carries a verified tickSpacing) but narrow — hookless only; the per-chain map covers every
+  //    V4 pool of its pages, hooked too, and carries the pair in the same request.
   let facts: PoolFacts | undefined;
   if (gateway) {
     facts = {
@@ -224,15 +230,15 @@ export async function loadPoolView(
 
     if (!facts) {
       try {
-        const g = (await deps.loadGatewayAprs(chainId))[wanted];
+        const g = (await loadGatewayAprs(chainId))[wanted];
         if (g && (g.symbol0 || g.tvlUsd !== undefined)) {
           facts = {
             currency0: g.currency0,
             currency1: g.currency1,
             symbol0: g.symbol0,
             symbol1: g.symbol1,
-            // `fee` is deliberately NOT taken from here: ExploreStats reports the effective fee, not
-            // the PoolKey's (task_021) — 9 for a USDC/USDT pool would print as "0.0009 %".
+            // `fee` is deliberately NOT taken from here: it is reported, not verified against the
+            // poolId (ExploreStats reported effective fees — 9 for a 5 pool, task_021).
             hooks: g.hooks,
             tvlUsd: g.tvlUsd,
           };
