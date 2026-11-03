@@ -5,7 +5,7 @@ import { canReadPoolState, loadPoolStateRpc } from "@/lib/server/poolStateRpc";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { tokenPricesUsd } from "@/lib/server/tokenPrices";
 import { fetchHooklessPoolsIndexed, MAX_LP_FEE, type PoolCandidate, type TvlRejection } from "./pools";
-import { fetchGatewayPools, fetchTopV4Pools } from "./exploreGateway";
+import { fetchGatewayPools } from "./exploreGateway";
 
 // Single server-side entry point for hookless V4 pool discovery. Since task_189 the Uniswap explore
 // gateway is the PRIMARY source and the V4 subgraph (The Graph) a reserve, asked only when the gateway
@@ -15,15 +15,15 @@ import { fetchGatewayPools, fetchTopV4Pools } from "./exploreGateway";
 // Stable product); false returns any hookless pair (Volatile). Returns the source so callers / the UI
 // can reason about data completeness.
 //
-// The explore gateway has two surfaces: ExploreStats (top-N across ALL protocol versions) and the
-// GraphQL `topV4Pools` (V4-only). ExploreStats first (it also carries volume → fee APR), topV4Pools
-// when it yields no V4 — Base, at times, whose V4 pools sat below ExploreStats' cross-version TVL
-// cutoff. See src/lib/data/exploreGateway.ts.
+// The gateway is the Uniswap data API (data.v2 ListPools, V4-native, task_222). Until 2026-11-02 it
+// was ExploreStats (top-N across ALL versions) with the GraphQL `topV4Pools` behind it; both retired.
+// The probe keeps its "explore" name so the logs and the UI read the same across the change; "topV4"
+// stays in the type for old log lines only. See src/lib/data/exploreGateway.ts.
 //
 // Between the gateway and the reserve sits a third, local source (task_195): for the Stable product, a
 // short list of known pools per chain (config/knownPools.ts), each confirmed live through StateView.
-// Base needs it: its stable pools are under ExploreStats' cutoff, `topV4Pools` answers `Forbidden`,
-// and the reserve is unpaid. It carries no TVL or APR: on-chain, a V4 pool has active liquidity but
+// Base needed it when its stable pools sat under ExploreStats' cutoff and the reserve was unpaid; it
+// stays as the step after the gateway. It carries no TVL or APR: on-chain, a V4 pool has active liquidity but
 // no balance of its own.
 
 export type DiscoverySource = "subgraph" | "gateway" | "onchain" | "none";
@@ -129,13 +129,14 @@ export async function discoverPools(
     }
   };
 
-  // The gateway first: ExploreStats, then the version-native topV4Pools.
+  // The gateway first: data.v2 ListPools, V4-native (task_222; until then ExploreStats with the
+  // interface GraphQL `topV4Pools` behind it — both retired on 2026-11-02).
   let gatewayError: unknown;
   if (gatewayAvailable) {
     try {
       const pools = await probe("explore", () => fetchGatewayPools(chainId, { first, minTvlUsd, stableOnly }));
       if (pools.length > 0) {
-        // One snapshot, one clock: every row carries the same `dataAt` (gatewayCandidates).
+        // One answer, one clock: every row carries the same `dataAt` (gatewayCandidates).
         const dataAt = pools.reduce<number | undefined>((m, p) => (p.dataAt !== undefined && (m === undefined || p.dataAt > m) ? p.dataAt : m), undefined);
         return {
           ...result("gateway", pools),
@@ -146,10 +147,6 @@ export async function discoverPools(
     } catch (e) {
       gatewayError = e;
     }
-    // ExploreStats returned no V4 (its top-N spans all versions) or failed: the version-native
-    // topV4Pools query. It never throws — an upstream error is an empty answer there.
-    const top = await probe("topV4", () => fetchTopV4Pools(chainId, { first, minTvlUsd, stableOnly }));
-    if (top.length > 0) return result("gateway", top);
   }
 
   // Known pools, confirmed live on-chain (task_195). Only for the Stable shelf and only where the

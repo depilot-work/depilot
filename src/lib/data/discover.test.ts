@@ -24,26 +24,30 @@ const USDC = "0x078D782b760474a361dDA0AF3839290b0EF57AD6";
 const USDT0 = "0x9151434b16b9763660705744891fA906F660EcC5";
 const USDC_USDT0_ID = "0x77ea9d2be50eb3e82b62db928a1bcc573064dd2a14f5026847e755518c8659c9";
 
-const v4NodeId = (poolId: string) => btoa(`V4Pool:BASE_${poolId}`);
+// The Uniswap data API (data.v2 ListPools, task_222) with nothing to offer — Base before task_222 in
+// spirit: the gateway answered, no pool qualified.
+const GATEWAY_EMPTY = { pools: [], page: {} };
 
-// ExploreStats with NO V4 entries — the Base failure mode (top-N is all V2/V3).
-const EXPLORE_NO_V4 = { stats: { poolStats: [{ id: "0x" + "ab".repeat(20), protocolVersion: "V3" }] } };
-
-// topV4Pools returns the version-native V4 pool ExploreStats missed.
-const TOP_V4 = {
-  data: {
-    topV4Pools: [
-      {
-        id: v4NodeId(USDC_USDT0_ID),
+// ListPools with the hookless V4 pool: its own fee/tickSpacing, verified against the poolId.
+const GATEWAY_V4 = {
+  pools: [
+    {
+      pool: {
+        chainId: 8453,
+        poolId: USDC_USDT0_ID,
+        protocolVersion: "PROTOCOL_VERSION_V4",
         feeTier: 100,
-        totalLiquidity: { value: 600_000 },
+        tickSpacing: 1,
+        hookAddress: "0x0000000000000000000000000000000000000000",
         // symbols that pass the anchored stable regex on Base (whose allowlist lacks these Unichain
-        // addresses); tickSpacing recovery keys on the addresses, so relabelling is harmless.
+        // addresses); the key check keys on the addresses, so relabelling is harmless.
         token0: { address: USDC, symbol: "USDC", decimals: 6 },
         token1: { address: USDT0, symbol: "USDT", decimals: 6 },
       },
-    ],
-  },
+      stats: { tvl: 600_000 },
+    },
+  ],
+  page: {},
 };
 
 afterEach(() => {
@@ -53,16 +57,9 @@ afterEach(() => {
   chain.states = {};
 });
 
-describe("discoverPools gateway fallback (Base)", () => {
-  it("falls back to topV4Pools when ExploreStats returns no V4", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string | URL) => {
-        const u = String(url);
-        if (u.includes("/v1/graphql")) return new Response(JSON.stringify(TOP_V4), { status: 200 });
-        return new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 }); // ExploreStats
-      }),
-    );
+describe("discoverPools reads the Uniswap data API (task_222)", () => {
+  it("serves the V4 listing, keys verified, from one ListPools ask", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(GATEWAY_V4), { status: 200 })));
 
     const { source, pools } = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
 
@@ -70,41 +67,25 @@ describe("discoverPools gateway fallback (Base)", () => {
     expect(pools).toHaveLength(1);
     expect(pools[0].poolId).toBe(USDC_USDT0_ID);
     expect(pools[0].tickSpacing).toBe(1);
-    // both surfaces were queried: ExploreStats first (empty), then the topV4Pools fallback
     const calls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
-    expect(calls.some((u) => u.includes("ExploreStats"))).toBe(true);
-    expect(calls.some((u) => u.includes("/v1/graphql"))).toBe(true);
+    expect(calls).toEqual(["https://entry-gateway.backend-prod.api.uniswap.org/data.v2.DataApiService/ListPools"]);
   });
 });
 
 describe("discoverPools reports where it looked", () => {
-  it("names both gateway surfaces on a successful fallback", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string | URL) =>
-        String(url).includes("/v1/graphql")
-          ? new Response(JSON.stringify(TOP_V4), { status: 200 })
-          : new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 }),
-      ),
-    );
+  it("names the gateway on a successful answer", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(GATEWAY_V4), { status: 200 })));
     const { tried } = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
-    expect(tried).toEqual(["explore", "topV4"]);
+    expect(tried).toEqual(["explore"]);
   });
 
-  it("still names them when everything comes back empty — the live Base case", async () => {
-    // ExploreStats has no V4 for Base and the v4-native list answers null. Without `tried` the UI
-    // could only say "no pools found", which reads as a bug rather than an absence upstream.
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string | URL) =>
-        String(url).includes("/v1/graphql")
-          ? new Response(JSON.stringify({ data: { topV4Pools: null } }), { status: 200 })
-          : new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 }),
-      ),
-    );
+  it("still names it when it comes back empty", async () => {
+    // Without `tried` the UI could only say "no pools found", which reads as a bug rather than an
+    // absence upstream.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(GATEWAY_EMPTY), { status: 200 })));
     const { pools, tried } = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
     expect(pools).toEqual([]);
-    expect(tried).toEqual(["explore", "topV4"]);
+    expect(tried).toEqual(["explore"]);
   });
 
   it("reports nothing tried on a chain with no discovery source", async () => {
@@ -115,8 +96,7 @@ describe("discoverPools reports where it looked", () => {
   });
 });
 
-// Base regained a subgraph after losing both gateway surfaces (ExploreStats reports 0 V4 for it and
-// the v4-native fallback started answering null). These pin the preference order and, more
+// The subgraph is the reserve behind the gateway. These pin the preference order and, more
 // importantly, that a sick subgraph costs latency rather than availability.
 const SUBGRAPH_POOLS = {
   data: {
@@ -145,19 +125,19 @@ describe("discoverPools with the subgraph in reserve (task_189)", () => {
     const fetchMock = vi.fn(async (url: string | URL) => {
       const u = String(url);
       if (u.includes("gateway.thegraph.com")) return new Response(JSON.stringify(SUBGRAPH_POOLS), { status: 200 });
-      if (u.includes("/v1/graphql")) return new Response(JSON.stringify(TOP_V4), { status: 200 });
-      return new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 });
+      if (u.includes("/ListPools")) return new Response(JSON.stringify(GATEWAY_V4), { status: 200 });
+      return new Response(JSON.stringify(GATEWAY_EMPTY), { status: 200 });
     });
     vi.stubGlobal("fetch", fetchMock);
 
     const { source, pools, tried } = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
     expect(source).toBe("gateway");
     expect(pools).toHaveLength(1);
-    expect(tried).toEqual(["explore", "topV4"]);
+    expect(tried).toEqual(["explore"]);
     expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("thegraph"))).toBe(false);
   });
 
-  it("asks the subgraph only when both gateway surfaces come back empty", async () => {
+  it("asks the subgraph only when the gateway comes back empty", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "test-key");
     prices.map = { [USDC.toLowerCase()]: 1, [USDT0.toLowerCase()]: 1 };
     vi.stubGlobal(
@@ -165,30 +145,25 @@ describe("discoverPools with the subgraph in reserve (task_189)", () => {
       vi.fn(async (url: string | URL) => {
         const u = String(url);
         if (u.includes("gateway.thegraph.com")) return new Response(JSON.stringify(SUBGRAPH_POOLS), { status: 200 });
-        if (u.includes("/v1/graphql")) return new Response(JSON.stringify({ data: { topV4Pools: null } }), { status: 200 });
-        return new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 });
+        return new Response(JSON.stringify(GATEWAY_EMPTY), { status: 200 });
       }),
     );
     const { source, pools, tried } = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
     expect(source).toBe("subgraph");
     expect(pools[0].tvlUsd).toBe(24_783);
-    expect(tried).toEqual(["explore", "topV4", "subgraph"]);
+    expect(tried).toEqual(["explore", "subgraph"]);
   });
 
   it("does not ask the subgraph without a key", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "");
-    const fetchMock = vi.fn(async (url: string | URL) =>
-      String(url).includes("/v1/graphql")
-        ? new Response(JSON.stringify({ data: { topV4Pools: null } }), { status: 200 })
-        : new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 }),
-    );
+    const fetchMock = vi.fn(async (_url: string | URL) => new Response(JSON.stringify(GATEWAY_EMPTY), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     const { source, pools, tried } = await discoverPools(8453, { stableOnly: true });
-    expect([source, pools, tried]).toEqual(["gateway", [], ["explore", "topV4"]]);
+    expect([source, pools, tried]).toEqual(["gateway", [], ["explore"]]);
     expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("thegraph"))).toBe(false);
   });
 
-  it("serves the reserve when ExploreStats fails, and throws the GATEWAY's error when the reserve fails too", async () => {
+  it("serves the reserve when the gateway fails, and throws the GATEWAY's error when the reserve fails too", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "test-key");
     prices.map = { [USDC.toLowerCase()]: 1, [USDT0.toLowerCase()]: 1 };
     let graph: object = SUBGRAPH_POOLS;
@@ -197,16 +172,15 @@ describe("discoverPools with the subgraph in reserve (task_189)", () => {
       vi.fn(async (url: string | URL) => {
         const u = String(url);
         if (u.includes("gateway.thegraph.com")) return new Response(JSON.stringify(graph), { status: 200 });
-        if (u.includes("/v1/graphql")) return new Response(JSON.stringify({ data: { topV4Pools: null } }), { status: 200 });
         return new Response("", { status: 503 });
       }),
     );
     const r = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
     expect(r.source).toBe("subgraph");
-    expect(r.probes[0]).toMatchObject({ source: "explore", outcome: "error", detail: "explore gateway 503" });
+    expect(r.probes[0]).toMatchObject({ source: "explore", outcome: "error", detail: "uniswap data api 503" });
 
     graph = { errors: [{ message: "auth error: payment required for subsequent requests for this API key" }] };
-    await expect(discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 })).rejects.toThrow("explore gateway 503");
+    await expect(discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 })).rejects.toThrow("uniswap data api 503");
   });
 });
 
@@ -281,26 +255,24 @@ describe("discoverPools drops fee traps (task_119)", () => {
 describe("discoverPools names how each source answered (task_120)", () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  it("records a subgraph timeout as an error outcome, and the empty gateway surfaces as empty", async () => {
+  it("records a subgraph timeout as an error outcome, and the empty gateway as empty", async () => {
     vi.stubEnv("THEGRAPH_API_KEY", "k");
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string | URL) => {
         const u = String(url);
         if (u.includes("gateway.thegraph.com")) throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
-        if (u.includes("/v1/graphql")) return new Response(JSON.stringify({ data: { topV4Pools: null } }), { status: 200 });
-        return new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 });
+        return new Response(JSON.stringify(GATEWAY_EMPTY), { status: 200 });
       }),
     );
     const r = await discoverPools(8453, { stableOnly: true });
     expect(r.source).toBe("gateway");
     expect(r.pools).toEqual([]);
     // The wire field keeps its shape — the gateway first since task_189…
-    expect(r.tried).toEqual(["explore", "topV4", "subgraph"]);
+    expect(r.tried).toEqual(["explore", "subgraph"]);
     // …and the log field says what happened at each stop.
     expect(r.probes.map(({ ms, ...p }) => p)).toEqual([
       { source: "explore", outcome: "empty" },
-      { source: "topV4", outcome: "empty" },
       { source: "subgraph", outcome: "error", detail: "TimeoutError" },
     ]);
     expect(r.probes.every((p) => Number.isInteger(p.ms) && p.ms >= 0)).toBe(true);
@@ -314,15 +286,14 @@ describe("discoverPools names how each source answered (task_120)", () => {
       vi.fn(async (url: string | URL) => {
         const u = String(url);
         if (u.includes("gateway.thegraph.com")) return new Response(JSON.stringify({ errors: [{ message: long }] }), { status: 200 });
-        if (u.includes("/v1/graphql")) return new Response(JSON.stringify({ data: { topV4Pools: null } }), { status: 200 });
-        return new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 });
+        return new Response(JSON.stringify(GATEWAY_EMPTY), { status: 200 });
       }),
     );
     const r = await discoverPools(8453, { stableOnly: true });
     expect(r.source).toBe("gateway");
-    expect(r.probes[2]).toMatchObject({ source: "subgraph", outcome: "error" });
-    expect(r.probes[2].detail!.startsWith("bad indexers: {0xabc")).toBe(true);
-    expect(r.probes[2].detail!.length).toBeLessThanOrEqual(120);
+    expect(r.probes[1]).toMatchObject({ source: "subgraph", outcome: "error" });
+    expect(r.probes[1].detail!.startsWith("bad indexers: {0xabc")).toBe(true);
+    expect(r.probes[1].detail!.length).toBeLessThanOrEqual(120);
   });
 });
 
@@ -374,7 +345,7 @@ describe("discoverPools values the subgraph shelf itself (task_126)", () => {
       return { data: { pools: window } };
     };
   }
-  function stubFetch(rows: Row[], explore: object = EXPLORE_NO_V4) {
+  function stubFetch(rows: Row[], explore: object = GATEWAY_EMPTY) {
     const answer = subgraph(rows);
     const fn = vi.fn(async (url: string | URL, init?: RequestInit) =>
       String(url).includes("gateway.thegraph.com")
@@ -427,16 +398,8 @@ describe("discoverPools values the subgraph shelf itself (task_126)", () => {
 });
 
 describe("discoverPools falls back to known pools read on-chain (task_195)", () => {
-  // The live Base case: ExploreStats has no V4, the interface GraphQL answers Forbidden (topV4 null).
-  const emptyGateway = () =>
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (url: string | URL) =>
-        String(url).includes("/v1/graphql")
-          ? new Response(JSON.stringify({ data: { topV4Pools: null }, errors: [{ message: "Forbidden" }] }), { status: 200 })
-          : new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 }),
-      ),
-    );
+  // The gateway answers and lists no qualifying pool (Base before task_222).
+  const emptyGateway = () => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(GATEWAY_EMPTY), { status: 200 })));
   const live = { sqrtPriceX96: 2n ** 96n, tick: 0, lpFee: 7, liquidity: 10n ** 12n };
   // The poolIds the 2026-10-27 StateView sweep read for these keys — the config must hash to them.
   const USDC_USDT_7 = "0xf13203ddbf2c9816a79b656a1a952521702715d92fea465b84ae2ed6e94a7f22";
@@ -448,7 +411,7 @@ describe("discoverPools falls back to known pools read on-chain (task_195)", () 
     chain.states = { [USDC_USDT_7]: live, [DAI_USDC_500]: live };
     const r = await discoverPools(8453, { stableOnly: true });
     expect(r.source).toBe("onchain");
-    expect(r.tried).toEqual(["explore", "topV4", "onchain"]);
+    expect(r.tried).toEqual(["explore", "onchain"]);
     expect(r.pools.map((p) => p.poolId)).toEqual([DAI_USDC_500, USDC_USDT_7]); // the list's order
     expect(r.pools[1]).toMatchObject({ symbol0: "USDC", symbol1: "USDT", fee: 7, tickSpacing: 1, source: "onchain" });
     expect(r.pools[1].tvlUsd).toBeUndefined();
@@ -471,16 +434,15 @@ describe("discoverPools falls back to known pools read on-chain (task_195)", () 
       vi.fn(async (url: string | URL) => {
         const u = String(url);
         if (u.includes("gateway.thegraph.com")) return new Response(JSON.stringify(SUBGRAPH_POOLS), { status: 200 });
-        if (u.includes("/v1/graphql")) return new Response(JSON.stringify({ data: { topV4Pools: null } }), { status: 200 });
-        return new Response(JSON.stringify(EXPLORE_NO_V4), { status: 200 });
+        return new Response(JSON.stringify(GATEWAY_EMPTY), { status: 200 });
       }),
     );
     chain.readable = true;
     chain.states = { [DAI_USDC_500]: new Error("rpc 503") };
     const r = await discoverPools(8453, { stableOnly: true, minTvlUsd: 1_000 });
     expect(r.source).toBe("subgraph");
-    expect(r.tried).toEqual(["explore", "topV4", "onchain", "subgraph"]);
-    expect(r.probes[2]).toMatchObject({ source: "onchain", outcome: "error", detail: "rpc 503" });
+    expect(r.tried).toEqual(["explore", "onchain", "subgraph"]);
+    expect(r.probes[1]).toMatchObject({ source: "onchain", outcome: "error", detail: "rpc 503" });
     vi.unstubAllEnvs();
   });
 
@@ -489,6 +451,6 @@ describe("discoverPools falls back to known pools read on-chain (task_195)", () 
     chain.readable = true;
     chain.states = { [USDC_USDT_7]: live };
     const r = await discoverPools(8453, { stableOnly: false });
-    expect(r.tried).toEqual(["explore", "topV4"]);
+    expect(r.tried).toEqual(["explore"]);
   });
 });

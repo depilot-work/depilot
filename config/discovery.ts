@@ -1,52 +1,22 @@
 import { V4_SUBGRAPH_IDS } from "@config/subgraphs";
 
 // Pool-data sources, in preference order since task_189:
-//   1. Uniswap *explore gateway* (interface.gateway.uniswap.org) — the same source the uniswap.org
-//      "Explore › Pools" page uses. No API key, covers all mainnets. ExploreStats caps at the top
-//      ~100 pools/chain and omits tickSpacing (recovered from the poolId — see
-//      src/lib/data/exploreGateway.ts); the GraphQL `topV4Pools` and per-pool `v4Pool` queries fill in.
+//   1. Uniswap data.v2 DataApiService (entry-gateway.backend-prod.api.uniswap.org, task_222) — what the
+//      uniswap.org app reads its pool and token lists from. No key, all mainnets, V4-native, and it
+//      reports each pool's own tickSpacing / fee / hooks. See src/lib/data/dataApiV2.ts. It replaced
+//      explore.v1 ExploreStats and the interface GraphQL, which Uniswap retired on 2026-11-02 (410 GONE).
 //   2. Uniswap V4 *subgraph* (The Graph) — a RESERVE, asked only when the gateway has no answer and
 //      THEGRAPH_API_KEY is set (see config/subgraphs.ts). The key went unpaid on 2026-10-22; the
 //      plumbing stays so paying again just works.
 //
-// Discovery runs SERVER-SIDE (the /api/pools/[chainId] route, hourly-cached), so neither the Graph
-// key nor the gateway headers ever reach the client bundle.
+// Discovery runs SERVER-SIDE (the /api/pools/[chainId] route, hourly-cached), so the Graph key never
+// reaches the client bundle. "Gateway" below and in the health copy means source 1.
 
-/// Chains the explore gateway serves (numeric chainId). Testnets are not served.
+/// Chains the Uniswap data API serves (numeric chainId). Testnets are not served.
 export const GATEWAY_CHAINS = new Set<number>([1, 42161, 8453, 130]);
 
-const EXPLORE_BASE =
-  "https://interface.gateway.uniswap.org/v2/uniswap.explore.v1.ExploreStatsService/ExploreStats";
-
-/// Build the explore-gateway ExploreStats URL for a chain, or null if unsupported.
-export function exploreStatsUrl(chainId: number): string | null {
-  if (!GATEWAY_CHAINS.has(chainId)) return null;
-  const message = encodeURIComponent(JSON.stringify({ chainId: String(chainId) }));
-  return `${EXPLORE_BASE}?connect=v1&encoding=json&message=${message}`;
-}
-
-/// Uniswap interface GraphQL endpoint (same host as ExploreStats, same headers, no key). Its
-/// `topV4Pools(chain, first)` query is *version-native* (returns only V4), unlike ExploreStats which
-/// returns the global top-N across V2/V3/V4 and therefore omits V4 entirely on chains whose V4 TVL is
-/// below that cutoff (observed: Base returns 0 V4). Used as the discovery fallback there.
-export const EXPLORE_GRAPHQL = "https://interface.gateway.uniswap.org/v1/graphql";
-
-/// chainId → Uniswap GraphQL `Chain!` enum, for the `topV4Pools` query.
-export const GATEWAY_CHAIN_ENUM: Record<number, string> = {
-  1: "ETHEREUM",
-  42161: "ARBITRUM",
-  8453: "BASE",
-  130: "UNICHAIN",
-};
-
-/// Headers the gateway requires (it 400/403s plain clients). No secret — just app identification.
-export const EXPLORE_HEADERS: Record<string, string> = {
-  "x-request-source": "uniswap-web",
-  origin: "https://app.uniswap.org",
-  "user-agent":
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/127.0.0.0 Safari/537.36",
-  accept: "application/json",
-};
+/// Base URL of the data.v2 service; methods are `${DATA_API_BASE}/<Method>` (Connect over HTTP, JSON).
+export const DATA_API_BASE = "https://entry-gateway.backend-prod.api.uniswap.org/data.v2.DataApiService";
 
 /// True when *some* discovery source exists for the chain (subgraph id configured OR gateway-served).
 /// Client-safe: checks the subgraph *id* (not the keyed URL) so the UI can decide before fetching.
