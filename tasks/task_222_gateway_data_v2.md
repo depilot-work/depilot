@@ -145,3 +145,17 @@ curl -s -X POST https://unisafe.envelop.is/mcp -H 'content-type: application/jso
   | jq -r '.result.content[0].text' | jq '{gatewayStale, gatewayDataAt}'                       # gatewayStale: false
 npm run check:pools -- --base=https://unisafe.envelop.is
 ```
+
+## Итог (2026-11-03)
+
+Лекарь остановился на `needs_human` (07:04Z, $0.57): миграция требует переписать существующие тесты
+формата explore.v1, а правило `append` в `heal_paths.py` это запрещает. Сделано в сессии владельца:
+`79edc19` (merge `b425860`), пайплайн #445 зелёный, выкат 07:40Z.
+
+* Пулы, карта APR, страница пула, цены — data.v2 (`src/lib/data/dataApiV2.ts`); `topV4` убран.
+* `/api/health` → `ok`, все `discovery:*`/`prices:*` свежие, Arbitrum тоже (впервые с 20.10).
+* Base stable: 14 пулов из шлюза (раньше 0 — их отсекал cutoff ExploreStats).
+* Хостед MCP `get_prices` 42161: `gatewayStale: false`.
+* Страница пула потеряла балансы токенов, tx count, дату создания и дневные столбики комиссий из
+  шлюза — в data.v2 их нет.
+* Устаревание теперь — «ответ, удерживаемый кэшем дольше 3 ч»; страница пула судит кэш по часам запроса.
