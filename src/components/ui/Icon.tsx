@@ -75,3 +75,20 @@ export const GithubIcon = ({ size = 18, ...p }: P) => (
     />
   </svg>
 );
+// A rising line over a baseline — the strategies shelf (task_223).
+export const StrategyIcon = ({ size, ...p }: P) => (
+  <svg {...base(size)} {...p}>
+    <path d="M4 19.5h16" {...stroke} />
+    <path d="M5 15.5l4.2-4.4 3.3 2.9L19 7" {...stroke} />
+    <path d="M15.2 7H19v3.8" {...stroke} />
+  </svg>
+);
+// A small agent head with a spark — the AI agents page (task_223 header).
+export const AgentIcon = ({ size, ...p }: P) => (
+  <svg {...base(size)} {...p}>
+    <rect x="4.5" y="8" width="15" height="11" rx="3.2" {...stroke} />
+    <path d="M12 8V5.2M10.2 4.4h3.6" {...stroke} />
+    <circle cx="9.3" cy="13.4" r="1.1" fill="currentColor" />
+    <circle cx="14.7" cy="13.4" r="1.1" fill="currentColor" />
+  </svg>
+);

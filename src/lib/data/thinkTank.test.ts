@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fixture from "./__fixtures__/think-tank-shelf.json";
+import catalog from "./__fixtures__/think-tank-catalog.json";
 import {
   compareStrategies,
   getShelf,
   isEarly,
+  paperFeeApr,
+  parseCatalog,
+  parseFeed,
   parseShelf,
+  releaseMajor,
   pickFeatured,
   resetShelfCache,
   schemaMajor,
@@ -14,7 +19,10 @@ import {
 } from "./thinkTank";
 import { THINK_TANK_SHELF_URL_DEFAULT, thinkTankShelfUrl } from "@config/thinkTank";
 
-// The fixture is the factory's seven paper strategies of 2026-11-04 (titles, playbooks, backtests from
+// Two fixtures. think-tank-catalog.json is the factory's real catalog.json of 2026-11-04 11:53Z — what
+// production reads. think-tank-shelf.json is the `think-tank.shelf/1` contract task_223 first specified
+// (never published; still accepted) and drives the selection and freshness cases below.
+// The shelf fixture is the factory's seven paper strategies of 2026-11-04 (titles, playbooks, backtests from
 // the catalogue's snapshot.json). snapshot.json carries no paper results, so the `paper` blocks are
 // illustrative — shaped to cover a `stop` verdict, early (< 7 d) Fee APR and a price out of range.
 
@@ -84,6 +92,86 @@ describe("parseShelf", () => {
   it("keeps a strategy whose paper has not started", () => {
     const r = parseShelf({ ...fixture, strategies: [{ ...fixture.strategies[0], paper: null }] });
     expect(r.ok && r.shelf.strategies[0].paper).toBeNull();
+  });
+});
+
+describe("parseCatalog — what the factory publishes", () => {
+  const SITE = "https://uniswapv4-lp-strategies-bff4ee.gitlab.io/";
+  const live = () => {
+    const r = parseCatalog(catalog, `${SITE}catalog.json`);
+    if (!r.ok) throw new Error(r.error);
+    return r.shelf;
+  };
+  const arb = () => live().strategies.find((s) => s.chain_id === 42161)!;
+
+  it("reads every active release with its live paper metrics", () => {
+    const shelf = live();
+    expect(shelf.strategies).toHaveLength(7);
+    expect(shelf.generatedAt).toBe(Date.parse("2026-11-04T11:53:47.201Z"));
+    expect(shelf.catalogUrl).toBe(SITE);
+    const s = arb();
+    expect(s).toMatchObject({
+      id: "think-tank/eth-usdc-fee500-wide-recenter--eth-usdc-fee-500-ts-10",
+      pair: "ETH/USDC",
+      fee: 500,
+      manager_type: "volatile",
+      stage: { name: "paper", days: 4.166, horizon_days: 30 },
+    });
+    expect(s.paper).toMatchObject({ return_pct: 1.7461, in_range: true, price_lower: 2028.44, price_upper: 2480, verdict: "hold" });
+    expect(s.paper!.fee_apr_pct).toBeCloseTo((s.paper!.fees_pct! * 365) / 4.166, 6);
+    expect(s.backtest).toMatchObject({ horizon: "30d", holdout_days: 45, capital_usd: 100 });
+    expect(s.pools[0].pool_id).toMatch(/^0x[0-9a-f]{64}$/);
+  });
+
+  it("links the dashboard card and the files stages 2 and 4 need", () => {
+    const s = arb();
+    expect(s.links.card).toBe(`${SITE}eth-usdc-fee500-wide-recenter--eth-usdc-fee-500-ts-10.html`);
+    expect(s.links.manager_template).toBe(
+      "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/eth-usdc-fee500-wide-recenter/eth-usdc-fee-500-ts-10/manager.json",
+    );
+    expect(s.links.agent_strategy).toMatch(/\/envelop\/strategy\.json$/);
+    expect(s.links.agent_strategy_sha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("leaves archived releases and foreign majors off the shelf", () => {
+    const [a, b, c] = catalog.releases;
+    const r = parseCatalog({ ...catalog, releases: [a, { ...b, status: "archived" }, { ...c, schema: "think-tank.release/2" }, null] });
+    expect(r.ok && r.shelf.strategies.map((s) => s.id)).toEqual([a.envelop.id]);
+    expect(releaseMajor("think-tank.release/1.4")).toBe(1);
+    expect(releaseMajor("think-tank.shelf/1")).toBeNull();
+  });
+
+  it("counts days from the stage start when paper has no metrics yet", () => {
+    const [a] = catalog.releases;
+    const r = parseCatalog({ ...catalog, releases: [{ ...a, paper: null }] });
+    const s = r.ok ? r.shelf.strategies[0] : null;
+    expect(s?.paper).toBeNull();
+    expect(s?.stage.days).toBeCloseTo((Date.parse(catalog.generated_at) - Date.parse(a.stage.since)) / 86_400_000, 6);
+  });
+
+  it("refuses a catalogue without a clock or a list", () => {
+    expect(parseCatalog({ releases: [] })).toEqual({ ok: false, error: "no generated_at" });
+    expect(parseCatalog({ generated_at: catalog.generated_at })).toEqual({ ok: false, error: "no releases[]" });
+    expect(parseCatalog("x").ok).toBe(false);
+  });
+
+  it("computes Fee APR as the dashboard does, and none without days", () => {
+    expect(paperFeeApr(0.33, 4)).toBeCloseTo(30.1125);
+    expect(paperFeeApr(0.33, 0)).toBeNull();
+    expect(paperFeeApr(null, 4)).toBeNull();
+  });
+
+  it("features the highest paper Fee APR first while every run is still early", () => {
+    expect(pickFeatured(live().strategies, 3).map((s) => `${s.chain_id}:${Math.round(s.paper!.fee_apr_pct!)}`)).toEqual([
+      "8453:156",
+      "1:90",
+      "1:66",
+    ]);
+  });
+
+  it("tells the two feed shapes apart", () => {
+    expect(parseFeed(catalog).ok && parseFeed(catalog)).toMatchObject({ shelf: { schema: "think-tank.catalog" } });
+    expect(parseFeed(fixture)).toMatchObject({ ok: true, shelf: { schema: "think-tank.shelf/1" } });
   });
 });
 
@@ -196,7 +284,7 @@ describe("getShelf", () => {
       const r = await getShelf({ fetchImpl, now: GEN + 100 * H });
       expect(fetchImpl).not.toHaveBeenCalled();
       expect(r).toMatchObject({ fresh: "ok", generatedAt: GEN + 100 * H });
-      expect(r.strategies).toHaveLength(7);
+      expect(r.strategies.map((s) => s.id)).toEqual(catalog.releases.map((x) => x.envelop.id));
     } finally {
       vi.unstubAllEnvs();
     }

@@ -14,13 +14,22 @@ export function StrategyDetails({ s }: { s: ShelfStrategy }) {
     ["Fees earned", p ? signedPct(p.fees_pct) : "—"],
     ["Impermanent loss", p ? signedPct(p.il_pct) : "—"],
   ];
+  // The catalogue carries the backtest's expectation only; the share of windows beating HODL and the
+  // worst drawdown are in its evidence/backtest.json. A row with no value is left out, not printed as "—".
   const bt: [string, string][] = b
-    ? [
-        [`Return${b.horizon ? ` · ${b.horizon}` : ""}`, signedPct(b.return_pct)],
-        ["HODL", signedPct(b.hodl_pct)],
-        ["Windows beating HODL", b.beats_hodl_share !== null ? `${Math.round(b.beats_hodl_share * 100)}%` : "—"],
-        ["Worst drawdown", pct(b.worst_drawdown_pct, 2)],
-      ]
+    ? (
+        [
+          [`Expected return${b.horizon ? ` · ${b.horizon}` : ""}`, b.return_pct],
+          ["HODL", b.hodl_pct],
+          ["Windows beating HODL", b.beats_hodl_share === null ? null : b.beats_hodl_share * 100],
+          ["Worst drawdown", b.worst_drawdown_pct],
+        ] as [string, number | null][]
+      ).flatMap(([k, v]): [string, string][] => {
+        if (v === null) return [];
+        if (k === "Windows beating HODL") return [[k, `${Math.round(v)}%`]];
+        if (k === "Worst drawdown") return [[k, pct(v, 2)]];
+        return [[k, signedPct(v)]];
+      })
     : [];
 
   return (

@@ -1,23 +1,33 @@
 // Think Tank — the strategy factory (ai-solutions-pipelines/factory-lp-strategies) whose released
 // strategies the landing and /strategies show (task_223, stage 1 of the integration).
 //
-// The factory publishes `shelf.json` (schema `think-tank.shelf/1`) to the `data` branch of its public
-// catalogue every 5 minutes. It is the ONLY file we read from there: `snapshot.json` next to it is the
-// factory dashboard's internal snapshot and changes shape without notice.
+// The source is the public catalogue's `catalog.json` on GitLab Pages: `{ generated_at, releases[] }`,
+// one `think-tank.release/1` record per released binding, with its live paper metrics. The catalogue's
+// `site/build.py` writes it on every commit to `main`, and the factory commits each paper check there —
+// about hourly. It is what the catalogue's own dashboard is built from.
+//
+// NOT the `data` branch's `snapshot.json`: that is the factory's internal pipeline snapshot (runs,
+// spend, health) and changes shape without notice. The `shelf.json` (`think-tank.shelf/1`) the task
+// first specified was never published; the parser still accepts it, should the factory ship it.
 //
 // Read on the server only (src/lib/data/thinkTank.ts) — the browser never talks to GitLab.
 
-/** Public project, no token. Overridden by `THINK_TANK_SHELF_URL` (staging feed, a local file server). */
-export const THINK_TANK_SHELF_URL_DEFAULT =
-  "https://gitlab.com/api/v4/projects/ai-solutions-pipelines%2Funiswapv4-lp-strategies/repository/files/shelf.json/raw?ref=data";
+/** Overridden by `THINK_TANK_SHELF_URL` (a staging catalogue, a local file server). */
+export const THINK_TANK_SHELF_URL_DEFAULT = "https://uniswapv4-lp-strategies-bff4ee.gitlab.io/catalog.json";
 
-/** The public catalogue; the fallback "more" link while a feed carries no `catalog_url` of its own. */
+/** The public catalogue; the fallback "more" link when the feed's own address gives none. */
 export const THINK_TANK_CATALOG_URL = "https://uniswapv4-lp-strategies-bff4ee.gitlab.io/";
 
-/** Next data-cache lifetime of the feed. The factory publishes every 5 minutes. */
+/** Raw files of the catalogue repo's `main` — where each release's manager.json and envelop/ live. */
+export const THINK_TANK_REPO_RAW = "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/";
+
+/** Next data-cache lifetime of the feed. */
 export const THINK_TANK_REVALIDATE_SECONDS = 300;
 
-/** Older than this, tiles are shown with "data from N h ago" (same 2 h line as the gateway's, task_198/219). */
+/**
+ * Older than this, tiles are shown with "data from N h ago" (same 2 h line as the gateway's,
+ * task_198/219). The catalogue rebuilds about hourly, so 2 h is one missed paper sync.
+ */
 export const THINK_TANK_STALE_MS = 2 * 3_600_000;
 
 /** Older than this, the shelf is hidden: the landing renders as if it did not exist. */
