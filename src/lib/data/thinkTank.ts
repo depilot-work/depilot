@@ -418,6 +418,7 @@ export function isEarly(s: ShelfStrategy): boolean {
   return s.stage.name === "paper" && s.stage.days < FEE_APR_EARLY_DAYS;
 }
 
+/** May the landing row show it at all? Not an unknown stage, not a stopped paper run. */
 export function isFeaturable(s: ShelfStrategy): boolean {
   if (!(s.stage.name in STAGE_RANK)) return false;
   return !(s.stage.name === "paper" && s.paper?.verdict === "stop");
@@ -437,10 +438,17 @@ export function compareStrategies(a: ShelfStrategy, b: ShelfStrategy): number {
   );
 }
 
-/** Up to `n` strategies for the landing row; fewer than two that qualify → none (a row of one is not a shelf). */
+/**
+ * Up to `n` strategies for the landing row; fewer than two that qualify → none (a row of one is not a
+ * shelf). Early runs only as a fallback: a Fee APR annualised from a day or two of paper is a big
+ * number that means little, and above the Hero it reads as a promise. So once two runs are past day 7
+ * the row is those alone, never padded with early ones; until then it is the early ones, marked early.
+ */
 export function pickFeatured(strategies: ShelfStrategy[], n = 4): ShelfStrategy[] {
   const eligible = strategies.filter(isFeaturable).sort(compareStrategies);
-  return eligible.length < 2 ? [] : eligible.slice(0, n);
+  const mature = eligible.filter((s) => !isEarly(s));
+  const row = mature.length >= 2 ? mature : eligible;
+  return row.length < 2 ? [] : row.slice(0, n);
 }
 
 // ---------------------------------------------------------------- fetching
