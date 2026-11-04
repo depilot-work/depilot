@@ -3,23 +3,31 @@ import { join } from "node:path";
 import {
   THINK_TANK_CATALOG_URL,
   THINK_TANK_HIDDEN_MS,
+  THINK_TANK_REPO_RAW,
   THINK_TANK_REVALIDATE_SECONDS,
   THINK_TANK_STALE_MS,
   thinkTankShelfUrl,
 } from "@config/thinkTank";
 
-// The Think Tank strategy shelf (task_223): the factory's public `shelf.json` feed, read on the server,
-// checked for shape, judged for freshness, and handed to Server Components. Stage 1 only shows it; the
+// The Think Tank strategy shelf (task_223): the factory's public catalogue (`catalog.json` on GitLab
+// Pages — see config/thinkTank.ts), read on the server, checked for shape, judged for freshness, and
+// handed to Server Components. Both feed shapes land in one internal model (`ShelfStrategy`):
+//   * `catalog.json` — `{ generated_at, releases: think-tank.release/1[] }`, what the factory publishes;
+//   * `shelf.json`  — `think-tank.shelf/1`, the contract task_223 first specified, never published. Stage 1 only shows it; the
 // fields stages 2–5 need (`id`, `links.manager_template`, `links.agent_strategy` + sha256) are parsed
 // and carried already so those stages do not have to reopen this file.
 //
 // What goes wrong and what happens then:
-//   * unknown MAJOR schema → the feed is not shown (not a crash): a v2 may mean anything;
+//   * unknown MAJOR schema → the feed (shelf) or that release (catalogue) is not shown, not a crash;
+//   * an archived release → not on the shelf (the catalogue's own Archive tab has it);
 //   * a strategy entry that does not parse → that entry is dropped, the rest stay;
 //   * fetch fails → the last good answer held in memory is served, judged on its own `generated_at`;
 //   * `generated_at` older than 2 h → "stale" (tiles say "data from N h ago"), older than 24 h → "hidden".
 
 export const SHELF_SCHEMA_MAJOR = 1;
+export const RELEASE_SCHEMA_MAJOR = 1;
+/** As on the catalogue's dashboard (`FEE_APR_EARLY_DAYS` in its site/build.py). */
+export const FEE_APR_EARLY_DAYS = 7;
 
 export type ManagerType = "stable" | "volatile";
 export type StageName = "paper" | "small" | "full" | (string & {});
@@ -231,6 +239,145 @@ export function parseShelf(raw: unknown): ParseOutcome {
   };
 }
 
+
+// ---------------------------------------------------------------- catalog.json (think-tank.release/1)
+
+/** `think-tank.release/1`, `think-tank.release/1.2` → 1; anything else → null. */
+export function releaseMajor(schema: unknown): number | null {
+  const m = typeof schema === "string" ? /^think-tank\.release\/(\d+)(?:\.\d+)*$/.exec(schema) : null;
+  return m ? Number(m[1]) : null;
+}
+
+/** "30d" → 30. */
+function horizonDays(v: unknown): number | null {
+  const m = typeof v === "string" ? /^(\d+)d$/.exec(v) : null;
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Fee APR the way the catalogue's dashboard computes it: fees earned so far ÷ paper days × 365.
+ * Net of nothing but the pool's own fee: the gas and swaps of rebalancing are in `return_pct`.
+ */
+export function paperFeeApr(feesPct: number | null, days: number | null): number | null {
+  if (feesPct === null || days === null || !(days > 0)) return null;
+  return (feesPct * 365) / days;
+}
+
+type ReleaseContext = { generatedAt: number; siteBase: string };
+
+/** One `think-tank.release/1` record as a shelf strategy; null for archived, foreign-major or unusable ones. */
+export function releaseToStrategy(v: unknown, ctx: ReleaseContext): ShelfStrategy | null {
+  if (!isObj(v)) return null;
+  if (releaseMajor(v.schema) !== RELEASE_SCHEMA_MAJOR) return null;
+  if (v.status !== "active") return null;
+
+  const envelop = isObj(v.envelop) ? v.envelop : {};
+  const pools = Array.isArray(v.pools) ? v.pools.filter(isObj) : [];
+  const first = pools[0];
+  const symbols =
+    first && Array.isArray(first.tokens) ? first.tokens.flatMap((t) => (isObj(t) && str(t.symbol) ? [t.symbol as string] : [])) : [];
+  const pair = symbols.length === 2 ? symbols.join("/") : (str(first?.label)?.split(" ")[0] ?? null);
+  const stage = isObj(v.stage) ? v.stage : {};
+  const paper = isObj(v.paper) ? v.paper : null;
+  const m = paper && isObj(paper.metrics) ? paper.metrics : null;
+  const since = str(stage.since);
+  const paperDays = m ? num(m.days) : null;
+  const sinceMs = since ? Date.parse(since) : NaN;
+  const days = paperDays ?? (Number.isFinite(sinceMs) ? Math.max(0, (ctx.generatedAt - sinceMs) / 86_400_000) : 0);
+  const evidence = isObj(v.evidence) ? v.evidence : {};
+  const holdout = isObj(evidence.holdout) ? evidence.holdout : {};
+  const historyDays = num(holdout.history_days);
+  const testShare = num(holdout.test_share);
+  const path = str(v.path);
+  const slug = str(v.slug);
+
+  const strategy = parseStrategy({
+    id: str(envelop.id) ?? (str(v.strategy) && str(v.binding) ? `${v.strategy as string}--${v.binding as string}` : null),
+    strategy: v.strategy,
+    binding: v.binding,
+    version: v.version,
+    title: v.title,
+    summary: v.summary,
+    playbook: v.playbook,
+    chain_id: v.chain_id,
+    pair,
+    fee: first ? num(first.fee) : null,
+    manager_type: v.manager_type,
+    risk_class: v.risk_class,
+    pools: pools.map((p) => ({ pool_id: p.pool_id, label: p.label, allocation_share: p.allocation_share })),
+    stage: {
+      name: stage.name,
+      since,
+      days,
+      horizon_days: (paper ? num(paper.horizon_days) : null) ?? horizonDays(v.horizon),
+    },
+    paper: m
+      ? {
+          return_pct: m.return_pct,
+          hodl_return_pct: m.hodl_return_pct,
+          fees_pct: m.fees_pct,
+          fee_apr_pct: paperFeeApr(num(m.fees_pct), paperDays),
+          il_pct: m.il_pct,
+          max_drawdown_pct: m.max_drawdown_pct,
+          time_in_range_pct: m.time_in_range_pct,
+          rebalances: m.rebalances,
+          in_range: m.in_range,
+          price: m.price,
+          price_lower: m.price_lower,
+          price_upper: m.price_upper,
+          verdict: paper?.verdict,
+          updated_at: paper?.updated_at,
+        }
+      : null,
+    backtest: {
+      horizon: v.horizon,
+      return_pct: evidence.expected_return_pct,
+      hodl_pct: evidence.expected_hodl_return_pct,
+      beats_hodl_share: null,
+      worst_drawdown_pct: null,
+      capital_usd: evidence.capital_usd ?? v.capital_usd,
+      holdout_days: historyDays !== null && testShare !== null ? Math.round(historyDays * testShare) : null,
+    },
+    released_at: v.released_at,
+    expires_at: v.expires_at,
+    links: {
+      card: slug ? new URL(`${encodeURIComponent(slug)}.html`, ctx.siteBase).href : null,
+      manager_template: path ? `${THINK_TANK_REPO_RAW}${path}/manager.json` : null,
+      agent_strategy: path ? `${THINK_TANK_REPO_RAW}${path}/envelop/strategy.json` : null,
+      agent_strategy_sha256: envelop.sha256,
+    },
+  });
+  return strategy;
+}
+
+/** The catalogue as a shelf. `feedUrl` locates the dashboard the card links point into. */
+export function parseCatalog(raw: unknown, feedUrl: string = THINK_TANK_CATALOG_URL): ParseOutcome {
+  if (!isObj(raw)) return { ok: false, error: "not a JSON object" };
+  const generatedAt = typeof raw.generated_at === "string" ? Date.parse(raw.generated_at) : NaN;
+  if (!Number.isFinite(generatedAt)) return { ok: false, error: "no generated_at" };
+  if (!Array.isArray(raw.releases)) return { ok: false, error: "no releases[]" };
+  let siteBase: string;
+  try {
+    siteBase = new URL("./", feedUrl).href;
+  } catch {
+    siteBase = THINK_TANK_CATALOG_URL;
+  }
+  const seen = new Set<string>();
+  const strategies = raw.releases.flatMap((r) => {
+    const s = releaseToStrategy(r, { generatedAt, siteBase });
+    if (!s || seen.has(s.id)) return [];
+    seen.add(s.id);
+    return [s];
+  });
+  return { ok: true, shelf: { schema: "think-tank.catalog", generatedAt, catalogUrl: siteBase, strategies } };
+}
+
+/** Either feed shape: a `schema` field means the shelf contract, a `releases` list means the catalogue. */
+export function parseFeed(raw: unknown, feedUrl?: string): ParseOutcome {
+  if (isObj(raw) && raw.schema === undefined && Array.isArray(raw.releases)) return parseCatalog(raw, feedUrl);
+  return parseShelf(raw);
+}
+
 // ---------------------------------------------------------------- freshness
 
 /** Judged on the feed's own clock. A `generated_at` slightly in the future (clock skew) counts as fresh. */
@@ -252,7 +399,7 @@ const STAGE_RANK: Record<string, number> = { paper: 1, small: 2, full: 3 };
 
 /** Paper Fee APR before day 7 is "early": the factory flags it, the tile greys it. */
 export function isEarly(s: ShelfStrategy): boolean {
-  return s.stage.name === "paper" && s.stage.days < 7;
+  return s.stage.name === "paper" && s.stage.days < FEE_APR_EARLY_DAYS;
 }
 
 export function isFeaturable(s: ShelfStrategy): boolean {
@@ -295,12 +442,12 @@ export function resetShelfCache(): void {
 
 // Under NEXT_PUBLIC_E2E=1 (the visual suite's build, never production) the shelf is the fixture,
 // stamped "now" so the screenshots carry no "data from N h ago" that depends on the day they run.
-const FIXTURE = join(process.cwd(), "src", "lib", "data", "__fixtures__", "think-tank-shelf.json");
+const FIXTURE = join(process.cwd(), "src", "lib", "data", "__fixtures__", "think-tank-catalog.json");
 
 function e2eShelf(now: number): ShelfResult | undefined {
   if (process.env.NEXT_PUBLIC_E2E !== "1") return undefined;
   try {
-    const parsed = parseShelf(JSON.parse(readFileSync(FIXTURE, "utf8")));
+    const parsed = parseFeed(JSON.parse(readFileSync(FIXTURE, "utf8")));
     if (!parsed.ok) return undefined;
     return { strategies: parsed.shelf.strategies, generatedAt: now, fresh: "ok", ageHours: 0, catalogUrl: parsed.shelf.catalogUrl };
   } catch {
@@ -319,12 +466,13 @@ export type GetShelfOptions = {
 export async function fetchShelf(opts: GetShelfOptions = {}): Promise<ParseOutcome & { status?: number }> {
   const { fetchImpl = fetch, env = process.env, timeoutMs = 5_000 } = opts;
   try {
-    const res = await fetchImpl(thinkTankShelfUrl(env), {
+    const url = thinkTankShelfUrl(env);
+    const res = await fetchImpl(url, {
       signal: AbortSignal.timeout(timeoutMs),
       next: { revalidate: THINK_TANK_REVALIDATE_SECONDS },
     } as RequestInit);
     if (!res.ok) return { ok: false, error: `HTTP ${res.status}`, status: res.status };
-    return { ...parseShelf(await res.json()), status: res.status };
+    return { ...parseFeed(await res.json(), url), status: res.status };
   } catch (e) {
     const name = (e as { name?: unknown } | null)?.name;
     return { ok: false, error: typeof name === "string" && name ? name : "fetch failed" };

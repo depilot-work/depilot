@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import shelfFixture from "@/lib/data/__fixtures__/think-tank-shelf.json";
+import catalogFixture from "@/lib/data/__fixtures__/think-tank-catalog.json";
 import {
   aggregate,
   checkerKeyMatches,
@@ -544,7 +545,7 @@ describe("healthReport", () => {
   const upstream = (broken: { rpc?: boolean; subgraph?: boolean; discovery?: boolean; volatile?: boolean; prices?: boolean } = {}) =>
     vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
-      if (u.includes("shelf.json")) return jsonResponse({ ...shelfFixture, generated_at: new Date().toISOString() });
+      if (u.includes("catalog.json")) return jsonResponse({ ...catalogFixture, generated_at: new Date().toISOString() });
       if (u.includes("rpc.example")) {
         if (broken.rpc) throw new Error("network down");
         return jsonResponse([{ id: 1, result: "0x1" }, { id: 2, result: "0x60" }]);
@@ -685,6 +686,13 @@ describe("probeThinkTankShelf", () => {
   const GEN = Date.parse(shelfFixture.generated_at);
   const at = (h: number) => () => GEN + h * 3_600_000;
   const serve = (body: unknown, status = 200) => vi.fn(async () => jsonResponse(body, status)) as unknown as typeof fetch;
+
+  it("reads the catalogue the factory publishes", async () => {
+    const gen = Date.parse(catalogFixture.generated_at);
+    const out = await probeThinkTankShelf({ fetchImpl: serve(catalogFixture), env: {}, now: () => gen + 1_800_000 });
+    expect(out).toMatchObject({ ok: true, critical: false });
+    expect(out.detail).toMatch(/^7 strategies, data 0\.5 h old/);
+  });
 
   it("is green with the count and the age of the data", async () => {
     const out = await probeThinkTankShelf({ fetchImpl: serve(shelfFixture), env: {}, now: at(0.5) });

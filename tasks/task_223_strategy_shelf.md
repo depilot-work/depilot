@@ -168,3 +168,29 @@ https://uniswapv4-lp-strategies-bff4ee.gitlab.io/). Фабрика не торг
 **Важно для прода:** на 2026-11-04 `shelf.json` в ветке `data` каталога отдаёт 404 — в проде главная выглядит как
 раньше, `/strategies` показывает заглушку, пока фабрика не начнёт публиковать ленту. Ничего переключать не нужно:
 первая же удачная ревалидация (≤ 5 мин) покажет витрину.
+
+### Поправка 2026-11-04 (вечер): источник — `catalog.json`, а не `shelf.json`
+
+Первая версия ждала `shelf.json` из контракта выше — его фабрика **не публикует и не публиковала**. Публикует она
+`https://uniswapv4-lp-strategies-bff4ee.gitlab.io/catalog.json` (GitLab Pages, пишет `site/build.py` каталога при
+каждом коммите в `main`; фабрика коммитит туда каждую paper-проверку — примерно раз в час): `{ generated_at, releases[] }`,
+запись — `think-tank.release/1` с живыми `paper.metrics`. Из него собран тот самый дашборд.
+
+- `THINK_TANK_SHELF_URL` по умолчанию → `catalog.json`. `parseFeed` различает обе формы: `releases[]` → каталог,
+  `schema: think-tank.shelf/*` → контракт (оставлен на случай, если фабрика его выпустит).
+- Маппинг релиза: `id` = `envelop.id`; пара — символы токенов первого пула; Fee APR = `fees_pct × 365 / days`
+  (как `fee_apr()` в `site/build.py`, early до 7-го дня); дни ступени — `paper.metrics.days`; горизонт —
+  `paper.horizon_days` (у трёх стратегий он **7 дней**, не 30); бэктест — `evidence.expected_*`, отложенные дни =
+  `history_days × test_share`; карточка — `<сайт>/<slug>.html`; `manager.json` и `envelop/strategy.json` — raw-ссылки
+  `main` по `path`, sha256 — `envelop.sha256`. Архивные релизы и чужой мажор схемы на витрину не попадают.
+  Доли окон «лучше HODL» и худшей просадки бэктеста в каталоге нет (они в `evidence/backtest.json`) — строки не рисуются.
+- Фикстура `src/lib/data/__fixtures__/think-tank-catalog.json` — **реальный** `catalog.json` на 2026-11-04 11:53Z;
+  по ней идут E2E-сборка, визуальные снимки и скриншоты. `think-tank-shelf.json` остался тестовым для контракта.
+- В проде витрина появится сразу после деплоя: ряд над Hero сейчас — 156 % / 90 % / 66 % Fee APR (всё early).
+
+### Шапка маркетинговых страниц
+
+Кнопки **Strategies** (`/strategies`) и **AI Agents** (`/agents`) — обводка в токенах, иконка в акценте, текущая
+страница подсвечена (`aria-current`, `MarketingNavLink` — маленький клиентский компонент из-за `usePathname`);
+на телефоне только иконки (подпись — `aria-label`/`title`). Иконки `StrategyIcon`, `AgentIcon` — в `ui/Icon.tsx`.
+Скриншот: `tasks/task_223_header_agents_1440.png`.
