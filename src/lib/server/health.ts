@@ -621,17 +621,14 @@ export async function probePrices(chainId: number, opts: ProbeOptions = {}): Pro
  * /strategies shows a placeholder — nothing a user came for stops working. Red (one 🟡 a day from the
  * synthetic checker) when the feed is unreadable or over 24 h old, i.e. when the shelf is hidden.
  *
- * HTTP 404 is green: the factory had not published `shelf.json` yet when this shipped, and a probe red
- * from day one only teaches everyone to ignore it. Its detail still says so.
+ * HTTP 404 is red like any other failure: the factory publishes `shelf.json` since 2026-11-04, so a
+ * missing one means it has broken, not that it is late.
  */
 export async function probeThinkTankShelf(opts: ProbeOptions = {}): Promise<HealthCheck> {
   const { fetchImpl = fetch, env = process.env, timeoutMs = DEFAULT_TIMEOUT_MS, now = Date.now } = opts;
   return timed("think-tank:shelf", false, now, async () => {
     const got = await fetchShelf({ fetchImpl, env, timeoutMs });
-    if (!got.ok) {
-      if (got.status === 404) return { ok: true, detail: "shelf.json not published (HTTP 404); strategies hidden" };
-      return { ok: false, detail: `${got.error}; strategies hidden` };
-    }
+    if (!got.ok) return { ok: false, detail: `${got.error}; strategies hidden` };
     const t = now();
     const age = `data ${((t - got.shelf.generatedAt) / 3_600_000).toFixed(1)} h old (${new Date(got.shelf.generatedAt).toISOString()})`;
     const fresh = shelfFreshness(got.shelf.generatedAt, t);

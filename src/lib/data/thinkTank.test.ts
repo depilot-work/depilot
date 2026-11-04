@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fixture from "./__fixtures__/think-tank-shelf.json";
 import catalog from "./__fixtures__/think-tank-catalog.json";
+import liveShelf from "./__fixtures__/think-tank-shelf-live.json";
 import {
   compareStrategies,
   getShelf,
@@ -300,5 +301,38 @@ describe("getShelf", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+// The factory's real shelf.json of 2026-11-04 14:07Z — the default source since that day. Same
+// strategies and figures as the catalogue it is built from, plus the backtest's window stats.
+describe("the published shelf.json", () => {
+  const r = parseFeed(liveShelf, THINK_TANK_SHELF_URL_DEFAULT);
+  const shelf = () => {
+    if (!r.ok) throw new Error(r.error);
+    return r.shelf;
+  };
+
+  it("is the default source and parses whole", () => {
+    expect(THINK_TANK_SHELF_URL_DEFAULT).toMatch(/\/shelf\.json$/);
+    expect(shelf()).toMatchObject({ schema: "think-tank.shelf/1", catalogUrl: "https://uniswapv4-lp-strategies-bff4ee.gitlab.io/" });
+    expect(shelf().strategies).toHaveLength(7);
+  });
+
+  it("carries token addresses, links and the backtest's window stats", () => {
+    const btc = shelf().strategies.find((s) => s.id === "think-tank/btc-volatility-range-3sigma--wbtc-usdc-3000-ethereum")!;
+    expect(btc.pools[0].tokens.map((t) => t.symbol)).toEqual(["WBTC", "USDC"]);
+    expect(btc.links.manager_template).toBeTruthy();
+    expect(btc.backtest).toMatchObject({ beats_hodl_share: 1, holdout_days: 45 });
+    expect(btc.backtest?.worst_drawdown_pct).toBeCloseTo(1.7986);
+  });
+
+  it("fills the landing row of four", () => {
+    expect(pickFeatured(shelf().strategies).map((s) => `${s.chain_id}:${Math.round(s.paper!.fee_apr_pct!)}`)).toEqual([
+      "8453:152",
+      "1:93",
+      "1:64",
+      "8453:47",
+    ]);
   });
 });
