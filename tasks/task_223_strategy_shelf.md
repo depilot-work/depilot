@@ -194,3 +194,12 @@ https://uniswapv4-lp-strategies-bff4ee.gitlab.io/). Фабрика не торг
 страница подсвечена (`aria-current`, `MarketingNavLink` — маленький клиентский компонент из-за `usePathname`);
 на телефоне только иконки (подпись — `aria-label`/`title`). Иконки `StrategyIcon`, `AgentIcon` — в `ui/Icon.tsx`.
 Скриншот: `tasks/task_223_header_agents_1440.png`.
+
+### Поправка 2 (04.11): компактная плитка, Lite/Advanced
+
+- Везде в тексте — «Envelop Think Tank».
+- Плитка Lite (главная и /strategies по умолчанию): логотипы токенов как в менеджерах (`TokenGlyphStack` → `TokenIcon`, CDN llamao, буквенный значок как запасной вариант; адреса токенов теперь берутся из `pools[].tokens` каталога), пара и комиссия, сеть и тип менеджера, название в одну строку с обрезкой, Fee APR, полоса диапазона. Все строки однострочные, а у полосы диапазона фиксированная высота, даже когда она пустая. Высота плиток одинаковая: 189 px на 1440 и на 390.
+- На главной 4 плитки в ряд (`pickFeatured` n = 4).
+- /strategies: переключатель Lite/Advanced — тот же `ModeSwitch` и тот же ключ `stablelp.uiMode`, что в приложении. В разметке есть оба вида, видимый выбирается через `group-data-[mode=…]/mode`. Advanced — прежняя полная карточка с «Playbook and metrics», три в ряд.
+- Если фабрика остановила paper-прогон, в Lite это видно по подписи «Fee APR · paper run stopped» (danger); высота плитки при этом не меняется.
+- Скриншоты: `task_223_landing_1440/390`, `task_223_strategies_1440/390` (Lite), `task_223_strategies_advanced_1440`.

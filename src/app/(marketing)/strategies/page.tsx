@@ -2,23 +2,25 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { StrategyDetails } from "@/components/strategies/StrategyDetails";
 import { StrategyFilters } from "@/components/strategies/StrategyFilters";
+import { StrategyModeView } from "@/components/strategies/StrategyModeView";
 import { StrategyTile } from "@/components/strategies/StrategyTile";
+import { ModeSwitch } from "@/components/ModeSwitch";
 import { compareStrategies, getShelf } from "@/lib/data/thinkTank";
-import { chainName, facets, stageName } from "@/lib/strategyView";
+import { chainName, facets, stageName, strategyAnchor } from "@/lib/strategyView";
 import { SITE_URL } from "@config/app";
 
-// The Think Tank shelf, whole (task_223, stage 1 of the integration): every strategy the factory has
+// The Envelop Think Tank shelf, whole (task_223, stage 1 of the integration): every strategy the factory has
 // released, as server-rendered tiles with their playbook and metrics underneath. Read-only — "Use this
 // strategy" is stage 2. The canonical is required: the root layout's would point this page at "/".
 export const metadata: Metadata = {
-  title: "Uniswap v4 LP strategies tested by Think Tank",
+  title: "Uniswap v4 LP strategies tested by Envelop Think Tank",
   description:
     "Concentrated-liquidity strategies for Uniswap v4 pools, backtested on held-out history and run on paper for 30 days against live pools. Fee APR, return vs HODL and the full playbook, net of costs.",
   alternates: { canonical: "/strategies" },
   openGraph: {
     type: "website",
     url: `${SITE_URL}/strategies`,
-    title: "Uniswap v4 LP strategies tested by Think Tank — unisafe",
+    title: "Uniswap v4 LP strategies tested by Envelop Think Tank — unisafe",
     description: "Paper-traded concentrated-liquidity strategies with their playbooks, net of costs.",
   },
 };
@@ -40,10 +42,10 @@ export default async function StrategiesPage() {
       <section className="max-w-[760px]">
         <div className="mb-3 text-[11px] font-bold uppercase tracking-[.12em] text-accent">Strategies</div>
         <h1 className="font-display text-[28px] font-semibold leading-tight tracking-[-.01em] sm:text-[34px]">
-          LP strategies tested by Think Tank
+          LP strategies tested by Envelop Think Tank
         </h1>
         <p className="mt-3 text-[14px] leading-relaxed text-tx2">
-          Think Tank is a factory of AI agents that searches for concentrated-liquidity strategies on Uniswap&nbsp;v4
+          Envelop Think Tank is a factory of AI agents that searches for concentrated-liquidity strategies on Uniswap&nbsp;v4
           pools and tries to break them. A strategy is first backtested on history it was not tuned on; one that
           survives goes to <strong className="text-tx">paper</strong> — 30 days of a simulated position run against the
           live pool, with real prices, real fees and the cost of every rebalance. Only then is it released.
@@ -67,32 +69,54 @@ export default async function StrategiesPage() {
               The factory&apos;s feed has not updated for {staleHours} h; the figures below are from then.
             </p>
           )}
-          <StrategyFilters
-            items={strategies.map((s) => ({ chain: String(s.chain_id), type: s.manager_type, stage: s.stage.name }))}
-            groups={[
-              { key: "chain", label: "Network", options: f.chains.map((id) => ({ value: String(id), label: chainName(id) })) },
-              {
-                key: "type",
-                label: "Manager",
-                options: f.types.map((t) => ({ value: t, label: t === "stable" ? "Stable" : "Volatile" })),
-              },
-              { key: "stage", label: "Stage", options: f.stages.map((s) => ({ value: s, label: stageName(s) })) },
-            ]}
-          >
-            <div className="grid items-start gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {strategies.map((s) => (
-                <StrategyTile key={s.id} s={s} staleHours={staleHours}>
-                  <StrategyDetails s={s} />
-                </StrategyTile>
-              ))}
-            </div>
-          </StrategyFilters>
+          <StrategyModeView>
+            <StrategyFilters
+              aside={<ModeSwitch />}
+              items={strategies.map((s) => ({ chain: String(s.chain_id), type: s.manager_type, stage: s.stage.name }))}
+              groups={[
+                { key: "chain", label: "Network", options: f.chains.map((id) => ({ value: String(id), label: chainName(id) })) },
+                {
+                  key: "type",
+                  label: "Manager",
+                  options: f.types.map((t) => ({ value: t, label: t === "stable" ? "Stable" : "Volatile" })),
+                },
+                { key: "stage", label: "Stage", options: f.stages.map((s) => ({ value: s, label: stageName(s) })) },
+              ]}
+            >
+              {/* Lite: the landing's tile, four across, one height. Advanced: the full card with the
+                  playbook and metrics, three across; a card that opens its details grows alone. */}
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 group-data-[mode=advanced]/mode:items-start lg:group-data-[mode=advanced]/mode:grid-cols-3">
+                {strategies.map((s) => (
+                  <div
+                    key={s.id}
+                    id={strategyAnchor(s.id)}
+                    className="flex scroll-mt-24"
+                    data-strategy={s.id}
+                    data-chain={s.chain_id}
+                    data-type={s.manager_type}
+                    data-stage={s.stage.name}
+                  >
+                    <StrategyTile s={s} staleHours={staleHours} className="min-w-0 flex-1 group-data-[mode=advanced]/mode:hidden" />
+                    <StrategyTile
+                      s={s}
+                      variant="advanced"
+                      heading
+                      staleHours={staleHours}
+                      className="hidden min-w-0 flex-1 group-data-[mode=advanced]/mode:flex"
+                    >
+                      <StrategyDetails s={s} />
+                    </StrategyTile>
+                  </div>
+                ))}
+              </div>
+            </StrategyFilters>
+          </StrategyModeView>
         </section>
       ) : (
         <section className="rounded-[16px] border border-line bg-s1 px-5 py-6">
           <div className="text-[15px] font-semibold">The strategy list is not available right now</div>
           <p className="mt-1.5 max-w-[620px] text-[13px] leading-relaxed text-tx2">
-            We could not get a recent list from Think Tank. The catalogue itself is public and shows every
+            We could not get a recent list from Envelop Think Tank. The catalogue itself is public and shows every
             strategy with its full history.
           </p>
           <a
@@ -101,7 +125,7 @@ export default async function StrategiesPage() {
             rel="noopener noreferrer"
             className="btn-secondary mt-4 inline-flex"
           >
-            Open the Think Tank catalogue
+            Open the Envelop Think Tank catalogue
           </a>
         </section>
       )}
@@ -113,7 +137,7 @@ export default async function StrategiesPage() {
         </Link>{" "}
         for its pool now — picking a strategy straight from this page is coming next.{" "}
         <a href={shelf.catalogUrl} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">
-          Think Tank catalogue →
+          Envelop Think Tank catalogue →
         </a>
       </p>
     </div>

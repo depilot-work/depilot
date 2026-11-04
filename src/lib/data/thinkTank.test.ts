@@ -169,6 +169,18 @@ describe("parseCatalog — what the factory publishes", () => {
     ]);
   });
 
+  it("fills the landing row of four from the live catalogue", () => {
+    expect(pickFeatured(live().strategies)).toHaveLength(4);
+  });
+
+  it("keeps each pool's token addresses for the real logos", () => {
+    const base = live().strategies.find((s) => s.chain_id === 8453 && s.pair === "ETH/USDC")!;
+    expect(base.pools[0].tokens).toEqual([
+      { symbol: "ETH", address: "0x0000000000000000000000000000000000000000" },
+      { symbol: "USDC", address: expect.stringMatching(/^0x833589fcd6edb6e08f4c7c32d4f71b54bda02913$/i) },
+    ]);
+  });
+
   it("tells the two feed shapes apart", () => {
     expect(parseFeed(catalog).ok && parseFeed(catalog)).toMatchObject({ shelf: { schema: "think-tank.catalog" } });
     expect(parseFeed(fixture)).toMatchObject({ ok: true, shelf: { schema: "think-tank.shelf/1" } });

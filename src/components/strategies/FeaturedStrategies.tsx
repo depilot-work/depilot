@@ -3,13 +3,13 @@ import { getShelf, pickFeatured } from "@/lib/data/thinkTank";
 import { strategyAnchor } from "@/lib/strategyView";
 import { StrategyTile } from "./StrategyTile";
 
-// The landing row above the Hero (task_223): two or three strategies from the Think Tank shelf.
+// The landing row above the Hero (task_223): two to four strategies from the Envelop Think Tank shelf.
 // Renders NOTHING when the feed is missing, unreadable, over a day old, or has fewer than two
 // strategies worth showing — the landing then looks exactly as it did before this row existed.
 export async function FeaturedStrategies() {
   const shelf = await getShelf();
   if (shelf.fresh === "hidden") return null;
-  const featured = pickFeatured(shelf.strategies, 3);
+  const featured = pickFeatured(shelf.strategies, 4);
   if (featured.length === 0) return null;
   const staleHours = shelf.fresh === "stale" ? (shelf.ageHours ?? undefined) : undefined;
 
@@ -20,18 +20,24 @@ export async function FeaturedStrategies() {
     <section aria-labelledby="strategies-row" className="-mb-8">
       <div className="mb-3 flex items-baseline justify-between gap-3">
         <div id="strategies-row" className="text-[11px] font-bold uppercase tracking-[.12em] text-accent">
-          Strategies tested by Think Tank
+          Strategies tested by Envelop Think Tank
         </div>
         <Link href="/strategies" className="shrink-0 text-[12.5px] text-tx2 underline underline-offset-4 hover:text-tx">
           All strategies →
         </Link>
       </div>
-      {/* Phones: one row that scrolls sideways inside itself; the page never does. */}
-      <div className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-1 sm:grid sm:grid-cols-2 sm:overflow-visible lg:grid-cols-3">
+      {/* Phones: one row that scrolls sideways inside itself; the page never does. Grid rows stretch
+          their items, and the Lite tile's lines are all single, so the tiles are one height. */}
+      <div className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-1 sm:grid sm:grid-cols-2 sm:overflow-visible lg:grid-cols-4">
         {featured.map((s) => (
-          <div key={s.id} className="w-[82%] shrink-0 snap-start sm:w-auto">
-            <StrategyTile s={s} staleHours={staleHours} href={`/strategies#${strategyAnchor(s.id)}`} />
-          </div>
+          <Link
+            key={s.id}
+            href={`/strategies#${strategyAnchor(s.id)}`}
+            data-strategy={s.id}
+            className="group flex w-[78%] shrink-0 snap-start rounded-[16px] sm:w-auto"
+          >
+            <StrategyTile s={s} staleHours={staleHours} className="min-w-0 flex-1 transition group-hover:border-accent-line" />
+          </Link>
         ))}
       </div>
     </section>

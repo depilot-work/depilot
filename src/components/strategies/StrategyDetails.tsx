@@ -79,7 +79,7 @@ export function StrategyDetails({ s }: { s: ShelfStrategy }) {
           rel="noopener noreferrer"
           className="mt-3.5 inline-block text-[12px] text-accent underline underline-offset-2"
         >
-          Full card in the Think Tank catalogue →
+          Full card in the Envelop Think Tank catalogue →
         </a>
       )}
     </details>
