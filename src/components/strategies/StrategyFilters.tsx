@@ -14,7 +14,18 @@ export type FilterItem = Record<Key, string>;
 
 const ALL = "";
 
-export function StrategyFilters({ groups, items, children }: { groups: Group[]; items: FilterItem[]; children: ReactNode }) {
+export function StrategyFilters({
+  groups,
+  items,
+  aside,
+  children,
+}: {
+  groups: Group[];
+  items: FilterItem[];
+  /** Right end of the filter row (the Lite/Advanced switch). */
+  aside?: ReactNode;
+  children: ReactNode;
+}) {
   const [sel, setSel] = useState<Partial<Record<Key, string>>>({});
   const grid = useRef<HTMLDivElement>(null);
   const matches = (v: Partial<Record<Key, string | undefined>>) => groups.every((g) => !sel[g.key] || v[g.key] === sel[g.key]);
@@ -29,7 +40,8 @@ export function StrategyFilters({ groups, items, children }: { groups: Group[]; 
 
   return (
     <div>
-      <div className="mb-4 flex flex-wrap gap-x-5 gap-y-2.5" role="group" aria-label="Filter strategies">
+      <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2.5">
+        <div className="flex flex-wrap gap-x-5 gap-y-2.5" role="group" aria-label="Filter strategies">
         {groups
           .filter((g) => g.options.length > 1)
           .map((g) => (
@@ -53,6 +65,8 @@ export function StrategyFilters({ groups, items, children }: { groups: Group[]; 
               })}
             </div>
           ))}
+        </div>
+        {aside && <div className="ml-auto">{aside}</div>}
       </div>
       <div ref={grid}>{children}</div>
       {shown === 0 && (

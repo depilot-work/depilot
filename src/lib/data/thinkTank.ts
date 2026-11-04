@@ -34,7 +34,9 @@ export type StageName = "paper" | "small" | "full" | (string & {});
 
 export type PlaybookStep = { when: string; do: string };
 
-export type ShelfPool = { pool_id: string; label: string; allocation_share: number };
+export type PoolToken = { symbol: string; address: string };
+/** `tokens` — the pool's two currencies (0x0 = native), for the real token logos; empty when the feed has none. */
+export type ShelfPool = { pool_id: string; label: string; allocation_share: number; tokens: PoolToken[] };
 
 export type ShelfStage = { name: StageName; since: string | null; days: number; horizon_days: number | null };
 
@@ -196,7 +198,20 @@ export function parseStrategy(v: unknown): ShelfStrategy | null {
     pools: Array.isArray(v.pools)
       ? v.pools.flatMap((p) =>
           isObj(p) && str(p.pool_id)
-            ? [{ pool_id: p.pool_id as string, label: str(p.label) ?? "", allocation_share: num(p.allocation_share) ?? 0 }]
+            ? [
+                {
+                  pool_id: p.pool_id as string,
+                  label: str(p.label) ?? "",
+                  allocation_share: num(p.allocation_share) ?? 0,
+                  tokens: Array.isArray(p.tokens)
+                    ? p.tokens.flatMap((t) =>
+                        isObj(t) && str(t.symbol) && str(t.address) && /^0x[0-9a-fA-F]{40}$/.test(t.address as string)
+                          ? [{ symbol: t.symbol as string, address: t.address as string }]
+                          : [],
+                      )
+                    : [],
+                },
+              ]
             : [],
         )
       : [],
@@ -304,7 +319,7 @@ export function releaseToStrategy(v: unknown, ctx: ReleaseContext): ShelfStrateg
     fee: first ? num(first.fee) : null,
     manager_type: v.manager_type,
     risk_class: v.risk_class,
-    pools: pools.map((p) => ({ pool_id: p.pool_id, label: p.label, allocation_share: p.allocation_share })),
+    pools: pools.map((p) => ({ pool_id: p.pool_id, label: p.label, allocation_share: p.allocation_share, tokens: p.tokens })),
     stage: {
       name: stage.name,
       since,
@@ -422,7 +437,7 @@ export function compareStrategies(a: ShelfStrategy, b: ShelfStrategy): number {
 }
 
 /** Up to `n` strategies for the landing row; fewer than two that qualify → none (a row of one is not a shelf). */
-export function pickFeatured(strategies: ShelfStrategy[], n = 3): ShelfStrategy[] {
+export function pickFeatured(strategies: ShelfStrategy[], n = 4): ShelfStrategy[] {
   const eligible = strategies.filter(isFeaturable).sort(compareStrategies);
   return eligible.length < 2 ? [] : eligible.slice(0, n);
 }
