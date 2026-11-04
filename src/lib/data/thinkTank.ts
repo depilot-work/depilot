@@ -9,11 +9,12 @@ import {
   thinkTankShelfUrl,
 } from "@config/thinkTank";
 
-// The Think Tank strategy shelf (task_223): the factory's public catalogue (`catalog.json` on GitLab
-// Pages — see config/thinkTank.ts), read on the server, checked for shape, judged for freshness, and
+// The Envelop Think Tank strategy shelf (task_223): the factory's `shelf.json` on the catalogue's GitLab
+// Pages (see config/thinkTank.ts), read on the server, checked for shape, judged for freshness, and
 // handed to Server Components. Both feed shapes land in one internal model (`ShelfStrategy`):
-//   * `catalog.json` — `{ generated_at, releases: think-tank.release/1[] }`, what the factory publishes;
-//   * `shelf.json`  — `think-tank.shelf/1`, the contract task_223 first specified, never published. Stage 1 only shows it; the
+//   * `shelf.json`  — `think-tank.shelf/1`, the default source since 2026-11-04;
+//   * `catalog.json` — `{ generated_at, releases: think-tank.release/1[] }`, the catalogue's own feed and
+//     the source before that; still parsed. Stage 1 only shows it; the
 // fields stages 2–5 need (`id`, `links.manager_template`, `links.agent_strategy` + sha256) are parsed
 // and carried already so those stages do not have to reopen this file.
 //
@@ -457,7 +458,7 @@ export function resetShelfCache(): void {
 
 // Under NEXT_PUBLIC_E2E=1 (the visual suite's build, never production) the shelf is the fixture,
 // stamped "now" so the screenshots carry no "data from N h ago" that depends on the day they run.
-const FIXTURE = join(process.cwd(), "src", "lib", "data", "__fixtures__", "think-tank-catalog.json");
+const FIXTURE = join(process.cwd(), "src", "lib", "data", "__fixtures__", "think-tank-shelf-live.json");
 
 function e2eShelf(now: number): ShelfResult | undefined {
   if (process.env.NEXT_PUBLIC_E2E !== "1") return undefined;

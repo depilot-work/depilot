@@ -1,19 +1,20 @@
 // Think Tank — the strategy factory (ai-solutions-pipelines/factory-lp-strategies) whose released
 // strategies the landing and /strategies show (task_223, stage 1 of the integration).
 //
-// The source is the public catalogue's `catalog.json` on GitLab Pages: `{ generated_at, releases[] }`,
-// one `think-tank.release/1` record per released binding, with its live paper metrics. The catalogue's
-// `site/build.py` writes it on every commit to `main`, and the factory commits each paper check there —
-// about hourly. It is what the catalogue's own dashboard is built from.
+// The source is the factory's `shelf.json` (`think-tank.shelf/1`) on the catalogue's GitLab Pages:
+// `{ schema, generated_at, catalog_url, strategies[] }`, one entry per released binding with its live
+// paper metrics, the backtest summary and the pools' token addresses. Rebuilt with the catalogue on
+// every paper sync — about hourly. Published since 2026-11-04; until then the shelf read the
+// catalogue's `catalog.json` (`think-tank.release/1` records), which the parser still accepts, so
+// `THINK_TANK_SHELF_URL` can point back at it.
 //
 // NOT the `data` branch's `snapshot.json`: that is the factory's internal pipeline snapshot (runs,
-// spend, health) and changes shape without notice. The `shelf.json` (`think-tank.shelf/1`) the task
-// first specified was never published; the parser still accepts it, should the factory ship it.
+// spend, health) and changes shape without notice.
 //
 // Read on the server only (src/lib/data/thinkTank.ts) — the browser never talks to GitLab.
 
-/** Overridden by `THINK_TANK_SHELF_URL` (a staging catalogue, a local file server). */
-export const THINK_TANK_SHELF_URL_DEFAULT = "https://uniswapv4-lp-strategies-bff4ee.gitlab.io/catalog.json";
+/** Overridden by `THINK_TANK_SHELF_URL` (a staging shelf, the catalogue's catalog.json, a local file server). */
+export const THINK_TANK_SHELF_URL_DEFAULT = "https://uniswapv4-lp-strategies-bff4ee.gitlab.io/shelf.json";
 
 /** The public catalogue; the fallback "more" link when the feed's own address gives none. */
 export const THINK_TANK_CATALOG_URL = "https://uniswapv4-lp-strategies-bff4ee.gitlab.io/";

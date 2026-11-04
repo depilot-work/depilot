@@ -545,7 +545,7 @@ describe("healthReport", () => {
   const upstream = (broken: { rpc?: boolean; subgraph?: boolean; discovery?: boolean; volatile?: boolean; prices?: boolean } = {}) =>
     vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
-      if (u.includes("catalog.json")) return jsonResponse({ ...catalogFixture, generated_at: new Date().toISOString() });
+      if (u.includes("shelf.json")) return jsonResponse({ ...shelfFixture, generated_at: new Date().toISOString() });
       if (u.includes("rpc.example")) {
         if (broken.rpc) throw new Error("network down");
         return jsonResponse([{ id: 1, result: "0x1" }, { id: 2, result: "0x60" }]);
@@ -680,14 +680,13 @@ describe("healthReport", () => {
   });
 });
 
-// task_223: the Think Tank feed is decoration on the landing; its probe is never critical, and a feed
-// the factory has not published yet (404) is not a red one.
+// task_223: the Think Tank feed is decoration on the landing; its probe is never critical.
 describe("probeThinkTankShelf", () => {
   const GEN = Date.parse(shelfFixture.generated_at);
   const at = (h: number) => () => GEN + h * 3_600_000;
   const serve = (body: unknown, status = 200) => vi.fn(async () => jsonResponse(body, status)) as unknown as typeof fetch;
 
-  it("reads the catalogue the factory publishes", async () => {
+  it("still reads the catalogue's catalog.json, should the env point back at it", async () => {
     const gen = Date.parse(catalogFixture.generated_at);
     const out = await probeThinkTankShelf({ fetchImpl: serve(catalogFixture), env: {}, now: () => gen + 1_800_000 });
     expect(out).toMatchObject({ ok: true, critical: false });
@@ -716,9 +715,9 @@ describe("probeThinkTankShelf", () => {
     expect(down).toMatchObject({ ok: false, detail: "HTTP 502; strategies hidden" });
   });
 
-  it("is green on 404 — not published yet — and says so", async () => {
+  it("is red on 404: the factory publishes shelf.json, a missing one is a break", async () => {
     const out = await probeThinkTankShelf({ fetchImpl: serve({ message: "404 File Not Found" }, 404), env: {}, now: at(0) });
-    expect(out).toMatchObject({ ok: true, critical: false, detail: "shelf.json not published (HTTP 404); strategies hidden" });
+    expect(out).toMatchObject({ ok: false, critical: false, detail: "HTTP 404; strategies hidden" });
   });
 });
 

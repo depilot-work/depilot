@@ -1,0 +1,683 @@
+{
+ "schema": "think-tank.shelf/1",
+ "generated_at": "2026-11-04T14:07:39Z",
+ "catalog_url": "https://uniswapv4-lp-strategies-bff4ee.gitlab.io/",
+ "strategies": [
+  {
+   "id": "think-tank/btc-volatility-range-3sigma--wbtc-usdc-3000-ethereum",
+   "strategy": "think-tank/btc-volatility-range-3sigma",
+   "binding": "wbtc-usdc-3000-ethereum",
+   "version": "2.0.0",
+   "title": "BTC volatility range at 3 sigma, recenter after an hour out",
+   "summary": "Range ±3σ of the 24 h move, 6% to 50% wide · out of range for 1 h → recenter around the price · no stop-loss",
+   "playbook": [
+    {
+     "when": "At start",
+     "do": "Open one position in WBTC/USDC 0.30% on Ethereum. Range width comes from volatility: ±3σ of the expected 24 h price move (σ from hourly pool prices over the last 24 h), never narrower than −3% … +3% and never wider than 50% in total. Centered on the pool price at entry. Both tokens go in, in the ratio the range needs; the missing part is swapped at entry. 5% of the capital stays outside the position as a reserve."
+    },
+    {
+     "when": "Price is inside the range",
+     "do": "Do nothing. The position earns swap fees; they stay in the position and are not reinvested."
+    },
+    {
+     "when": "Price stays outside the range for 1 h",
+     "do": "Close the position and reopen it around the current price with the same width rule (σ recomputed). Costs gas and a swap. Not more often than once per 6 h."
+    },
+    {
+     "when": "Chainlink price feed of either token is stale or missing",
+     "do": "Make no changes until the feed is fresh again."
+    },
+    {
+     "when": "End of the 30d horizon",
+     "do": "Remove the liquidity and keep both tokens as they are, without a swap."
+    },
+    {
+     "when": "Never",
+     "do": "Sell because the price falls (there is no stop-loss); move liquidity to another pool."
+    }
+   ],
+   "chain_id": 1,
+   "pair": "WBTC/USDC",
+   "fee": 3000,
+   "manager_type": "volatile",
+   "risk_class": "volatile",
+   "pools": [
+    {
+     "pool_id": "0xb98437c7ba28c6590dd4e1cc46aa89eed181f97108e5b6221730d41347bc817f",
+     "label": "WBTC/USDC fee 3000 ts 60",
+     "allocation_share": 1.0,
+     "tokens": [
+      {
+       "symbol": "WBTC",
+       "address": "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599"
+      },
+      {
+       "symbol": "USDC",
+       "address": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+      }
+     ]
+    }
+   ],
+   "stage": {
+    "name": "paper",
+    "state": "running",
+    "since": "2026-11-01T08:10:54Z",
+    "days": 3.17,
+    "horizon_days": 30.0
+   },
+   "paper": {
+    "return_pct": 0.9641,
+    "hodl_return_pct": 0.3474,
+    "fees_pct": 0.805,
+    "fee_apr_pct": 92.69,
+    "il_pct": -0.0346,
+    "max_drawdown_pct": 3.1358,
+    "time_in_range_pct": 99.39,
+    "rebalances": 0,
+    "in_range": true,
+    "price": 78183.8,
+    "price_lower": 75270.2,
+    "price_upper": 80405.3,
+    "verdict": "hold",
+    "updated_at": "2026-11-04T13:31:09Z"
+   },
+   "backtest": {
+    "horizon": "30d",
+    "return_pct": 3.1858,
+    "hodl_pct": 3.1827,
+    "beats_hodl_share": 1.0,
+    "worst_drawdown_pct": 1.7986,
+    "capital_usd": 10000.0,
+    "holdout_days": 45
+   },
+   "released_at": "2026-11-01T08:10:54Z",
+   "expires_at": "2027-01-30T08:10:54Z",
+   "links": {
+    "card": "https://uniswapv4-lp-strategies-bff4ee.gitlab.io/btc-volatility-range-3sigma--wbtc-usdc-3000-ethereum.html",
+    "manager_template": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/btc-volatility-range-3sigma/wbtc-usdc-3000-ethereum/manager.json",
+    "agent_strategy": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/btc-volatility-range-3sigma/wbtc-usdc-3000-ethereum/envelop/strategy.json",
+    "agent_strategy_sha256": "9e8bcb456c2f45c2124edfd11b58152fee077e622080749e03c308a0ada7a705"
+   }
+  },
+  {
+   "id": "think-tank/eth-usdc-fee500-wide-recenter--eth-usdc-fee-500-ts-10",
+   "strategy": "think-tank/eth-usdc-fee500-wide-recenter",
+   "binding": "eth-usdc-fee-500-ts-10",
+   "version": "1.0.0",
+   "title": "ETH/USDC fee 500 wide ±1000 ticks (UniSafe Volatile default), recenter after 24h",
+   "summary": "Range −9.5% … +10.5% of the entry price · out of range for 24 h → recenter around the price · no stop-loss",
+   "playbook": [
+    {
+     "when": "At start",
+     "do": "Open one position in ETH/USDC 0.05% on Arbitrum One with a fixed range 2,000 ticks wide: −9.5% … +10.5% from the pool price at entry. Both tokens go in, in the ratio the range needs; the missing part is swapped at entry."
+    },
+    {
+     "when": "Price is inside the range",
+     "do": "Do nothing. The position earns swap fees; they stay in the position and are not reinvested."
+    },
+    {
+     "when": "Price stays outside the range for 24 h",
+     "do": "Close the position and reopen it around the current price with the same width rule. Costs gas and a swap."
+    },
+    {
+     "when": "End of the 30d horizon",
+     "do": "Remove the liquidity and keep both tokens as they are, without a swap."
+    },
+    {
+     "when": "Never",
+     "do": "Sell because the price falls (there is no stop-loss); move liquidity to another pool."
+    }
+   ],
+   "chain_id": 42161,
+   "pair": "ETH/USDC",
+   "fee": 500,
+   "manager_type": "volatile",
+   "risk_class": "volatile",
+   "pools": [
+    {
+     "pool_id": "0x864abca0a6202dba5b8868772308da953ff125b0f95015adbf89aaf579e903a8",
+     "label": "ETH/USDC fee 500 ts 10",
+     "allocation_share": 1.0,
+     "tokens": [
+      {
+       "symbol": "ETH",
+       "address": "0x0000000000000000000000000000000000000000"
+      },
+      {
+       "symbol": "USDC",
+       "address": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"
+      }
+     ]
+    }
+   ],
+   "stage": {
+    "name": "paper",
+    "state": "running",
+    "since": "2026-10-28T07:59:17Z",
+    "days": 4.25,
+    "horizon_days": 30.0
+   },
+   "paper": {
+    "return_pct": 1.5618,
+    "hodl_return_pct": 1.64,
+    "fees_pct": 0.3417,
+    "fee_apr_pct": 29.31,
+    "il_pct": -0.27,
+    "max_drawdown_pct": 1.5057,
+    "time_in_range_pct": 100.0,
+    "rebalances": 0,
+    "in_range": true,
+    "price": 2316.44,
+    "price_lower": 2028.44,
+    "price_upper": 2480.0,
+    "verdict": "hold",
+    "updated_at": "2026-11-04T13:30:48Z"
+   },
+   "backtest": {
+    "horizon": "30d",
+    "return_pct": 4.5825,
+    "hodl_pct": 3.9713,
+    "beats_hodl_share": null,
+    "worst_drawdown_pct": null,
+    "capital_usd": 100.0,
+    "holdout_days": 45
+   },
+   "released_at": "2026-10-28T07:59:17Z",
+   "expires_at": "2027-01-26T07:59:17Z",
+   "links": {
+    "card": "https://uniswapv4-lp-strategies-bff4ee.gitlab.io/eth-usdc-fee500-wide-recenter--eth-usdc-fee-500-ts-10.html",
+    "manager_template": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/eth-usdc-fee500-wide-recenter/eth-usdc-fee-500-ts-10/manager.json",
+    "agent_strategy": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/eth-usdc-fee500-wide-recenter/eth-usdc-fee-500-ts-10/envelop/strategy.json",
+    "agent_strategy_sha256": "2d4a9324c97b00ee77558f6acc62a00b2b638ddaa53e674c84179510cb241fad"
+   }
+  },
+  {
+   "id": "think-tank/static-range-no-recenter--eth-usdc-3000-base",
+   "strategy": "think-tank/static-range-no-recenter",
+   "binding": "eth-usdc-3000-base",
+   "version": "1.0.0",
+   "title": "Static moderate range, no recenters",
+   "summary": "Range −5.8% … +6.2% of the entry price · fixed, never follows the price · out of range → notify the owner · no stop-loss",
+   "playbook": [
+    {
+     "when": "At start",
+     "do": "Open one position in ETH/USDC 0.30% on Base with a fixed range 1,200 ticks wide: −5.8% … +6.2% from the pool price at entry. Both tokens go in, in the ratio the range needs; the missing part is swapped at entry."
+    },
+    {
+     "when": "Price is inside the range",
+     "do": "Do nothing. The position earns swap fees; they stay in the position and are not reinvested."
+    },
+    {
+     "when": "Price stays outside the range for 1 h",
+     "do": "Leave the range where it is — it does not follow the price. If ETH rises above the range, the position is all USDC; if it falls below, all ETH. It earns no fees until the price returns. Notify the owner."
+    },
+    {
+     "when": "Every 24 h",
+     "do": "Review the position. Allowed action: hold, nothing else. Not modelled in the backtest."
+    },
+    {
+     "when": "End of the 30d horizon",
+     "do": "Remove the liquidity and keep both tokens as they are, without a swap."
+    },
+    {
+     "when": "Never",
+     "do": "Move the range after the price; sell because the price falls (there is no stop-loss); move liquidity to another pool."
+    }
+   ],
+   "chain_id": 8453,
+   "pair": "ETH/USDC",
+   "fee": 3000,
+   "manager_type": "volatile",
+   "risk_class": "volatile",
+   "pools": [
+    {
+     "pool_id": "0xe070797535b13431808f8fc81fdbe7b41362960ed0b55bc2b6117c49c51b7eb9",
+     "label": "ETH/USDC fee 3000 ts 60",
+     "allocation_share": 1.0,
+     "tokens": [
+      {
+       "symbol": "ETH",
+       "address": "0x0000000000000000000000000000000000000000"
+      },
+      {
+       "symbol": "USDC",
+       "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+      }
+     ]
+    }
+   ],
+   "stage": {
+    "name": "paper",
+    "state": "running",
+    "since": "2026-10-31T07:42:43Z",
+    "days": 4.23,
+    "horizon_days": 30.0
+   },
+   "paper": {
+    "return_pct": 1.7089,
+    "hodl_return_pct": 1.6703,
+    "fees_pct": 0.5483,
+    "fee_apr_pct": 47.29,
+    "il_pct": -0.4395,
+    "max_drawdown_pct": 1.1059,
+    "time_in_range_pct": 100.0,
+    "rebalances": 0,
+    "in_range": true,
+    "price": 2315.88,
+    "price_lower": 2104.89,
+    "price_upper": 2387.53,
+    "verdict": "hold",
+    "updated_at": "2026-11-04T13:30:52Z"
+   },
+   "backtest": {
+    "horizon": "30d",
+    "return_pct": 2.8682,
+    "hodl_pct": 0.9373,
+    "beats_hodl_share": 1.0,
+    "worst_drawdown_pct": 2.6567,
+    "capital_usd": 100.0,
+    "holdout_days": 45
+   },
+   "released_at": "2026-10-31T07:42:43Z",
+   "expires_at": "2027-01-29T07:42:43Z",
+   "links": {
+    "card": "https://uniswapv4-lp-strategies-bff4ee.gitlab.io/static-range-no-recenter--eth-usdc-3000-base.html",
+    "manager_template": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/static-range-no-recenter/eth-usdc-3000-base/manager.json",
+    "agent_strategy": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/static-range-no-recenter/eth-usdc-3000-base/envelop/strategy.json",
+    "agent_strategy_sha256": "8ae606d67d5228dddd6782e101ed7bbddbbe391df565769a8d38870ab1522fb3"
+   }
+  },
+  {
+   "id": "think-tank/static-wide-no-recenter--eth-usdc-3000-ethereum",
+   "strategy": "think-tank/static-wide-no-recenter",
+   "binding": "eth-usdc-3000-ethereum",
+   "version": "1.0.0",
+   "title": "Static wide range, never recenter",
+   "summary": "Range −8.6% … +9.4% of the entry price · fixed, never follows the price · out of range → notify the owner · no stop-loss",
+   "playbook": [
+    {
+     "when": "At start",
+     "do": "Open one position in ETH/USDC 0.30% on Ethereum with a fixed range 1,800 ticks wide: −8.6% … +9.4% from the pool price at entry. Both tokens go in, in the ratio the range needs; the missing part is swapped at entry."
+    },
+    {
+     "when": "Price is inside the range",
+     "do": "Do nothing. The position earns swap fees; they stay in the position and are not reinvested."
+    },
+    {
+     "when": "Price stays outside the range for 168 h",
+     "do": "Leave the range where it is — it does not follow the price. If ETH rises above the range, the position is all USDC; if it falls below, all ETH. It earns no fees until the price returns. Notify the owner."
+    },
+    {
+     "when": "Chainlink price feed of either token is stale or missing",
+     "do": "Make no changes until the feed is fresh again."
+    },
+    {
+     "when": "Every 24 h",
+     "do": "Review the position. Allowed action: hold, nothing else. Not modelled in the backtest."
+    },
+    {
+     "when": "End of the 7d horizon",
+     "do": "Remove the liquidity and keep both tokens as they are, without a swap."
+    },
+    {
+     "when": "Never",
+     "do": "Move the range after the price; sell because the price falls (there is no stop-loss); move liquidity to another pool."
+    }
+   ],
+   "chain_id": 1,
+   "pair": "ETH/USDC",
+   "fee": 3000,
+   "manager_type": "volatile",
+   "risk_class": "volatile",
+   "pools": [
+    {
+     "pool_id": "0xdce6394339af00981949f5f3baf27e3610c76326a700af57e4b3e3ae4977f78d",
+     "label": "ETH/USDC fee 3000 ts 60",
+     "allocation_share": 1.0,
+     "tokens": [
+      {
+       "symbol": "ETH",
+       "address": "0x0000000000000000000000000000000000000000"
+      },
+      {
+       "symbol": "USDC",
+       "address": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+      }
+     ]
+    }
+   ],
+   "stage": {
+    "name": "paper",
+    "state": "running",
+    "since": "2026-11-03T11:00:16Z",
+    "days": 1.12,
+    "horizon_days": 7.0
+   },
+   "paper": {
+    "return_pct": 0.7604,
+    "hodl_return_pct": 1.1669,
+    "fees_pct": 0.1964,
+    "fee_apr_pct": 64.01,
+    "il_pct": -0.1574,
+    "max_drawdown_pct": 1.3897,
+    "time_in_range_pct": 100.0,
+    "rebalances": 0,
+    "in_range": true,
+    "price": 2316.17,
+    "price_lower": 2054.98,
+    "price_upper": 2475.04,
+    "verdict": "hold",
+    "updated_at": "2026-11-04T13:56:18Z"
+   },
+   "backtest": {
+    "horizon": "7d",
+    "return_pct": -0.947,
+    "hodl_pct": -1.2584,
+    "beats_hodl_share": 0.8333,
+    "worst_drawdown_pct": 7.8896,
+    "capital_usd": 100.0,
+    "holdout_days": 45
+   },
+   "released_at": "2026-11-03T11:00:16Z",
+   "expires_at": "2027-02-01T11:00:16Z",
+   "links": {
+    "card": "https://uniswapv4-lp-strategies-bff4ee.gitlab.io/static-wide-no-recenter--eth-usdc-3000-ethereum.html",
+    "manager_template": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/static-wide-no-recenter/eth-usdc-3000-ethereum/manager.json",
+    "agent_strategy": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/static-wide-no-recenter/eth-usdc-3000-ethereum/envelop/strategy.json",
+    "agent_strategy_sha256": "717ff137ca1a59bc66805d68ffe4b707d76af4a293127eae200fae36fedd019f"
+   }
+  },
+  {
+   "id": "think-tank/static-wide-range--usdc-cbbtc-500-base-static",
+   "strategy": "think-tank/static-wide-range",
+   "binding": "usdc-cbbtc-500-base-static",
+   "version": "1.0.0",
+   "title": "Static wide range, no recenter",
+   "summary": "Range −9.5% … +10.5% of the entry price · fixed, never follows the price · out of range → notify the owner · no stop-loss",
+   "playbook": [
+    {
+     "when": "At start",
+     "do": "Open one position in USDC/cbBTC 0.05% on Base with a fixed range 2,000 ticks wide: −9.5% … +10.5% from the pool price at entry. Both tokens go in, in the ratio the range needs; the missing part is swapped at entry."
+    },
+    {
+     "when": "Price is inside the range",
+     "do": "Do nothing. The position earns swap fees; they stay in the position and are not reinvested."
+    },
+    {
+     "when": "Price stays outside the range for 1 h",
+     "do": "Leave the range where it is — it does not follow the price. If cbBTC rises above the range, the position is all USDC; if it falls below, all cbBTC. It earns no fees until the price returns. Notify the owner."
+    },
+    {
+     "when": "Chainlink price feed of either token is stale or missing",
+     "do": "Make no changes until the feed is fresh again."
+    },
+    {
+     "when": "End of the 7d horizon",
+     "do": "Remove the liquidity and keep both tokens as they are, without a swap."
+    },
+    {
+     "when": "Never",
+     "do": "Move the range after the price; sell because the price falls (there is no stop-loss); move liquidity to another pool."
+    }
+   ],
+   "chain_id": 8453,
+   "pair": "USDC/cbBTC",
+   "fee": 500,
+   "manager_type": "volatile",
+   "risk_class": "volatile",
+   "pools": [
+    {
+     "pool_id": "0x12d76c5c8ec8edffd3c143995b0aa43fe44a6d71eb9113796272909e54b8e078",
+     "label": "USDC/cbBTC fee 500 ts 10",
+     "allocation_share": 1.0,
+     "tokens": [
+      {
+       "symbol": "USDC",
+       "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+      },
+      {
+       "symbol": "cbBTC",
+       "address": "0xcbb7c0000ab88b473b1f5afd9ef808440eed33bf"
+      }
+     ]
+    }
+   ],
+   "stage": {
+    "name": "paper",
+    "state": "running",
+    "since": "2026-11-01T10:01:18Z",
+    "days": 3.15,
+    "horizon_days": 7.0
+   },
+   "paper": {
+    "return_pct": -0.0413,
+    "hodl_return_pct": -0.1714,
+    "fees_pct": 0.1963,
+    "fee_apr_pct": 22.78,
+    "il_pct": -0.003,
+    "max_drawdown_pct": 1.7019,
+    "time_in_range_pct": 100.0,
+    "rebalances": 0,
+    "in_range": true,
+    "price": 78303.63015629,
+    "price_lower": 70604.01736859,
+    "price_upper": 86321.49577888,
+    "verdict": "hold",
+    "updated_at": "2026-11-04T13:31:14Z"
+   },
+   "backtest": {
+    "horizon": "7d",
+    "return_pct": 0.9253,
+    "hodl_pct": 0.907,
+    "beats_hodl_share": 0.6,
+    "worst_drawdown_pct": 2.893,
+    "capital_usd": 100.0,
+    "holdout_days": 36
+   },
+   "released_at": "2026-11-01T10:01:18Z",
+   "expires_at": "2027-01-30T10:01:18Z",
+   "links": {
+    "card": "https://uniswapv4-lp-strategies-bff4ee.gitlab.io/static-wide-range--usdc-cbbtc-500-base-static.html",
+    "manager_template": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/static-wide-range/usdc-cbbtc-500-base-static/manager.json",
+    "agent_strategy": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/static-wide-range/usdc-cbbtc-500-base-static/envelop/strategy.json",
+    "agent_strategy_sha256": "59354da28bb3c6e6c514a7a376e5f914b7283bd3801ccef8909f2a5b9117d3de"
+   }
+  },
+  {
+   "id": "think-tank/volatility-range-regime-widen--eth-usdc-500-base",
+   "strategy": "think-tank/volatility-range-regime-widen",
+   "binding": "eth-usdc-500-base",
+   "version": "1.1.0",
+   "title": "Volatility range on a 5 bps pool, wider when volatility spikes",
+   "summary": "Range ±2σ of the 24 h move, 2% to 30% wide · out of range for 30 min → recenter around the price · no stop-loss",
+   "playbook": [
+    {
+     "when": "At start",
+     "do": "Open one position in ETH/USDC 0.05% on Base. Range width comes from volatility: ±2σ of the expected 24 h price move (σ from hourly pool prices over the last 24 h), never narrower than −0.99% … +1% and never wider than 30% in total. Centered on the pool price at entry. Both tokens go in, in the ratio the range needs; the missing part is swapped at entry."
+    },
+    {
+     "when": "Price is inside the range",
+     "do": "Do nothing. The position earns swap fees; they stay in the position and are not reinvested."
+    },
+    {
+     "when": "Price stays outside the range for 30 min",
+     "do": "Close the position and reopen it around the current price with the same width rule (σ recomputed). Costs gas and a swap. Not more often than once per hour."
+    },
+    {
+     "when": "Market regime indicator says “unstable” (score above the 80th percentile of the training period)",
+     "do": "Postpone any recenter for up to 12 h. If a recenter happens while unstable, the range is 2× as wide."
+    },
+    {
+     "when": "End of the 7d horizon",
+     "do": "Remove the liquidity and keep both tokens as they are, without a swap."
+    },
+    {
+     "when": "Never",
+     "do": "Sell because the price falls (there is no stop-loss); move liquidity to another pool."
+    }
+   ],
+   "chain_id": 8453,
+   "pair": "ETH/USDC",
+   "fee": 500,
+   "manager_type": "volatile",
+   "risk_class": "volatile",
+   "pools": [
+    {
+     "pool_id": "0x96d4b53a38337a5733179751781178a2613306063c511b78cd02684739288c0a",
+     "label": "ETH/USDC fee 500 ts 10",
+     "allocation_share": 1.0,
+     "tokens": [
+      {
+       "symbol": "ETH",
+       "address": "0x0000000000000000000000000000000000000000"
+      },
+      {
+       "symbol": "USDC",
+       "address": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+      }
+     ]
+    }
+   ],
+   "stage": {
+    "name": "paper",
+    "state": "running",
+    "since": "2026-11-02T08:19:43Z",
+    "days": 2.24,
+    "horizon_days": 7.0
+   },
+   "paper": {
+    "return_pct": 1.3555,
+    "hodl_return_pct": 0.6038,
+    "fees_pct": 0.9329,
+    "fee_apr_pct": 152.22,
+    "il_pct": -0.1113,
+    "max_drawdown_pct": 2.0009,
+    "time_in_range_pct": 100.0,
+    "rebalances": 0,
+    "in_range": true,
+    "price": 2314.93,
+    "price_lower": 2212.81,
+    "price_upper": 2363.77,
+    "verdict": "hold",
+    "updated_at": "2026-11-04T14:01:59Z"
+   },
+   "backtest": {
+    "horizon": "7d",
+    "return_pct": -1.1183,
+    "hodl_pct": -1.7413,
+    "beats_hodl_share": 0.8,
+    "worst_drawdown_pct": 8.762,
+    "capital_usd": 100.0,
+    "holdout_days": 36
+   },
+   "released_at": "2026-11-02T08:19:43Z",
+   "expires_at": "2027-01-31T08:19:43Z",
+   "links": {
+    "card": "https://uniswapv4-lp-strategies-bff4ee.gitlab.io/volatility-range-regime-widen--eth-usdc-500-base.html",
+    "manager_template": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/volatility-range-regime-widen/eth-usdc-500-base/manager.json",
+    "agent_strategy": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/volatility-range-regime-widen/eth-usdc-500-base/envelop/strategy.json",
+    "agent_strategy_sha256": "48647fb8acc81e1232777ea2ed3cde8745ed7eb7e33e2af76bcb3b3157397540"
+   }
+  },
+  {
+   "id": "think-tank/wide-volatility-range-recenter--wbtc-usdc-3000-unichain",
+   "strategy": "think-tank/wide-volatility-range-recenter",
+   "binding": "wbtc-usdc-3000-unichain",
+   "version": "2.0.0",
+   "title": "Wide volatility-sized range, recenter after an hour out",
+   "summary": "Range ±3σ of the 24 h move, 12% to 40% wide · out of range for 1 h → recenter around the price · no stop-loss",
+   "playbook": [
+    {
+     "when": "At start",
+     "do": "Open one position in WBTC/USDC 0.30% on Unichain. Range width comes from volatility: ±3σ of the expected 24 h price move (σ from hourly pool prices over the last 24 h), never narrower than −5.8% … +6.2% and never wider than 40% in total. Centered on the pool price at entry. Both tokens go in, in the ratio the range needs; the missing part is swapped at entry."
+    },
+    {
+     "when": "Price is inside the range",
+     "do": "Do nothing. The position earns swap fees; they stay in the position and are not reinvested."
+    },
+    {
+     "when": "Price stays outside the range for 1 h",
+     "do": "Close the position and reopen it around the current price with the same width rule (σ recomputed). Costs gas and a swap. Not more often than once per 4 h."
+    },
+    {
+     "when": "Chainlink price feed of either token is stale or missing",
+     "do": "Make no changes until the feed is fresh again. Notify the owner."
+    },
+    {
+     "when": "Every hour",
+     "do": "Review the position. Allowed action: notify the owner, nothing else. Not modelled in the backtest."
+    },
+    {
+     "when": "End of the 30d horizon",
+     "do": "Remove the liquidity and keep both tokens as they are, without a swap."
+    },
+    {
+     "when": "Never",
+     "do": "Sell because the price falls (there is no stop-loss); move liquidity to another pool."
+    }
+   ],
+   "chain_id": 130,
+   "pair": "WBTC/USDC",
+   "fee": 3000,
+   "manager_type": "volatile",
+   "risk_class": "volatile",
+   "pools": [
+    {
+     "pool_id": "0xbd0f3a7cf4cf5f48ebe850474c8c0012fa5fe893ab811a8b8743a52b83aa8939",
+     "label": "WBTC/USDC fee 3000 ts 60",
+     "allocation_share": 1.0,
+     "tokens": [
+      {
+       "symbol": "WBTC",
+       "address": "0x0555e30da8f98308edb960aa94c0db47230d2b9c"
+      },
+      {
+       "symbol": "USDC",
+       "address": "0x078d782b760474a361dda0af3839290b0ef57ad6"
+      }
+     ]
+    }
+   ],
+   "stage": {
+    "name": "paper",
+    "state": "running",
+    "since": "2026-10-31T10:48:21Z",
+    "days": 4.09,
+    "horizon_days": 30.0
+   },
+   "paper": {
+    "return_pct": 0.6893,
+    "hodl_return_pct": 0.63,
+    "fees_pct": 0.3548,
+    "fee_apr_pct": 31.64,
+    "il_pct": -0.0602,
+    "max_drawdown_pct": 1.6117,
+    "time_in_range_pct": 100.0,
+    "rebalances": 0,
+    "in_range": true,
+    "price": 78138.6,
+    "price_lower": 72608.8,
+    "price_upper": 82358.3,
+    "verdict": "hold",
+    "updated_at": "2026-11-04T13:31:03Z"
+   },
+   "backtest": {
+    "horizon": "30d",
+    "return_pct": 4.649,
+    "hodl_pct": 3.9231,
+    "beats_hodl_share": 1.0,
+    "worst_drawdown_pct": 2.3628,
+    "capital_usd": 100.0,
+    "holdout_days": 45
+   },
+   "released_at": "2026-10-31T10:48:21Z",
+   "expires_at": "2027-01-29T10:48:21Z",
+   "links": {
+    "card": "https://uniswapv4-lp-strategies-bff4ee.gitlab.io/wide-volatility-range-recenter--wbtc-usdc-3000-unichain.html",
+    "manager_template": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/wide-volatility-range-recenter/wbtc-usdc-3000-unichain/manager.json",
+    "agent_strategy": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/wide-volatility-range-recenter/wbtc-usdc-3000-unichain/envelop/strategy.json",
+    "agent_strategy_sha256": "ae5b03d47f452cc05880602055928e5e32ca13a5b6df6554247bce3806541398"
+   }
+  }
+ ]
+}

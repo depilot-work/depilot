@@ -203,3 +203,7 @@ https://uniswapv4-lp-strategies-bff4ee.gitlab.io/). Фабрика не торг
 - /strategies: переключатель Lite/Advanced — тот же `ModeSwitch` и тот же ключ `stablelp.uiMode`, что в приложении. В разметке есть оба вида, видимый выбирается через `group-data-[mode=…]/mode`. Advanced — прежняя полная карточка с «Playbook and metrics», три в ряд.
 - Если фабрика остановила paper-прогон, в Lite это видно по подписи «Fee APR · paper run stopped» (danger); высота плитки при этом не меняется.
 - Скриншоты: `task_223_landing_1440/390`, `task_223_strategies_1440/390` (Lite), `task_223_strategies_advanced_1440`.
+
+### Поправка 3 (04.11, 14:10Z): источник — shelf.json
+
+Фабрика опубликовала `shelf.json` (`think-tank.shelf/1`), и теперь он источник по умолчанию (`config/thinkTank.ts`). Сверил с живым `catalog.json`: те же 7 стратегий, совпадают Fee APR, дни, горизонты и ссылки. Новое — в бэктесте пришли доля окон «лучше HODL» и худшая просадка, теперь они показываются в деталях. Разбор `catalog.json` оставлен: через `THINK_TANK_SHELF_URL` можно вернуться к нему. Проба `think-tank:shelf` теперь краснеет на 404, как на любой другой сбой, но по-прежнему некритична. Фикстура харнесса — живой `shelf.json` (`think-tank-shelf-live.json`).
