@@ -1,10 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import shelfFixture from "@/lib/data/__fixtures__/think-tank-shelf.json";
 import {
   aggregate,
   checkerKeyMatches,
   buildVersion,
   discoveryChainIds,
   healthReport,
+  probeThinkTankShelf,
   probeChain,
   probeDiscovery,
   probeSubgraph,
@@ -535,12 +537,14 @@ describe("healthReport", () => {
     ]),
   );
   const healthyEnv: Record<string, string> = { ...allRpcEnv, THEGRAPH_API_KEY: "key" };
-  const CHECK_COUNT = probedChainIds().length + subgraphChainIds().length + discoveryChainIds().length * 2 + pricesChainIds().length;
+  // + 1: the Think Tank shelf (task_223).
+  const CHECK_COUNT = probedChainIds().length + subgraphChainIds().length + discoveryChainIds().length * 2 + pricesChainIds().length + 1;
 
   /** A world where every upstream answers; `broken` names the ones that should not. */
   const upstream = (broken: { rpc?: boolean; subgraph?: boolean; discovery?: boolean; volatile?: boolean; prices?: boolean } = {}) =>
     vi.fn(async (url: string | URL | Request) => {
       const u = String(url);
+      if (u.includes("shelf.json")) return jsonResponse({ ...shelfFixture, generated_at: new Date().toISOString() });
       if (u.includes("rpc.example")) {
         if (broken.rpc) throw new Error("network down");
         return jsonResponse([{ id: 1, result: "0x1" }, { id: 2, result: "0x60" }]);
@@ -672,6 +676,41 @@ describe("healthReport", () => {
       await healthReport({ fetchImpl: upstream(), env: healthyEnv, log: (l) => quiet.push(l) });
       expect(quiet).toEqual([]);
     });
+  });
+});
+
+// task_223: the Think Tank feed is decoration on the landing; its probe is never critical, and a feed
+// the factory has not published yet (404) is not a red one.
+describe("probeThinkTankShelf", () => {
+  const GEN = Date.parse(shelfFixture.generated_at);
+  const at = (h: number) => () => GEN + h * 3_600_000;
+  const serve = (body: unknown, status = 200) => vi.fn(async () => jsonResponse(body, status)) as unknown as typeof fetch;
+
+  it("is green with the count and the age of the data", async () => {
+    const out = await probeThinkTankShelf({ fetchImpl: serve(shelfFixture), env: {}, now: at(0.5) });
+    expect(out).toMatchObject({ name: "think-tank:shelf", ok: true, critical: false });
+    expect(out.detail).toBe("7 strategies, data 0.5 h old (2026-11-04T10:30:00.000Z)");
+  });
+
+  it("stays green but says stale between 2 and 24 h", async () => {
+    const out = await probeThinkTankShelf({ fetchImpl: serve(shelfFixture), env: {}, now: at(5) });
+    expect(out.ok).toBe(true);
+    expect(out.detail).toMatch(/5\.0 h old .*, stale$/);
+  });
+
+  it("goes red, non-critically, once the shelf is hidden", async () => {
+    const old = await probeThinkTankShelf({ fetchImpl: serve(shelfFixture), env: {}, now: at(30) });
+    expect(old).toMatchObject({ ok: false, critical: false });
+    expect(old.detail).toMatch(/over 24 h: strategies hidden$/);
+    const bad = await probeThinkTankShelf({ fetchImpl: serve({ ...shelfFixture, schema: "think-tank.shelf/2" }), env: {}, now: at(0) });
+    expect(bad).toMatchObject({ ok: false, detail: "unsupported schema think-tank.shelf/2; strategies hidden" });
+    const down = await probeThinkTankShelf({ fetchImpl: serve("bad gateway", 502), env: {}, now: at(0) });
+    expect(down).toMatchObject({ ok: false, detail: "HTTP 502; strategies hidden" });
+  });
+
+  it("is green on 404 — not published yet — and says so", async () => {
+    const out = await probeThinkTankShelf({ fetchImpl: serve({ message: "404 File Not Found" }, 404), env: {}, now: at(0) });
+    expect(out).toMatchObject({ ok: true, critical: false, detail: "shelf.json not published (HTTP 404); strategies hidden" });
   });
 });
 

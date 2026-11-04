@@ -5,6 +5,7 @@ import { GATEWAY_CHAINS, POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 import { recentPoolFetchError } from "@/lib/data/poolCache";
 import { GATEWAY_STALE_MS, gatewayStale } from "@/lib/data/gatewayPrices";
 import { hostOf, throttleDelayMs, upstreamsFor } from "@/lib/server/rpcUpstream";
+import { fetchShelf, shelfFreshness } from "@/lib/data/thinkTank";
 
 // The probes behind GET /api/health. They answer the question the landing page cannot: not "did
 // something respond" but "are the things this app reads from actually answering". A 200 from `/`
@@ -615,6 +616,31 @@ export async function probePrices(chainId: number, opts: ProbeOptions = {}): Pro
   });
 }
 
+/**
+ * The Think Tank strategy feed (task_223). Never critical: without it the landing loses one row and
+ * /strategies shows a placeholder — nothing a user came for stops working. Red (one 🟡 a day from the
+ * synthetic checker) when the feed is unreadable or over 24 h old, i.e. when the shelf is hidden.
+ *
+ * HTTP 404 is green: the factory had not published `shelf.json` yet when this shipped, and a probe red
+ * from day one only teaches everyone to ignore it. Its detail still says so.
+ */
+export async function probeThinkTankShelf(opts: ProbeOptions = {}): Promise<HealthCheck> {
+  const { fetchImpl = fetch, env = process.env, timeoutMs = DEFAULT_TIMEOUT_MS, now = Date.now } = opts;
+  return timed("think-tank:shelf", false, now, async () => {
+    const got = await fetchShelf({ fetchImpl, env, timeoutMs });
+    if (!got.ok) {
+      if (got.status === 404) return { ok: true, detail: "shelf.json not published (HTTP 404); strategies hidden" };
+      return { ok: false, detail: `${got.error}; strategies hidden` };
+    }
+    const t = now();
+    const age = `data ${((t - got.shelf.generatedAt) / 3_600_000).toFixed(1)} h old (${new Date(got.shelf.generatedAt).toISOString()})`;
+    const fresh = shelfFreshness(got.shelf.generatedAt, t);
+    const count = `${got.shelf.strategies.length} strategies`;
+    if (fresh === "hidden") return { ok: false, detail: `${count}, ${age}, over 24 h: strategies hidden` };
+    return { ok: true, detail: `${count}, ${age}${fresh === "stale" ? ", stale" : ""}` };
+  });
+}
+
 export async function healthReport(opts: ProbeOptions = {}): Promise<HealthReport> {
   const { now = Date.now, env = process.env, log = defaultLog } = opts;
   const started = now();
@@ -623,6 +649,7 @@ export async function healthReport(opts: ProbeOptions = {}): Promise<HealthRepor
     ...subgraphChainIds().map((id) => probeSubgraph(id, opts)),
     ...discoveryChainIds().flatMap((id) => [probeDiscovery(id, opts), probeDiscovery(id, { ...opts, stableOnly: false })]),
     ...pricesChainIds().map((id) => probePrices(id, opts)),
+    probeThinkTankShelf(opts),
   ]);
 
   const version = buildVersion(env);

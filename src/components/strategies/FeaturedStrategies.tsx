@@ -1,0 +1,39 @@
+import Link from "next/link";
+import { getShelf, pickFeatured } from "@/lib/data/thinkTank";
+import { strategyAnchor } from "@/lib/strategyView";
+import { StrategyTile } from "./StrategyTile";
+
+// The landing row above the Hero (task_223): two or three strategies from the Think Tank shelf.
+// Renders NOTHING when the feed is missing, unreadable, over a day old, or has fewer than two
+// strategies worth showing — the landing then looks exactly as it did before this row existed.
+export async function FeaturedStrategies() {
+  const shelf = await getShelf();
+  if (shelf.fresh === "hidden") return null;
+  const featured = pickFeatured(shelf.strategies, 3);
+  if (featured.length === 0) return null;
+  const staleHours = shelf.fresh === "stale" ? (shelf.ageHours ?? undefined) : undefined;
+
+  return (
+    // No heading elements in this row: it sits ABOVE the Hero, whose H1/H2 the site ranks on (task_053),
+    // and an H2 before the H1 would reorder the outline crawlers read.
+    // -mb-8: the landing spaces its sections 4rem apart; the row belongs to the Hero below it, so half that.
+    <section aria-labelledby="strategies-row" className="-mb-8">
+      <div className="mb-3 flex items-baseline justify-between gap-3">
+        <div id="strategies-row" className="text-[11px] font-bold uppercase tracking-[.12em] text-accent">
+          Strategies tested by Think Tank
+        </div>
+        <Link href="/strategies" className="shrink-0 text-[12.5px] text-tx2 underline underline-offset-4 hover:text-tx">
+          All strategies →
+        </Link>
+      </div>
+      {/* Phones: one row that scrolls sideways inside itself; the page never does. */}
+      <div className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pb-1 sm:grid sm:grid-cols-2 sm:overflow-visible lg:grid-cols-3">
+        {featured.map((s) => (
+          <div key={s.id} className="w-[82%] shrink-0 snap-start sm:w-auto">
+            <StrategyTile s={s} staleHours={staleHours} href={`/strategies#${strategyAnchor(s.id)}`} />
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
