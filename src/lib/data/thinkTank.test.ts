@@ -36,6 +36,9 @@ const parsed = () => {
   return r.shelf;
 };
 
+/** The same strategies a week further into paper: none of them early any more. */
+const aged = (xs: ShelfStrategy[], days = 7) => xs.map((s) => ({ ...s, stage: { ...s.stage, days: s.stage.days + days } }));
+
 function strategy(over: Partial<ShelfStrategy> & { id: string }): ShelfStrategy {
   const base = parsed().strategies[0];
   return { ...base, ...over, stage: { ...base.stage, ...over.stage }, paper: over.paper === undefined ? base.paper : over.paper };
@@ -162,16 +165,13 @@ describe("parseCatalog — what the factory publishes", () => {
     expect(paperFeeApr(null, 4)).toBeNull();
   });
 
-  it("features the highest paper Fee APR first while every run is still early", () => {
+  it("falls back to early runs while every run is still early, highest paper Fee APR first", () => {
+    expect(live().strategies.every(isEarly)).toBe(true);
     expect(pickFeatured(live().strategies, 3).map((s) => `${s.chain_id}:${Math.round(s.paper!.fee_apr_pct!)}`)).toEqual([
       "8453:156",
       "1:90",
       "1:66",
     ]);
-  });
-
-  it("fills the landing row of four from the live catalogue", () => {
-    expect(pickFeatured(live().strategies)).toHaveLength(4);
   });
 
   it("keeps each pool's token addresses for the real logos", () => {
@@ -204,14 +204,29 @@ describe("freshness", () => {
 });
 
 describe("pickFeatured", () => {
-  it("puts the furthest stage first, non-early before early, then paper Fee APR", () => {
+  it("shows only runs past day 7 once there are two, never padded with early ones", () => {
+    const [a, b] = parsed().strategies.filter((s) => s.chain_id !== 42161);
+    const grown = { ...aged([a])[0], id: "grown" };
+    const arb = parsed().strategies.find((s) => s.chain_id === 42161)!;
+    expect(pickFeatured([a, b, grown, arb]).map((s) => s.id)).toEqual([arb, grown].sort(compareStrategies).map((s) => s.id));
+  });
+
+  it("falls back to early runs while fewer than two are past day 7, mature first", () => {
+    // Arbitrum is the only one past day 7: alone it is no row, so the early ones fill it, after it.
     const ids = pickFeatured(parsed().strategies, 3).map((s) => s.chain_id + ":" + s.paper?.fee_apr_pct);
-    // Arbitrum is the only one past day 7; the Base 41.7 % one is `stop` and never shows.
-    expect(ids).toEqual(["42161:29.2", "8453:36.8", "130:21.4"]);
+    expect(ids[0]).toBe("42161:29.2");
+    expect(ids).toHaveLength(3);
+    expect(pickFeatured(parsed().strategies, 99).slice(1).every(isEarly)).toBe(true);
+  });
+
+  it("puts the furthest stage first, then paper Fee APR", () => {
+    const ids = pickFeatured(aged(parsed().strategies), 3).map((s) => s.chain_id + ":" + s.paper?.fee_apr_pct);
+    // The Base 41.7 % one is `stop` and never shows.
+    expect(ids).toEqual(["8453:36.8", "42161:29.2", "130:21.4"]);
   });
 
   it("never features a paper strategy the factory says to stop", () => {
-    const all = pickFeatured(parsed().strategies, 99);
+    const all = pickFeatured(aged(parsed().strategies), 99);
     expect(all).toHaveLength(6);
     expect(all.some((s) => s.paper?.verdict === "stop")).toBe(false);
   });
@@ -232,7 +247,7 @@ describe("pickFeatured", () => {
   });
 
   it("returns nothing when fewer than two qualify", () => {
-    const [one] = parsed().strategies;
+    const [one] = aged(parsed().strategies);
     expect(pickFeatured([one])).toEqual([]);
     expect(pickFeatured([one, strategy({ id: "s", paper: { ...one.paper!, verdict: "stop" } })])).toEqual([]);
     expect(pickFeatured([])).toEqual([]);
@@ -327,8 +342,10 @@ describe("the published shelf.json", () => {
     expect(btc.backtest?.worst_drawdown_pct).toBeCloseTo(1.7986);
   });
 
-  it("fills the landing row of four", () => {
-    expect(pickFeatured(shelf().strategies).map((s) => `${s.chain_id}:${Math.round(s.paper!.fee_apr_pct!)}`)).toEqual([
+  it("fills the row of four with early runs today, and with the same ones once a week has passed", () => {
+    expect(pickFeatured(shelf().strategies).every(isEarly)).toBe(true);
+    expect(pickFeatured(shelf().strategies)).toHaveLength(4);
+    expect(pickFeatured(aged(shelf().strategies)).map((s) => `${s.chain_id}:${Math.round(s.paper!.fee_apr_pct!)}`)).toEqual([
       "8453:152",
       "1:93",
       "1:64",
