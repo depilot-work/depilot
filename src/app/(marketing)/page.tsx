@@ -5,12 +5,17 @@ import { CopyButton } from "@/components/CopyButton";
 import { HowItWorks } from "@/components/HowItWorks";
 import { ManagerTypes } from "@/components/ManagerTypes";
 import { TreasurySection } from "@/components/TreasurySection";
+import { FeaturedStrategies } from "@/components/strategies/FeaturedStrategies";
 import { JsonLd, faqSchema, softwareAppSchema } from "@/components/seo/JsonLd";
 import { FAQ_ITEMS } from "@/content/landing";
 import { MCP_DOCS_URL, MCP_HTTP_URL, PLUGIN_MARKETPLACE_URL, SKILL_INSTALL, SKILL_ZIP_URL } from "@config/app";
 
 // Server-rendered landing: real marketing HTML for crawlers/AI (hero, how-it-works, chains, fees, FAQ,
 // treasury). The wallet-gated app lives on its own route (/app). No "use client" here.
+
+// The Think Tank row above the Hero reads a feed that refreshes every 5 minutes (task_223). Same value
+// as THINK_TANK_REVALIDATE_SECONDS; a literal because Next reads segment config statically.
+export const revalidate = 300;
 
 const CHAINS = [
   { id: 1, name: "Ethereum" },
@@ -37,6 +42,10 @@ const HOSTED_INSTALL = `claude mcp add --transport http envelop-lp-insight ${MCP
 export default function HomePage() {
   return (
     <div className="space-y-16">
+      {/* Think Tank strategies (task_223): renders nothing without a fresh feed, so the page then starts
+          at the Hero exactly as before. */}
+      <FeaturedStrategies />
+
       {/* Hero */}
       <section className="relative overflow-hidden rounded-[22px] border border-line bg-gradient-to-b from-s1 to-[#0C0F14] px-7 py-12 sm:px-10 sm:py-16">
         <div className="pointer-events-none absolute -top-40 left-[8%] h-72 w-[560px] rounded-full bg-accent-soft blur-[10px]" />

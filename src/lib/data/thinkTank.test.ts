@@ -1,0 +1,204 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import fixture from "./__fixtures__/think-tank-shelf.json";
+import {
+  compareStrategies,
+  getShelf,
+  isEarly,
+  parseShelf,
+  pickFeatured,
+  resetShelfCache,
+  schemaMajor,
+  shelfAgeHours,
+  shelfFreshness,
+  type ShelfStrategy,
+} from "./thinkTank";
+import { THINK_TANK_SHELF_URL_DEFAULT, thinkTankShelfUrl } from "@config/thinkTank";
+
+// The fixture is the factory's seven paper strategies of 2026-11-04 (titles, playbooks, backtests from
+// the catalogue's snapshot.json). snapshot.json carries no paper results, so the `paper` blocks are
+// illustrative — shaped to cover a `stop` verdict, early (< 7 d) Fee APR and a price out of range.
+
+const GEN = Date.parse(fixture.generated_at);
+const H = 3_600_000;
+
+const parsed = () => {
+  const r = parseShelf(fixture);
+  if (!r.ok) throw new Error(r.error);
+  return r.shelf;
+};
+
+function strategy(over: Partial<ShelfStrategy> & { id: string }): ShelfStrategy {
+  const base = parsed().strategies[0];
+  return { ...base, ...over, stage: { ...base.stage, ...over.stage }, paper: over.paper === undefined ? base.paper : over.paper };
+}
+
+const respond = (body: unknown, status = 200) =>
+  vi.fn(async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status }));
+
+afterEach(() => {
+  resetShelfCache();
+  vi.restoreAllMocks();
+});
+
+describe("parseShelf", () => {
+  it("reads the fixture whole, with the fields later stages need", () => {
+    const shelf = parsed();
+    expect(shelf.strategies).toHaveLength(7);
+    expect(shelf.generatedAt).toBe(GEN);
+    expect(shelf.catalogUrl).toBe("https://uniswapv4-lp-strategies-bff4ee.gitlab.io/");
+    const arb = shelf.strategies.find((s) => s.chain_id === 42161)!;
+    expect(arb.id).toBe("think-tank/eth-usdc-fee500-wide-recenter--eth-usdc-fee-500-ts-10");
+    expect(arb.manager_type).toBe("volatile");
+    expect(arb.stage).toMatchObject({ name: "paper", days: 7.1, horizon_days: 30 });
+    expect(arb.paper).toMatchObject({ fee_apr_pct: 29.2, in_range: true, verdict: "hold" });
+    expect(arb.backtest?.holdout_days).toBe(45);
+    expect(arb.playbook[0].when).toBe("At start");
+    expect(arb.links.manager_template).toMatch(/manager\.json/);
+    expect(arb.links.agent_strategy_sha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("refuses an unknown major schema instead of guessing", () => {
+    expect(parseShelf({ ...fixture, schema: "think-tank.shelf/2" })).toEqual({ ok: false, error: "unsupported schema think-tank.shelf/2" });
+    expect(parseShelf({ ...fixture, schema: "something-else/1" }).ok).toBe(false);
+    expect(parseShelf({ ...fixture, schema: undefined }).ok).toBe(false);
+  });
+
+  it("accepts a minor version of the same major", () => {
+    expect(schemaMajor("think-tank.shelf/1.3")).toBe(1);
+    expect(parseShelf({ ...fixture, schema: "think-tank.shelf/1.3" }).ok).toBe(true);
+  });
+
+  it("rejects a feed without a clock or a list", () => {
+    expect(parseShelf({ ...fixture, generated_at: "yesterday" })).toEqual({ ok: false, error: "no generated_at" });
+    expect(parseShelf({ ...fixture, strategies: {} })).toEqual({ ok: false, error: "no strategies[]" });
+    expect(parseShelf(null).ok).toBe(false);
+    expect(parseShelf([]).ok).toBe(false);
+  });
+
+  it("drops a broken entry and a duplicate id, keeps the rest", () => {
+    const [a, b] = fixture.strategies;
+    const r = parseShelf({ ...fixture, strategies: [a, { ...b, manager_type: "degen" }, { ...a }, { id: "x" }, "nope"] });
+    expect(r.ok && r.shelf.strategies.map((s) => s.id)).toEqual([a.id]);
+  });
+
+  it("keeps a strategy whose paper has not started", () => {
+    const r = parseShelf({ ...fixture, strategies: [{ ...fixture.strategies[0], paper: null }] });
+    expect(r.ok && r.shelf.strategies[0].paper).toBeNull();
+  });
+});
+
+describe("freshness", () => {
+  it("ok up to 2 h, stale up to 24 h, hidden after", () => {
+    expect(shelfFreshness(GEN, GEN + 2 * H)).toBe("ok");
+    expect(shelfFreshness(GEN, GEN + 2 * H + 1)).toBe("stale");
+    expect(shelfFreshness(GEN, GEN + 24 * H)).toBe("stale");
+    expect(shelfFreshness(GEN, GEN + 24 * H + 1)).toBe("hidden");
+  });
+
+  it("treats a clock slightly ahead as fresh", () => {
+    expect(shelfFreshness(GEN + 60_000, GEN)).toBe("ok");
+    expect(shelfAgeHours(GEN + 60_000, GEN)).toBe(0);
+    expect(shelfAgeHours(GEN, GEN + 5.9 * H)).toBe(5);
+  });
+});
+
+describe("pickFeatured", () => {
+  it("puts the furthest stage first, non-early before early, then paper Fee APR", () => {
+    const ids = pickFeatured(parsed().strategies, 3).map((s) => s.chain_id + ":" + s.paper?.fee_apr_pct);
+    // Arbitrum is the only one past day 7; the Base 41.7 % one is `stop` and never shows.
+    expect(ids).toEqual(["42161:29.2", "8453:36.8", "130:21.4"]);
+  });
+
+  it("never features a paper strategy the factory says to stop", () => {
+    const all = pickFeatured(parsed().strategies, 99);
+    expect(all).toHaveLength(6);
+    expect(all.some((s) => s.paper?.verdict === "stop")).toBe(false);
+  });
+
+  it("ranks small/full above paper and ignores stages that are not on the shelf", () => {
+    const paper = strategy({ id: "p", stage: { name: "paper", days: 20 } as ShelfStrategy["stage"] });
+    const full = strategy({ id: "f", stage: { name: "full", days: 1 } as ShelfStrategy["stage"], paper: null });
+    const backtest = strategy({ id: "b", stage: { name: "backtest", days: 0 } as ShelfStrategy["stage"] });
+    expect(pickFeatured([paper, backtest, full]).map((s) => s.id)).toEqual(["f", "p"]);
+  });
+
+  it("breaks an APR tie with the backtest return", () => {
+    const stage = { name: "paper", days: 10 } as ShelfStrategy["stage"];
+    const base = parsed().strategies[0];
+    const a = strategy({ id: "a", stage, backtest: { ...base.backtest!, return_pct: 1 } });
+    const b = strategy({ id: "b", stage, backtest: { ...base.backtest!, return_pct: 3 } });
+    expect([a, b].sort(compareStrategies).map((s) => s.id)).toEqual(["b", "a"]);
+  });
+
+  it("returns nothing when fewer than two qualify", () => {
+    const [one] = parsed().strategies;
+    expect(pickFeatured([one])).toEqual([]);
+    expect(pickFeatured([one, strategy({ id: "s", paper: { ...one.paper!, verdict: "stop" } })])).toEqual([]);
+    expect(pickFeatured([])).toEqual([]);
+  });
+
+  it("calls paper Fee APR early before day 7", () => {
+    expect(isEarly(strategy({ id: "e", stage: { name: "paper", days: 6.9 } as ShelfStrategy["stage"] }))).toBe(true);
+    expect(isEarly(strategy({ id: "n", stage: { name: "paper", days: 7 } as ShelfStrategy["stage"] }))).toBe(false);
+    expect(isEarly(strategy({ id: "s", stage: { name: "small", days: 1 } as ShelfStrategy["stage"] }))).toBe(false);
+  });
+});
+
+describe("getShelf", () => {
+  it("serves a fresh feed and asks the configured URL", async () => {
+    const fetchImpl = respond(fixture);
+    const r = await getShelf({ fetchImpl, now: GEN + H, env: {} });
+    expect(r.fresh).toBe("ok");
+    expect(r.strategies).toHaveLength(7);
+    expect(r.generatedAt).toBe(GEN);
+    expect((fetchImpl.mock.calls[0] as unknown[])[0]).toBe(THINK_TANK_SHELF_URL_DEFAULT);
+  });
+
+  it("takes THINK_TANK_SHELF_URL over the default", async () => {
+    expect(thinkTankShelfUrl({ THINK_TANK_SHELF_URL: "http://local/shelf.json" })).toBe("http://local/shelf.json");
+    const fetchImpl = respond(fixture);
+    await getShelf({ fetchImpl, now: GEN, env: { THINK_TANK_SHELF_URL: "http://local/shelf.json" } });
+    expect((fetchImpl.mock.calls[0] as unknown[])[0]).toBe("http://local/shelf.json");
+  });
+
+  it("marks an old feed stale, and hides one over a day old", async () => {
+    expect((await getShelf({ fetchImpl: respond(fixture), now: GEN + 5 * H, env: {} })).fresh).toBe("stale");
+    const old = await getShelf({ fetchImpl: respond(fixture), now: GEN + 25 * H, env: {} });
+    expect(old.fresh).toBe("hidden");
+  });
+
+  it("hides the shelf when there has never been a feed", async () => {
+    const r = await getShelf({ fetchImpl: respond("not found", 404), now: GEN, env: {} });
+    expect(r).toMatchObject({ strategies: [], generatedAt: null, fresh: "hidden", error: "HTTP 404" });
+    const thrown = await getShelf({ fetchImpl: vi.fn(async () => Promise.reject(new TypeError("boom"))), now: GEN, env: {} });
+    expect(thrown).toMatchObject({ fresh: "hidden", error: "TypeError" });
+  });
+
+  it("hides a feed of an unknown major schema", async () => {
+    const r = await getShelf({ fetchImpl: respond({ ...fixture, schema: "think-tank.shelf/2" }), now: GEN, env: {} });
+    expect(r.fresh).toBe("hidden");
+    expect(r.strategies).toEqual([]);
+  });
+
+  it("falls back to the last good answer, judged on its own clock", async () => {
+    await getShelf({ fetchImpl: respond(fixture), now: GEN, env: {} });
+    const down = await getShelf({ fetchImpl: respond("bad gateway", 502), now: GEN + 3 * H, env: {} });
+    expect(down).toMatchObject({ fresh: "stale", generatedAt: GEN, error: "HTTP 502" });
+    expect(down.strategies).toHaveLength(7);
+    const gone = await getShelf({ fetchImpl: respond("bad gateway", 502), now: GEN + 30 * H, env: {} });
+    expect(gone.fresh).toBe("hidden");
+  });
+
+  it("reads the fixture, stamped now, in the visual suite's build", async () => {
+    vi.stubEnv("NEXT_PUBLIC_E2E", "1");
+    try {
+      const fetchImpl = vi.fn();
+      const r = await getShelf({ fetchImpl, now: GEN + 100 * H });
+      expect(fetchImpl).not.toHaveBeenCalled();
+      expect(r).toMatchObject({ fresh: "ok", generatedAt: GEN + 100 * H });
+      expect(r.strategies).toHaveLength(7);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});

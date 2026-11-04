@@ -12,6 +12,10 @@ const POOL_ID = "0x0fb0e40cec3bb23e13abc585958a93c796fbea56955e19a23727a716a0423
 // route id → path (mode is appended per test)
 const ROUTES: Record<string, string> = {
   landing: "/",
+  // The Think Tank shelf (task_223) — server-rendered from src/lib/data/__fixtures__/think-tank-shelf.json
+  // under NEXT_PUBLIC_E2E=1, so it asks the browser-side fixtures for nothing. The landing's row above
+  // the Hero comes from the same file.
+  strategies: "/strategies",
   app: "/app",
   // The create wizard is a modal on /app now, opened by the same ?create= deep link the landing CTAs
   // use — snap() connects the mock wallet, which is what lets it open. The mock connects on the first
