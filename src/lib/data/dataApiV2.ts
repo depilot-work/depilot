@@ -69,15 +69,42 @@ export class DataApiError extends Error {
   }
 }
 
+/**
+ * Pauses before the 2nd and 3rd attempt (task_224). data.v2 answers a short 503 about once an hour, and
+ * one such answer used to fail a whole hourly revalidation. Only 5xx and 429 are retried: any other 4xx
+ * (410 above all — "retired", task_222) is final and leaves at once. A timeout is not retried either,
+ * so a hung upstream costs one {@link DATA_API_TIMEOUT_MS}, not three.
+ */
+export const DATA_API_RETRY_DELAYS_MS: readonly number[] = [250, 750];
+const retryable = (status: number) => status >= 500 || status === 429;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 export async function dataApiPost<T>(method: string, body: object, timeoutMs = DATA_API_TIMEOUT_MS): Promise<T> {
-  const res = await fetch(`${DATA_API_BASE}/${method}`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "connect-protocol-version": "1" },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!res.ok) throw new DataApiError(method, res.status);
-  return (await res.json()) as T;
+  const payload = JSON.stringify(body);
+  let failed: DataApiError | undefined;
+  for (let attempt = 0; ; attempt++) {
+    let res: Response;
+    let status: number;
+    try {
+      res = await fetch(`${DATA_API_BASE}/${method}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "connect-protocol-version": "1" },
+        body: payload,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      status = res.status;
+    } catch (e) {
+      // A retry that did not get an HTTP answer at all (timeout, reset) ends the attempts; the service's
+      // own last answer is the better account of what went wrong.
+      throw failed ?? e;
+    }
+    if (res.ok) return (await res.json()) as T;
+    failed = new DataApiError(method, status);
+    const delay = DATA_API_RETRY_DELAYS_MS[attempt];
+    if (!retryable(status) || delay === undefined) throw failed;
+    // A little jitter, so the chains' revalidations that failed together do not come back together.
+    await sleep(delay + Math.floor(Math.random() * 100));
+  }
 }
 
 type ListPoolsResponse = { pools?: RankedPool[]; page?: { nextPageToken?: string } };

@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 import { unstable_cache } from "next/cache";
-import { fetchGatewayPool, fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
+import { fetchGatewayPool } from "@/lib/data/exploreGateway";
+import { cachedGatewayAprsLoader } from "@/lib/server/gatewayAprsCache";
 import { loadPoolView } from "@/lib/data/poolView";
 import { cachedPoolLoader, toWirePool, type WirePoolStats } from "@/lib/data/poolCache";
 import { parseChainId } from "@/lib/server/chainRoute";
 import { tokenPricesUsd } from "@/lib/server/tokenPrices";
-import { POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 
 // Server-side single-pool stats. Since task_189 the Uniswap gateway's per-pool record is the primary
 // source and the V4 subgraph (The Graph) a reserve, asked only when the gateway has no answer and a
@@ -34,15 +34,10 @@ export const revalidate = 300;
 // `liquidity` is a bigint in PoolStats and not JSON-serialisable, so it crosses as a string.
 type WirePool = WirePoolStats | null;
 
-// One gateway request serves every pool on the chain, so it is cached per chain rather than per pool.
-// Deliberately the same TTL as /api/pools/[chainId]: the create wizard and the position card must not
-// print two different "% APR" for the same pool at the same moment — that confusion is what task_031
-// was opened to fix.
-const cachedGatewayAprs = (chainId: number) =>
-  unstable_cache(() => fetchGatewayPoolAprs(chainId), ["gateway-aprs", String(chainId)], {
-    revalidate: POOLS_REVALIDATE_SECONDS,
-    tags: [`gateway-aprs-${chainId}`],
-  })();
+// One gateway request serves every pool on the chain, so it is cached per chain rather than per pool,
+// on the same TTL as /api/pools/[chainId] (task_031). A failed refresh is logged to health.ndjson
+// before it is rethrown (task_224) — see lib/server/gatewayAprsCache.ts.
+const cachedGatewayAprs = cachedGatewayAprsLoader(unstable_cache);
 
 // One pool's gateway record, cached like the reserve's (5 min). A null — "not listed" — is an answer
 // and is cached; a throw is not, so the next request asks again.

@@ -10,7 +10,8 @@ import { aprWindowSuffix, fmtDate, fmtUsd, shortAddr, staleAprHint } from "@/lib
 import { feeAprLast24h } from "@/lib/valuation";
 import { type PoolDay, type PoolStats } from "@/lib/data/pools";
 import { discoverPools } from "@/lib/data/discover";
-import { fetchGatewayPool, fetchGatewayPoolAprs } from "@/lib/data/exploreGateway";
+import { fetchGatewayPool } from "@/lib/data/exploreGateway";
+import { cachedGatewayAprsLoader } from "@/lib/server/gatewayAprsCache";
 import { loadPoolView, type PoolFacts, chainOnlyCopy, feeHistoryUnavailableCopy, fmtDayTvl, indexAgeNotice, poolUnavailableCopy } from "@/lib/data/poolView";
 import { cachedPoolLoader } from "@/lib/data/poolCache";
 import { tokenPricesUsd } from "@/lib/server/tokenPrices";
@@ -49,11 +50,8 @@ export default async function PoolCardPage(props: { params: Promise<{ chainId: s
       revalidate: 300,
       prices: (c) => tokenPricesUsd(c).catch(() => ({})),
     }),
-    loadGatewayAprs: (c) =>
-      unstable_cache(() => fetchGatewayPoolAprs(c), ["gateway-aprs", String(c)], {
-        revalidate: POOLS_REVALIDATE_SECONDS,
-        tags: [`gateway-aprs-${c}`],
-      })(),
+    // The same cache entry as /api/pool's; a failed refresh is logged durably (task_224).
+    loadGatewayAprs: cachedGatewayAprsLoader(unstable_cache),
     // Price, tick and liquidity from the chain (task_191). Thirty seconds: a block or two, and a page
     // view must not cost two RPC calls per visitor. Stored as strings — `unstable_cache` cannot
     // serialise a bigint (task_074).
