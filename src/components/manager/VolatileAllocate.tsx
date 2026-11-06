@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { entryWidthTicks, isStrategyPool, type StrategyTemplate } from "@/lib/strategyTemplate";
 import { useAccount } from "wagmi";
 import { useRouter } from "next/navigation";
 import { formatUnits, type Address, type Hex } from "viem";
@@ -35,12 +36,15 @@ export function VolatileAllocate({
   base,
   info,
   get,
+  strategy,
 }: {
   manager: Address;
   chainId: number;
   base: string;
   info: ManagerView | undefined;
   get: (a: Address) => { symbol: string; decimals: number };
+  /** /allocate?strategy=<slug> on a manager that holds the strategy's pools (task_227): its first placement. */
+  strategy?: StrategyTemplate;
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -302,6 +306,7 @@ export function VolatileAllocate({
               onOpenShare={(s) => setOpenShares((m) => (m[id] === s ? m : { ...m, [id]: s }))}
               manager={manager}
               isOwner={isOwner}
+              strategy={strategy && isStrategyPool(strategy, id) ? { widthTicks: entryWidthTicks(strategy, id) } : undefined}
             />
           );
         })}

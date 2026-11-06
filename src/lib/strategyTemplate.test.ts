@@ -7,8 +7,11 @@ import { getStrategyTemplate } from "@/lib/data/thinkTankManager";
 import {
   findBySlug,
   isStrategyTemplate,
+  entryWidthTicks,
+  isStrategyPool,
   isTemplatePool,
   offerBlocker,
+  parseStrategyParam,
   parseManagerTemplate,
   strategyPoolChoices,
   strategySlug,
@@ -258,5 +261,30 @@ describe("strategyPoolChoices (task_226)", () => {
 
   it("without discovery, still lists the strategy's own pool", () => {
     expect(strategyPoolChoices(t, [])).toEqual({ own: templateCandidates(t), extra: [] });
+  });
+});
+
+describe("first placement (task_227)", () => {
+  const btc = okTemplate(template(BTC_ETH), strategy(BTC_ETH));
+  const eth = okTemplate(template(ETH_BASE), strategy(ETH_BASE));
+
+  it("carries the playbook's first step", () => {
+    expect(btc.entry).toMatch(/^Open one position in WBTC\/USDC 0\.30% on Ethereum/);
+  });
+
+  it("entryWidthTicks: the fixed width, none for a volatility-sized strategy or another pool", () => {
+    expect(entryWidthTicks(eth, eth.pools[0].poolId)).toBe(1200);
+    expect(entryWidthTicks(eth, eth.pools[0].poolId.toUpperCase().replace("0X", "0x"))).toBe(1200);
+    expect(entryWidthTicks(btc, btc.pools[0].poolId)).toBeUndefined();
+    expect(entryWidthTicks(eth, btc.pools[0].poolId)).toBeUndefined();
+    expect(isStrategyPool(eth, eth.pools[0].poolId)).toBe(true);
+    expect(isStrategyPool(eth, btc.pools[0].poolId)).toBe(false);
+  });
+
+  it("parseStrategyParam takes a slug and nothing else", () => {
+    expect(parseStrategyParam(BTC_ETH)).toBe(BTC_ETH);
+    expect(parseStrategyParam("../x")).toBeUndefined();
+    expect(parseStrategyParam("")).toBeUndefined();
+    expect(parseStrategyParam(null)).toBeUndefined();
   });
 });

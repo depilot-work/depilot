@@ -45,6 +45,7 @@ export function VolatilePoolTile({
   onOpenShare,
   manager,
   isOwner = true,
+  strategy,
 }: {
   pc: ManagerPool;
   poolId: Hex;
@@ -76,6 +77,12 @@ export function VolatilePoolTile({
   manager?: Address;
   /** The connected account owns the manager. An operator's add is gated by the oracle; the owner's is not. */
   isOwner?: boolean;
+  /**
+   * A Think Tank strategy's pool on its first placement (task_227): the tile is tagged, and `widthTicks`
+   * (the strategy's fixed width) replaces the standard band as the open-new seed. Without it — a
+   * volatility-sized strategy — the band stays standard and the strategy banner says how to size it.
+   */
+  strategy?: { widthTicks?: number };
 }) {
   const { sqrtPriceX96, tick } = usePoolSlot0(poolId, chainId);
   // Only an operator is measured against the oracle, so only an operator pays for the reads.
@@ -107,13 +114,14 @@ export function VolatilePoolTile({
   // band's width (the half-grid it may use costs one spacing). Until the reference loads, the pool band
   // stands in; the owner keeps it for good, being measured against nothing.
   const refTick = isOwner ? undefined : ref.tick;
+  const seedWidth = strategy?.widthTicks;
   const seed = useMemo(() => {
     if (tick === undefined) return undefined;
     const spacing = pc.key.tickSpacing;
-    if (refTick === undefined) return rangeAroundTick(spacing, tick);
-    const r = defaultRecenterRange(tick, 0, 200 * spacing, spacing, refTick);
+    if (refTick === undefined && seedWidth === undefined) return rangeAroundTick(spacing, tick);
+    const r = defaultRecenterRange(tick, 0, seedWidth ?? 200 * spacing, spacing, refTick);
     return { tickLower: r.lower, tickUpper: r.upper };
-  }, [tick, refTick, pc.key.tickSpacing]);
+  }, [tick, refTick, pc.key.tickSpacing, seedWidth]);
   const effLower = range.lower ?? seed?.tickLower;
   const effUpper = range.upper ?? seed?.tickUpper;
 
@@ -250,8 +258,13 @@ export function VolatilePoolTile({
               this figure while it is in range, and nothing at all once it is not. */}
           {apr && <span className="num ml-1.5 text-[11px] font-normal text-tx3">{fmtAprWindow(apr.pct, apr.windowDays)}</span>}
         </div>
+        {strategy && (
+          <span className="ml-auto rounded-full border border-accent-line bg-accent-soft px-1.5 py-px text-[10px] font-semibold text-accent">
+            Strategy{strategy.widthTicks ? ` · ${strategy.widthTicks} ticks wide` : ""}
+          </span>
+        )}
         {positions.length > 0 && (
-          <span className="num ml-auto text-[11px] text-tx3">
+          <span className={`num ${strategy ? "" : "ml-auto"} text-[11px] text-tx3`}>
             {positions.length} position{positions.length === 1 ? "" : "s"}
           </span>
         )}
