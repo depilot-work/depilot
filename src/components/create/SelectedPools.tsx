@@ -28,7 +28,8 @@ export function SelectedPools({
   /** Advanced mode: the ticks become inputs. Hand-editing one freezes that pool's range. */
   editable: boolean;
   onPatch: (key: string, field: "tickLower" | "tickUpper", value: number) => void;
-  onRemove: (key: string) => void;
+  /** Omitted for a strategy's pools (task_225): they are the strategy, so there is no × to drop one. */
+  onRemove?: (key: string) => void;
 }) {
   return (
     <div className="space-y-1.5">
@@ -88,13 +89,15 @@ export function SelectedPools({
                     // concern, and the range here is centered on the live price automatically.
                     <span className="text-[11px] text-tx3">Range · auto</span>
                   ))}
-                <button
-                  className="ml-auto text-[16px] text-tx3 hover:text-danger"
-                  aria-label={`Remove ${p.symbol0 ?? "pool"}/${p.symbol1 ?? ""}`}
-                  onClick={() => onRemove(k)}
-                >
-                  ×
-                </button>
+                {onRemove && (
+                  <button
+                    className="ml-auto text-[16px] text-tx3 hover:text-danger"
+                    aria-label={`Remove ${p.symbol0 ?? "pool"}/${p.symbol1 ?? ""}`}
+                    onClick={() => onRemove(k)}
+                  >
+                    ×
+                  </button>
+                )}
                 {issue && <div className="w-full text-[11px] text-danger">{issue}</div>}
               </div>
             );

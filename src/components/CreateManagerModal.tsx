@@ -42,6 +42,8 @@ import { TxFeedback } from "@/components/ui/TxFeedback";
 import { fmtAprWindow, fmtDateTime, fmtFeePct, fmtUsd, shortAddr, staleAprHint } from "@/lib/format";
 import { nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import type { Product } from "@/lib/product";
+import { templateCandidates, templateName, type StrategyTemplate } from "@/lib/strategyTemplate";
+import { chainName } from "@/lib/strategyView";
 // Presets are parked: the cards stay visible as a roadmap but select nothing. They used to be a
 // blind "top-N of whatever discovery returned", which on a thin or momentarily empty chain read as
 // three identical (or three empty) rows with no way to tell curation from a failed fetch.
@@ -52,16 +54,27 @@ const PRESETS = [
 ] as const;
 type Tab = "presets" | "select" | "manual";
 
+/** A strategy's pools as the wizard's selection (task_225) — through addSelected, so the cap holds. */
+function seedPools(t: StrategyTemplate | undefined): SelectedPool[] {
+  return t ? templateCandidates(t).reduce<SelectedPool[]>((l, c) => addSelected(l, c), []) : [];
+}
+
 export function CreateManagerModal({
   open,
   chainId,
   initialProduct,
+  strategy,
   onClose,
 }: {
   open: boolean;
   chainId: number;
   /** From /app?create=… — an explicit request, so step 1 can say when the chain can't honour it. */
   initialProduct?: Product;
+  /**
+   * From /app?strategy=<slug> (task_225): a Think Tank strategy's checked template. On its own network
+   * it fixes the product and the pools; "Start from scratch" drops it for the ordinary wizard.
+   */
+  strategy?: StrategyTemplate;
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -69,6 +82,11 @@ export function CreateManagerModal({
   const { mode } = useMode();
   const advanced = mode === "advanced";
   const volCapable = isVolatileCapable(chainId);
+
+  // The strategy applies only on its own network and until the user opts out. Derived, not stored: a
+  // wallet that switches chains with the wizard open falls back to the plain wizard by itself.
+  const [fromScratch, setFromScratch] = useState(false);
+  const tpl = strategy && strategy.chainId === chainId && !fromScratch ? strategy : undefined;
 
   // Product fork (Step 1): Stable (stable pairs, one fixed range per pool) vs Volatile (any V4 pair,
   // per-allocation ranges, many positions per pool). Volatile is gated on the chain having a volatileImpl.
@@ -78,7 +96,7 @@ export function CreateManagerModal({
   // (there was one, and it could only ever run on mount). Anyone hoisting this to a permanently
   // mounted modal with an `open` toggle has to bring the reset back, or state leaks between opens.
   const [product, setProduct] = useState<Product>(() =>
-    initialProduct === "volatile" && volCapable ? "volatile" : "stable",
+    tpl ? tpl.product : initialProduct === "volatile" && volCapable ? "volatile" : "stable",
   );
   const isStable = product === "stable";
 
@@ -91,7 +109,7 @@ export function CreateManagerModal({
   const { tokens } = useTokenList(chainId); // Manual tab symbol search
 
   const [step, setStep] = useState(1);
-  const [name, setName] = useState("");
+  const [name, setName] = useState(() => (tpl ? templateName(tpl) : ""));
   const [ownerOverride, setOwnerOverride] = useState("");
   const [tab, setTab] = useState<Tab>(() => (comingSoon ? "manual" : "select"));
 
@@ -99,7 +117,7 @@ export function CreateManagerModal({
   // manual pools, and `selected` read only the one belonging to the open tab — so picking three pools
   // and then adding a fourth by hand deployed a one-pool manager. Every mutation goes through the pure
   // helpers in lib/create/selection, which hold the dedupe and the MAX_POOLS cap.
-  const [selected, setSelected] = useState<SelectedPool[]>([]);
+  const [selected, setSelected] = useState<SelectedPool[]>(() => seedPools(tpl));
 
   // The wallet can switch chains with the wizard open, and a pool selection is chain-scoped: those
   // token addresses mean something else, or nothing, on the next chain. Encoding them would deploy a
@@ -109,12 +127,12 @@ export function CreateManagerModal({
   const [lastChain, setLastChain] = useState(chainId);
   if (chainId !== lastChain) {
     setLastChain(chainId);
-    setSelected([]);
+    setSelected(seedPools(tpl));
     setStep(1);
     setTab(comingSoon ? "manual" : "select");
     // Re-read the deep link on the new chain: someone told to "switch network to create a Volatile
     // manager" must land on Volatile, not on the Stable we downgraded them to.
-    setProduct(initialProduct === "volatile" && volCapable ? "volatile" : "stable");
+    setProduct(tpl ? tpl.product : initialProduct === "volatile" && volCapable ? "volatile" : "stable");
   }
   // Volatile on a chain with no volatileImpl leaves `impl` undefined, which silently disables
   // prediction and makes Deploy a no-op. Clear the selection with it — a pool picked for one product
@@ -162,7 +180,7 @@ export function CreateManagerModal({
   const explorer = CHAIN_BY_ID[chainId]?.blockExplorers?.default?.url;
 
   useOnConfirmed(isConfirmed && !!createdAddress, () => {
-    track("create_manager", { chain_id: chainId, pool_count: count, manager: createdAddress });
+    track("create_manager", { chain_id: chainId, pool_count: count, manager: createdAddress, ...(tpl ? { strategy: tpl.slug } : {}) });
     setStep(4);
   });
 
@@ -171,6 +189,13 @@ export function CreateManagerModal({
   function pickProduct(next: Product) {
     setProduct(next);
     setSelected([]);
+  }
+
+  // Out of the strategy: the ordinary wizard, nothing of the strategy's left selected or named.
+  function startFromScratch() {
+    setFromScratch(true);
+    setSelected([]);
+    setName("");
   }
 
   function deploy() {
@@ -213,10 +238,12 @@ export function CreateManagerModal({
       <div className="space-y-4 p-6">
         {step === 1 && (
           <>
+            {tpl && <StrategyBanner t={tpl} onScratch={startFromScratch} />}
             <Field label="Manager type">
               <div className="flex rounded-[11px] border border-line2 bg-bg p-1 text-[12.5px] font-semibold">
                 {(["stable", "volatile"] as const).map((pr) => {
-                  const disabled = pr === "volatile" && !volCapable;
+                  // A strategy fixes the product: its template was checked for exactly this one.
+                  const disabled = (pr === "volatile" && !volCapable) || (!!tpl && pr !== tpl.product);
                   return (
                     <button
                       key={pr}
@@ -227,7 +254,11 @@ export function CreateManagerModal({
                       } ${disabled ? "cursor-not-allowed opacity-60 hover:text-tx3" : ""}`}
                     >
                       {pr === "stable" ? "Stable" : "Volatile"}
-                      {disabled && <span className="block text-[9px] font-medium text-tx3">Not on this chain</span>}
+                      {disabled && (
+                        <span className="block text-[9px] font-medium text-tx3">
+                          {tpl && pr !== tpl.product ? "Not this strategy" : "Not on this chain"}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -290,7 +321,35 @@ export function CreateManagerModal({
           </>
         )}
 
-        {step === 2 && (
+        {step === 2 && tpl && (
+          <>
+            <StrategyBanner t={tpl} onScratch={startFromScratch} />
+            <Notice>
+              {tpl.pools.length === 1
+                ? "This is the pool the strategy was tested on. It is fixed here"
+                : "These are the pools the strategy was tested on. They are fixed here"}
+              ; to choose your own, start from scratch.
+            </Notice>
+            <SelectedPools
+              pools={selected}
+              chainId={chainId}
+              product={product}
+              editable={false}
+              onPatch={(k, field, v) => setSelected((l) => patchRange(l, k, field, v))}
+            />
+            {product === "volatile" && (
+              <div className="text-[11.5px] text-tx3">
+                No range is set now: a Volatile manager picks it on every placement, as the strategy&apos;s playbook says.
+              </div>
+            )}
+            <div className="flex justify-between pt-1">
+              <button className="btn-secondary" onClick={() => setStep(1)}>Back</button>
+              <button className="btn-accent" disabled={count === 0} onClick={() => setStep(3)}>Review</button>
+            </div>
+          </>
+        )}
+
+        {step === 2 && !tpl && (
           <>
             <div className="flex rounded-[11px] border border-line2 bg-bg p-1 text-[12.5px] font-semibold">
               {(["presets", "select", "manual"] as Tab[]).map((md) => {
@@ -444,6 +503,7 @@ export function CreateManagerModal({
         {step === 3 && (
           <>
             <div className="space-y-2.5 rounded-[12px] border border-line bg-bg p-4 text-[13.5px]">
+              {tpl && <Row k="Strategy" v={tpl.title} truncate />}
               <Row k="Name" v={name || "—"} />
               <Row k="Type" v={isStable ? "Stable" : "Volatile"} />
               <Row k="Network" v={CHAIN_BY_ID[chainId]?.name ?? chainShort(chainId)} />
@@ -493,6 +553,7 @@ export function CreateManagerModal({
                 row is marked.
               </Notice>
             )}
+            {tpl && <OperatorNote t={tpl} />}
             <TxFeedback status={{ error, reverted, receiptError, hash }} what="creating the manager" chainId={chainId} />
             {/* Succeeded, yet no deployment event from the factory in the receipt. Should not happen;
                 if it does, the predicted address is exactly what must NOT be offered in its place. */}
@@ -569,6 +630,7 @@ export function CreateManagerModal({
               against it on every swap and add; you can change it under{" "}
               <span className="text-tx">Operators → Price oracle</span>. Your own actions as owner are not gated.
             </div>
+            {tpl && <StrategyNextSteps t={tpl} />}
             <button
               className="btn-accent mt-1"
               onClick={() => { onClose(); router.push(`/manager/${chainId}/${createdAddress}`); }}
@@ -590,11 +652,62 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
     </div>
   );
 }
-function Row({ k, v, mono = false }: { k: string; v: string; mono?: boolean }) {
+function Row({ k, v, mono = false, truncate = false }: { k: string; v: string; mono?: boolean; truncate?: boolean }) {
   return (
-    <div className="flex items-center justify-between">
-      <span className="text-tx3">{k}</span>
-      <span className={`font-semibold text-tx${mono ? " num" : ""}`}>{v}</span>
+    <div className="flex items-center justify-between gap-3">
+      <span className="shrink-0 text-tx3">{k}</span>
+      <span className={`font-semibold text-tx${mono ? " num" : ""}${truncate ? " min-w-0 truncate" : ""}`} title={truncate ? v : undefined}>
+        {v}
+      </span>
+    </div>
+  );
+}
+
+// ---- task_225: a manager for a Think Tank strategy
+
+function StrategyBanner({ t, onScratch }: { t: StrategyTemplate; onScratch: () => void }) {
+  return (
+    <div data-testid="strategy-banner" className="rounded-[12px] border border-accent-line bg-accent-soft px-3.5 py-3">
+      <div className="text-[10.5px] font-bold uppercase tracking-[.1em] text-accent">Strategy · Envelop Think Tank</div>
+      <div className="mt-1 text-[13.5px] font-semibold leading-snug text-tx">{t.title}</div>
+      <div className="mt-0.5 text-[11.5px] text-tx2">
+        {t.pair} · {chainName(t.chainId)} · {t.product === "stable" ? "Stable" : "Volatile"}
+      </div>
+      <button className="mt-2 text-[11.5px] text-tx2 underline underline-offset-2 hover:text-tx" onClick={onScratch}>
+        Start from scratch instead
+      </button>
+    </div>
+  );
+}
+
+function OperatorNote({ t }: { t: StrategyTemplate }) {
+  if (!t.operator.required) {
+    return (
+      <Notice>
+        This strategy needs no operator: once the liquidity is placed, it is left alone until the horizon ends.
+      </Notice>
+    );
+  }
+  return (
+    <Notice>
+      This strategy {t.operator.actions.length > 0 ? <>needs an operator to <b>{t.operator.actions.join(", ")}</b></> : "needs an operator"}.
+      You appoint one after creating the manager, under <b>Operators</b>; until then you can do it yourself as owner.
+      An operator cannot withdraw funds.
+    </Notice>
+  );
+}
+
+function StrategyNextSteps({ t }: { t: StrategyTemplate }) {
+  const width = t.pools.find((p) => p.widthTicks !== null)?.widthTicks;
+  return (
+    <div data-testid="strategy-next" className="w-full rounded-[11px] border border-accent-line bg-accent-soft p-3 text-left text-[12.5px] text-tx2">
+      <strong className="text-tx">Next, as the strategy says.</strong> Fund the manager, then place the liquidity
+      as its playbook&apos;s first step describes
+      {width ? <> — a range about {width} ticks wide, centred on the price</> : null}.
+      {t.operator.required && <> Then appoint an operator for {t.operator.actions.join(", ") || "its actions"}.</>}{" "}
+      <a className="text-accent underline underline-offset-2" href={`/strategies/${t.slug}`} target="_blank" rel="noopener noreferrer">
+        Open the playbook
+      </a>
     </div>
   );
 }

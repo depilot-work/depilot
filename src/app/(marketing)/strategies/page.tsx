@@ -7,11 +7,12 @@ import { StrategyTile } from "@/components/strategies/StrategyTile";
 import { ModeSwitch } from "@/components/ModeSwitch";
 import { compareStrategies, getShelf } from "@/lib/data/thinkTank";
 import { chainName, facets, stageName, strategyAnchor } from "@/lib/strategyView";
+import { strategySlug } from "@/lib/strategyTemplate";
 import { SITE_URL } from "@config/app";
 
 // The Envelop Think Tank shelf, whole (task_223, stage 1 of the integration): every strategy the factory has
-// released, as server-rendered tiles with their playbook and metrics underneath. Read-only — "Use this
-// strategy" is stage 2. The canonical is required: the root layout's would point this page at "/".
+// released, as server-rendered tiles with their playbook and metrics underneath. Each tile leads to the
+// strategy's own page, /strategies/<slug>, where "Use this strategy" starts a manager (task_225). The canonical is required: the root layout's would point this page at "/".
 export const metadata: Metadata = {
   title: "Uniswap v4 LP strategies tested by Envelop Think Tank",
   description:
@@ -96,7 +97,12 @@ export default async function StrategiesPage() {
                     data-type={s.manager_type}
                     data-stage={s.stage.name}
                   >
-                    <StrategyTile s={s} staleHours={staleHours} className="min-w-0 flex-1 group-data-[mode=advanced]/mode:hidden" />
+                    <Link
+                      href={`/strategies/${strategySlug(s.id)}`}
+                      className="group flex min-w-0 flex-1 group-data-[mode=advanced]/mode:hidden"
+                    >
+                      <StrategyTile s={s} staleHours={staleHours} className="min-w-0 flex-1 transition group-hover:border-accent-line" />
+                    </Link>
                     <StrategyTile
                       s={s}
                       variant="advanced"
@@ -104,7 +110,7 @@ export default async function StrategiesPage() {
                       staleHours={staleHours}
                       className="hidden min-w-0 flex-1 group-data-[mode=advanced]/mode:flex"
                     >
-                      <StrategyDetails s={s} />
+                      <StrategyDetails s={s} href={`/strategies/${strategySlug(s.id)}`} />
                     </StrategyTile>
                   </div>
                 ))}
@@ -131,11 +137,8 @@ export default async function StrategiesPage() {
       )}
 
       <p className="text-[13px] text-tx2">
-        Want to run one?{" "}
-        <Link href="/app" prefetch={false} className="text-accent underline underline-offset-2">
-          Create a manager
-        </Link>{" "}
-        for its pool now — picking a strategy straight from this page is coming next.{" "}
+        Want to run one? Open it and press <strong className="text-tx">Use this strategy</strong>: unisafe creates a
+        manager on the strategy&apos;s pool, and you fund it.{" "}
         <a href={shelf.catalogUrl} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">
           Envelop Think Tank catalogue →
         </a>

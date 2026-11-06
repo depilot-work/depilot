@@ -3,7 +3,8 @@
 import { useState } from "react";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
-import { useAccount, useChainId } from "wagmi";
+import Link from "next/link";
+import { useAccount, useChainId, useSwitchChain } from "wagmi";
 import { isChainDeployed } from "@/lib/contracts";
 import { parseCreateProduct } from "@/lib/create/initData";
 import { useManagers } from "@/hooks/useManagers";
@@ -14,6 +15,13 @@ import { byChain, chainsOf, DUST_USD } from "@/lib/managerFilter";
 import { Notice } from "@/components/ui/Notice";
 import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
+import { useStrategyTemplate } from "@/hooks/useStrategyTemplate";
+import { ChainIcon } from "@/components/ChainIcon";
+import { chainName } from "@/lib/strategyView";
+import type { SupportedChainId } from "@config/chains";
+
+/** /app?strategy=<slug> — a slug as /strategies/<slug> writes it; anything else is ignored. */
+const SLUG_RE = /^[a-zA-Z0-9_-]{1,200}$/;
 
 // Heavy, rarely-opened wizard (pool discovery + liquidity multicalls + manual entry): code-split so
 // its bundle stays out of the /app initial load and only fetches when the user clicks Create.
@@ -47,8 +55,21 @@ export function ManagersHub() {
   // locks or switches to an unsupported chain mid-transaction cannot unmount the wizard and take the
   // pending hash, the selection and the success screen with it. Adjusting state during render is the
   // documented React pattern; this converges after one pass.
-  const wanted = parseCreateProduct(useSearchParams().get("create"));
-  if (!createOpen && !dismissed && wanted !== undefined && canCreate) setCreateOpen(true);
+  const params = useSearchParams();
+  const rawSlug = params.get("strategy");
+  const slug = rawSlug && SLUG_RE.test(rawSlug) ? rawSlug : undefined;
+
+  // /app?strategy=<slug> (task_225): a Think Tank strategy's manager. The template comes from the
+  // server, checked; the wizard opens once it has loaded AND the wallet is on the strategy's network —
+  // opening it elsewhere would only show the plain wizard.
+  const tplQuery = useStrategyTemplate(slug);
+  const template = tplQuery.data?.ok ? tplQuery.data.template : undefined;
+  const onStrategyChain = !!template && template.chainId === chainId;
+  const { switchChain, isPending: switching } = useSwitchChain();
+
+  const wanted = template ? template.product : parseCreateProduct(params.get("create"));
+  const ready = slug ? onStrategyChain : wanted !== undefined;
+  if (!createOpen && !dismissed && ready && canCreate) setCreateOpen(true);
   const close = () => {
     setCreateOpen(false);
     setDismissed(true);
@@ -64,12 +85,48 @@ export function ManagersHub() {
       </div>
 
       {createOpen && (
-        <CreateManagerModal open chainId={chainId} initialProduct={wanted} onClose={close} />
+        <CreateManagerModal open chainId={chainId} initialProduct={wanted} strategy={template} onClose={close} />
+      )}
+
+      {slug && tplQuery.isLoading && <p className="text-[13px] text-tx3">Loading the strategy…</p>}
+      {slug && tplQuery.data && !tplQuery.data.ok && (
+        <Notice tone="warn" title="This strategy can't be started here">
+          {tplQuery.data.reason}{" "}
+          <Link href={`/strategies/${slug}`} className="text-accent underline underline-offset-2">
+            Back to the strategy
+          </Link>
+        </Notice>
+      )}
+      {template && (
+        <Notice title={`Strategy: ${template.title}`}>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+            <span>
+              {template.pair} · {chainName(template.chainId)} · {template.product === "stable" ? "Stable" : "Volatile"} manager.{" "}
+              {!isConnected
+                ? "Connect a wallet to create it."
+                : !onStrategyChain
+                  ? `It runs on ${chainName(template.chainId)}; switch your wallet there to create it.`
+                  : dismissed
+                    ? "Use Create manager to start again."
+                    : null}
+            </span>
+            {isConnected && !onStrategyChain && (
+              <button
+                className="btn-soft inline-flex items-center gap-1.5 px-2.5 py-1 text-[11.5px]"
+                disabled={switching}
+                onClick={() => switchChain({ chainId: template.chainId as SupportedChainId })}
+              >
+                <ChainIcon id={template.chainId} size={13} />
+                {switching ? "Switching…" : `Switch to ${chainName(template.chainId)}`}
+              </button>
+            )}
+          </div>
+        </Notice>
       )}
 
       {/* Someone who arrived from a landing CTA asked for a specific thing — say it back, so the
           connect step reads as part of that flow rather than a wall. */}
-      {!isConnected && (
+      {!isConnected && !template && (
         <Notice title="Connect a wallet">
           {wanted
             ? `Connect a wallet to create your ${wanted === "volatile" ? "Volatile" : "Stable"} manager.`

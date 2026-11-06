@@ -1,0 +1,37 @@
+{
+  "schema": "think-tank.manager-template/1",
+  "strategy": "think-tank/btc-volatility-range-3sigma",
+  "version": "2.0.0",
+  "binding": "wbtc-usdc-3000-ethereum",
+  "chain_id": 1,
+  "manager_type": "volatile",
+  "oracle_type": 3001,
+  "pools": [
+    {
+      "role": "main",
+      "label": "WBTC/USDC fee 3000 ts 60",
+      "pool_key": {
+        "currency0": "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599",
+        "currency1": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+        "fee": 3000,
+        "tick_spacing": 60,
+        "hooks": "0x0000000000000000000000000000000000000000"
+      },
+      "allocation_share": 1.0,
+      "pool_id": "0xb98437c7ba28c6590dd4e1cc46aa89eed181f97108e5b6221730d41347bc817f"
+    }
+  ],
+  "range": "chosen on every placement; recenter moves it",
+  "oracle": {
+    "required": true,
+    "why": "operator swaps inside allocate/recenter/move settle only at the manager's oracle price (setPriceOracle) with fresh feeds for both currencies"
+  },
+  "operator": {
+    "required": true,
+    "actions": [
+      "recenter"
+    ],
+    "note": "the operator cannot withdraw funds — exits and pool changes are the owner's"
+  },
+  "create": "https://unisafe.envelop.is/app?create=volatile"
+}
