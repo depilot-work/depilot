@@ -16,6 +16,8 @@ const ROUTES: Record<string, string> = {
   // under NEXT_PUBLIC_E2E=1, so it asks the browser-side fixtures for nothing. The landing's row above
   // the Hero comes from the same file.
   strategies: "/strategies",
+  // One strategy's page (task_225): its template from __fixtures__/think-tank-managers/, also server-side.
+  strategy: "/strategies/btc-volatility-range-3sigma--wbtc-usdc-3000-ethereum",
   app: "/app",
   // The create wizard is a modal on /app now, opened by the same ?create= deep link the landing CTAs
   // use — snap() connects the mock wallet, which is what lets it open. The mock connects on the first
@@ -23,6 +25,9 @@ const ROUTES: Record<string, string> = {
   // into are deterministic; steps 2-4 need clicks and live discovery, and stay uncovered.
   "app-create-stable": "/app?create=stable",
   "app-create-volatile": "/app?create=volatile",
+  // "Use this strategy" (task_225). The mock wallet is on Unichain Sepolia and the strategy on Ethereum,
+  // so this is the switch-network notice; the template is GET /api/strategies/<slug> in the fixtures.
+  "app-strategy": "/app?strategy=btc-volatility-range-3sigma--wbtc-usdc-3000-ethereum",
   "manager-portfolio": `/manager/1/${MANAGER}`,
   // The owner's manager above holds no positions, so its portfolio never shows a position card. This
   // Arbitrum Volatile manager held two when the fixtures were recorded (task_185): the cards, their

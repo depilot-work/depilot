@@ -37,7 +37,7 @@ function PairMark({ s, size }: { s: ShelfStrategy; size: number }) {
   );
 }
 
-function PoolLine({ s, size }: { s: ShelfStrategy; size: number }) {
+export function PoolLine({ s, size }: { s: ShelfStrategy; size: number }) {
   const logo = chainLogo(s.chain_id);
   const fee = feeLabel(s.fee);
   return (
@@ -57,7 +57,7 @@ function PoolLine({ s, size }: { s: ShelfStrategy; size: number }) {
   );
 }
 
-function FeeApr({ s, size }: { s: ShelfStrategy; size: "sm" | "lg" }) {
+export function FeeApr({ s, size }: { s: ShelfStrategy; size: "sm" | "lg" }) {
   const early = isEarly(s);
   // Lite has no room for the advanced card's "stopped" line; the label says it instead, same height.
   const stopped = size === "sm" && s.paper?.verdict === "stop";

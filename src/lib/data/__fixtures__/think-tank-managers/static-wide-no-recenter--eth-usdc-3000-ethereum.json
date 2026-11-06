@@ -1,0 +1,36 @@
+{
+  "schema": "think-tank.manager-template/1",
+  "strategy": "think-tank/static-wide-no-recenter",
+  "version": "1.0.0",
+  "binding": "eth-usdc-3000-ethereum",
+  "chain_id": 1,
+  "manager_type": "volatile",
+  "oracle_type": 3001,
+  "pools": [
+    {
+      "role": "main",
+      "label": "ETH/USDC fee 3000 ts 60",
+      "pool_key": {
+        "currency0": "0x0000000000000000000000000000000000000000",
+        "currency1": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+        "fee": 3000,
+        "tick_spacing": 60,
+        "hooks": "0x0000000000000000000000000000000000000000"
+      },
+      "allocation_share": 1.0,
+      "pool_id": "0xdce6394339af00981949f5f3baf27e3610c76326a700af57e4b3e3ae4977f78d",
+      "width_ticks": 1800
+    }
+  ],
+  "range": "chosen on every placement; recenter moves it",
+  "oracle": {
+    "required": true,
+    "why": "operator swaps inside allocate/recenter/move settle only at the manager's oracle price (setPriceOracle) with fresh feeds for both currencies"
+  },
+  "operator": {
+    "required": false,
+    "actions": [],
+    "note": "the operator cannot withdraw funds — exits and pool changes are the owner's"
+  },
+  "create": "https://unisafe.envelop.is/app?create=volatile"
+}

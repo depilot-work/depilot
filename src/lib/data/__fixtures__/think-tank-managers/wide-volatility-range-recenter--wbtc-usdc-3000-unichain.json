@@ -1,0 +1,37 @@
+{
+  "schema": "think-tank.manager-template/1",
+  "strategy": "think-tank/wide-volatility-range-recenter",
+  "version": "2.0.0",
+  "binding": "wbtc-usdc-3000-unichain",
+  "chain_id": 130,
+  "manager_type": "volatile",
+  "oracle_type": 3001,
+  "pools": [
+    {
+      "role": "main",
+      "label": "WBTC/USDC fee 3000 ts 60",
+      "pool_key": {
+        "currency0": "0x0555e30da8f98308edb960aa94c0db47230d2b9c",
+        "currency1": "0x078d782b760474a361dda0af3839290b0ef57ad6",
+        "fee": 3000,
+        "tick_spacing": 60,
+        "hooks": "0x0000000000000000000000000000000000000000"
+      },
+      "allocation_share": 1.0,
+      "pool_id": "0xbd0f3a7cf4cf5f48ebe850474c8c0012fa5fe893ab811a8b8743a52b83aa8939"
+    }
+  ],
+  "range": "chosen on every placement; recenter moves it",
+  "oracle": {
+    "required": true,
+    "why": "operator swaps inside allocate/recenter/move settle only at the manager's oracle price (setPriceOracle) with fresh feeds for both currencies"
+  },
+  "operator": {
+    "required": true,
+    "actions": [
+      "recenter"
+    ],
+    "note": "the operator cannot withdraw funds — exits and pool changes are the owner's"
+  },
+  "create": "https://unisafe.envelop.is/app?create=volatile"
+}

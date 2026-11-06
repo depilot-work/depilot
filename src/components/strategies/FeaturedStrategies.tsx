@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { getShelf, pickFeatured } from "@/lib/data/thinkTank";
-import { strategyAnchor } from "@/lib/strategyView";
+import { strategySlug } from "@/lib/strategyTemplate";
 import { StrategyTile } from "./StrategyTile";
 
 // The landing row above the Hero (task_223): two to four strategies from the Envelop Think Tank shelf.
@@ -32,7 +32,7 @@ export async function FeaturedStrategies() {
         {featured.map((s) => (
           <Link
             key={s.id}
-            href={`/strategies#${strategyAnchor(s.id)}`}
+            href={`/strategies/${strategySlug(s.id)}`}
             data-strategy={s.id}
             className="group flex w-[78%] shrink-0 snap-start rounded-[16px] sm:w-auto"
           >
