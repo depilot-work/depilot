@@ -42,7 +42,8 @@ import { TxFeedback } from "@/components/ui/TxFeedback";
 import { fmtAprWindow, fmtDateTime, fmtFeePct, fmtUsd, shortAddr, staleAprHint } from "@/lib/format";
 import { nameByteLength, MAX_NAME_BYTES } from "@/lib/name";
 import type { Product } from "@/lib/product";
-import { templateCandidates, templateName, type StrategyTemplate } from "@/lib/strategyTemplate";
+import { isTemplatePool, strategyPoolChoices, templateCandidates, templateName, type StrategyTemplate } from "@/lib/strategyTemplate";
+import type { PoolCandidate } from "@/lib/data/pools";
 import { chainName } from "@/lib/strategyView";
 // Presets are parked: the cards stay visible as a roadmap but select nothing. They used to be a
 // blind "top-N of whatever discovery returned", which on a thin or momentarily empty chain read as
@@ -141,6 +142,11 @@ export function CreateManagerModal({
     setProduct("stable");
     setSelected([]);
   }
+
+  // On a strategy (task_226): its pools stay selected and cannot be dropped; other pools of the same
+  // pair may be added next to them. Keys of the template's pools, for SelectedPools' lock.
+  const choices = useMemo(() => (tpl ? strategyPoolChoices(tpl, candidates) : undefined), [tpl, candidates]);
+  const lockedKeys = useMemo(() => new Set(tpl ? templateCandidates(tpl).map(selectionKey) : []), [tpl]);
 
   const count = selected.length;
   const atCap = count >= MAX_POOLS;
@@ -324,18 +330,50 @@ export function CreateManagerModal({
         {step === 2 && tpl && (
           <>
             <StrategyBanner t={tpl} onScratch={startFromScratch} />
-            <Notice>
-              {tpl.pools.length === 1
-                ? "This is the pool the strategy was tested on. It is fixed here"
-                : "These are the pools the strategy was tested on. They are fixed here"}
-              ; to choose your own, start from scratch.
-            </Notice>
+            <div className="text-[12px] leading-relaxed text-tx2">
+              The strategy&apos;s {tpl.pools.length === 1 ? "pool is" : "pools are"} selected and stay{tpl.pools.length === 1 ? "s" : ""}.
+              You can add other {tpl.pair} pools of this network next to {tpl.pools.length === 1 ? "it" : "them"} — the
+              playbook covers only the strategy&apos;s own.
+            </div>
+            <div className="mb-1.5 text-[11px] text-tx3">{tpl.pair} pools · Fee · APR · TVL</div>
+            <div data-testid="available-pools" className="max-h-[min(260px,34dvh)] space-y-1.5 overflow-y-auto">
+              {choices?.own.map((c) => (
+                <CandidateRow key={selectionKey(c)} c={c} chainId={chainId} on locked onToggle={() => {}} />
+              ))}
+              {choices?.extra.map((c) => {
+                const k = selectionKey(c);
+                const on = selectedKeys.has(k);
+                return (
+                  <CandidateRow
+                    key={k}
+                    c={c}
+                    chainId={chainId}
+                    on={on}
+                    blocked={atCap && !on}
+                    onToggle={() => setSelected((l) => (isTemplatePool(tpl, c) ? l : toggleSelected(l, c)))}
+                  />
+                );
+              })}
+              {discovery.isLoading ? (
+                <Notice>Looking for other {tpl.pair} pools…</Notice>
+              ) : (
+                choices?.extra.length === 0 && (
+                  <div className="px-1 text-[11.5px] text-tx3">
+                    {discovery.hasSource && !discovery.isError
+                      ? `No other ${tpl.pair} pools found on ${CHAIN_BY_ID[chainId]?.name ?? "this network"}.`
+                      : "Other pools could not be listed right now."}
+                  </div>
+                )
+              )}
+            </div>
             <SelectedPools
               pools={selected}
               chainId={chainId}
               product={product}
               editable={false}
               onPatch={(k, field, v) => setSelected((l) => patchRange(l, k, field, v))}
+              onRemove={(k) => setSelected((l) => (lockedKeys.has(k) ? l : removeSelected(l, k)))}
+              isLocked={(k) => lockedKeys.has(k)}
             />
             {product === "volatile" && (
               <div className="text-[11.5px] text-tx3">
@@ -344,7 +382,7 @@ export function CreateManagerModal({
             )}
             <div className="flex justify-between pt-1">
               <button className="btn-secondary" onClick={() => setStep(1)}>Back</button>
-              <button className="btn-accent" disabled={count === 0} onClick={() => setStep(3)}>Review</button>
+              <button className="btn-accent" disabled={count === 0} onClick={() => setStep(3)}>Review ({count} selected)</button>
             </div>
           </>
         )}
@@ -450,31 +488,7 @@ export function CreateManagerModal({
                     // still be rearranged, but nothing past MAX_POOLS can be picked (the contract reverts).
                     const blocked = atCap && !on;
                     return (
-                      <button
-                        key={k}
-                        disabled={blocked}
-                        onClick={() => setSelected((l) => toggleSelected(l, c))}
-                        className={`flex w-full items-center gap-3 rounded-[11px] border px-3 py-2.5 text-left transition ${
-                          on ? "border-accent-line bg-accent-soft" : "border-line bg-bg hover:border-line2"
-                        } ${blocked ? "cursor-not-allowed opacity-45 hover:border-line" : ""}`}
-                      >
-                        <TokenGlyphStack tokens={[{ address: c.currency0, symbol: c.symbol0 ?? "?" }, { address: c.currency1, symbol: c.symbol1 ?? "?" }]} chainId={chainId} size={22} />
-                        <span className="font-display text-[13px] font-semibold">{c.symbol0}/{c.symbol1}</span>
-                        <span className="num text-[11px] text-tx3">{fmtFeePct(c.fee)}</span>
-                        {c.aprStale ? (
-                          <span className="num text-[11px] text-tx3" title={staleAprHint(c.dataAt)} data-testid="apr-stale">
-                            {fmtAprWindow(undefined)}
-                          </span>
-                        ) : (
-                          <span className="num text-[11px] text-accent">{fmtAprWindow(c.aprPct, c.aprWindowDays)}</span>
-                        )}
-                        {c.tvlUsd != null && (
-                          <span className="num ml-auto text-[11px] text-tx3" title="Pool TVL">
-                            {fmtUsd(c.tvlUsd)}
-                          </span>
-                        )}
-                        <span className={`text-[13px] ${c.tvlUsd == null ? "ml-auto" : ""} ${on ? "text-accent" : "text-tx3"}`}>{on ? "✓" : "+"}</span>
-                      </button>
+                      <CandidateRow key={k} c={c} chainId={chainId} on={on} blocked={blocked} onToggle={() => setSelected((l) => toggleSelected(l, c))} />
                     );
                   })
                 )}
@@ -660,6 +674,56 @@ function Row({ k, v, mono = false, truncate = false }: { k: string; v: string; m
         {v}
       </span>
     </div>
+  );
+}
+
+/** One discovered pool in step 2's list. `locked`: a strategy's own pool — shown selected, not a button that toggles. */
+function CandidateRow({
+  c,
+  chainId,
+  on,
+  blocked = false,
+  locked = false,
+  onToggle,
+}: {
+  c: PoolCandidate;
+  chainId: number;
+  on: boolean;
+  blocked?: boolean;
+  locked?: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      disabled={blocked || locked}
+      onClick={onToggle}
+      className={`flex w-full items-center gap-3 rounded-[11px] border px-3 py-2.5 text-left transition ${
+        on ? "border-accent-line bg-accent-soft" : "border-line bg-bg hover:border-line2"
+      } ${blocked ? "cursor-not-allowed opacity-45 hover:border-line" : ""} ${locked ? "cursor-default" : ""}`}
+    >
+      <TokenGlyphStack tokens={[{ address: c.currency0, symbol: c.symbol0 ?? "?" }, { address: c.currency1, symbol: c.symbol1 ?? "?" }]} chainId={chainId} size={22} />
+      <span className="font-display text-[13px] font-semibold">{c.symbol0}/{c.symbol1}</span>
+      <span className="num text-[11px] text-tx3">{fmtFeePct(c.fee)}</span>
+      {c.aprStale ? (
+        <span className="num text-[11px] text-tx3" title={staleAprHint(c.dataAt)} data-testid="apr-stale">
+          {fmtAprWindow(undefined)}
+        </span>
+      ) : (
+        <span className="num text-[11px] text-accent">{fmtAprWindow(c.aprPct, c.aprWindowDays)}</span>
+      )}
+      {c.tvlUsd != null && (
+        <span className="num ml-auto text-[11px] text-tx3" title="Pool TVL">
+          {fmtUsd(c.tvlUsd)}
+        </span>
+      )}
+      {locked ? (
+        <span className={`${c.tvlUsd == null ? "ml-auto" : ""} rounded-full border border-accent-line px-1.5 py-px text-[10px] font-semibold text-accent`}>
+          Strategy
+        </span>
+      ) : (
+        <span className={`text-[13px] ${c.tvlUsd == null ? "ml-auto" : ""} ${on ? "text-accent" : "text-tx3"}`}>{on ? "✓" : "+"}</span>
+      )}
+    </button>
   );
 }
 

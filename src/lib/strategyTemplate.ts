@@ -191,3 +191,36 @@ export function isStrategyTemplate(v: unknown): v is StrategyTemplate {
     isObj(v.operator)
   );
 }
+
+// ---- step 2 of the wizard on a strategy (task_226): the strategy's pools fixed, more of the same pair allowed
+
+const lc = (a: string) => a.toLowerCase();
+const samePair = (a: { currency0: string; currency1: string }, b: { currency0: string; currency1: string }) =>
+  lc(a.currency0) === lc(b.currency0) && lc(a.currency1) === lc(b.currency1);
+
+/**
+ * Is this discovered pool one of the strategy's? By pool id when discovery has one, else by pair + fee
+ * + spacing — where a spacing discovery could not resolve (gateway pools carry 0) counts as a match, so
+ * the strategy's own pool never shows up a second time as an "extra".
+ */
+export function isTemplatePool(t: StrategyTemplate, c: PoolCandidate): boolean {
+  return t.pools.some((p) =>
+    c.poolId
+      ? lc(c.poolId) === lc(p.poolId)
+      : samePair(c, p.key) && c.fee === p.key.fee && (c.tickSpacing === p.key.tickSpacing || !c.tickSpacing),
+  );
+}
+
+/**
+ * What step 2 lists for a strategy: its own pools first (with discovery's APR/TVL when discovery has
+ * them), then every other discovered pool of the same token pair — another fee tier or spacing. Pools of
+ * other pairs are not offered: the strategy's playbook is about this pair.
+ */
+export function strategyPoolChoices(t: StrategyTemplate, discovered: PoolCandidate[]): { own: PoolCandidate[]; extra: PoolCandidate[] } {
+  const own = templateCandidates(t).map((c) => {
+    const seen = discovered.find((d) => isTemplatePool({ ...t, pools: t.pools.filter((p) => p.poolId === c.poolId) }, d));
+    return seen ? { ...seen, ...c } : c;
+  });
+  const extra = discovered.filter((d) => t.pools.some((p) => samePair(d, p.key)) && !isTemplatePool(t, d));
+  return { own, extra };
+}
