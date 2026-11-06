@@ -7,8 +7,10 @@ import { getStrategyTemplate } from "@/lib/data/thinkTankManager";
 import {
   findBySlug,
   isStrategyTemplate,
+  isTemplatePool,
   offerBlocker,
   parseManagerTemplate,
+  strategyPoolChoices,
   strategySlug,
   templateCandidates,
   templateMajor,
@@ -213,5 +215,48 @@ describe("getStrategyTemplate", () => {
     const out = await getStrategyTemplate({ ...s, paper: s.paper && { ...s.paper, verdict: "stop" } }, { fetchImpl, now: NOW });
     expect(out.ok).toBe(false);
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});
+
+describe("strategyPoolChoices (task_226)", () => {
+  const t = okTemplate(template(BTC_ETH), strategy(BTC_ETH));
+  const [wbtc, usdc] = [t.pools[0].key.currency0, t.pools[0].key.currency1];
+  const weth = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2" as const;
+  const zero = "0x0000000000000000000000000000000000000000" as const;
+  const cand = (currency0: `0x${string}`, currency1: `0x${string}`, fee: number, tickSpacing: number, extra = {}) => ({
+    currency0,
+    currency1,
+    fee,
+    tickSpacing,
+    hooks: zero,
+    symbol0: "A",
+    symbol1: "B",
+    ...extra,
+  });
+
+  it("keeps the strategy's pool first, with discovery's figures, and offers only the same pair otherwise", () => {
+    const discovered = [
+      cand(wbtc.toLowerCase() as `0x${string}`, usdc, 3000, 0, { tvlUsd: 5e6, aprPct: 12 }), // the strategy's, spacing unresolved
+      cand(wbtc, usdc, 500, 10, { tvlUsd: 1e6 }),
+      cand(wbtc, usdc, 3000, 200), // same fee, another spacing: a different pool
+      cand(wbtc, weth, 3000, 60),
+      cand(usdc, weth, 500, 10),
+    ];
+    const { own, extra } = strategyPoolChoices(t, discovered);
+    expect(own).toHaveLength(1);
+    expect(own[0]).toMatchObject({ ...t.pools[0].key, poolId: t.pools[0].poolId, symbol0: "WBTC", symbol1: "USDC", tvlUsd: 5e6, aprPct: 12 });
+    expect(extra.map((c) => [c.fee, c.tickSpacing])).toEqual([
+      [500, 10],
+      [3000, 200],
+    ]);
+  });
+
+  it("matches the strategy's pool by id when discovery carries one", () => {
+    expect(isTemplatePool(t, cand(wbtc, usdc, 3000, 60, { poolId: t.pools[0].poolId }))).toBe(true);
+    expect(isTemplatePool(t, cand(wbtc, usdc, 3000, 60, { poolId: `0x${"11".repeat(32)}` }))).toBe(false);
+  });
+
+  it("without discovery, still lists the strategy's own pool", () => {
+    expect(strategyPoolChoices(t, [])).toEqual({ own: templateCandidates(t), extra: [] });
   });
 });
