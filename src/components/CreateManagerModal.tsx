@@ -647,7 +647,7 @@ export function CreateManagerModal({
             {tpl && <StrategyNextSteps t={tpl} />}
             <button
               className="btn-accent mt-1"
-              onClick={() => { onClose(); router.push(`/manager/${chainId}/${createdAddress}`); }}
+              onClick={() => { onClose(); router.push(`/manager/${chainId}/${createdAddress}${tpl ? `?strategy=${tpl.slug}` : ""}`); }}
             >
               Open manager
             </button>

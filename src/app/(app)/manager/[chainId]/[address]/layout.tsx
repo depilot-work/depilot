@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { getManagerMeta } from "@/lib/server/managerMeta";
+import { Suspense } from "react";
+import type { Address } from "viem";
 import { ChainMismatchNotice } from "@/components/ChainMismatchNotice";
+import { ManagerStrategyBanner } from "@/components/strategies/ManagerStrategyBanner";
 import { BackLink } from "@/components/BackLink";
 import { Notice } from "@/components/ui/Notice";
 import { isChainDeployed } from "@/lib/contracts";
@@ -50,9 +53,9 @@ export function managerMetadata(m: { name?: string | null; chainName?: string | 
 // property of the chain segment, not of any one page — which is what a layout is for.
 export default async function ManagerInstanceLayout(props: {
   children: React.ReactNode;
-  params: Promise<{ chainId: string }>;
+  params: Promise<{ chainId: string; address: string }>;
 }) {
-  const { chainId } = await props.params;
+  const { chainId, address } = await props.params;
   const id = Number(chainId);
 
   if (!isChainDeployed(id)) {
@@ -67,6 +70,10 @@ export default async function ManagerInstanceLayout(props: {
   return (
     <div className="space-y-4">
       <ChainMismatchNotice chainId={id} />
+      {/* ?strategy=<slug> (task_227) — reads the search params, so it sits in its own Suspense boundary. */}
+      <Suspense fallback={null}>
+        <ManagerStrategyBanner chainId={id} manager={address as Address} />
+      </Suspense>
       {props.children}
     </div>
   );

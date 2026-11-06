@@ -16,12 +16,10 @@ import { Notice } from "@/components/ui/Notice";
 import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
 import { useStrategyTemplate } from "@/hooks/useStrategyTemplate";
+import { parseStrategyParam } from "@/lib/strategyTemplate";
 import { ChainIcon } from "@/components/ChainIcon";
 import { chainName } from "@/lib/strategyView";
 import type { SupportedChainId } from "@config/chains";
-
-/** /app?strategy=<slug> — a slug as /strategies/<slug> writes it; anything else is ignored. */
-const SLUG_RE = /^[a-zA-Z0-9_-]{1,200}$/;
 
 // Heavy, rarely-opened wizard (pool discovery + liquidity multicalls + manual entry): code-split so
 // its bundle stays out of the /app initial load and only fetches when the user clicks Create.
@@ -56,8 +54,7 @@ export function ManagersHub() {
   // pending hash, the selection and the success screen with it. Adjusting state during render is the
   // documented React pattern; this converges after one pass.
   const params = useSearchParams();
-  const rawSlug = params.get("strategy");
-  const slug = rawSlug && SLUG_RE.test(rawSlug) ? rawSlug : undefined;
+  const slug = parseStrategyParam(params.get("strategy"));
 
   // /app?strategy=<slug> (task_225): a Think Tank strategy's manager. The template comes from the
   // server, checked; the wizard opens once it has loaded AND the wallet is on the strategy's network —

@@ -13,6 +13,7 @@ import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
 import { usePoolAprs } from "@/hooks/usePoolAprs";
 import { useAllocateFlow } from "@/hooks/useAllocateFlow";
 import { useProduct } from "@/hooks/useProduct";
+import { useManagerStrategy } from "@/hooks/useManagerStrategy";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { VolatileAllocate } from "@/components/manager/VolatileAllocate";
@@ -46,6 +47,7 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
   // operator-only notices below cost reads, and guessing "operator" would warn an owner for nothing.
   const isOwner = !account || !info || account.toLowerCase() === info.owner.toLowerCase();
   const { product } = useProduct(manager, chainId);
+  const strategy = useManagerStrategy(chainId, manager);
   const isVol = product === "volatile";
   const { data: positions } = usePortfolio(manager, chainId);
   const pools = useMemo(() => info?.pools ?? [], [info]);
@@ -210,7 +212,7 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
       <div className="space-y-6">
         <BackLink />
         <ManagerNav base={base} />
-        <VolatileAllocate manager={manager} chainId={chainId} base={base} info={info} get={get} />
+        <VolatileAllocate manager={manager} chainId={chainId} base={base} info={info} get={get} strategy={strategy.state === "ok" ? strategy.template : undefined} />
       </div>
     );
   }

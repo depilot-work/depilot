@@ -41,6 +41,8 @@ export type StrategyTemplate = {
   pools: TemplatePool[];
   operator: { required: boolean; actions: string[] };
   cardUrl: string | null;
+  /** The playbook's first step ("At start"), in the factory's words — what the first placement does (task_227). */
+  entry: string | null;
 };
 
 export type TemplateOutcome = { ok: true; template: StrategyTemplate } | { ok: false; reason: string };
@@ -161,6 +163,7 @@ export function parseManagerTemplate(raw: unknown, s: ShelfStrategy): TemplateOu
       pools,
       operator: { required: op.required === true, actions },
       cardUrl: s.links.card,
+      entry: s.playbook[0]?.do ?? null,
     },
   };
 }
@@ -223,4 +226,23 @@ export function strategyPoolChoices(t: StrategyTemplate, discovered: PoolCandida
   });
   const extra = discovered.filter((d) => t.pools.some((p) => samePair(d, p.key)) && !isTemplatePool(t, d));
   return { own, extra };
+}
+
+/** `/app?strategy=…`, `/manager/…?strategy=…`: a slug as /strategies/<slug> writes it; anything else is ignored. */
+export function parseStrategyParam(raw: string | null | undefined): string | undefined {
+  return raw && /^[a-zA-Z0-9_-]{1,200}$/.test(raw) ? raw : undefined;
+}
+
+/**
+ * The open-new range width for a pool on the strategy's first placement (task_227), in ticks: the
+ * template's fixed `width_ticks`, or undefined — a volatility-sized strategy (±Nσ) keeps the app's
+ * standard band, and the playbook text says how the factory would size it.
+ */
+export function entryWidthTicks(t: StrategyTemplate, poolId: string): number | undefined {
+  return t.pools.find((p) => lc(p.poolId) === lc(poolId))?.widthTicks ?? undefined;
+}
+
+/** Is `poolId` one of the strategy's pools? */
+export function isStrategyPool(t: StrategyTemplate, poolId: string): boolean {
+  return t.pools.some((p) => lc(p.poolId) === lc(poolId));
 }

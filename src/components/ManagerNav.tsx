@@ -1,12 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
+import { parseStrategyParam } from "@/lib/strategyTemplate";
 import { ModeSwitch } from "@/components/ModeSwitch";
 
 // Manager sub-page tabs (underline-active) + the Lite/Advanced mode switch.
 export function ManagerNav({ base }: { base: string }) {
   const pathname = usePathname();
+  // A visit that follows a strategy (task_227) keeps it from tab to tab: Deposit, then Allocate.
+  const slug = parseStrategyParam(useSearchParams().get("strategy"));
+  const q = slug ? `?strategy=${slug}` : "";
   const tabs = [
     { label: "Portfolio", href: base },
     { label: "Deposit", href: `${base}/deposit` },
@@ -22,7 +26,7 @@ export function ManagerNav({ base }: { base: string }) {
           return (
             <Link
               key={t.label}
-              href={t.href}
+              href={`${t.href}${q}`}
               className={`-mb-px border-b-2 px-3.5 py-2.5 text-[13.5px] font-semibold transition ${
                 active ? "border-accent text-tx" : "border-transparent text-tx2 hover:text-tx"
               }`}
