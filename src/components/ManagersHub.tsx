@@ -16,6 +16,8 @@ import { Notice } from "@/components/ui/Notice";
 import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
 import { useStrategyTemplate } from "@/hooks/useStrategyTemplate";
+import { useStrategyManagers } from "@/hooks/useStrategyManagers";
+import { StrategyManagerChooser } from "@/components/strategies/StrategyManagerChooser";
 import { parseStrategyParam } from "@/lib/strategyTemplate";
 import { ChainIcon } from "@/components/ChainIcon";
 import { chainName } from "@/lib/strategyView";
@@ -64,8 +66,20 @@ export function ManagersHub() {
   const onStrategyChain = !!template && template.chainId === chainId;
   const { switchChain, isPending: switching } = useSwitchChain();
 
+  // task_229: the managers the wallet already owns that the strategy can run on. While any exist the
+  // wizard waits for a choice — "use this one" leaves for its Allocate, "create new" opens the wizard.
+  // A failed manager list counts as "none": creating stays possible.
+  const owned = useStrategyManagers(isConnected ? template : undefined, error ? [] : managers);
+  const [choice, setChoice] = useState<"new" | "closed" | undefined>(undefined);
+  const matches = owned.matches;
+  const chooserOpen = !!template && isConnected && owned.status === "ready" && matches.length > 0 && choice === undefined;
+  const chooseNew = () => {
+    setChoice("new");
+    if (template && !onStrategyChain) switchChain({ chainId: template.chainId as SupportedChainId });
+  };
+
   const wanted = template ? template.product : parseCreateProduct(params.get("create"));
-  const ready = slug ? onStrategyChain : wanted !== undefined;
+  const ready = slug ? onStrategyChain && owned.status === "ready" && (matches.length === 0 || choice === "new") : wanted !== undefined;
   if (!createOpen && !dismissed && ready && canCreate) setCreateOpen(true);
   const close = () => {
     setCreateOpen(false);
@@ -80,6 +94,17 @@ export function ManagersHub() {
           Create manager
         </button>
       </div>
+
+      {chooserOpen && template && (
+        <StrategyManagerChooser
+          template={template}
+          matches={matches}
+          onStrategyChain={onStrategyChain}
+          switching={switching}
+          onCreate={chooseNew}
+          onClose={() => setChoice("closed")}
+        />
+      )}
 
       {createOpen && (
         <CreateManagerModal open chainId={chainId} initialProduct={wanted} strategy={template} onClose={close} />
@@ -101,13 +126,22 @@ export function ManagersHub() {
               {template.pair} · {chainName(template.chainId)} · {template.product === "stable" ? "Stable" : "Volatile"} manager.{" "}
               {!isConnected
                 ? "Connect a wallet to create it."
-                : !onStrategyChain
-                  ? `It runs on ${chainName(template.chainId)}; switch your wallet there to create it.`
-                  : dismissed
-                    ? "Use Create manager to start again."
-                    : null}
+                : owned.status === "loading"
+                  ? "Checking your managers…"
+                  : matches.length > 0 && choice !== "new"
+                    ? `${matches.length === 1 ? "One of your managers holds" : `${matches.length} of your managers hold`} its pool.`
+                    : !onStrategyChain
+                      ? `It runs on ${chainName(template.chainId)}; switch your wallet there to create it.`
+                      : dismissed
+                        ? "Use Create manager to start again."
+                        : null}
             </span>
-            {isConnected && !onStrategyChain && (
+            {isConnected && owned.status === "ready" && matches.length > 0 && choice !== "new" && (
+              <button className="btn-soft px-2.5 py-1 text-[11.5px]" onClick={() => setChoice(undefined)}>
+                Choose a manager or create new
+              </button>
+            )}
+            {isConnected && !onStrategyChain && (matches.length === 0 || choice === "new") && (
               <button
                 className="btn-soft inline-flex items-center gap-1.5 px-2.5 py-1 text-[11.5px]"
                 disabled={switching}

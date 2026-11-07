@@ -13,6 +13,7 @@ import {
   offerBlocker,
   parseStrategyParam,
   parseManagerTemplate,
+  strategyManagerMatches,
   strategyPoolChoices,
   strategySlug,
   templateCandidates,
@@ -286,5 +287,42 @@ describe("first placement (task_227)", () => {
     expect(parseStrategyParam("../x")).toBeUndefined();
     expect(parseStrategyParam("")).toBeUndefined();
     expect(parseStrategyParam(null)).toBeUndefined();
+  });
+});
+
+describe("strategyManagerMatches (task_229)", () => {
+  const btc = okTemplate(template(BTC_ETH), strategy(BTC_ETH));
+  const own = btc.pools[0].key;
+  const usdc = own.currency1;
+  const weth = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2" as const;
+  const other = { currency0: usdc, currency1: weth, fee: 500, tickSpacing: 10, hooks: own.hooks } as typeof own;
+  const managed = [
+    { currency: own.currency0, symbol: "WBTC" },
+    { currency: usdc, symbol: "USDC" },
+    { currency: weth, symbol: "WETH" },
+  ];
+  const m = (manager: string, pools: (typeof own)[], oracleType = 3001n) => ({
+    manager: manager as `0x${string}`,
+    name: "Mine",
+    oracleType,
+    managed,
+    pools: pools.map((key) => ({ key })),
+  });
+
+  it("offers a manager that holds the strategy's pool, strategy pool first", () => {
+    const out = strategyManagerMatches(btc, [m("0x01", [other, own])]);
+    expect(out).toHaveLength(1);
+    expect(out[0].pools).toEqual([
+      { label: "WBTC/USDC 0.3%", strategy: true },
+      { label: "USDC/WETH 0.05%", strategy: false },
+    ]);
+  });
+
+  it("skips a manager without the pool, and one of another product", () => {
+    expect(strategyManagerMatches(btc, [m("0x02", [other]), m("0x03", [own], 3000n), m("0x04", [own], 3002n)])).toEqual([]);
+  });
+
+  it("a pool of the same pair at another fee is not the strategy's pool", () => {
+    expect(strategyManagerMatches(btc, [m("0x05", [{ ...own, fee: 500, tickSpacing: 10 }])])).toEqual([]);
   });
 });
