@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { Address } from "viem";
 import { useManagerStrategy } from "@/hooks/useManagerStrategy";
 import { Notice } from "@/components/ui/Notice";
@@ -9,18 +9,42 @@ import { Notice } from "@/components/ui/Notice";
 // The strategy a manager page was opened for (task_227): on every tab of /manager/<chain>/<address> while
 // the link carries ?strategy=<slug>. Says what the first placement is, in the playbook's words, and
 // points at Allocate, where the strategy's pool gets the strategy's range. Never a stored binding.
+//
+// × leaves the strategy (task_229): the same page without ?strategy, so the tabs stop carrying it and
+// Allocate seeds its usual range. Nothing else is undone — what was placed stays placed.
 export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; manager: Address }) {
   const s = useManagerStrategy(chainId, manager);
   const pathname = usePathname();
+  const params = useSearchParams();
+  const router = useRouter();
   if (s.state === "none" || s.state === "loading") return null;
+  const leave = () => {
+    const rest = new URLSearchParams(params.toString());
+    rest.delete("strategy");
+    const q = rest.toString();
+    router.replace(q ? `${pathname}?${q}` : pathname, { scroll: false });
+  };
+  const close = (
+    <button
+      onClick={leave}
+      className="-mr-1 -mt-1 shrink-0 px-1 text-[20px] leading-none text-tx3 hover:text-tx"
+      aria-label="Leave the strategy"
+      title="Leave the strategy"
+    >
+      ×
+    </button>
+  );
   if (s.state === "unavailable") {
     return (
-      <Notice tone="warn" title="The strategy does not apply here">
-        {s.reason}{" "}
-        <Link href={`/strategies/${s.slug}`} className="text-accent underline underline-offset-2">
-          Open the strategy
-        </Link>
-      </Notice>
+      <div className="relative">
+        <Notice tone="warn" title="The strategy does not apply here">
+          {s.reason}{" "}
+          <Link href={`/strategies/${s.slug}`} className="text-accent underline underline-offset-2">
+            Open the strategy
+          </Link>
+        </Notice>
+        <div className="absolute right-3 top-3">{close}</div>
+      </div>
     );
   }
   const t = s.template;
@@ -36,11 +60,14 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
             {t.title}
           </Link>
         </div>
-        {!onAllocate && (
-          <Link href={`${base}/allocate?strategy=${t.slug}`} className="btn-accent shrink-0 px-3.5 py-2 text-[12.5px]">
-            Place liquidity as the playbook says
-          </Link>
-        )}
+        <div className="flex shrink-0 items-start gap-3">
+          {!onAllocate && (
+            <Link href={`${base}/allocate?strategy=${t.slug}`} className="btn-accent px-3.5 py-2 text-[12.5px]">
+              Place liquidity as the playbook says
+            </Link>
+          )}
+          {close}
+        </div>
       </div>
       {t.entry && (
         <p className="mt-2 text-[12.5px] leading-relaxed text-tx2">

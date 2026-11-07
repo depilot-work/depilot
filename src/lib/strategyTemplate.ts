@@ -246,3 +246,41 @@ export function entryWidthTicks(t: StrategyTemplate, poolId: string): number | u
 export function isStrategyPool(t: StrategyTemplate, poolId: string): boolean {
   return t.pools.some((p) => lc(p.poolId) === lc(poolId));
 }
+
+/** A manager the wallet already owns, as `UniLens.managerConfig` reads it — enough to match a strategy. */
+export type OwnedManagerConfig = {
+  manager: Address;
+  name: string;
+  oracleType: bigint;
+  managed: readonly { currency: Address; symbol: string }[];
+  pools: readonly { key: PoolKey }[];
+};
+
+export type StrategyManagerMatch = {
+  manager: Address;
+  name: string;
+  /** Every pool of the manager, the strategy's first; `strategy` marks the strategy's pools. */
+  pools: { label: string; strategy: boolean }[];
+};
+
+/**
+ * The wallet's managers a strategy can run on (task_229): same product, and at least one of the
+ * strategy's pools already configured — the same rule the manager page's strategy banner applies, so a
+ * manager offered here never opens to "The strategy does not apply here". The caller passes only
+ * managers on the strategy's network.
+ */
+export function strategyManagerMatches(t: StrategyTemplate, owned: readonly OwnedManagerConfig[]): StrategyManagerMatch[] {
+  const out: StrategyManagerMatch[] = [];
+  for (const m of owned) {
+    if (productFromOracleType(m.oracleType) !== t.product) continue;
+    const sym = (a: Address) => m.managed.find((s) => lc(s.currency) === lc(a))?.symbol || `${a.slice(0, 6)}…`;
+    const pools = m.pools.map((p) => ({
+      label: `${sym(p.key.currency0)}/${sym(p.key.currency1)} ${(p.key.fee / 10000).toFixed(4).replace(/\.?0+$/, "")}%`,
+      strategy: isStrategyPool(t, poolIdOf(p.key)),
+    }));
+    if (!pools.some((p) => p.strategy)) continue;
+    pools.sort((a, b) => Number(b.strategy) - Number(a.strategy));
+    out.push({ manager: m.manager, name: m.name, pools });
+  }
+  return out;
+}
