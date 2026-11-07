@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, platform as osPlatform, userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,11 +14,14 @@ import { runPass, rulesBrain, sessionBrain, type Brain } from "./engine.run.js";
 import { apiBrain } from "./engine.brain.js";
 import { pickActiveFile, walletDir } from "./wallet.js";
 import { backendFor, writeSecret } from "./secrets.js";
+import { addThinkTankStrategy, bindManager } from "./thinkTank.js";
+import { StrategySourceSchema, userStrategiesDir } from "./strategy.js";
 
 // The executor's command line (task_203). Same package, same bundle as the MCP server:
 //
 //   envelop-mcp-lp run [--once | --loop] [--summary] [--autopilot <file>] [--config <mcp.json>] [--rpc-env <file>]
 //   envelop-mcp-lp autopilot install [--interval <min>] | uninstall | status | password | unfreeze <chainId> <manager> | reset-nonce <chainId>
+//   envelop-mcp-lp strategy add think-tank/<slug> [--manager <0x…> [--salts <0x…,0x…>] [--mode propose|live]] | list
 //
 // `run --once` is what a timer starts; `--loop` is for a terminal or a container. The MCP config says
 // what the key may do, autopilot.json what the autopilot wants to do (engine.config.ts).
@@ -399,6 +402,66 @@ async function autopilotCommand(argv: string[]) {
   }
 }
 
+const STRATEGY_USAGE =
+  "usage: envelop-mcp-lp strategy add think-tank/<slug> [--manager <0x…> [--salts <0x…,0x…>] [--mode propose|live]] [--autopilot <file>] | list";
+
+/**
+ * `strategy add` (task_230): install an Envelop Think Tank strategy, checked against the shelf's hash;
+ * with --manager, also write the manager's autopilot.json entry — the strategy, the pinned hash, and the
+ * positions it runs (the strategy's pools, or only --salts in them). `strategy list`: what is installed.
+ */
+export async function strategyCommand(argv: string[], version: string, out: (s: string) => void = console.log): Promise<void> {
+  const [sub, ...rest] = argv;
+  if (sub === "list") {
+    const root = join(userStrategiesDir(), "think-tank");
+    const dirs = existsSync(root) ? readdirSync(root).filter((d) => !d.includes(".tmp-")).sort() : [];
+    if (!dirs.length) return out(`No catalogue strategies installed (${root}).`);
+    for (const d of dirs) {
+      try {
+        const src = StrategySourceSchema.parse(JSON.parse(readFileSync(join(root, d, "source.json"), "utf8")));
+        out(`think-tank/${d}  chain ${src.chainId}  ${src.managerType}  sha256 ${src.sha256}  fetched ${src.fetchedAt}${src.expiresAt ? `  expires ${src.expiresAt}` : ""}`);
+      } catch {
+        out(`think-tank/${d}  (no readable source.json)`);
+      }
+    }
+    return;
+  }
+  if (sub !== "add" || !rest[0] || rest[0].startsWith("--")) throw new Error(STRATEGY_USAGE);
+  const manager = flag(rest, "--manager");
+  const saltsArg = flag(rest, "--salts");
+  const mode = flag(rest, "--mode");
+  if (manager !== undefined && !/^0x[0-9a-fA-F]{40}$/.test(manager)) throw new Error(`--manager: not an address (${manager})`);
+  if (mode !== undefined && mode !== "propose" && mode !== "live") throw new Error("--mode is propose or live");
+  const salts = saltsArg?.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  if (salts?.some((x) => !/^0x[0-9a-f]{64}$/.test(x))) throw new Error("--salts: comma-separated 32-byte hex salts");
+  if ((salts || mode) && !manager) throw new Error("--salts and --mode need --manager");
+
+  const a = await addThinkTankStrategy({ ref: rest[0], packageVersion: version });
+  out(`Installed ${a.ref} — ${a.title}`);
+  out(`  ${a.dir}`);
+  out(`  chain ${a.source.chainId}, ${a.source.managerType} manager, pools ${a.source.pools.join(", ")}`);
+  out(`  actions: ${a.actions.join(", ")}${a.source.operatorRequired ? " — needs this key set as the manager's operator" : ""}`);
+  out(`  sha256 ${a.source.sha256}`);
+  const entry = {
+    chainId: a.source.chainId,
+    address: manager ?? "<your manager>",
+    strategy: a.ref,
+    sha256: a.source.sha256,
+    ...(salts ? { scope: { pools: a.source.pools, salts } } : {}),
+    ...(mode ? { mode: mode as "propose" | "live" } : {}),
+  };
+  if (!manager) {
+    out("Add the manager to autopilot.json (or re-run with --manager <0x…>):");
+    out(JSON.stringify(entry, null, 2));
+    return;
+  }
+  const path = expandHome(flag(rest, "--autopilot") ?? defaultAutopilotPath());
+  const { replaced } = bindManager(path, entry);
+  out(`${replaced ? "Replaced" : "Added"} ${manager} on chain ${a.source.chainId} in ${path}:`);
+  out(`  runs ${salts ? `positions ${salts.join(", ")}` : "every position"} in the strategy's pool${a.source.pools.length === 1 ? "" : "s"}; other positions of the manager are left alone.`);
+  out(`  mode: ${mode ?? "the file's (propose unless you changed it)"}. The manager must also be whitelisted in the MCP config.`);
+}
+
 /** Entry from server.ts for the non-server subcommands. */
 export async function cli(argv: string[], version: string): Promise<boolean> {
   if (argv[0] === "run") {
@@ -407,6 +470,10 @@ export async function cli(argv: string[], version: string): Promise<boolean> {
   }
   if (argv[0] === "autopilot") {
     await autopilotCommand(argv.slice(1));
+    return true;
+  }
+  if (argv[0] === "strategy") {
+    await strategyCommand(argv.slice(1), version);
     return true;
   }
   return false;

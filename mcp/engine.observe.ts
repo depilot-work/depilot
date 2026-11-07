@@ -8,6 +8,7 @@ import { managerKey, positionKey } from "./engine.store.js";
 import type { IdleObs, ManagerObs, PositionObs } from "./engine.decide.js";
 import { hourlyVolatility } from "./engine.decide.js";
 import type { ResolvedStrategy } from "./strategy.js";
+import type { ManagerRun } from "./engine.config.js";
 import { redactUrls } from "./json.js";
 
 // Everything decide() needs about one manager, read once per pass (task_202): the positions and idle
@@ -74,6 +75,24 @@ export async function usdOf(rt: ChainRuntime, prices: Record<string, number>, to
   return Number(formatUnits(amount, dec)) * price;
 }
 
+export type Scope = { pools: string[]; salts?: string[]; from: "config" | "strategy" };
+
+/**
+ * The positions a manager's strategy may touch (task_230): the config's `scope`, else a catalogue
+ * strategy's own pools, else undefined — the whole manager, as a bundled strategy always ran.
+ */
+export function scopeFor(mr: Pick<ManagerRun, "scope">, strategy: Pick<ResolvedStrategy, "source">): Scope | undefined {
+  if (mr.scope) return { pools: mr.scope.pools.map((p) => p.toLowerCase()), salts: mr.scope.salts?.map((x) => x.toLowerCase()), from: "config" };
+  if (strategy.source) return { pools: strategy.source.pools.map((p) => p.toLowerCase()), from: "strategy" };
+  return undefined;
+}
+
+export function inScope(scope: Scope | undefined, poolId: string, salt: string): boolean {
+  if (!scope) return true;
+  if (!scope.pools.includes(poolId.toLowerCase())) return false;
+  return !scope.salts || scope.salts.includes(salt.toLowerCase());
+}
+
 const add = (a?: number, b?: number) => (a === undefined || b === undefined ? undefined : a + b);
 
 export async function observe(args: {
@@ -86,7 +105,9 @@ export async function observe(args: {
   now: number;
   /** Record this pass's pool ticks as volatility samples (the executor does; a read-only brief does not). */
   sample?: boolean;
-}): Promise<ManagerObs & { prices: Record<string, number> }> {
+  /** Only these positions are observed, and so only they can be acted on. */
+  scope?: Scope;
+}): Promise<ManagerObs & { prices: Record<string, number>; outOfScope: number }> {
   const { rt, entry, strategy, insight, store, state, now } = args;
   const chainId = rt.chain.chainId;
   const manager = entry.address as Address;
@@ -105,8 +126,13 @@ export async function observe(args: {
   const refs = new Map<string, PositionObs["ref"]>();
   const sampled = new Set<string>();
   const positions: PositionObs[] = [];
+  let outOfScope = 0;
   for (const p of portfolio) {
     const poolId = poolIdOf(p.key);
+    if (!inScope(args.scope, poolId, p.salt)) {
+      outOfScope++;
+      continue;
+    }
     const tick = tickFromSqrtPriceX96(p.sqrtPriceX96);
     if (!refs.has(poolId)) {
       try {
@@ -183,6 +209,7 @@ export async function observe(args: {
     rec: mRec as ManagerObs["rec"],
     now,
     prices,
+    outOfScope,
   };
 }
 

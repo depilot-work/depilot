@@ -14,6 +14,11 @@ const Address_ = z
   .regex(/^0x[0-9a-fA-F]{40}$/)
   .transform((s) => getAddress(s) as Address);
 
+const Hex32 = z
+  .string()
+  .regex(/^0x[0-9a-fA-F]{64}$/)
+  .transform((s) => s.toLowerCase());
+
 const Brain = z.discriminatedUnion("kind", [
   /** The strategy's rules decide; a `judge` signal holds and notifies. The default. */
   z.object({ kind: z.literal("rules") }),
@@ -46,6 +51,20 @@ const ManagerRun = z.object({
   /** Overrides the global mode for this manager. */
   mode: z.enum(["propose", "live"]).optional(),
   label: z.string().max(40).optional(),
+  /**
+   * The positions this strategy runs (task_230): those in `pools`, and of them only `salts` when given.
+   * Every other position of the manager is left alone — the owner may run other pools, or other
+   * positions in the same pool, by hand. Absent: a catalogue strategy's own pools (source.json), or,
+   * for a bundled strategy, the whole manager as before. A recenter keeps a position's salt, so a list
+   * of salts stays true.
+   */
+  scope: z
+    .object({
+      pools: z.array(Hex32).min(1),
+      salts: z.array(Hex32).min(1).optional(),
+    })
+    .strict()
+    .optional(),
 });
 export type ManagerRun = z.infer<typeof ManagerRun>;
 

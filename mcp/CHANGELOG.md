@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased — skill 4.6.5
+## 1.7.0 — Envelop Think Tank strategies, run on chosen positions — skill 4.7.0
+
+- `strategy add think-tank/<slug>` (task_230): installs a strategy from the Think Tank shelf
+  (unisafe.envelop.is/strategies) — refused if the factory stopped it or its release expired, unless
+  both files hash to the shelf's sha256, and unless it loads as `run` will load it; the strategy's
+  manager template is checked for its pools. Installed under `strategies/think-tank/<slug>/` next to
+  autopilot.json, with a `source.json`. `--manager 0x… [--salts …] [--mode …]` writes the manager's
+  autopilot.json entry with the hash pinned, keeping the rest of the file. `strategy list`.
+- `managers[].scope` (`pools`, optional `salts`): the positions a strategy runs. A Think Tank strategy
+  defaults to its own pools; every other position of the manager is left alone (not observed, not
+  acted on). `get_brief` shows the scope and how many positions it leaves alone; the daily summary
+  says so too. A bundled strategy without `scope` runs the whole manager, as before.
+- `think-tank/<slug>` resolves to the installed copy; a missing one says how to install it.
+
+## Unreleased before 1.7.0 — skill 4.6.5
 
 - insight 0.6.0 (task_217): `insight/list_managers` (`owner`) and `GET /v2/managers/{owner}` — every
   Stable and Volatile manager a wallet owns, on every chain the Envelop oracle indexes, with the app link.

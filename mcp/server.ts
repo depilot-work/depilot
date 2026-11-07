@@ -71,8 +71,9 @@ const log = (msg: string) => console.error(`[envelop-mcp-lp] ${msg}`);
 
 async function main() {
   const argv = process.argv.slice(2);
-  // `run` and `autopilot …` are the executor (task_203): same package, same bundle, no MCP transport.
-  if (argv[0] === "run" || argv[0] === "autopilot") {
+  // `run` and `autopilot …` are the executor (task_203), `strategy …` installs a catalogue strategy
+  // (task_230): same package, same bundle, no MCP transport.
+  if (argv[0] === "run" || argv[0] === "autopilot" || argv[0] === "strategy") {
     await cli(argv, VERSION);
     // A pass leaves keep-alive sockets behind; a timer-started run must end when the pass does.
     process.exit(0);
@@ -770,6 +771,11 @@ function resolveRpcUrlSafe(cfg: McpConfig, chainId: number): string | undefined 
 }
 
 main().catch((err) => {
+  // A refusal or a usage line is the answer, not a crash: no stack for those (task_230).
+  if (err instanceof Error && (err.name === "StrategyError" || err.message.startsWith("usage:"))) {
+    console.error(`[envelop-mcp-lp] ${err.message}`);
+    process.exit(1);
+  }
   console.error("[envelop-mcp-lp] fatal:", err);
   process.exit(1);
 });

@@ -6,7 +6,7 @@ import { redactDeep, redactUrls } from "./json.js";
 import type { AutopilotSettings, ManagerRun } from "./engine.config.js";
 import { managerKey, positionKey, type EngineState, type EngineStore, type JournalEvent, type UnconfirmedSend } from "./engine.store.js";
 import { decide, type Candidate, type Decision, type ManagerObs } from "./engine.decide.js";
-import { observe, type InsightClient } from "./engine.observe.js";
+import { observe, scopeFor, type InsightClient } from "./engine.observe.js";
 import { opOf, proposeCandidate } from "./engine.act.js";
 import { loadStrategy, type ResolvedStrategy } from "./strategy.js";
 
@@ -57,7 +57,18 @@ export type PassDeps = {
 };
 
 export type PassResult = {
-  managers: { label: string; positions: number; inRange: number; valueUsd?: number; sent?: string; held: number; blocked?: string; error?: string }[];
+  managers: {
+    label: string;
+    positions: number;
+    inRange: number;
+    valueUsd?: number;
+    sent?: string;
+    held: number;
+    blocked?: string;
+    error?: string;
+    /** Positions of the manager outside the strategy's scope, left alone (task_230). */
+    outOfScope?: number;
+  }[];
   sent: number;
 };
 
@@ -197,8 +208,10 @@ async function runManager(
   const rt = await d.runtime.get(mr.chainId);
   await settleUnconfirmed(d, rt, mr, row, notes, events);
   const state = store.read();
-  const obs = await observe({ rt, entry, strategy, insight: d.insight, store, state, now, sample: true });
+  const scope = scopeFor(mr, strategy);
+  const obs = await observe({ rt, entry, strategy, insight: d.insight, store, state, now, sample: true, scope });
   row.positions = obs.positions.length;
+  if (scope) row.outOfScope = obs.outOfScope;
   row.inRange = obs.positions.filter((p) => p.tick >= p.tickLower && p.tick < p.tickUpper).length;
   row.valueUsd = obs.positions.reduce<number | undefined>((a, p) => (a === undefined || p.valueUsd === undefined ? undefined : a + p.valueUsd), 0);
 
@@ -537,7 +550,8 @@ function summary(store: EngineStore, r: PassResult, now: number, mode: string) {
   return [
     `📊 LP autopilot (${mode}), last 24 h: ${sent.length} sent, ${failed.length} failed`,
     ...r.managers.map(
-      (m) => `• ${m.label}: ${m.inRange}/${m.positions} in range, ${usd(m.valueUsd)}${m.blocked ? ` — ${m.blocked}` : ""}${m.error ? ` — ${m.error}` : ""}`,
+      (m) =>
+        `• ${m.label}: ${m.inRange}/${m.positions} in range, ${usd(m.valueUsd)}${m.outOfScope ? ` (${m.outOfScope} other position${m.outOfScope === 1 ? "" : "s"} left alone)` : ""}${m.blocked ? ` — ${m.blocked}` : ""}${m.error ? ` — ${m.error}` : ""}`,
     ),
     ...sent.slice(-10).map((e) => `✅ ${e.action} ${e.tx}`),
     ...(gas ? [`Gas: ${gas}`] : []),
