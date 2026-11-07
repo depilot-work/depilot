@@ -37,6 +37,8 @@ import type { PositionView } from "@/lib/types";
 import { poolLiquidityFor } from "@/lib/managerView";
 import { MoveModal } from "@/components/manager/MoveModal";
 import { useMoveSupport } from "@/hooks/useMove";
+import { useStrategyBindings } from "@/hooks/useStrategyBindings";
+import { bindingsFor } from "@/lib/strategyBinding";
 
 export default function ManagerPage(props: { params: Promise<{ chainId: string; address: string }> }) {
   const params = use(props.params);
@@ -49,6 +51,9 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
 
   // Cards flipped against the global mode by a click on their top row (task_185). Scoped to the mode
   // and the manager: switching either drops every flip.
+  // task_231: positions this browser bound to a Think Tank strategy, by salt.
+  const { bindings } = useStrategyBindings();
+  const boundBySalt = new Map(bindingsFor(bindings, chainId, manager).map((b) => [b.salt, { slug: b.strategy, title: b.title }]));
   const { flipped, toggle: toggleCard, setAll: setFlips } = useDetailFlips(`${mode}:${chainId}:${manager.toLowerCase()}`);
 
   const { info, positions, idle, isOwner, tvl, unpriced, get, priceGet, product, refetch } = useManagerView(manager, chainId, { poll: true });
@@ -287,6 +292,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 onCollect={() => openClaim(p)}
                 onRecenter={isVol ? () => setRecenterTarget(p) : undefined}
                 onMove={isVol && supportsMove ? () => setMoveTarget(p) : undefined}
+                strategy={boundBySalt.get(p.salt.toLowerCase())}
               />
             ))}
           </div>

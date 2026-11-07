@@ -4,21 +4,32 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { Address } from "viem";
 import { useManagerStrategy } from "@/hooks/useManagerStrategy";
+import { useStrategyBindings } from "@/hooks/useStrategyBindings";
+import { withoutStrategy } from "@/lib/strategyBinding";
+import { agentCommand } from "@/lib/strategyAgent";
 import { Notice } from "@/components/ui/Notice";
+import { CopyButton } from "@/components/CopyButton";
 
 // The strategy a manager page was opened for (task_227): on every tab of /manager/<chain>/<address> while
 // the link carries ?strategy=<slug>. Says what the first placement is, in the playbook's words, and
 // points at Allocate, where the strategy's pool gets the strategy's range. Never a stored binding.
 //
 // × leaves the strategy (task_229): the same page without ?strategy, so the tabs stop carrying it and
-// Allocate seeds its usual range. Nothing else is undone — what was placed stays placed.
+// Allocate seeds its usual range; since task_231 it also forgets this browser's binding of the
+// manager's positions to it. Nothing on chain is undone — what was placed stays placed.
+//
+// task_231: "Run it with an agent" — the one command that installs the strategy for the user's own
+// envelop-mcp-lp agent (1.7+) and binds it to this manager's positions in the strategy's pool.
 export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; manager: Address }) {
   const s = useManagerStrategy(chainId, manager);
   const pathname = usePathname();
   const params = useSearchParams();
   const router = useRouter();
+  const { update } = useStrategyBindings();
   if (s.state === "none" || s.state === "loading") return null;
+  const slug = s.slug;
   const leave = () => {
+    update((list) => withoutStrategy(list, chainId, manager, slug));
     const rest = new URLSearchParams(params.toString());
     rest.delete("strategy");
     const q = rest.toString();
@@ -69,20 +80,84 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
           {close}
         </div>
       </div>
-      {t.entry && (
+      {s.salts.length === 0 ? (
+        <>
+          {t.entry && (
+            <p className="mt-2 text-[12.5px] leading-relaxed text-tx2">
+              <span className="font-semibold text-tx">At start. </span>
+              {t.entry}
+            </p>
+          )}
+          <p className="mt-1.5 text-[12px] leading-relaxed text-tx3">
+            {fixed
+              ? `On Allocate, the strategy's pool starts from its range: ${fixed} ticks wide, centred on the price.`
+              : "This strategy sizes its range from volatility. Allocate starts from the standard range; widen or narrow it in Advanced as the step above says, or leave the sizing to an agent."}{" "}
+            {t.operator.required
+              ? `Afterwards it needs an operator to ${t.operator.actions.join(", ") || "act"} (Operators).`
+              : "Afterwards it is left alone until the horizon ends."}
+          </p>
+        </>
+      ) : (
         <p className="mt-2 text-[12.5px] leading-relaxed text-tx2">
-          <span className="font-semibold text-tx">At start. </span>
-          {t.entry}
+          <span className="font-semibold text-tx">Following it: </span>
+          {s.salts.length === 1 ? "one position" : `${s.salts.length} positions`} you placed by the playbook, marked
+          “Strategy” in Portfolio. Other positions of this manager are not part of it.
         </p>
       )}
-      <p className="mt-1.5 text-[12px] leading-relaxed text-tx3">
-        {fixed
-          ? `On Allocate, the strategy's pool starts from its range: ${fixed} ticks wide, centred on the price.`
-          : "This strategy sizes its range from volatility. Allocate starts from the standard range; widen or narrow it in Advanced as the step above says, or leave the sizing to an agent."}{" "}
-        {t.operator.required
-          ? `Afterwards it needs an operator to ${t.operator.actions.join(", ") || "act"} (Operators).`
-          : "Afterwards it is left alone until the horizon ends."}
-      </p>
+      <AgentHandOff chainId={chainId} manager={manager} slug={t.slug} salts={s.salts} operator={t.operator} />
     </div>
+  );
+}
+
+function AgentHandOff({
+  chainId,
+  manager,
+  slug,
+  salts,
+  operator,
+}: {
+  chainId: number;
+  manager: Address;
+  slug: string;
+  salts: string[];
+  operator: { required: boolean; actions: string[] };
+}) {
+  const cmd = agentCommand({ slug, manager, salts });
+  return (
+    <details data-testid="strategy-agent" className="group mt-3 border-t border-accent-line pt-2.5">
+      <summary className="cursor-pointer list-none text-[12.5px] font-semibold text-accent [&::-webkit-details-marker]:hidden">
+        <span className="inline-block transition group-open:rotate-90">›</span> Run it with an agent
+      </summary>
+      <div className="mt-2 space-y-2 text-[12px] leading-relaxed text-tx2">
+        <p>
+          Your own envelop-mcp-lp agent (1.7 or later) can follow this strategy for you. Run this where the agent
+          lives — it installs the strategy, checked against the factory&apos;s hash, and binds it to{" "}
+          {salts.length ? `the ${salts.length === 1 ? "position" : `${salts.length} positions`} you placed by it` : "this manager's positions in the strategy's pool"}
+          :
+        </p>
+        <div className="flex items-start gap-2 rounded-[10px] border border-line2 bg-s1 px-3 py-2">
+          <code className="min-w-0 flex-1 break-all font-mono text-[11.5px] text-tx">{cmd}</code>
+          <CopyButton value={cmd} title="Copy the command" />
+        </div>
+        <p className="text-tx3">
+          It starts in <b>propose</b> mode: it reports what it would do and sends nothing until you switch it to live.
+          Other positions of the manager are left alone.{" "}
+          {operator.required ? (
+            <>
+              To {operator.actions.join(", ") || "act"} it needs the agent&apos;s key set as this manager&apos;s{" "}
+              <Link href={`/manager/${chainId}/${manager}/operators`} className="text-accent underline underline-offset-2">
+                operator
+              </Link>
+              ; an operator can never withdraw.{" "}
+            </>
+          ) : (
+            "This strategy only watches and reports, so no operator is needed. "
+          )}
+          <Link href="/agents" className="text-accent underline underline-offset-2">
+            Setting up the agent
+          </Link>
+        </p>
+      </div>
+    </details>
   );
 }
