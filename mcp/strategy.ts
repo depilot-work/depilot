@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { defaultAutopilotPath } from "./engine.config.js";
 
 // Strategy format v1 (task_201, accepted 2026-10-25).
 //
@@ -183,6 +184,8 @@ export type ResolvedStrategy = {
   escalate: ReadonlySet<string>;
   /** Overrides that were outside [min, max] and were clamped, for the journal. */
   clamped: string[];
+  /** A catalogue strategy's origin and pools (`source.json`), when it was installed with `strategy add`. */
+  source?: StrategySource;
 };
 
 export type LoadOptions = {
@@ -198,6 +201,8 @@ export type LoadOptions = {
   budget?: { opsPerDay?: number; gasUsdPerDay?: Record<string, number> };
   /** Directory for bundled ids; defaults to the package's own. */
   bundledDir?: string | null;
+  /** Directory for installed catalogue strategies; defaults to {@link userStrategiesDir}. */
+  userDir?: string;
 };
 
 export class StrategyError extends Error {
@@ -207,8 +212,57 @@ export class StrategyError extends Error {
   }
 }
 
-/** A bundled id (`envelop/follow-price`) or a path to a strategy directory. */
-export function strategyDir(ref: string, bundledDir: string | null = bundledStrategiesDir): string {
+/**
+ * Where `strategy add` puts strategies fetched from a catalogue (task_230): next to autopilot.json, as
+ * `strategies/think-tank/<slug>/`. ENVELOP_STRATEGIES_DIR overrides it.
+ */
+export function userStrategiesDir(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
+  return env.ENVELOP_STRATEGIES_DIR || join(dirname(defaultAutopilotPath(env, platform)), "strategies");
+}
+
+/** `think-tank/<slug>` — a Think Tank strategy installed with `strategy add`. */
+export const THINK_TANK_REF = /^think-tank\/[a-z0-9][a-z0-9-]{0,199}$/;
+
+/**
+ * What `strategy add` records next to the two files (`source.json`): where they came from and the pools
+ * the factory's manager template names. Not part of the hash — the hash covers what the engine runs.
+ */
+export const StrategySourceSchema = z.object({
+  schema: z.literal("envelop-mcp-lp.strategy-source/1"),
+  id: z.string(),
+  version: z.string().nullable(),
+  chainId: z.number().int().positive(),
+  managerType: z.enum(["stable", "volatile"]),
+  pools: z.array(z.string().regex(/^0x[0-9a-fA-F]{64}$/)).min(1),
+  operatorRequired: z.boolean(),
+  sha256: z.string(),
+  card: z.string().optional(),
+  page: z.string().optional(),
+  expiresAt: z.string().nullable().optional(),
+  fetchedAt: z.string(),
+});
+export type StrategySource = z.infer<typeof StrategySourceSchema>;
+
+function readSource(dir: string): StrategySource | undefined {
+  const f = join(dir, "source.json");
+  if (!existsSync(f)) return undefined;
+  try {
+    const r = StrategySourceSchema.safeParse(JSON.parse(readFileSync(f, "utf8")));
+    return r.success ? r.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A bundled id (`envelop/follow-price`), an installed `think-tank/<slug>`, or a path to a strategy directory. */
+export function strategyDir(ref: string, bundledDir: string | null = bundledStrategiesDir, userDir: string = userStrategiesDir()): string {
+  if (THINK_TANK_REF.test(ref) && !existsSync(ref)) {
+    const dir = join(userDir, ref);
+    if (!existsSync(join(dir, "strategy.json"))) {
+      throw new StrategyError(`strategy ${ref} is not installed — run \`envelop-mcp-lp strategy add ${ref}\` first`);
+    }
+    return dir;
+  }
   if (/^[a-z0-9-]+\/[a-z0-9-]+$/.test(ref) && !existsSync(ref)) {
     if (!bundledDir) throw new StrategyError(`bundled strategies not found next to this package; cannot resolve ${ref}`);
     const dir = join(bundledDir, ref);
@@ -225,7 +279,7 @@ export function hashStrategy(json: Buffer, md: Buffer): string {
 const values = (p: Record<string, Param> | undefined) => Object.fromEntries(Object.entries(p ?? {}).map(([k, v]) => [k, v.default]));
 
 export function loadStrategy(ref: string, opts: LoadOptions): ResolvedStrategy {
-  const dir = strategyDir(ref, opts.bundledDir === undefined ? bundledStrategiesDir : opts.bundledDir);
+  const dir = strategyDir(ref, opts.bundledDir === undefined ? bundledStrategiesDir : opts.bundledDir, opts.userDir ?? userStrategiesDir());
   let json: Buffer;
   let md: Buffer;
   try {
@@ -261,6 +315,11 @@ export function loadStrategy(ref: string, opts: LoadOptions): ResolvedStrategy {
   }
   if (opts.chainId !== undefined && file.appliesTo?.chains && !file.appliesTo.chains.includes(opts.chainId)) {
     throw new StrategyError(`strategy ${file.id} does not apply to chain ${opts.chainId}`);
+  }
+
+  const source = readSource(dir);
+  if (source && opts.chainId !== undefined && source.chainId !== opts.chainId) {
+    throw new StrategyError(`strategy ${file.id} runs on chain ${source.chainId}, not ${opts.chainId}`);
   }
 
   const signals: ResolvedStrategy["signals"] = {};
@@ -314,5 +373,6 @@ export function loadStrategy(ref: string, opts: LoadOptions): ResolvedStrategy {
     },
     escalate: new Set(file.escalate),
     clamped,
+    ...(source ? { source } : {}),
   };
 }

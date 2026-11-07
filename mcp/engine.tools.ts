@@ -8,7 +8,7 @@ import { redactDeep, redactUrls } from "./json.js";
 import type { Runtime } from "./runtime.js";
 import { defaultAutopilotPath, loadAutopilotSettings, AutopilotSchema, type AutopilotSettings, type ManagerRun } from "./engine.config.js";
 import { decide, type Candidate } from "./engine.decide.js";
-import { InsightClient, observe } from "./engine.observe.js";
+import { InsightClient, observe, scopeFor } from "./engine.observe.js";
 import { loadBudget, sendCandidate, whyBlocked } from "./engine.run.js";
 import { managerKey } from "./engine.store.js";
 import { loadStrategy } from "./strategy.js";
@@ -78,8 +78,9 @@ export function registerEngineTools(
       budget: { opsPerDay: s.limits.opsPerDay, gasUsdPerDay: s.limits.gasUsdPerDay },
     });
     const now = (deps.now ?? Date.now)();
-    const obs = await observe({ rt, entry, strategy, insight: deps.insight ?? new InsightClient(s.insight.origin), store: st, state: st.read(), now });
-    return { s, mr, rt, strategy, obs, decision: decide(obs, strategy), now };
+    const scope = scopeFor(mr, strategy);
+    const obs = await observe({ rt, entry, strategy, insight: deps.insight ?? new InsightClient(s.insight.origin), store: st, state: st.read(), now, scope });
+    return { s, mr, rt, strategy, obs, scope, decision: decide(obs, strategy), now };
   }
 
   const candidateView = (c: Candidate) => ({
@@ -114,6 +115,8 @@ export function registerEngineTools(
         chainId,
         manager,
         strategy: { id: a.strategy.id, version: a.strategy.version, sha256: a.strategy.sha256, objective: a.strategy.objective.text, guidance: a.strategy.guidance },
+        // task_230: which positions the strategy runs; the rest of the manager is not in `positions`.
+        scope: a.scope ? { pools: a.scope.pools, salts: a.scope.salts ?? "every position in these pools", from: a.scope.from, otherPositionsLeftAlone: a.obs.outOfScope } : "whole manager",
         positions: a.obs.positions.map((p) => ({
           salt: p.salt,
           poolId: p.poolId,

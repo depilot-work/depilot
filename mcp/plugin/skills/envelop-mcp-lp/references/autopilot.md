@@ -1,6 +1,6 @@
 # Autopilot: strategies, the executor, and a session as the brain
 
-`envelop-mcp-lp` 1.6 can run a manager on its own. Nothing here is required — every layer is optional
+`envelop-mcp-lp` 1.6 can run a manager on its own; 1.7 also runs the Envelop Think Tank's strategies. Nothing here is required — every layer is optional
 and the ones below it work without it:
 
 | Layer | What you get | What it takes |
@@ -40,6 +40,41 @@ and the ones below it work without it:
   its nonce is given back so the next send does not queue behind a hole). `get_brief` shows it as
   `unconfirmed`. If a nonce hole is ever left anyway: `autopilot reset-nonce <chainId>`.
 
+## Envelop Think Tank strategies (1.7)
+
+The Think Tank (https://unisafe.envelop.is/strategies) publishes strategies that passed a backtest and
+a 30-day paper run, each for one pool on one chain, with an agent strategy in this same format. Install
+one by the id on its page (`think-tank/<slug>`):
+
+```bash
+npx @envelop/mcp-lp strategy add think-tank/<slug>                       # install, print the entry to add
+npx @envelop/mcp-lp strategy add think-tank/<slug> --manager 0x… \
+    [--salts 0x…,0x…] [--mode propose]                                    # …and write it into autopilot.json
+npx @envelop/mcp-lp strategy list                                         # what is installed, with its hash
+```
+
+`add` reads the shelf, refuses a strategy the factory stopped or let expire, downloads `strategy.json`
+and `STRATEGY.md`, refuses them unless they hash to the shelf's sha256, checks them as `run` will load
+them and checks the strategy's manager template (chain, Volatile, the pool ids). It installs to
+`~/.config/envelop-mcp-lp/strategies/think-tank/<slug>/` (with a `source.json`: pools, chain, hash)
+and, with `--manager`, writes the manager's entry with the hash pinned. Nothing is fetched while the
+autopilot runs: a factory that changes a strategy changes nothing until the owner adds it again.
+
+**A strategy runs positions, not a manager.** The owner may run other pools — or other positions in
+the strategy's own pool — by hand. A Think Tank strategy therefore only ever sees the positions in
+its pools; `scope` narrows that to chosen positions (by salt — a recenter keeps a position's salt):
+
+```json
+{ "chainId": 42161, "address": "0x…", "strategy": "think-tank/<slug>", "sha256": "…",
+  "scope": { "pools": ["0x<poolId>"], "salts": ["0x<salt>"] } }
+```
+
+Before `--salts`, list the positions in the strategy's pool (`list_positions`) and ask the owner which
+ones the strategy should run; without it every position in the pool is the strategy's. `get_brief`
+shows the `scope` and how many other positions it leaves alone. A bundled strategy without `scope`
+still runs the whole manager. Strategies that recenter need this key set as the manager's operator
+(Operators tab in the app); "hold + notify" ones only report.
+
 ## autopilot.json
 
 `~/.config/envelop-mcp-lp/autopilot.json` (`%APPDATA%\\envelop-mcp-lp\\` on Windows):
@@ -61,6 +96,7 @@ and the ones below it work without it:
 - `mode`: `propose` simulates and reports, never sends — start there; `live` sends. Per manager too.
 - `set` overrides a strategy parameter inside its `[min, max]` (clamped, and reported).
 - `sha256` pins a strategy: if its files change, the executor refuses to run it.
+- `scope` (`pools`, optional `salts`) limits the strategy to those positions; see above.
 - Each manager must also be in the MCP config's whitelist with `execute: true` for its chain.
 - `limits.opsPerDay` / `gasUsdPerDay` can only tighten the strategy's budget.
 

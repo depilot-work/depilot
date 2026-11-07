@@ -461,7 +461,13 @@ open session as the brain (L4). The full guide is the skill's `references/autopi
 npx @envelop/mcp-lp run --once            # one pass over the managers in autopilot.json
 npx @envelop/mcp-lp autopilot install     # every 10 min: systemd (Linux), launchd (macOS), Task Scheduler (Windows)
 npx @envelop/mcp-lp autopilot status | password | unfreeze <chainId> <manager> | uninstall
+npx @envelop/mcp-lp strategy add think-tank/<slug> [--manager 0x… [--salts 0x…,…] [--mode propose]] | list   # 1.7
 ```
+
+- **Envelop Think Tank strategies** (1.7, task_230): `strategy add` installs one from the shelf at
+  unisafe.envelop.is/strategies, checked against the shelf's sha256 and the strategy's manager template;
+  it runs only the positions in its pools (or the `scope.salts` the owner picked) — the rest of the
+  manager is left alone.
 
 - **Strategies** (`strategies/`): `envelop/follow-price` (Volatile — recenter on the oracle reference at a
   volatility-sized width, narrow over-wide ranges, allocate idle) and `envelop/compound` (Stable —

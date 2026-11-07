@@ -1,0 +1,78 @@
+{
+  "schema": "envelop.strategy/1",
+  "id": "think-tank/eth-usdc-fee500-wide-recenter--eth-usdc-fee-500-ts-10",
+  "version": "1.0.0",
+  "publisher": "think-tank",
+  "title": "ETH/USDC fee 500 wide ±1000 ticks (UniSafe Volatile default), recenter after 24h",
+  "requires": {
+    "envelop-mcp-lp": ">=1.6.0 <2.0.0",
+    "managerTypes": [
+      "volatile"
+    ]
+  },
+  "appliesTo": {
+    "chains": [
+      42161
+    ]
+  },
+  "objective": {
+    "kind": "follow_price",
+    "text": "ETH/USDC fee 500 wide ±1000 ticks (UniSafe Volatile default), recenter after 24h out of range"
+  },
+  "signals": {
+    "out_of_range": {
+      "mode": "rule",
+      "params": {
+        "dwellMin": {
+          "default": 1440.0,
+          "min": 1440.0,
+          "max": 1440.0
+        },
+        "hysteresisFrac": {
+          "default": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        }
+      }
+    }
+  },
+  "actions": [
+    "recenter",
+    "notify",
+    "hold"
+  ],
+  "width": {
+    "sigmas": {
+      "default": 0.5,
+      "min": 0.5,
+      "max": 0.5
+    },
+    "volWindowHours": {
+      "default": 72,
+      "min": 72,
+      "max": 72
+    },
+    "horizonHours": {
+      "default": 1,
+      "min": 1,
+      "max": 1
+    },
+    "minSpacings": {
+      "default": 200,
+      "min": 200,
+      "max": 200
+    },
+    "maxPct": {
+      "default": 22.1391,
+      "min": 22.1391,
+      "max": 22.1391
+    }
+  },
+  "budget": {
+    "opsPerDay": 96
+  },
+  "escalate": [
+    "firstOpOnChain"
+  ],
+  "guidance": "STRATEGY.md"
+}

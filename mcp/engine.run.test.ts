@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { EngineStore, emptyEngineState, positionKey, managerKey } from "./engine.store.js";
 import { AutopilotSchema } from "./engine.config.js";
 import { JOURNAL_REPEAT_MS, onlyChanges, runPass, rulesBrain, sessionBrain, type Brain } from "./engine.run.js";
-import { H, MANAGER, NOW, SALT, TX, mcp, notFound, world } from "./engine.testkit.js";
+import { H, MANAGER, NOW, SALT, TX, key, mcp, notFound, world } from "./engine.testkit.js";
+import { poolIdOf } from "@/lib/planner/allocate";
 
 // The executor's pass end to end with a fake chain and a fake insight; the store is real (a temp dir),
 // so what is checked is what a second process — the MCP server, the duty check — would read.
@@ -302,5 +303,39 @@ describe("onlyChanges (task_215)", () => {
     await pass(s, w, { now: NOW + 10 * 60_000 });
     expect(s.store.journal().events.slice(after1)).toEqual([]);
     expect(s.store.read().heartbeat).toBe(NOW + 10 * 60_000);
+  });
+});
+
+describe("a strategy's scope (task_230)", () => {
+  const POOL = poolIdOf(key);
+  const run = (scope: unknown) => {
+    const s = setup({ managers: [{ chainId: 42161, address: MANAGER, strategy: "envelop/follow-price", scope }] });
+    return { s, w: world() };
+  };
+
+  it("recenters a position inside the scope, by pool and by salt", async () => {
+    for (const scope of [{ pools: [POOL] }, { pools: [POOL], salts: [SALT] }]) {
+      const { s, w } = run(scope);
+      await seedOut(s.store);
+      const r = await pass(s, w);
+      expect(r.sent).toBe(1);
+      expect(r.managers[0].outOfScope).toBe(0);
+    }
+  });
+
+  it("leaves a position outside the scope alone — another pool, or another salt in the pool", async () => {
+    for (const scope of [{ pools: [`0x${"11".repeat(32)}`] }, { pools: [POOL], salts: [`0x${"bb".repeat(32)}`] }]) {
+      const { s, w } = run(scope);
+      await seedOut(s.store);
+      const r = await pass(s, w);
+      expect(r.sent).toBe(0);
+      expect(w.proposeRecenter).not.toHaveBeenCalled();
+      expect(r.managers[0]).toMatchObject({ positions: 0, outOfScope: 1 });
+    }
+  });
+
+  it("a bad scope is a config error", () => {
+    expect(() => AutopilotSchema.parse({ managers: [{ chainId: 42161, address: MANAGER, strategy: "x/y", scope: { pools: [] } }] })).toThrow();
+    expect(() => AutopilotSchema.parse({ managers: [{ chainId: 42161, address: MANAGER, strategy: "x/y", scope: { pools: ["0x12"] } }] })).toThrow();
   });
 });
