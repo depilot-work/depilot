@@ -1,7 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { entryWidthTicks, isStrategyPool, type StrategyTemplate } from "@/lib/strategyTemplate";
+import { useStrategyBindings } from "@/hooks/useStrategyBindings";
+import { withBindings, type StrategyBinding } from "@/lib/strategyBinding";
 import { useAccount } from "wagmi";
 import { useRouter } from "next/navigation";
 import { formatUnits, type Address, type Hex } from "viem";
@@ -149,8 +151,18 @@ export function VolatileAllocate({
   const plan = deriveVolatileAllocationPlan({ rows, tokens, idle });
   const over = plan.over;
 
+  // task_231: the legs of this submit that land in the strategy's pools, bound to the strategy in this
+  // browser once the allocate is confirmed — by salt, which a recenter keeps.
+  const { update: updateBindings } = useStrategyBindings();
+  const pendingBind = useRef<StrategyBinding[]>([]);
+
   // Sends the `allocate` analytics event on confirmation, then leaves for the manager page (task_162).
-  const tx = useVolatileAllocateFlow(manager, chainId, () => router.push(base));
+  const tx = useVolatileAllocateFlow(manager, chainId, () => {
+    const add = pendingBind.current.map((b) => ({ ...b, at: Date.now() }));
+    pendingBind.current = [];
+    if (add.length) updateBindings((list) => withBindings(list, add));
+    router.push(base);
+  });
   const { allocate, isPending, isSimulating, isConfirming, hash, error, reverted, reset } = tx;
   const busy = isPending || isConfirming;
   const submittable = plan.legs.length > 0 && over.length === 0 && plan.dupSalts.length === 0 && !busy;
@@ -342,7 +354,14 @@ export function VolatileAllocate({
             <div className="num text-[15px] font-semibold">{fmtUsd(plan.totalSwap)}</div>
           </div>
         </div>
-        <button className="btn-accent ml-auto" disabled={!submittable} onClick={() => allocate(plan.legs, plan.totalDeploy)}>
+        <button className="btn-accent ml-auto" disabled={!submittable} onClick={() => {
+            pendingBind.current = strategy
+              ? plan.legs
+                  .filter((l) => isStrategyPool(strategy, l.poolId))
+                  .map((l) => ({ chainId, manager, poolId: l.poolId, salt: l.salt, strategy: strategy.slug, title: strategy.title, version: strategy.version, at: 0 }))
+              : [];
+            allocate(plan.legs, plan.totalDeploy);
+          }}>
           {isSimulating
             ? "Checking…"
             : isPending

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Address } from "viem";
 import { usePool } from "@/hooks/usePool";
@@ -43,7 +44,10 @@ export function PositionCard({
   onCollect,
   onRecenter,
   onMove,
+  strategy,
 }: {
+  /** task_231: the Think Tank strategy this browser bound the position to. */
+  strategy?: { slug: string; title: string };
   p: PositionView;
   chainId: number;
   manager: Address;
@@ -251,6 +255,17 @@ export function PositionCard({
           <span className={ok ? "dot-live" : "h-[7px] w-[7px] rounded-full bg-warn"} />
           {ok ? "in range" : "out of range"}
         </span>
+        {strategy && (
+          <Link
+            href={`/strategies/${strategy.slug}`}
+            onClick={(e) => e.stopPropagation()}
+            title={strategy.title}
+            data-testid="position-strategy"
+            className="rounded-full border border-accent-line px-2 py-0.5 text-[11px] font-semibold text-accent hover:bg-accent-soft"
+          >
+            Strategy
+          </Link>
+        )}
 
         <div className="ml-auto flex flex-wrap items-center gap-x-5 gap-y-2.5">
           <div className="text-right">
