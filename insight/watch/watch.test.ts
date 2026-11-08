@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { verifyTypedData, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { getSqrtRatioAtTick } from "@/lib/planner/allocate";
-import { UNWATCH_TYPES, WATCH_TYPES, watchDomain, watchId } from "@/lib/watch";
+import { BIND_TYPES, UNWATCH_TYPES, WATCH_TYPES, watchDomain, watchId, type ManagerWatchView } from "@/lib/watch";
 import type { ChainRead } from "../monitor/collect.js";
 import type { ManagerSnap, PositionSnap, TokenInfo } from "../monitor/checks.js";
 import { handleUpdate } from "./bot.js";
@@ -331,7 +331,7 @@ describe("Watcher", () => {
     paid = true;
     const r = await w.subscribe(await sign(owner, { issuedAt: BigInt(NOW + 1) }), {}, NOW + 1);
     expect(r).toMatchObject({ status: 201, headers: { "PAYMENT-RESPONSE": "r" } });
-    expect(charges.at(-1)).toBe(`${watchId(CHAIN, MANAGER, STRATEGY)}@30d`);
+    expect(charges.at(-1)).toBe(`${CHAIN}:${MANAGER.toLowerCase()}@30d`);
     // An update without `extend` is free and keeps the period; `extend` buys the next one on top.
     const upd = await w.subscribe(await sign(owner, { issuedAt: BigInt(NOW + 2) }), {}, NOW + 2);
     expect((upd.body as { watch: { until: number } }).watch.until).toBe(NOW + 1 + 30 * 86_400);
@@ -339,6 +339,80 @@ describe("Watcher", () => {
     const ext = await w.subscribe({ ...(await sign(owner, { issuedAt: BigInt(NOW + 3) })), extend: true }, {}, NOW + 3);
     expect((ext.body as { watch: { until: number } }).watch.until).toBe(NOW + 1 + 60 * 86_400);
     expect(w.state.watches[watchId(CHAIN, MANAGER, STRATEGY)].payments).toHaveLength(2);
+  });
+
+  it("bills per manager and owner: a second strategy rides the paid period, extend moves both", async () => {
+    const STRATEGY2 = "think-tank/eth-usdc-static";
+    let charged = 0;
+    const w = make({
+      file: join(dir, "paid2.json"),
+      strategies: new StrategyCache(async (id) => ({ ...strategy, id, action: id === STRATEGY2 ? "notify" : "recenter" })),
+      priceUsdc: 2,
+      payment: {
+        terms: { scheme: "x402", network: "eip155:8453", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: owner.address },
+        charge: async (): Promise<PaymentResult> => (charged++, { ok: true, amount: "2000000", ref: "0xtx", network: "eip155:8453" }),
+      },
+    });
+    snap = snapOf([pos(), pos({ salt: SALT2 })]);
+    expect((await w.subscribe(await sign(), {}, NOW)).status).toBe(201);
+    expect(charged).toBe(1);
+    const second = await w.subscribe(await sign(owner, { strategy: STRATEGY2, positions: [SALT2], issuedAt: BigInt(NOW + 10) }), {}, NOW + 10);
+    expect(second.status).toBe(201);
+    expect(charged).toBe(1);
+    expect((second.body as { watch: { until: number } }).watch.until).toBe(NOW + 30 * 86_400);
+
+    await w.subscribe({ ...(await sign(owner, { strategy: STRATEGY2, positions: [SALT2], issuedAt: BigInt(NOW + 20) })), extend: true }, {}, NOW + 20);
+    expect(charged).toBe(2);
+    const untils = Object.values(w.state.watches).map((x) => x.until);
+    expect(untils).toEqual([NOW + 60 * 86_400, NOW + 60 * 86_400]);
+
+    // A new owner pays for their own period.
+    currentOwner = stranger.address;
+    const theirs = await w.subscribe(await sign(stranger, { strategy: STRATEGY2, positions: [SALT2], issuedAt: BigInt(NOW + 30) }), {}, NOW + 30);
+    expect(theirs.status).toBe(201);
+    expect(charged).toBe(3);
+  });
+
+  it("shares the owner's signed bindings and active watches with every browser, and forgets on an empty Bind", async () => {
+    const STRATEGY2 = "think-tank/eth-usdc-static";
+    const w = make({ strategies: new StrategyCache(async (id) => ({ ...strategy, id, title: id })) });
+    snap = snapOf([pos(), pos({ salt: SALT2 })]);
+    const bind = async (by: typeof owner, positions: Hex[], at: number, strat = STRATEGY2) => {
+      const message = { manager: MANAGER, strategy: strat, positions, issuedAt: BigInt(at) };
+      const signature = await by.signTypedData({ domain: watchDomain(CHAIN), types: BIND_TYPES, primaryType: "Bind", message });
+      return w.bind({ chainId: CHAIN, message: { ...message, issuedAt: String(at) }, signature }, at);
+    };
+    const shared = async () => ((await w.list(CHAIN, MANAGER, NOW + 50)).body as ManagerWatchView).bindings;
+
+    expect(await shared()).toEqual([]);
+    expect((await bind(stranger, [SALT2], NOW)).status).toBe(403);
+    const r = await bind(owner, [SALT2], NOW);
+    expect(r.status).toBe(200);
+    expect(await shared()).toEqual([{ strategy: STRATEGY2, title: STRATEGY2, version: "1.0.0", salt: SALT2.toLowerCase(), poolId: POOL.toLowerCase(), source: "bind", at: NOW }]);
+    expect((await bind(owner, [SALT2], NOW)).status).toBe(400); // replay
+
+    // An active watch is a binding too (its pools are filled at subscribe).
+    await w.subscribe(await sign(owner, { issuedAt: BigInt(NOW + 5) }), {}, NOW + 5);
+    expect((await shared()).map((b) => [b.salt, b.source])).toEqual([
+      [SALT2.toLowerCase(), "bind"],
+      [SALT.toLowerCase(), "watch"],
+    ]);
+
+    // Forget: no positions. The replayed earlier Bind cannot bring it back.
+    expect((await bind(owner, [], NOW + 10)).status).toBe(200);
+    expect((await shared()).map((b) => b.source)).toEqual(["watch"]);
+
+    // A position outside the strategy's pools is refused, as for a watch.
+    snap = snapOf([pos(), pos({ salt: SALT2, poolId: OTHER_POOL })]);
+    expect((await bind(owner, [SALT2], NOW + 20)).status).toBe(422);
+  });
+
+  it("serves no bindings of a sold manager", async () => {
+    const w = make();
+    await w.subscribe(await sign(), {}, NOW);
+    w.state.bindings["x"] = { id: "x", chainId: CHAIN, manager: MANAGER.toLowerCase() as Address, owner: owner.address.toLowerCase() as Address, strategy: STRATEGY, positions: [{ salt: SALT2, poolId: POOL }], issuedAt: NOW };
+    currentOwner = stranger.address;
+    expect(((await w.list(CHAIN, MANAGER, NOW + 10)).body as ManagerWatchView).bindings).toEqual([]);
   });
 
   it("cancels on the owner's Unwatch signature", async () => {

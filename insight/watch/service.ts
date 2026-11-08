@@ -1,13 +1,14 @@
 import { randomBytes } from "node:crypto";
 import type { Address } from "viem";
 import { CHAIN_BY_ID } from "@config/chains";
-import { watchId, type WatchStrategyInfo, type WatchTerms, type WatchView } from "@/lib/watch";
+import type { Hex } from "viem";
+import { watchId, type ManagerWatchView, type SharedBinding, type WatchStrategyInfo, type WatchTerms, type WatchView } from "@/lib/watch";
 import { step, type Open, type Step } from "../monitor/alerts.js";
 import type { ChainRead, MonitorClient } from "../monitor/collect.js";
 import { readChain } from "../monitor/collect.js";
 import type { Condition, ManagerSnap } from "../monitor/checks.js";
 import { short } from "../monitor/checks.js";
-import { AuthError, checkFresh, ownerOf, parseUnwatchMessage, parseWatchMessage, verifyOwner, type AuthClient } from "./auth.js";
+import { AuthError, checkFresh, ownerOf, parseBindMessage, parseUnwatchMessage, parseWatchMessage, verifyOwner, type AuthClient } from "./auth.js";
 import { handleUpdate, type TgUpdate } from "./bot.js";
 import { adviceOf, byWatch, parseWatchKey, renderWatch, resolution, waitOf, watchConditions } from "./rules.js";
 import { loadWatchState, saveWatchState, type Watch, type WatchState } from "./store.js";
@@ -20,6 +21,13 @@ import { StrategyCache, WatchStrategyError, type WatchStrategy } from "./strateg
  *
  * Payment: `priceUsdc` 0 is the beta — a watch is granted `periodDays` and not extended for free; a
  * payment gate (x402) plugs in through `payment` and is what extends `until`.
+ *
+ * Billing is per manager and owner (task_234): a paid period covers every strategy and position the
+ * owner watches on that manager. A second strategy inside the period starts free and ends with it;
+ * extending one extends them all. A new owner starts over (their watches are new watches).
+ *
+ * Shared bindings (task_234): an owner's signed `Bind` says which positions follow which strategy, so
+ * every browser shows what the owner's own browser does; an active watch says the same of its positions.
  */
 
 export type WatchClient = MonitorClient & AuthClient;
@@ -58,6 +66,8 @@ const readOne = async (client: WatchClient, chainId: number, manager: Address) =
 export type ApiResult = { status: number; body: unknown; headers?: Record<string, string> };
 
 const DAY = 86_400;
+/** Strategies one manager may have signed bindings for — the state file is not a free store. */
+const MAX_BINDINGS_PER_MANAGER = 16;
 
 export class Watcher {
   state: WatchState;
@@ -125,28 +135,24 @@ export class Watcher {
         throw new AuthError(`${s.id} never moves its range, so there is no agent to audit: choose "I act myself"`, 422);
       }
 
-      const read = await (this.deps.readManager ?? readOne)(client, chainId, msg.manager);
-      const snap = read.snap;
-      if (!snap) throw new AuthError(`The manager could not be read: ${read.error ?? "no answer"}`, 502);
-      if (snap.product && snap.product !== s.product) throw new AuthError(`${s.id} is for ${s.product} managers`, 422);
-      const bySalt = new Map(snap.positions.map((p) => [p.salt.toLowerCase(), p]));
-      for (const salt of msg.positions) {
-        const p = bySalt.get(salt.toLowerCase());
-        if (!p) throw new AuthError(`Position ${short(salt)} is not in this manager`, 422);
-        if (!s.pools.includes(p.poolId.toLowerCase())) throw new AuthError(`Position ${short(salt)} is not in one of the strategy's pools`, 422);
-      }
+      const pools = await this.positionPools(client, chainId, msg.manager, s, msg.positions);
 
       const active = prev?.status === "active" && prev.until > now && prev.owner === owner;
-      let until = active ? prev.until : now + this.periodDays * DAY;
+      // The manager's paid period: the latest `until` of this owner's active watches on it (task_234).
+      const siblings = this.siblings(chainId, msg.manager, owner, now);
+      const paidUntil = Math.max(0, ...siblings.map((x) => x.until));
+      let until = paidUntil > now ? paidUntil : now + this.periodDays * DAY;
       const payments = active ? [...prev.payments] : [];
       let paidHeaders: Record<string, string> | undefined;
-      const charged = this.priceUsdc > 0 && this.deps.payment && (!active || b.extend === true);
+      const charged = this.priceUsdc > 0 && this.deps.payment && (paidUntil <= now || b.extend === true);
       if (charged) {
-        const r = await this.deps.payment!.charge(headers, `${id}@${this.periodDays}d`);
+        const resource = `${chainId}:${msg.manager.toLowerCase()}@${this.periodDays}d`;
+        const r = await this.deps.payment!.charge(headers, resource);
         if (!r.ok) return { status: r.status, body: r.body, headers: r.headers };
-        until = (active ? prev.until : now) + this.periodDays * DAY;
+        until = Math.max(paidUntil, now) + this.periodDays * DAY;
         payments.push({ at: now, amount: r.amount, ref: r.ref, network: r.network });
         paidHeaders = r.headers;
+        for (const x of siblings) x.until = until;
       }
 
       const w: Watch = {
@@ -164,13 +170,16 @@ export class Watcher {
         linkToken: randomBytes(18).toString("base64url"),
         ...(active && prev.telegram && prev.owner === owner ? { telegram: prev.telegram } : {}),
         payments,
+        pools,
       };
       // A new range of salts or a new mode starts the alert state over for this watch.
       for (const k of Object.keys(this.state.open)) if (parseWatchKey(k)?.watchId === id) delete this.state.open[k];
       this.state.watches[id] = w;
       this.titles.set(s.id, s.title);
       this.save();
-      this.log(`[watch] ${active ? "updated" : "started"} ${id} (${w.mode}, ${w.positions.length} positions, until ${new Date(until * 1000).toISOString()})${charged ? " paid" : ""}`);
+      this.log(
+        `[watch] ${active ? "updated" : "started"} ${id} (${w.mode}, ${w.positions.length} positions, until ${new Date(until * 1000).toISOString()})${charged ? " paid" : paidUntil > now ? " in the manager's paid period" : ""}`,
+      );
       return {
         status: active ? 200 : 201,
         body: {
@@ -182,6 +191,130 @@ export class Watcher {
     } catch (e) {
       return errorResult(e);
     }
+  }
+
+  /** This owner's active watches on a manager — they share one paid period. */
+  private siblings(chainId: number, manager: string, owner: string, now: number): Watch[] {
+    const m = manager.toLowerCase();
+    return Object.values(this.state.watches).filter(
+      (x) => x.chainId === chainId && x.manager.toLowerCase() === m && x.owner === owner && x.status === "active" && x.until > now,
+    );
+  }
+
+  /** Each salt's pool, after checking the manager is the strategy's kind and every salt is in its pools. */
+  private async positionPools(client: WatchClient, chainId: number, manager: Address, s: WatchStrategy, salts: readonly Hex[]): Promise<Record<string, Hex>> {
+    const read = await (this.deps.readManager ?? readOne)(client, chainId, manager);
+    const snap = read.snap;
+    if (!snap) throw new AuthError(`The manager could not be read: ${read.error ?? "no answer"}`, 502);
+    if (snap.product && snap.product !== s.product) throw new AuthError(`${s.id} is for ${s.product} managers`, 422);
+    const bySalt = new Map(snap.positions.map((p) => [p.salt.toLowerCase(), p]));
+    const out: Record<string, Hex> = {};
+    for (const salt of salts) {
+      const p = bySalt.get(salt.toLowerCase());
+      if (!p) throw new AuthError(`Position ${short(salt)} is not in this manager`, 422);
+      if (!s.pools.includes(p.poolId.toLowerCase())) throw new AuthError(`Position ${short(salt)} is not in one of the strategy's pools`, 422);
+      out[salt.toLowerCase()] = p.poolId.toLowerCase() as Hex;
+    }
+    return out;
+  }
+
+  /** `POST /v2/watch/bind`: the owner's signed binding of positions to a strategy; no positions forgets it. */
+  async bind(body: unknown, now = Math.floor(Date.now() / 1000)): Promise<ApiResult> {
+    try {
+      const b = (body ?? {}) as Record<string, unknown>;
+      const chainId = Number(b.chainId);
+      const client = this.deps.clientFor(chainId);
+      if (!client) throw new AuthError("chainId: not a chain the Watcher reads");
+      const msg = parseBindMessage(b.message);
+      const id = watchId(chainId, msg.manager, msg.strategy);
+      const prev = this.state.bindings[id];
+      checkFresh(msg.issuedAt, now, Math.max(prev?.issuedAt ?? 0, this.unbound.get(id) ?? 0));
+      const owner = await verifyOwner(client, chainId, "Bind", msg, b.signature);
+      if (!msg.positions.length) {
+        delete this.state.bindings[id];
+      } else {
+        let s: WatchStrategy;
+        try {
+          s = await this.strategies.fresh(msg.strategy);
+        } catch (e) {
+          if (e instanceof WatchStrategyError) throw new AuthError(e.message, 422);
+          throw e;
+        }
+        if (s.chainId !== chainId) throw new AuthError(`${s.id} is a strategy for chain ${s.chainId}`, 422);
+        const pools = await this.positionPools(client, chainId, msg.manager, s, msg.positions);
+        const m = msg.manager.toLowerCase();
+        const others = Object.values(this.state.bindings).filter((x) => x.chainId === chainId && x.manager.toLowerCase() === m && x.id !== id);
+        if (others.length >= MAX_BINDINGS_PER_MANAGER) throw new AuthError(`A manager may share at most ${MAX_BINDINGS_PER_MANAGER} strategies`, 422);
+        this.state.bindings[id] = {
+          id,
+          chainId,
+          manager: m as Address,
+          owner,
+          strategy: msg.strategy,
+          positions: Object.entries(pools).map(([salt, poolId]) => ({ salt: salt as Hex, poolId })),
+          issuedAt: Number(msg.issuedAt),
+        };
+        this.titles.set(s.id, s.title);
+      }
+      if (!msg.positions.length) this.unbound.set(id, Number(msg.issuedAt));
+      this.save();
+      this.log(`[watch] ${msg.positions.length ? "bound" : "unbound"} ${id} (${msg.positions.length} positions)`);
+      return { status: 200, body: { bindings: await this.sharedBindings(chainId, msg.manager, owner) } };
+    } catch (e) {
+      return errorResult(e);
+    }
+  }
+  /**
+   * Last unbind signature per id, so a replayed Bind cannot bring a forgotten binding back. In memory is
+   * enough: a signature is only good for ten minutes.
+   */
+  private unbound = new Map<string, number>();
+
+  private owners = new Map<string, { owner: Address; at: number }>();
+  /** The manager's current owner, cached for five minutes (bindings are public reads). */
+  private async currentOwner(chainId: number, manager: string): Promise<Address | undefined> {
+    const key = `${chainId}:${manager.toLowerCase()}`;
+    const c = this.owners.get(key);
+    const nowMs = Date.now();
+    if (c && nowMs - c.at < 300_000) return c.owner;
+    const client = this.deps.clientFor(chainId);
+    if (!client) return undefined;
+    try {
+      const owner = await ownerOf(client, manager as Address);
+      this.owners.set(key, { owner, at: nowMs });
+      return owner;
+    } catch {
+      return c?.owner;
+    }
+  }
+
+  /** The manager's bindings every browser sees: the current owner's signed ones and active watches. */
+  async sharedBindings(chainId: number, manager: string, knownOwner?: Address, now = Math.floor(Date.now() / 1000)): Promise<SharedBinding[]> {
+    const m = manager.toLowerCase();
+    const binds = Object.values(this.state.bindings).filter((x) => x.chainId === chainId && x.manager.toLowerCase() === m);
+    const watches = Object.values(this.state.watches).filter((x) => x.chainId === chainId && x.manager.toLowerCase() === m && x.status === "active" && x.until > now);
+    if (!binds.length && !watches.length) return [];
+    const owner = knownOwner ?? (await this.currentOwner(chainId, manager));
+    if (!owner) return [];
+    const out = new Map<string, SharedBinding>();
+    const add = async (strategy: string, salt: Hex, poolId: Hex | undefined, source: SharedBinding["source"], at: number) => {
+      if (!poolId) return;
+      const s = await this.strategies.get(strategy);
+      const prev = out.get(salt);
+      if (prev && prev.at >= at) return; // one position follows one strategy: the newest statement wins
+      out.set(salt, {
+        strategy,
+        title: s?.title ?? this.strategyTitle(strategy),
+        version: s?.version ?? "",
+        salt,
+        poolId,
+        source,
+        at,
+      });
+    };
+    for (const x of binds) if (x.owner === owner) for (const p of x.positions) await add(x.strategy, p.salt, p.poolId, "bind", x.issuedAt);
+    for (const w of watches) if (w.owner === owner) for (const salt of w.positions) await add(w.strategy, salt, w.pools?.[salt], "watch", w.issuedAt);
+    return [...out.values()];
   }
 
   async cancel(body: unknown, now = Math.floor(Date.now() / 1000)): Promise<ApiResult> {
@@ -221,7 +354,8 @@ export class Watcher {
     const ws = Object.values(this.state.watches).filter((w) => w.chainId === chainId && w.manager.toLowerCase() === m && w.status !== "cancelled");
     const out: WatchView[] = [];
     for (const w of ws) out.push(this.view(w, await this.strategies.get(w.strategy), now));
-    return { status: 200, body: { watches: out } };
+    const body: ManagerWatchView = { watches: out, bindings: await this.sharedBindings(chainId, manager, undefined, now) };
+    return { status: 200, body };
   }
 
   view(w: Watch, s: WatchStrategy | undefined, now: number): WatchView {
@@ -282,6 +416,9 @@ export class Watcher {
         }
       } catch {
         continue; // ownerOf not answering this cycle: neither evaluate nor resolve
+      }
+      if (!w.pools || w.positions.some((x) => !w.pools![x])) {
+        w.pools = Object.fromEntries(snap.positions.filter((p) => w.positions.includes(p.salt.toLowerCase() as Hex)).map((p) => [p.salt.toLowerCase(), p.poolId.toLowerCase() as Hex]));
       }
       const s = await this.strategies.get(w.strategy);
       if (!s) continue;

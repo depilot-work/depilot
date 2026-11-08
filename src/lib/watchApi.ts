@@ -1,7 +1,7 @@
 import type { Address, Hex } from "viem";
 import { x402Client, x402HTTPClient } from "@x402/core/client";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
-import type { WatchMode, WatchStrategyInfo, WatchTerms, WatchView } from "@/lib/watch";
+import type { ManagerWatchView, WatchMode, WatchStrategyInfo, WatchTerms, WatchView } from "@/lib/watch";
 
 // The app's side of the Watcher's API (task_232). Same origin in production — Traefik sends /v2/watch to
 // the lp-monitor process; `NEXT_PUBLIC_WATCH_ORIGIN` points a dev build at a running one.
@@ -32,8 +32,10 @@ export async function fetchWatchStrategy(id: string): Promise<WatchStrategyInfo>
   return json(await fetch(`${ORIGIN}/v2/watch/strategy?id=${encodeURIComponent(id)}`, { cache: "no-store" }));
 }
 
-export async function fetchWatches(chainId: number, manager: Address): Promise<WatchView[]> {
-  return (await json<{ watches: WatchView[] }>(await fetch(`${ORIGIN}/v2/watch/${chainId}/${manager}`, { cache: "no-store" }))).watches;
+/** The manager's watches and the bindings every browser sees (task_234; an older service sends none). */
+export async function fetchManagerWatch(chainId: number, manager: Address): Promise<ManagerWatchView> {
+  const r = await json<Partial<ManagerWatchView>>(await fetch(`${ORIGIN}/v2/watch/${chainId}/${manager}`, { cache: "no-store" }));
+  return { watches: r.watches ?? [], bindings: r.bindings ?? [] };
 }
 
 export type SignedWatch = {
@@ -65,6 +67,13 @@ export async function postWatch(body: SignedWatch, paymentHeaders: Record<string
 export async function postUnwatch(body: { chainId: number; message: { manager: Address; strategy: string; issuedAt: string }; signature: Hex }) {
   return json<{ watch: WatchView }>(
     await fetch(`${ORIGIN}/v2/watch/cancel`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  );
+}
+
+/** Share (or, with no positions, forget) a binding of positions to a strategy, signed by the owner (task_234). */
+export async function postBind(body: { chainId: number; message: { manager: Address; strategy: string; positions: Hex[]; issuedAt: string }; signature: Hex }) {
+  return json<{ bindings: ManagerWatchView["bindings"] }>(
+    await fetch(`${ORIGIN}/v2/watch/bind`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
   );
 }
 
