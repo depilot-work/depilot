@@ -69,7 +69,10 @@ services:
   # State (open alerts, discovered managers) lives on the named volume; losing it costs one repeated
   # alert and one full factory scan (~3 min on Arbitrum), nothing else.
   #
-  # monitor.env holds TG_TOKEN and TG_CHAT (0640 like the others, written by envelop-devops). `required: false`: without
+  # monitor.env holds TG_TOKEN and TG_CHAT (0640 like the others, written by envelop-devops), and for the
+  # Watcher (task_232) WATCH_TG_TOKEN / WATCH_TG_BOT (its own owner-facing bot) and, to take payment,
+  # WATCH_PRICE_USDC, WATCH_PAY_TO, CDP_API_KEY_ID, CDP_API_KEY_SECRET. Without them: free beta, no bot.
+  # `required: false`: without
   # it the monitor runs log-only, which must not fail the deploy of lp-insight in the same project.
   # Liveness is published at /healthz/monitor so the site synthetic on the CI box can tell a dead
   # monitor from a quiet one.
@@ -102,7 +105,10 @@ services:
     labels:
       - traefik.enable=true
       - traefik.docker.network=hostenv_oracle
-      - traefik.http.routers.lp-monitor.rule=Host(`unisafe.envelop.is`) && Path(`/healthz/monitor`)
+      # /v2/watch is the Watcher's API (task_232), served by this process and not lp-insight: the Watcher
+      # lives here because the monitor already reads every manager. Priority 110 puts it ahead of
+      # lp-insight's /v2 prefix (100).
+      - traefik.http.routers.lp-monitor.rule=Host(`unisafe.envelop.is`) && (Path(`/healthz/monitor`) || PathPrefix(`/v2/watch`))
       - traefik.http.routers.lp-monitor.priority=110
       - traefik.http.routers.lp-monitor.entrypoints=websecure
       - traefik.http.routers.lp-monitor.tls=true

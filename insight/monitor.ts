@@ -5,8 +5,12 @@ import { CHAIN_BY_ID } from "@config/chains";
 import { makeClients } from "./config.js";
 import { evaluateManager, managerLinks, mergeConditions, observedBy, short, type CheckConfig, type Condition, type Kind } from "./monitor/checks.js";
 import { migrateOpen, pick, POSITION_KINDS, render, step, type Entry, type Open, type Step } from "./monitor/alerts.js";
-import { discover, readChain, type Discovery, type MonitorClient } from "./monitor/collect.js";
+import { discover, readChain, type ChainRead, type Discovery, type MonitorClient } from "./monitor/collect.js";
 import { telegramSender, type Sender } from "./monitor/telegram.js";
+import { Watcher, type WatchClient } from "./watch/service.js";
+import { handleWatch } from "./watch/api.js";
+import { pollUpdates } from "./watch/bot.js";
+import { AUTHORIZATION_STATE_ABI, x402Gate } from "./watch/payment.js";
 import { counted, firstDelayMs, formatCounter, gate, newCounter, nextDelayMs, pacedFetch, type RpcCounter } from "./monitor/pace.js";
 
 /**
@@ -100,6 +104,7 @@ const counterOf = (chainId: number) => {
   return c;
 };
 const clients = new Map<number, MonitorClient>();
+const watchClients = new Map<number, WatchClient>();
 for (const [chainId, client] of makeClients(env, {
   // MONITOR_RPC_URL_<chainId>, when set, is the monitor's own key; otherwise the shared variable.
   overridePrefix: "MONITOR_RPC_URL_",
@@ -107,8 +112,51 @@ for (const [chainId, client] of makeClients(env, {
   // Per chain, not per process: the limit being respected is the provider's, and that is per key.
   fetchFor: (chainId) => pacedFetch(gate({ concurrency: RPC_CONCURRENCY, rps: RPC_RPS }), counterOf(chainId)),
 })) {
-  clients.set(chainId, counted(client as unknown as MonitorClient, counterOf(chainId)));
+  const c = counted(client as unknown as MonitorClient, counterOf(chainId));
+  clients.set(chainId, c);
+  const raw = client as unknown as WatchClient;
+  watchClients.set(chainId, { ...c, verifyTypedData: (a: unknown) => raw.verifyTypedData(a) });
 }
+
+// ─────────────────────────── Сторож (task_232) ───────────────────────────
+// Owner-facing watches of Think Tank strategies. Its own bot (WATCH_TG_TOKEN / WATCH_TG_BOT — not the
+// WatchDog bot), its own state file next to the monitor's. Without the bot it still serves the API and
+// the app shows the advice; messages are logged instead of sent.
+const watchSendLog = join(dirname(STATE_FILE), "watch.sendlog");
+const watchBot = env.WATCH_TG_TOKEN && env.WATCH_TG_BOT ? { token: env.WATCH_TG_TOKEN, username: env.WATCH_TG_BOT.replace(/^@/, "") } : undefined;
+// Payment (x402, CDP facilitator): on only with a price, a payee and facilitator credentials (or a
+// facilitator URL of our own). Without them the Watcher runs as a free beta of WATCH_PERIOD_DAYS.
+const WATCH_PRICE = num("WATCH_PRICE_USDC", 0);
+const facilitatorUrl = env.WATCH_X402_FACILITATOR ?? "https://api.cdp.coinbase.com/platform/v2/x402";
+const cdp = env.CDP_API_KEY_ID && env.CDP_API_KEY_SECRET ? { keyId: env.CDP_API_KEY_ID, keySecret: env.CDP_API_KEY_SECRET } : undefined;
+const watchPayment =
+  WATCH_PRICE > 0 && env.WATCH_PAY_TO && /^0x[0-9a-fA-F]{40}$/.test(env.WATCH_PAY_TO) && (cdp || env.WATCH_X402_FACILITATOR)
+    ? x402Gate({
+        priceUsdc: WATCH_PRICE,
+        payTo: env.WATCH_PAY_TO as `0x${string}`,
+        networks: (env.WATCH_X402_NETWORKS ?? "eip155:8453,eip155:42161").split(",").map((x) => x.trim()).filter(Boolean),
+        facilitatorUrl,
+        cdp,
+        authorizationUsed: async (network, asset, from, nonce) => {
+          const c = watchClients.get(Number(network.split(":")[1]));
+          if (!c) return false;
+          return (await c.readContract({ address: asset, abi: AUTHORIZATION_STATE_ABI, functionName: "authorizationState", args: [from, nonce] })) === true;
+        },
+      })
+    : undefined;
+console.log(`[watch] ${watchPayment ? `x402 on, ${WATCH_PRICE} USDC per ${num("WATCH_PERIOD_DAYS", 30)} days` : "free beta (no payment configured)"}, bot ${env.WATCH_TG_BOT ?? "off"}`);
+const watcher = new Watcher({
+  file: env.WATCH_STATE_FILE ?? join(dirname(STATE_FILE), "watch-state.json"),
+  clientFor: (chainId) => watchClients.get(chainId),
+  send: (chat, html) => telegramSender({ token: watchBot?.token, chat: String(chat), sendLog: watchSendLog, html: true })(html),
+  periodDays: num("WATCH_PERIOD_DAYS", 30),
+  agentGraceSec: num("WATCH_AGENT_GRACE_SEC", 7200),
+  renotifySec: num("WATCH_RENOTIFY_SEC", 12 * 3600),
+  bot: watchBot,
+  payment: watchPayment,
+  priceUsdc: WATCH_PRICE,
+});
+void watcher.warmTitles().catch(() => undefined);
 const health: { startedAt: number; lastCycleAt?: number; lastCycleMs?: number; open: number; chains: Record<string, ChainHealth> } = {
   startedAt: Math.floor(Date.now() / 1000),
   open: 0,
@@ -123,6 +171,7 @@ async function cycle(state: State): Promise<State> {
   const observedChains = new Set<number>();
   const observedManagers = new Set<string>();
   const discovery = { ...state.discovery };
+  const reads = new Map<number, ChainRead>();
   for (const c of counters.values()) Object.assign(c, newCounter());
 
   await Promise.all(
@@ -137,6 +186,7 @@ async function cycle(state: State): Promise<State> {
         const d = await discover(client, chainId, discovery[chainId]);
         discovery[chainId] = d;
         const r = await readChain(client, chainId, name, d.managers);
+        reads.set(chainId, r);
         observedChains.add(chainId);
         for (const s of r.snaps) {
           observedManagers.add(`${chainId}:${s.manager.toLowerCase()}`);
@@ -168,6 +218,12 @@ async function cycle(state: State): Promise<State> {
       }
     }),
   );
+
+  try {
+    await watcher.cycle(reads, now);
+  } catch (e) {
+    console.error("[watch] cycle failed:", e);
+  }
 
   const merged = mergeConditions(conditions);
   const s = step(state.open, merged, observedBy(observedChains, observedManagers, state.open), now, RENOTIFY, clearOf);
@@ -217,7 +273,8 @@ function healthy() {
   return { ok: now - ref <= budget, ageSec: now - ref };
 }
 
-createServer((req, res) => {
+createServer(async (req, res) => {
+  if (await handleWatch(req, res, watcher)) return;
   if (req.url === "/healthz/monitor" || req.url === "/healthz") {
     const h = healthy();
     res.writeHead(h.ok ? 200 : 503, { "content-type": "application/json", "cache-control": "no-store" });
@@ -240,6 +297,20 @@ for (const sig of ["SIGTERM", "SIGINT"] as const) {
     stopping = true;
     process.exit(0);
   });
+}
+
+// The bot: a long poll of its own, so a /start answers in seconds, not at the next five-minute cycle.
+if (watchBot) {
+  void (async () => {
+    while (!stopping) {
+      try {
+        await watcher.onUpdates(await pollUpdates(watchBot.token, watcher.state.tgOffset, 25));
+      } catch (e) {
+        console.error("[watch] bot poll:", String(e).slice(0, 200));
+        await new Promise((r) => setTimeout(r, 10_000));
+      }
+    }
+  })();
 }
 
 let state = loadState();

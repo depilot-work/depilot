@@ -15,6 +15,8 @@ import { allExpanded, flipsForAll, isExpanded, useDetailFlips } from "@/componen
 import { poolIdOf } from "@/lib/planner/allocate";
 import { ClaimFeesModal } from "@/components/manager/ClaimFeesModal";
 import { RecenterModal } from "@/components/manager/RecenterModal";
+import { WatchAdviceCard } from "@/components/manager/WatchAdviceCard";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { DescriptorNotice } from "@/components/manager/DescriptorNotice";
 import { IdleSummary } from "@/components/manager/IdleSummary";
 import { AvailablePools } from "@/components/manager/AvailablePools";
@@ -62,6 +64,24 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const fees = useFeeActions(manager, chainId, product);
   const [claimTarget, setClaimTarget] = useState<PositionView | null>(null);
   const [recenterTarget, setRecenterTarget] = useState<PositionView | null>(null);
+  // task_232: a Watcher message links here with ?recenter=<salt> — that position's recenter opens on
+  // arrival, built against the price of this moment. Derived, not set in an effect; closing it drops the
+  // parameter so a reload does not open it again.
+  const search = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const intentSalt = search.get("recenter")?.toLowerCase();
+  const intentTarget = isVolatileIntent(product, intentSalt) ? (positions?.find((p) => p.salt.toLowerCase() === intentSalt) ?? null) : null;
+  const recenterOpen = recenterTarget ?? intentTarget;
+  const closeRecenter = () => {
+    setRecenterTarget(null);
+    if (intentSalt) {
+      const rest = new URLSearchParams(search.toString());
+      rest.delete("recenter");
+      const q = rest.toString();
+      router.replace(q ? `${pathname}?${q}` : pathname, { scroll: false });
+    }
+  };
   const [moveTarget, setMoveTarget] = useState<PositionView | null>(null);
   // Whether this manager's own code carries moveLiquidity, and the bridge overload (v2.2). Read off the
   // implementation's code, not inferred from the deployment list: clones keep the implementation they
@@ -258,6 +278,8 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
 
       <AvailablePools pools={info?.pools ?? []} chainId={chainId} get={get} positions={positions} />
 
+      {isVol && <WatchAdviceCard chainId={chainId} manager={manager} positions={positions} isOwner={isOwner} onRecenter={setRecenterTarget} />}
+
       <section>
         <div className="mb-3 flex items-center justify-between">
           <h2 className="font-display text-[17px] font-semibold">
@@ -337,14 +359,14 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
       />
 
       <RecenterModal
-        open={!!recenterTarget}
-        onClose={() => setRecenterTarget(null)}
-        position={recenterTarget}
+        open={!!recenterOpen}
+        onClose={closeRecenter}
+        position={recenterOpen}
         manager={manager}
         chainId={chainId}
         get={get}
         price={priceGet}
-        poolLiquidity={recenterTarget ? poolLiquidityFor(info?.pools, recenterTarget.key) : undefined}
+        poolLiquidity={recenterOpen ? poolLiquidityFor(info?.pools, recenterOpen.key) : undefined}
         isOwner={isOwner}
         onRecentered={refetch}
       />
@@ -379,4 +401,9 @@ function HeroStat({
       {sub && <div className="mt-0.5 text-[10.5px] text-tx3">{sub}</div>}
     </div>
   );
+}
+
+/** Only a Volatile manager has a recenter; a salt is 32 bytes. */
+function isVolatileIntent(product: string | undefined, salt: string | undefined): salt is string {
+  return product === "volatile" && !!salt && /^0x[0-9a-f]{64}$/.test(salt);
 }

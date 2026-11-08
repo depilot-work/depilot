@@ -9,6 +9,7 @@ import { withoutStrategy } from "@/lib/strategyBinding";
 import { agentCommand } from "@/lib/strategyAgent";
 import { Notice } from "@/components/ui/Notice";
 import { CopyButton } from "@/components/CopyButton";
+import { WatchPanel } from "@/components/strategies/WatchPanel";
 
 // The strategy a manager page was opened for (task_227): on every tab of /manager/<chain>/<address> while
 // the link carries ?strategy=<slug>. Says what the first placement is, in the playbook's words, and
@@ -17,6 +18,9 @@ import { CopyButton } from "@/components/CopyButton";
 // × leaves the strategy (task_229): the same page without ?strategy, so the tabs stop carrying it and
 // Allocate seeds its usual range; since task_231 it also forgets this browser's binding of the
 // manager's positions to it. Nothing on chain is undone — what was placed stays placed.
+//
+// task_232: the Watcher — the cloud follows the strategy's positions and tells the owner when it calls
+// for an action (WatchPanel).
 //
 // task_231: "Run it with an agent" — the one command that installs the strategy for the user's own
 // envelop-mcp-lp agent (1.7+) and binds it to this manager's positions in the strategy's pool.
@@ -104,6 +108,7 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
           “Strategy” in Portfolio. Other positions of this manager are not part of it.
         </p>
       )}
+      <WatchPanel chainId={chainId} manager={manager} strategyId={t.strategyId} salts={s.salts} />
       <AgentHandOff chainId={chainId} manager={manager} slug={t.slug} salts={s.salts} operator={t.operator} />
     </div>
   );

@@ -1,0 +1,333 @@
+import { randomBytes } from "node:crypto";
+import type { Address } from "viem";
+import { CHAIN_BY_ID } from "@config/chains";
+import { watchId, type WatchTerms, type WatchView } from "@/lib/watch";
+import { step, type Open, type Step } from "../monitor/alerts.js";
+import type { ChainRead, MonitorClient } from "../monitor/collect.js";
+import { readChain } from "../monitor/collect.js";
+import type { Condition, ManagerSnap } from "../monitor/checks.js";
+import { short } from "../monitor/checks.js";
+import { AuthError, checkFresh, ownerOf, parseUnwatchMessage, parseWatchMessage, verifyOwner, type AuthClient } from "./auth.js";
+import { handleUpdate, type TgUpdate } from "./bot.js";
+import { adviceOf, byWatch, parseWatchKey, renderWatch, resolution, waitOf, watchConditions } from "./rules.js";
+import { loadWatchState, saveWatchState, type Watch, type WatchState } from "./store.js";
+import { StrategyCache, WatchStrategyError, type WatchStrategy } from "./strategies.js";
+
+/**
+ * Сторож — the Watcher service (task_232). Lives in the lp-monitor process: the monitor already reads
+ * every production manager every five minutes, so watching a subscribed one costs no extra chain reads
+ * beyond `ownerOf`. It owns its state file, the owner-facing bot and the `/v2/watch` API.
+ *
+ * Payment: `priceUsdc` 0 is the beta — a watch is granted `periodDays` and not extended for free; a
+ * payment gate (x402) plugs in through `payment` and is what extends `until`.
+ */
+
+export type WatchClient = MonitorClient & AuthClient;
+
+export type PaymentResult = { ok: true; amount: string; ref: string; network: string; headers?: Record<string, string> } | { ok: false; status: number; body: unknown; headers?: Record<string, string> };
+
+export type PaymentGate = {
+  terms: NonNullable<WatchTerms["payment"]>;
+  /** Verify and settle the request's payment for one period; `resource` names what is bought. */
+  charge(headers: Record<string, string | string[] | undefined>, resource: string): Promise<PaymentResult>;
+};
+
+export type WatcherDeps = {
+  file: string;
+  clientFor: (chainId: number) => WatchClient | undefined;
+  strategies?: StrategyCache;
+  /** Send Telegram HTML to a chat; true when done with it. */
+  send: (chat: number, html: string) => Promise<boolean>;
+  periodDays?: number;
+  priceUsdc?: number;
+  agentGraceSec?: number;
+  renotifySec?: number;
+  clearSec?: number;
+  payment?: PaymentGate;
+  bot?: { token: string; username: string };
+  log?: (s: string) => void;
+  /** One manager's snapshot at subscribe time (default: the monitor's own `readChain`). */
+  readManager?: (client: WatchClient, chainId: number, manager: Address) => Promise<{ snap?: ManagerSnap; error?: string }>;
+};
+
+const readOne = async (client: WatchClient, chainId: number, manager: Address) => {
+  const r = await readChain(client, chainId, CHAIN_BY_ID[chainId]?.name ?? String(chainId), [manager]);
+  return { snap: r.snaps[0], error: r.failed[0]?.error };
+};
+
+export type ApiResult = { status: number; body: unknown; headers?: Record<string, string> };
+
+const DAY = 86_400;
+
+export class Watcher {
+  state: WatchState;
+  readonly strategies: StrategyCache;
+  private readonly periodDays: number;
+  private readonly priceUsdc: number;
+  private readonly agentGraceSec: number;
+  private readonly renotifySec: number;
+  private readonly clearSec: number;
+  private readonly log: (s: string) => void;
+
+  constructor(private deps: WatcherDeps) {
+    this.state = loadWatchState(deps.file);
+    this.strategies = deps.strategies ?? new StrategyCache();
+    this.periodDays = deps.periodDays ?? 30;
+    this.priceUsdc = deps.payment ? (deps.priceUsdc ?? 0) : 0;
+    this.agentGraceSec = deps.agentGraceSec ?? 2 * 3600;
+    this.renotifySec = deps.renotifySec ?? 12 * 3600;
+    this.clearSec = deps.clearSec ?? 900;
+    this.log = deps.log ?? ((s) => console.log(s));
+  }
+
+  save() {
+    saveWatchState(this.deps.file, this.state);
+  }
+
+  terms(): WatchTerms {
+    return {
+      priceUsdc: this.priceUsdc,
+      periodDays: this.periodDays,
+      payment: this.priceUsdc > 0 && this.deps.payment ? this.deps.payment.terms : null,
+      telegramBot: this.deps.bot?.username ?? null,
+      agentGraceSec: this.agentGraceSec,
+    };
+  }
+
+  /** Managers with an active watch, per chain — the monitor makes sure it reads them. */
+  watched(chainId: number): Address[] {
+    return [...new Set(Object.values(this.state.watches).filter((w) => w.chainId === chainId && w.status === "active").map((w) => w.manager))];
+  }
+
+  // ─────────────────────────── API ───────────────────────────
+
+  async subscribe(body: unknown, headers: Record<string, string | string[] | undefined>, now = Math.floor(Date.now() / 1000)): Promise<ApiResult> {
+    try {
+      const b = (body ?? {}) as Record<string, unknown>;
+      const chainId = Number(b.chainId);
+      const client = this.deps.clientFor(chainId);
+      if (!client) throw new AuthError(`chainId: not a chain the Watcher reads`);
+      const msg = parseWatchMessage(b.message);
+      const id = watchId(chainId, msg.manager, msg.strategy);
+      const prev = this.state.watches[id];
+      checkFresh(msg.issuedAt, now, prev?.issuedAt);
+      const owner = await verifyOwner(client, chainId, "Watch", msg, b.signature);
+
+      let s: WatchStrategy;
+      try {
+        s = await this.strategies.fresh(msg.strategy);
+      } catch (e) {
+        if (e instanceof WatchStrategyError) throw new AuthError(e.message, 422);
+        throw e;
+      }
+      if (s.chainId !== chainId) throw new AuthError(`${s.id} is a strategy for chain ${s.chainId}`, 422);
+
+      const read = await (this.deps.readManager ?? readOne)(client, chainId, msg.manager);
+      const snap = read.snap;
+      if (!snap) throw new AuthError(`The manager could not be read: ${read.error ?? "no answer"}`, 502);
+      if (snap.product && snap.product !== s.product) throw new AuthError(`${s.id} is for ${s.product} managers`, 422);
+      const bySalt = new Map(snap.positions.map((p) => [p.salt.toLowerCase(), p]));
+      for (const salt of msg.positions) {
+        const p = bySalt.get(salt.toLowerCase());
+        if (!p) throw new AuthError(`Position ${short(salt)} is not in this manager`, 422);
+        if (!s.pools.includes(p.poolId.toLowerCase())) throw new AuthError(`Position ${short(salt)} is not in one of the strategy's pools`, 422);
+      }
+
+      const active = prev?.status === "active" && prev.until > now && prev.owner === owner;
+      let until = active ? prev.until : now + this.periodDays * DAY;
+      const payments = active ? [...prev.payments] : [];
+      let paidHeaders: Record<string, string> | undefined;
+      const charged = this.priceUsdc > 0 && this.deps.payment && (!active || b.extend === true);
+      if (charged) {
+        const r = await this.deps.payment!.charge(headers, `${id}@${this.periodDays}d`);
+        if (!r.ok) return { status: r.status, body: r.body, headers: r.headers };
+        until = (active ? prev.until : now) + this.periodDays * DAY;
+        payments.push({ at: now, amount: r.amount, ref: r.ref, network: r.network });
+        paidHeaders = r.headers;
+      }
+
+      const w: Watch = {
+        id,
+        chainId,
+        manager: msg.manager,
+        owner,
+        strategy: msg.strategy,
+        positions: msg.positions.map((x) => x.toLowerCase() as `0x${string}`),
+        mode: msg.mode,
+        status: "active",
+        createdAt: active ? prev.createdAt : now,
+        until,
+        issuedAt: Number(msg.issuedAt),
+        linkToken: randomBytes(18).toString("base64url"),
+        ...(active && prev.telegram && prev.owner === owner ? { telegram: prev.telegram } : {}),
+        payments,
+      };
+      // A new range of salts or a new mode starts the alert state over for this watch.
+      for (const k of Object.keys(this.state.open)) if (parseWatchKey(k)?.watchId === id) delete this.state.open[k];
+      this.state.watches[id] = w;
+      this.titles.set(s.id, s.title);
+      this.save();
+      this.log(`[watch] ${active ? "updated" : "started"} ${id} (${w.mode}, ${w.positions.length} positions, until ${new Date(until * 1000).toISOString()})${charged ? " paid" : ""}`);
+      return {
+        status: active ? 200 : 201,
+        body: {
+          watch: this.view(w, s, now),
+          telegram: this.deps.bot ? `https://t.me/${this.deps.bot.username}?start=${w.linkToken}` : null,
+        },
+        ...(paidHeaders ? { headers: paidHeaders } : {}),
+      };
+    } catch (e) {
+      return errorResult(e);
+    }
+  }
+
+  async cancel(body: unknown, now = Math.floor(Date.now() / 1000)): Promise<ApiResult> {
+    try {
+      const b = (body ?? {}) as Record<string, unknown>;
+      const chainId = Number(b.chainId);
+      const client = this.deps.clientFor(chainId);
+      if (!client) throw new AuthError("chainId: not a chain the Watcher reads");
+      const msg = parseUnwatchMessage(b.message);
+      const w = this.state.watches[watchId(chainId, msg.manager, msg.strategy)];
+      if (!w) throw new AuthError("No such watch", 404);
+      checkFresh(msg.issuedAt, now, w.issuedAt);
+      await verifyOwner(client, chainId, "Unwatch", msg, b.signature);
+      w.status = "cancelled";
+      w.issuedAt = Number(msg.issuedAt);
+      for (const k of Object.keys(this.state.open)) if (parseWatchKey(k)?.watchId === w.id) delete this.state.open[k];
+      this.save();
+      this.log(`[watch] cancelled ${w.id}`);
+      return { status: 200, body: { watch: this.view(w, undefined, now) } };
+    } catch (e) {
+      return errorResult(e);
+    }
+  }
+
+  async list(chainId: number, manager: string, now = Math.floor(Date.now() / 1000)): Promise<ApiResult> {
+    const m = manager.toLowerCase();
+    const ws = Object.values(this.state.watches).filter((w) => w.chainId === chainId && w.manager.toLowerCase() === m && w.status !== "cancelled");
+    const out: WatchView[] = [];
+    for (const w of ws) out.push(this.view(w, await this.strategies.get(w.strategy), now));
+    return { status: 200, body: { watches: out } };
+  }
+
+  view(w: Watch, s: WatchStrategy | undefined, now: number): WatchView {
+    return {
+      id: w.id,
+      chainId: w.chainId,
+      manager: w.manager,
+      strategy: { id: w.strategy, title: s?.title ?? w.strategy, version: s?.version ?? "", slug: s?.slug ?? w.strategy.replace(/^think-tank\//, "") },
+      positions: w.positions,
+      mode: w.mode,
+      status: w.status,
+      createdAt: w.createdAt,
+      until: w.until,
+      telegram: !!w.telegram,
+      advice: w.status === "active" ? adviceOf(w, this.state.open, now, s ? waitOf(w, s, this.agentGraceSec) : 0) : [],
+    };
+  }
+
+  // ─────────────────────────── cycle ───────────────────────────
+
+  /**
+   * After the monitor read its chains: evaluate every active watch against its manager's snapshot,
+   * step the alerts, write to each watch's chat. `reads` holds what the monitor read this cycle; a
+   * watched manager it did not read (failed, or on a chain it skipped) keeps its alerts as they were.
+   */
+  async cycle(reads: ReadonlyMap<number, ChainRead>, now = Math.floor(Date.now() / 1000)): Promise<void> {
+    const conditions: Condition[] = [];
+    const observed = new Set<string>();
+    const snaps = new Map<string, ManagerSnap>();
+    for (const [chainId, r] of reads) for (const s of r.snaps) snaps.set(`${chainId}:${s.manager.toLowerCase()}`, s);
+
+    for (const w of Object.values(this.state.watches)) {
+      if (w.status !== "active") continue;
+      if (now >= w.until) {
+        w.status = "expired";
+        await this.notify(w, `⏳ Watcher: your watch of ${short(w.manager)} has ended. Nothing is watched now; your positions stay as they are. Renew it on the manager's page.`);
+        continue;
+      }
+      if (w.until - now <= 3 * DAY && w.warnedFor !== w.until) {
+        w.warnedFor = w.until;
+        await this.notify(w, `⏳ Watcher: your watch of ${short(w.manager)} ends on ${new Date(w.until * 1000).toISOString().slice(0, 10)}.`);
+      }
+      const client = this.deps.clientFor(w.chainId);
+      const snap = snaps.get(`${w.chainId}:${w.manager.toLowerCase()}`);
+      if (!client || !snap) continue;
+      try {
+        if ((await ownerOf(client, w.manager)) !== w.owner) {
+          w.status = "owner-changed";
+          await this.notify(w, `Watcher: manager ${short(w.manager)} has a new owner, so this watch has ended.`);
+          delete w.telegram;
+          continue;
+        }
+      } catch {
+        continue; // ownerOf not answering this cycle: neither evaluate nor resolve
+      }
+      const s = await this.strategies.get(w.strategy);
+      if (!s) continue;
+      observed.add(w.id);
+      conditions.push(...watchConditions(w, s, snap, reads.get(w.chainId)!.tokens, this.agentGraceSec));
+    }
+
+    const st = step(this.state.open, conditions, (key) => observed.has(parseWatchKey(key)?.watchId ?? ""), now, this.renotifySec, this.clearSec);
+    for (const e of st.resolved) {
+      const k = parseWatchKey(e.key);
+      const w = k && this.state.watches[k.watchId];
+      if (w) e.text = `${e.text.split(" — ")[0]} — ${resolution(e.key, snaps.get(`${w.chainId}:${w.manager.toLowerCase()}`))}`;
+    }
+    this.state.open = await this.deliver(st);
+    this.save();
+  }
+
+  private async deliver(st: Step): Promise<Open> {
+    const next = { ...st.next };
+    for (const [id, part] of byWatch(st)) {
+      const w = this.state.watches[id];
+      if (!w?.telegram) continue;
+      let ok = true;
+      for (const text of renderWatch(part, Math.floor(Date.now() / 1000))) ok = (await this.deps.send(w.telegram.chat, text)) && ok;
+      if (ok) continue;
+      // Not delivered: try the same again next cycle (alerts.ts semantics, as in the monitor).
+      for (const f of part.fired) if (next[f.key]) next[f.key] = { ...next[f.key], notifiedAt: undefined, lastNotified: undefined };
+      for (const r of part.resolved) next[r.key] = this.state.open[r.key];
+    }
+    return next;
+  }
+
+  private async notify(w: Watch, text: string) {
+    if (w.telegram) await this.deps.send(w.telegram.chat, text);
+  }
+
+  // ─────────────────────────── bot ───────────────────────────
+
+  async onUpdates(updates: readonly TgUpdate[], now = Math.floor(Date.now() / 1000)): Promise<void> {
+    let changed = false;
+    for (const u of updates) {
+      this.state.tgOffset = Math.max(this.state.tgOffset, u.update_id + 1);
+      const r = handleUpdate(this.state, u, now, (id) => this.strategyTitle(id));
+      changed ||= r.changed;
+      for (const x of r.replies) await this.deps.send(x.chat, x.text);
+    }
+    if (updates.length || changed) this.save();
+  }
+
+  private titles = new Map<string, string>();
+  private strategyTitle(id: string) {
+    return this.titles.get(id) ?? id;
+  }
+  async warmTitles() {
+    for (const id of new Set(Object.values(this.state.watches).map((w) => w.strategy))) {
+      const s = await this.strategies.get(id);
+      if (s) this.titles.set(id, s.title);
+    }
+  }
+}
+
+function errorResult(e: unknown): ApiResult {
+  if (e instanceof AuthError) return { status: e.status, body: { error: e.message } };
+  console.error("[watch] request failed:", e);
+  return { status: 500, body: { error: "internal error" } };
+}
+
+export type { Condition };

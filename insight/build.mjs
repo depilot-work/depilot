@@ -35,6 +35,11 @@ await build({
   minify: false,
   legalComments: "external",
   external: ["pg", "pg-connection-string", "pg-native"],
+  // Some of x402's dependencies resolve to CommonJS builds (@noble/hashes) that `require` node builtins;
+  // an ESM bundle has no `require` unless it is given one (task_232).
+  banner: { js: 'import { createRequire as __cr } from "node:module"; const require = __cr(import.meta.url);' },
+  // One viem in the bundle, the root's — @x402/evm brings its own copy (task_232).
+  alias: { viem: join(here, "..", "node_modules", "viem") },
   tsconfig: join(here, "tsconfig.json"),
   logLevel: "info",
 });
