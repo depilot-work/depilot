@@ -1,0 +1,206 @@
+"use client";
+
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import type { Address, Hex } from "viem";
+import { useAccount, useReadContract, useSignTypedData, useSwitchChain } from "wagmi";
+import type { SupportedChainId } from "@config/chains";
+import { CHAIN_BY_ID } from "@config/chains";
+import { useWatchTerms, useWatches } from "@/hooks/useWatch";
+import { UNWATCH_TYPES, WATCH_TYPES, watchDomain, type WatchMode, type WatchView } from "@/lib/watch";
+import { dueSummary, payHeaders, postUnwatch, postWatch, type PaymentDue, type SignedWatch, type Subscribed } from "@/lib/watchApi";
+
+// The Watcher on the strategy banner (task_232): turn it on for the positions placed by the strategy,
+// see it running, connect Telegram, turn it off. It holds no key: what it sends is a link to the
+// action, which the owner signs here. Two signatures at most to turn it on — the watch (proof of
+// ownership, on the manager's chain) and, when it is paid, a USDC authorization (x402, no gas).
+//
+// Rendered only when the service answers: a build or a host without the Watcher shows nothing.
+
+const OWNER_OF_ABI = [
+  { type: "function", name: "ownerOf", stateMutability: "view", inputs: [{ name: "tokenId", type: "uint256" }], outputs: [{ type: "address" }] },
+] as const;
+
+const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
+const chainName = (id: number) => CHAIN_BY_ID[id as SupportedChainId]?.name ?? `chain ${id}`;
+
+export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: number; manager: Address; strategyId: string; salts: string[] }) {
+  const { address, chainId: walletChain } = useAccount();
+  const { switchChainAsync } = useSwitchChain();
+  const { signTypedDataAsync } = useSignTypedData();
+  const qc = useQueryClient();
+  const owner = useReadContract({ address: manager, abi: OWNER_OF_ABI, functionName: "ownerOf", args: [1n], chainId: chainId as SupportedChainId });
+  const terms = useWatchTerms();
+  const watches = useWatches(chainId, terms.data ? manager : undefined);
+  const [mode, setMode] = useState<WatchMode>("owner");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [due, setDue] = useState<{ signed: SignedWatch; due: PaymentDue } | null>(null);
+  const [telegram, setTelegram] = useState<string | null>(null);
+
+  if (!terms.data || !watches.data) return null;
+  const t = terms.data;
+  const isOwner = !!address && typeof owner.data === "string" && owner.data.toLowerCase() === address.toLowerCase();
+  const active = watches.data.find((w) => w.strategy.id === strategyId && w.status === "active");
+
+  const onChain = async (id: number) => {
+    if (walletChain !== id) await switchChainAsync({ chainId: id as SupportedChainId });
+  };
+  const run = async (what: string, f: () => Promise<void>) => {
+    setBusy(what);
+    setError(null);
+    try {
+      await f();
+    } catch (e) {
+      const m = (e as { shortMessage?: string; message?: string }).shortMessage ?? (e as Error).message ?? String(e);
+      setError(/rejected|denied/i.test(m) ? "Cancelled in the wallet." : m);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const done = async (r: Subscribed) => {
+    setDue(null);
+    setTelegram(r.telegram);
+    await qc.invalidateQueries({ queryKey: ["watches", chainId, manager.toLowerCase()] });
+  };
+
+  const sign = (opts: { mode: WatchMode; extend?: boolean }) =>
+    run("sign", async () => {
+      await onChain(chainId);
+      const issuedAt = Math.floor(Date.now() / 1000);
+      const positions = (active?.positions ?? salts) as Hex[];
+      const message = { manager, strategy: strategyId, positions, mode: opts.mode, issuedAt: BigInt(issuedAt) };
+      const signature = await signTypedDataAsync({ domain: watchDomain(chainId), types: WATCH_TYPES, primaryType: "Watch", message });
+      const signed: SignedWatch = { chainId, message: { ...message, issuedAt: String(issuedAt) }, signature, ...(opts.extend ? { extend: true } : {}) };
+      const r = await postWatch(signed);
+      if ("due" in r) setDue({ signed, due: r.due });
+      else await done(r.ok);
+    });
+
+  const pay = () =>
+    run("pay", async () => {
+      if (!due || !address) return;
+      const s = dueSummary(due.due);
+      const payChain = s && walletChain && s.chainIds.includes(walletChain) ? walletChain : (s?.chainIds[0] ?? 8453);
+      await onChain(payChain);
+      const headers = await payHeaders(due.due, { address, signTypedData: (m) => signTypedDataAsync(m as Parameters<typeof signTypedDataAsync>[0]) }, payChain);
+      const r = await postWatch(due.signed, headers);
+      if ("due" in r) throw new Error(((r.due.required as { error?: string }).error ?? "The payment was not accepted") + ".");
+      await done(r.ok);
+    });
+
+  const stop = (w: WatchView) =>
+    run("stop", async () => {
+      await onChain(chainId);
+      const issuedAt = Math.floor(Date.now() / 1000);
+      const message = { manager, strategy: w.strategy.id, issuedAt: BigInt(issuedAt) };
+      const signature = await signTypedDataAsync({ domain: watchDomain(chainId), types: UNWATCH_TYPES, primaryType: "Unwatch", message });
+      await postUnwatch({ chainId, message: { ...message, issuedAt: String(issuedAt) }, signature });
+      setTelegram(null);
+      await qc.invalidateQueries({ queryKey: ["watches", chainId, manager.toLowerCase()] });
+    });
+
+  const price = t.priceUsdc > 0 ? `${t.priceUsdc} USDC per ${t.periodDays} days, paid on ${t.payment ? chainName(Number(t.payment.network.split(":")[1])) : "Base"}` : `Free during the beta, ${t.periodDays} days`;
+  const summary = due ? dueSummary(due.due) : null;
+
+  return (
+    <div data-testid="strategy-watch" className="mt-3 border-t border-accent-line pt-2.5 text-[12px] leading-relaxed text-tx2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <span className="text-[12.5px] font-semibold text-accent">Watcher</span>
+        {active && (
+          <span className="text-tx3">
+            On until {day(active.until)}
+            {active.mode === "agent" ? " · auditing your agent" : ""}
+            {active.telegram ? " · Telegram connected" : ""}
+          </span>
+        )}
+      </div>
+
+      {active ? (
+        <>
+          <p className="mt-1">
+            {active.mode === "agent"
+              ? "Your agent acts. The Watcher checks it against the strategy and tells you when the agent misses a recenter."
+              : "The Watcher checks these positions against the strategy and tells you when it calls for a recenter. You sign it here, with your own wallet."}{" "}
+            {active.positions.length === 1 ? "One position" : `${active.positions.length} positions`} watched.
+          </p>
+          {isOwner && (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {telegram ? (
+                <a href={telegram} target="_blank" rel="noreferrer" className="btn-accent px-3 py-1.5 text-[12px]">
+                  Connect Telegram
+                </a>
+              ) : (
+                !active.telegram &&
+                t.telegramBot && (
+                  <button onClick={() => sign({ mode: active.mode })} disabled={!!busy} className="btn-ghost px-3 py-1.5 text-[12px]">
+                    {busy === "sign" ? "Sign in your wallet…" : "Get a Telegram link"}
+                  </button>
+                )
+              )}
+              {t.priceUsdc > 0 && (
+                <button onClick={() => sign({ mode: active.mode, extend: true })} disabled={!!busy} className="btn-ghost px-3 py-1.5 text-[12px]">
+                  Extend by {t.periodDays} days
+                </button>
+              )}
+              <button onClick={() => stop(active)} disabled={!!busy} className="px-1 text-[12px] text-tx3 underline underline-offset-2 hover:text-tx">
+                {busy === "stop" ? "Sign in your wallet…" : "Turn off"}
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <p className="mt-1">
+            We watch the positions you placed by this strategy and tell you, in Telegram and here, when the strategy calls for a recenter.
+            You sign it yourself — the Watcher holds no key and can move nothing. {price}.
+          </p>
+          {isOwner && salts.length === 0 && <p className="mt-1 text-tx3">Place liquidity by the strategy first: the Watcher follows the positions it creates.</p>}
+          {isOwner && salts.length > 0 && !due && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
+              <div role="radiogroup" aria-label="Who acts" className="flex overflow-hidden rounded-[9px] border border-line2 text-[11.5px]">
+                {(
+                  [
+                    ["owner", "I act myself"],
+                    ["agent", "My agent acts"],
+                  ] as const
+                ).map(([m, label]) => (
+                  <button
+                    key={m}
+                    role="radio"
+                    aria-checked={mode === m}
+                    onClick={() => setMode(m)}
+                    className={`px-2.5 py-1 ${mode === m ? "bg-accent-soft font-semibold text-accent" : "text-tx2 hover:text-tx"}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <button onClick={() => sign({ mode })} disabled={!!busy} className="btn-accent px-3 py-1.5 text-[12px]">
+                {busy === "sign" ? "Sign in your wallet…" : "Turn on the Watcher"}
+              </button>
+            </div>
+          )}
+          {mode === "agent" && !due && isOwner && salts.length > 0 && (
+            <p className="mt-1 text-tx3">With an agent the Watcher stays quiet while the agent does its job, and speaks up {Math.round(t.agentGraceSec / 3600)} h after the strategy&apos;s wait if it did not.</p>
+          )}
+        </>
+      )}
+
+      {due && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button onClick={pay} disabled={!!busy} className="btn-accent px-3 py-1.5 text-[12px]">
+            {busy === "pay" ? "Sign the payment…" : `Pay ${summary?.usdc ?? t.priceUsdc} USDC`}
+          </button>
+          <span className="text-tx3">
+            One signature, no gas — USDC on {(summary?.chainIds ?? []).map(chainName).join(" or ") || "Base"}.
+          </span>
+          <button onClick={() => setDue(null)} className="px-1 text-tx3 underline underline-offset-2">
+            Cancel
+          </button>
+        </div>
+      )}
+      {error && <p className="mt-1.5 text-[11.5px] text-danger">{error}</p>}
+    </div>
+  );
+}

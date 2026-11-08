@@ -1,0 +1,307 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { verifyTypedData, type Address, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { getSqrtRatioAtTick } from "@/lib/planner/allocate";
+import { UNWATCH_TYPES, WATCH_TYPES, watchDomain, watchId } from "@/lib/watch";
+import type { ChainRead } from "../monitor/collect.js";
+import type { ManagerSnap, PositionSnap, TokenInfo } from "../monitor/checks.js";
+import { handleUpdate } from "./bot.js";
+import { parseWatchKey, resolution, watchConditions, watchKey } from "./rules.js";
+import { Watcher, type PaymentResult, type WatchClient } from "./service.js";
+import { emptyWatchState, type Watch } from "./store.js";
+import { StrategyCache, hashStrategy, type WatchStrategy } from "./strategies.js";
+
+const owner = privateKeyToAccount(("0x" + "ab".repeat(32)) as Hex);
+const stranger = privateKeyToAccount(("0x" + "cd".repeat(32)) as Hex);
+const CHAIN = 42161;
+const MANAGER = "0x3d536d021f75a96F46f2f07A5Ef6F59014D6dBDe" as Address;
+const USDC = "0x00000000000000000000000000000000000000c1" as Address;
+const WETH = "0x00000000000000000000000000000000000000e1" as Address;
+const POOL = ("0x" + "22".repeat(32)) as Hex;
+const OTHER_POOL = ("0x" + "33".repeat(32)) as Hex;
+const SALT = ("0x" + "11".repeat(32)) as Hex;
+const SALT2 = ("0x" + "44".repeat(32)) as Hex;
+const STRATEGY = "think-tank/eth-usdc-wide";
+const tokens = new Map<string, TokenInfo>([
+  [USDC.toLowerCase(), { symbol: "USDC", decimals: 6, usd: 1 }],
+  [WETH.toLowerCase(), { symbol: "WETH", decimals: 18, usd: 2000 }],
+]);
+
+const strategy: WatchStrategy = {
+  id: STRATEGY,
+  slug: "eth-usdc-wide",
+  title: "ETH/USDC wide, recenter after 24h",
+  version: "1.0.0",
+  sha256: "00",
+  chainId: CHAIN,
+  product: "volatile",
+  pools: [POOL.toLowerCase()],
+  dwellSec: 24 * 3600,
+  hysteresisFrac: 0,
+};
+
+const pos = (over: Partial<PositionSnap> = {}): PositionSnap => ({
+  salt: SALT,
+  poolId: POOL,
+  currency0: USDC,
+  currency1: WETH,
+  tickLower: -100,
+  tickUpper: 100,
+  liquidity: 10n ** 12n,
+  sqrtPriceX96: getSqrtRatioAtTick(0),
+  amount0: 50_000_000n,
+  amount1: 0n,
+  ...over,
+});
+const snapOf = (positions: PositionSnap[]): ManagerSnap => ({
+  chainId: CHAIN,
+  chainName: "Arbitrum One",
+  manager: MANAGER,
+  product: "volatile",
+  oracleWired: false,
+  positions,
+  idle: [],
+});
+const readsOf = (s: ManagerSnap): Map<number, ChainRead> => new Map([[CHAIN, { snaps: [s], tokens, failed: [], sequencerDown: [] }]]);
+
+const watch = (over: Partial<Watch> = {}): Watch => ({
+  id: watchId(CHAIN, MANAGER, STRATEGY),
+  chainId: CHAIN,
+  manager: MANAGER,
+  owner: owner.address.toLowerCase() as Address,
+  strategy: STRATEGY,
+  positions: [SALT],
+  mode: "owner",
+  status: "active",
+  createdAt: 0,
+  until: 10 ** 10,
+  issuedAt: 0,
+  linkToken: "tok",
+  payments: [],
+  ...over,
+});
+
+describe("watch rules", () => {
+  it("is quiet in range and waits the strategy's dwell out of range", () => {
+    expect(watchConditions(watch(), strategy, snapOf([pos()]), tokens, 7200)).toEqual([]);
+    const [c] = watchConditions(watch(), strategy, snapOf([pos({ sqrtPriceX96: getSqrtRatioAtTick(150) })]), tokens, 7200);
+    expect(c.dwellSec).toBe(24 * 3600);
+    expect(c.text).toMatch(/out of range.*above the upper edge.*The strategy says recenter/);
+    expect(Object.values(c.links!)[0]).toBe(`https://unisafe.envelop.is/manager/${CHAIN}/${MANAGER}?recenter=${SALT}`);
+  });
+
+  it("adds the agent grace in agent mode and says the agent missed it", () => {
+    const [c] = watchConditions(watch({ mode: "agent" }), strategy, snapOf([pos({ sqrtPriceX96: getSqrtRatioAtTick(-150) })]), tokens, 7200);
+    expect(c.dwellSec).toBe(24 * 3600 + 7200);
+    expect(c.text).toMatch(/your agent has not/);
+  });
+
+  it("watches only the subscribed positions", () => {
+    const out = getSqrtRatioAtTick(150);
+    const cs = watchConditions(watch(), strategy, snapOf([pos({ sqrtPriceX96: out }), pos({ salt: SALT2, sqrtPriceX96: out })]), tokens, 0);
+    expect(cs.map((c) => parseWatchKey(c.key)?.salt)).toEqual([SALT.toLowerCase()]);
+  });
+
+  it("tells a recenter from the price coming back and from a closed position", () => {
+    const key = watchKey("w", SALT, -100, 100);
+    expect(resolution(key, snapOf([pos({ tickLower: 40, tickUpper: 240 })]))).toBe("recentered");
+    expect(resolution(key, snapOf([pos()]))).toBe("back in range");
+    expect(resolution(key, snapOf([pos({ liquidity: 0n })]))).toBe("position closed");
+  });
+});
+
+describe("watch bot", () => {
+  it("links a chat by the start token only, and /stop unlinks it", () => {
+    const s = emptyWatchState();
+    const w = watch();
+    s.watches[w.id] = w;
+    const t = () => "T";
+    expect(handleUpdate(s, { update_id: 1, message: { chat: { id: 7 }, text: "/start wrong" } }, 0, t).changed).toBe(false);
+    const r = handleUpdate(s, { update_id: 2, message: { chat: { id: 7 }, text: "/start tok" } }, 5, t);
+    expect(r.changed).toBe(true);
+    expect(w.telegram).toEqual({ chat: 7, linkedAt: 5 });
+    handleUpdate(s, { update_id: 3, message: { chat: { id: 7 }, text: "/stop" } }, 6, t);
+    expect(w.telegram).toBeUndefined();
+  });
+});
+
+describe("hashStrategy", () => {
+  it("is sha256(json ‖ 0x00 ‖ md), as the agent pins it", () => {
+    expect(hashStrategy(new TextEncoder().encode("{}"), new TextEncoder().encode("# x"))).toMatch(/^[0-9a-f]{64}$/);
+    expect(hashStrategy(new TextEncoder().encode("a"), new TextEncoder().encode("b"))).not.toBe(hashStrategy(new TextEncoder().encode("ab"), new Uint8Array()));
+  });
+});
+
+describe("Watcher", () => {
+  let dir: string;
+  let sent: { chat: number; text: string }[];
+  let currentOwner: Address;
+  let snap: ManagerSnap;
+  const NOW = 1_800_000_000;
+
+  const client: WatchClient = {
+    getBlockNumber: async () => 0n,
+    getBlock: async () => ({ timestamp: 0n }),
+    getLogs: async () => [],
+    readContract: async (a) => {
+      if ((a as { functionName: string }).functionName === "ownerOf") return currentOwner;
+      throw new Error("unexpected read");
+    },
+    verifyTypedData: (a) => verifyTypedData(a as Parameters<typeof verifyTypedData>[0]),
+  };
+  const make = () =>
+    new Watcher({
+      file: join(dir, "watch.json"),
+      clientFor: (id) => (id === CHAIN ? client : undefined),
+      strategies: new StrategyCache(async () => strategy),
+      send: async (chat, text) => {
+        sent.push({ chat, text });
+        return true;
+      },
+      bot: { token: "x", username: "unisafe_watch_bot" },
+      readManager: async () => ({ snap }),
+      log: () => undefined,
+    });
+  const sign = async (by = owner, over: Record<string, unknown> = {}) => {
+    const message = { manager: MANAGER, strategy: STRATEGY, positions: [SALT], mode: "owner", issuedAt: BigInt(NOW), ...over };
+    const signature = await by.signTypedData({ domain: watchDomain(CHAIN), types: WATCH_TYPES, primaryType: "Watch", message: message as never });
+    return { chainId: CHAIN, message: { ...message, issuedAt: String(message.issuedAt) }, signature };
+  };
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "watch-"));
+    sent = [];
+    currentOwner = owner.address;
+    snap = snapOf([pos()]);
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("starts a watch for the owner's signature and hands out a Telegram link", async () => {
+    const w = make();
+    const r = await w.subscribe(await sign(), {}, NOW);
+    expect(r.status).toBe(201);
+    const body = r.body as { watch: { status: string; until: number; positions: string[] }; telegram: string };
+    expect(body.watch.status).toBe("active");
+    expect(body.watch.until).toBe(NOW + 30 * 86_400);
+    expect(body.telegram).toMatch(/^https:\/\/t\.me\/unisafe_watch_bot\?start=[A-Za-z0-9_-]{24}$/);
+    // Persisted, and the token is never in a GET.
+    const again = make();
+    const list = (await again.list(CHAIN, MANAGER, NOW)).body as { watches: unknown[] };
+    expect(list.watches).toHaveLength(1);
+    expect(JSON.stringify(list)).not.toContain(body.telegram.split("=")[1]);
+  });
+
+  it("refuses someone else's signature, a replay, a stale one and a position outside the strategy", async () => {
+    const w = make();
+    expect((await w.subscribe(await sign(stranger), {}, NOW)).status).toBe(403);
+    expect((await w.subscribe(await sign(), {}, NOW + 3600)).status).toBe(400);
+    const first = await sign();
+    expect((await w.subscribe(first, {}, NOW)).status).toBe(201);
+    expect((await w.subscribe(first, {}, NOW + 1)).status).toBe(400);
+    snap = snapOf([pos(), pos({ salt: SALT2, poolId: OTHER_POOL })]);
+    const r = await w.subscribe(await sign(owner, { positions: [SALT2], issuedAt: BigInt(NOW + 2) }), {}, NOW + 2);
+    expect(r.status).toBe(422);
+    expect((r.body as { error: string }).error).toMatch(/not in one of the strategy's pools/);
+  });
+
+  it("does not extend a beta watch for free", async () => {
+    const w = make();
+    await w.subscribe(await sign(), {}, NOW);
+    const r = await w.subscribe(await sign(owner, { issuedAt: BigInt(NOW + 100), mode: "agent" }), {}, NOW + 100);
+    expect(r.status).toBe(200);
+    expect((r.body as { watch: { until: number; mode: string } }).watch).toMatchObject({ until: NOW + 30 * 86_400, mode: "agent" });
+  });
+
+  it("says nothing until the strategy's wait, then sends the intent, then the resolution", async () => {
+    const w = make();
+    await w.subscribe(await sign(), {}, NOW);
+    w.state.watches[watchId(CHAIN, MANAGER, STRATEGY)].telegram = { chat: 42, linkedAt: NOW };
+    const out = snapOf([pos({ sqrtPriceX96: getSqrtRatioAtTick(150) })]);
+    await w.cycle(readsOf(out), NOW + 60);
+    expect(sent).toEqual([]);
+    const waiting = ((await w.list(CHAIN, MANAGER, NOW + 120)).body as { watches: { advice: { state: string; waitSec: number }[] }[] }).watches[0].advice;
+    expect(waiting).toMatchObject([{ state: "waiting", waitSec: 24 * 3600 }]);
+
+    await w.cycle(readsOf(out), NOW + 60 + 24 * 3600);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].chat).toBe(42);
+    expect(sent[0].text).toMatch(/Watcher · .*The strategy says recenter/);
+    expect(sent[0].text).toContain(`?recenter=${SALT}`);
+    const due = ((await w.list(CHAIN, MANAGER, NOW + 25 * 3600)).body as { watches: { advice: { state: string; path: string }[] }[] }).watches[0].advice;
+    expect(due).toMatchObject([{ state: "due", path: `/manager/${CHAIN}/${MANAGER}?recenter=${SALT}` }]);
+
+    // Recentered: same salt, new range → the old condition resolves (after the clear delay).
+    const moved = snapOf([pos({ tickLower: 40, tickUpper: 240, sqrtPriceX96: getSqrtRatioAtTick(150) })]);
+    await w.cycle(readsOf(moved), NOW + 25 * 3600);
+    await w.cycle(readsOf(moved), NOW + 26 * 3600);
+    expect(sent.at(-1)!.text).toMatch(/recentered/);
+  });
+
+  it("ends the watch when the manager changes hands, and on expiry", async () => {
+    const w = make();
+    await w.subscribe(await sign(), {}, NOW);
+    const id = watchId(CHAIN, MANAGER, STRATEGY);
+    w.state.watches[id].telegram = { chat: 42, linkedAt: NOW };
+    currentOwner = stranger.address;
+    await w.cycle(readsOf(snap), NOW + 60);
+    expect(w.state.watches[id].status).toBe("owner-changed");
+    expect(w.state.watches[id].telegram).toBeUndefined();
+
+    currentOwner = owner.address;
+    await w.subscribe(await sign(owner, { issuedAt: BigInt(NOW + 100) }), {}, NOW + 100);
+    await w.cycle(readsOf(snap), NOW + 100 + 30 * 86_400);
+    expect(w.state.watches[id].status).toBe("expired");
+  });
+
+  it("charges through the payment gate: 402 passes through, a settled payment buys and extends a period", async () => {
+    let paid = false;
+    const charges: string[] = [];
+    const w = new Watcher({
+      file: join(dir, "paid.json"),
+      clientFor: () => client,
+      strategies: new StrategyCache(async () => strategy),
+      send: async () => true,
+      readManager: async () => ({ snap }),
+      log: () => undefined,
+      priceUsdc: 2,
+      payment: {
+        terms: { scheme: "x402", network: "eip155:8453", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: owner.address },
+        charge: async (_h, resource): Promise<PaymentResult> => {
+          charges.push(resource);
+          return paid
+            ? { ok: true, amount: "2000000", ref: "0xtx", network: "eip155:8453", headers: { "PAYMENT-RESPONSE": "r" } }
+            : { ok: false, status: 402, body: { error: "payment required" }, headers: { "PAYMENT-REQUIRED": "q" } };
+        },
+      },
+    });
+    expect(w.terms()).toMatchObject({ priceUsdc: 2, payment: { network: "eip155:8453" } });
+    const unpaid = await w.subscribe(await sign(), {}, NOW);
+    expect(unpaid).toMatchObject({ status: 402, headers: { "PAYMENT-REQUIRED": "q" } });
+    expect(w.state.watches).toEqual({});
+
+    paid = true;
+    const r = await w.subscribe(await sign(owner, { issuedAt: BigInt(NOW + 1) }), {}, NOW + 1);
+    expect(r).toMatchObject({ status: 201, headers: { "PAYMENT-RESPONSE": "r" } });
+    expect(charges.at(-1)).toBe(`${watchId(CHAIN, MANAGER, STRATEGY)}@30d`);
+    // An update without `extend` is free and keeps the period; `extend` buys the next one on top.
+    const upd = await w.subscribe(await sign(owner, { issuedAt: BigInt(NOW + 2) }), {}, NOW + 2);
+    expect((upd.body as { watch: { until: number } }).watch.until).toBe(NOW + 1 + 30 * 86_400);
+    expect(charges).toHaveLength(2);
+    const ext = await w.subscribe({ ...(await sign(owner, { issuedAt: BigInt(NOW + 3) })), extend: true }, {}, NOW + 3);
+    expect((ext.body as { watch: { until: number } }).watch.until).toBe(NOW + 1 + 60 * 86_400);
+    expect(w.state.watches[watchId(CHAIN, MANAGER, STRATEGY)].payments).toHaveLength(2);
+  });
+
+  it("cancels on the owner's Unwatch signature", async () => {
+    const w = make();
+    await w.subscribe(await sign(), {}, NOW);
+    const message = { manager: MANAGER, strategy: STRATEGY, issuedAt: BigInt(NOW + 5) };
+    const signature = await owner.signTypedData({ domain: watchDomain(CHAIN), types: UNWATCH_TYPES, primaryType: "Unwatch", message });
+    const r = await w.cancel({ chainId: CHAIN, message: { ...message, issuedAt: String(NOW + 5) }, signature }, NOW + 5);
+    expect(r.status).toBe(200);
+    expect(((await w.list(CHAIN, MANAGER, NOW + 6)).body as { watches: unknown[] }).watches).toEqual([]);
+  });
+});

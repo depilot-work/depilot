@@ -1,0 +1,97 @@
+import type { Address, Hex } from "viem";
+import { x402Client, x402HTTPClient } from "@x402/core/client";
+import { ExactEvmScheme } from "@x402/evm/exact/client";
+import type { WatchMode, WatchTerms, WatchView } from "@/lib/watch";
+
+// The app's side of the Watcher's API (task_232). Same origin in production — Traefik sends /v2/watch to
+// the lp-monitor process; `NEXT_PUBLIC_WATCH_ORIGIN` points a dev build at a running one.
+
+const ORIGIN = process.env.NEXT_PUBLIC_WATCH_ORIGIN ?? "";
+
+export class WatchApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function json<T>(res: Response): Promise<T> {
+  const body = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new WatchApiError(body.error ?? `HTTP ${res.status}`, res.status);
+  return body;
+}
+
+export async function fetchWatchTerms(): Promise<WatchTerms> {
+  return json(await fetch(`${ORIGIN}/v2/watch/terms`, { cache: "no-store" }));
+}
+
+export async function fetchWatches(chainId: number, manager: Address): Promise<WatchView[]> {
+  return (await json<{ watches: WatchView[] }>(await fetch(`${ORIGIN}/v2/watch/${chainId}/${manager}`, { cache: "no-store" }))).watches;
+}
+
+export type SignedWatch = {
+  chainId: number;
+  message: { manager: Address; strategy: string; positions: Hex[]; mode: WatchMode; issuedAt: string };
+  signature: Hex;
+  extend?: boolean;
+};
+
+export type Subscribed = { watch: WatchView; telegram: string | null };
+
+/** The 402 the server answered with, kept so the payment can be made against exactly it. */
+export type PaymentDue = { required: unknown; header: string | null };
+
+/**
+ * POST the signed watch. A 402 comes back as `{ due }` — the caller pays (one more signature) and calls
+ * again with the payment header; anything else non-2xx throws.
+ */
+export async function postWatch(body: SignedWatch, paymentHeaders: Record<string, string> = {}): Promise<{ ok: Subscribed } | { due: PaymentDue }> {
+  const res = await fetch(`${ORIGIN}/v2/watch`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ...paymentHeaders },
+    body: JSON.stringify(body),
+  });
+  if (res.status === 402) return { due: { required: await res.json().catch(() => ({})), header: res.headers.get("PAYMENT-REQUIRED") } };
+  return { ok: await json<Subscribed>(res) };
+}
+
+export async function postUnwatch(body: { chainId: number; message: { manager: Address; strategy: string; issuedAt: string }; signature: Hex }) {
+  return json<{ watch: WatchView }>(
+    await fetch(`${ORIGIN}/v2/watch/cancel`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+  );
+}
+
+export type PaySigner = {
+  address: Address;
+  signTypedData(m: { domain: Record<string, unknown>; types: Record<string, unknown>; primaryType: string; message: Record<string, unknown> }): Promise<Hex>;
+};
+
+/** Networks the Watcher takes payment on (CDP facilitator: Base, Arbitrum; Base Sepolia for staging). */
+export const PAY_NETWORKS = ["eip155:8453", "eip155:42161", "eip155:84532"] as const;
+
+/**
+ * The payment headers for a 402: an EIP-3009 USDC authorization signed by the wallet — no gas. The
+ * wallet must be on the payment network (`chainId`), whose requirement is picked; the amount is the
+ * server's, shown to the person before they sign, so the client's own spend cap is off.
+ */
+export async function payHeaders(due: PaymentDue, signer: PaySigner, chainId: number): Promise<Record<string, string>> {
+  const network = `eip155:${chainId}`;
+  const client = x402Client.fromConfig({
+    schemes: PAY_NETWORKS.map((n) => ({ network: n, client: new ExactEvmScheme(signer) })),
+    spendControls: false,
+    paymentRequirementsSelector: (_v, reqs) => reqs.find((r) => r.network === network) ?? reqs[0],
+  });
+  const http = new x402HTTPClient(client);
+  const required = http.getPaymentRequiredResponse((name) => (name.toLowerCase() === "payment-required" ? due.header : null), due.required);
+  return http.encodePaymentSignatureHeader(await client.createPaymentPayload(required));
+}
+
+/** What the 402 asks for, for the button: amount in USDC and the networks it can be paid on. */
+export function dueSummary(due: PaymentDue): { usdc: number; chainIds: number[] } | null {
+  const accepts = (due.required as { accepts?: { network?: string; amount?: string }[] }).accepts ?? [];
+  if (!accepts.length) return null;
+  const chainIds = accepts.map((a) => Number(String(a.network).split(":")[1])).filter((n) => Number.isFinite(n));
+  return { usdc: Number(accepts[0].amount ?? 0) / 1e6, chainIds };
+}
