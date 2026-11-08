@@ -415,6 +415,21 @@ describe("Watcher", () => {
     expect(((await w.list(CHAIN, MANAGER, NOW + 10)).body as ManagerWatchView).bindings).toEqual([]);
   });
 
+  it("indexes owners from the monitor's reads, and keeps the last owner of a manager it failed to read", async () => {
+    const w = make();
+    expect(w.ownedBy(owner.address).status).toBe(503);
+    await w.cycle(readsOf({ ...snapOf([pos()]), owner: owner.address }), NOW);
+    expect(w.ownedBy(owner.address.toUpperCase().replace("0X", "0x"), NOW + 30).body).toEqual({
+      source: "monitor",
+      managers: [{ chainId: CHAIN, manager: MANAGER, product: "volatile" }],
+      indexedAt: NOW,
+      ageSec: 30,
+    });
+    await w.cycle(new Map([[CHAIN, { snaps: [], tokens, failed: [{ manager: MANAGER, error: "x" }], sequencerDown: [] }]]), NOW + 300);
+    expect((w.ownedBy(owner.address).body as { managers: unknown[] }).managers).toHaveLength(1);
+    expect((w.ownedBy(stranger.address).body as { managers: unknown[] }).managers).toEqual([]);
+  });
+
   it("cancels on the owner's Unwatch signature", async () => {
     const w = make();
     await w.subscribe(await sign(), {}, NOW);

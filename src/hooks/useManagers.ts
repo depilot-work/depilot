@@ -6,13 +6,17 @@ import type { Address } from "viem";
 import { deploymentAddresses, factoryFromBlock, knownImpls } from "@/lib/contracts";
 import { fetchManagers, filterByCurrentOwner } from "@/lib/data/managers";
 import type { Product } from "@/lib/product";
+import { fetchOwnedFromMonitor } from "@/lib/watchApi";
 
 // Lists the managers the connected account owns.
 //
-// Two sources, in order:
+// Three sources, in order:
 //   1. the Envelop oracle via /api/managers — one request, and it answers for EVERY indexed chain,
 //      so the list is not limited to the chain the wallet happens to be on;
-//   2. failing that, the factory log scan on the connected chain only — every EnvelopV2Deployment
+//   2. the production monitor's owner index (task_235) — every chain too, at most one monitor cycle
+//      (~5 min) old. Asked in parallel; used when the oracle has not answered within ORACLE_PATIENCE_MS
+//      or failed. The oracle hanging (2026-11-08: 500 after 30 s) made every visit fall through to 3;
+//   3. failing both, the factory log scan on the connected chain only — every EnvelopV2Deployment
 //      since the factory's deploy block, because the event carries no owner topic. That is 279
 //      `eth_getLogs` on Arbitrum and grows ~35/day, so it is the fallback, not the plan.
 //
@@ -20,7 +24,10 @@ import type { Product } from "@/lib/product";
 // cost it exists to survive. So `source: "logs"` also means "this list only covers the current
 // chain", which the UI says out loud rather than implying the wallet owns nothing elsewhere.
 
-export type ManagerSource = "oracle" | "logs";
+export type ManagerSource = "oracle" | "monitor" | "logs";
+
+/** How long the list waits for the oracle before it takes the monitor's index instead. */
+const ORACLE_PATIENCE_MS = 2_500;
 export type OwnedManager = { chainId: number; manager: Address; product?: Product };
 export type ManagersResult = { managers: OwnedManager[]; source: ManagerSource };
 
@@ -42,6 +49,25 @@ async function fromOracle(owner: Address): Promise<OwnedManager[] | null> {
   }
 }
 
+/**
+ * The oracle's list if it answers within `patienceMs`; otherwise the monitor's; otherwise the oracle's
+ * late answer. null when neither can say — the caller falls back to the log scan.
+ */
+export async function oracleOrMonitor(
+  oracle: Promise<OwnedManager[] | null>,
+  monitor: Promise<OwnedManager[] | null>,
+  patienceMs = ORACLE_PATIENCE_MS,
+): Promise<ManagersResult | null> {
+  let timer: number | undefined;
+  const quick = await Promise.race([oracle, new Promise<undefined>((r) => (timer = window.setTimeout(r, patienceMs)))]);
+  window.clearTimeout(timer);
+  if (quick) return { managers: quick, source: "oracle" };
+  const viaMonitor = await monitor;
+  if (viaMonitor) return { managers: viaMonitor, source: "monitor" };
+  const late = quick === null ? null : await oracle;
+  return late ? { managers: late, source: "oracle" } : null;
+}
+
 export function useManagers() {
   const { address } = useAccount();
   const chainId = useChainId();
@@ -53,8 +79,8 @@ export function useManagers() {
     queryKey: ["managers", chainId, address, factory],
     enabled: !!client && !!address,
     queryFn: async () => {
-      const viaOracle = await fromOracle(address!);
-      if (viaOracle) return { managers: viaOracle, source: "oracle" };
+      const listed = await oracleOrMonitor(fromOracle(address!), fetchOwnedFromMonitor(address!));
+      if (listed) return listed;
 
       if (!factory) return { managers: [], source: "logs" };
       // Every implementation the factory has ever deployed on this chain, not only the current pair:

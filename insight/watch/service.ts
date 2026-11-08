@@ -380,6 +380,35 @@ export class Watcher {
     };
   }
 
+  // ─────────────────────────── owner index ───────────────────────────
+
+  /**
+   * Who owns which production manager, as of the monitor's last read of it (task_235). The app's manager
+   * list comes from the Envelop oracle; when that does not answer, this is the fallback — without it
+   * every browser scans the factory logs through the site's RPC, hundreds of `eth_getLogs` a visit.
+   * A manager whose read failed this cycle keeps its last known owner.
+   */
+  private owned = new Map<string, { chainId: number; manager: Address; owner: string; product?: "stable" | "volatile"; at: number }>();
+  private indexedAt = 0;
+
+  private indexOwners(reads: ReadonlyMap<number, ChainRead>, now: number) {
+    for (const [chainId, r] of reads) {
+      for (const snap of r.snaps) {
+        if (!snap.owner) continue;
+        this.owned.set(`${chainId}:${snap.manager.toLowerCase()}`, { chainId, manager: snap.manager, owner: snap.owner.toLowerCase(), product: snap.product, at: now });
+      }
+    }
+    if (reads.size) this.indexedAt = now;
+  }
+
+  /** `GET /v2/watch/owned/<owner>`: the managers the monitor last saw this wallet own, on every chain it reads. */
+  ownedBy(owner: string, now = Math.floor(Date.now() / 1000)): ApiResult {
+    if (!this.indexedAt) return { status: 503, body: { error: "The index is not built yet: the monitor's first read is still running" } };
+    const o = owner.toLowerCase();
+    const managers = [...this.owned.values()].filter((x) => x.owner === o).map(({ chainId, manager, product }) => ({ chainId, manager, ...(product ? { product } : {}) }));
+    return { status: 200, body: { source: "monitor", managers, indexedAt: this.indexedAt, ageSec: now - this.indexedAt } };
+  }
+
   // ─────────────────────────── cycle ───────────────────────────
 
   /**
@@ -388,6 +417,7 @@ export class Watcher {
    * watched manager it did not read (failed, or on a chain it skipped) keeps its alerts as they were.
    */
   async cycle(reads: ReadonlyMap<number, ChainRead>, now = Math.floor(Date.now() / 1000)): Promise<void> {
+    this.indexOwners(reads, now);
     const conditions: Condition[] = [];
     const observed = new Set<string>();
     const snaps = new Map<string, ManagerSnap>();

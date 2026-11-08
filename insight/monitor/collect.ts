@@ -197,6 +197,7 @@ export async function readChain(
       chainId,
       chainName,
       manager: r.manager,
+      owner: r.cfg.owner,
       product: productFromOracleType(r.cfg.oracleType),
       oracleWired: wired,
       positions: r.positions.map((p) => ({

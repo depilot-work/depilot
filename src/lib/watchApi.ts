@@ -77,6 +77,22 @@ export async function postBind(body: { chainId: number; message: { manager: Addr
   );
 }
 
+/**
+ * The managers the Watcher's monitor last saw this wallet own, on every chain it reads (task_235) — the
+ * app's fallback when the Envelop oracle does not answer. null when it cannot say (no service, index not
+ * built yet), so the caller moves on.
+ */
+export async function fetchOwnedFromMonitor(owner: Address): Promise<{ chainId: number; manager: Address; product?: "stable" | "volatile" }[] | null> {
+  try {
+    const res = await fetch(`${ORIGIN}/v2/watch/owned/${owner}`, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) return null;
+    const j = (await res.json()) as { source?: string; managers?: { chainId: number; manager: Address; product?: "stable" | "volatile" }[] };
+    return j.source === "monitor" && Array.isArray(j.managers) ? j.managers : null;
+  } catch {
+    return null;
+  }
+}
+
 export type PaySigner = {
   address: Address;
   signTypedData(m: { domain: Record<string, unknown>; types: Record<string, unknown>; primaryType: string; message: Record<string, unknown> }): Promise<Hex>;

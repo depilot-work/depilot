@@ -6,6 +6,7 @@ import type { ApiResult, Watcher } from "./service.js";
  *
  *   GET  /v2/watch/terms                 price, period, payment, bot
  *   GET  /v2/watch/strategy?id=<id>     whether the Watcher can follow that strategy, and how (asked before signing)
+ *   GET  /v2/watch/owned/<owner>         managers the monitor last saw this wallet own (fallback for the app's list, task_235)
  *   GET  /v2/watch/<chainId>/<manager>   the manager's watches and their advice (public: positions are)
  *   POST /v2/watch                       {chainId, message: Watch, signature, extend?} — start/update (402 when payment is due)
  *   POST /v2/watch/cancel                {chainId, message: Unwatch, signature}
@@ -60,6 +61,7 @@ export async function handleWatch(req: IncomingMessage, res: ServerResponse, w: 
   };
   try {
     if (req.method === "GET" && parts.length === 3 && parts[2] === "terms") return done({ status: 200, body: w.terms() });
+    if (req.method === "GET" && parts.length === 4 && parts[2] === "owned" && /^0x[0-9a-fA-F]{40}$/.test(parts[3])) return done(w.ownedBy(parts[3]));
     if (req.method === "GET" && parts.length === 3 && parts[2] === "strategy") return done(await w.strategyInfo(url.searchParams.get("id") ?? ""));
     if (req.method === "GET" && parts.length === 4 && /^\d+$/.test(parts[2]) && /^0x[0-9a-fA-F]{40}$/.test(parts[3])) {
       return done(await w.list(Number(parts[2]), parts[3]));

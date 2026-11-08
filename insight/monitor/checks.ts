@@ -68,6 +68,8 @@ export type ManagerSnap = {
   chainId: number;
   chainName: string;
   manager: Address;
+  /** The manager's owner as the lens reports it (`managerConfig.owner`) — feeds the owner index (task_235). */
+  owner?: Address;
   product?: "stable" | "volatile";
   oracleWired: boolean;
   positions: readonly PositionSnap[];

@@ -21,13 +21,14 @@ describe("resolvePoolKeyParams memo", () => {
 
     expect(first).toBeGreaterThan(20);
     expect(second).toBeLessThan(first / 10);
-  });
+  }, 30_000);
 
   it("keys on the reported fee too: it decides which bands a miss searched", () => {
     const t = performance.now();
     resolvePoolKeyParams(miss, c0, c1, 3000);
     expect(performance.now() - t).toBeGreaterThan(20); // a different fee is a fresh sweep, not a cached miss
-  });
+    // The sweep is the point of the test and takes ~5 s under coverage on a loaded box: not a hang.
+  }, 30_000);
 
   it("yields to the event loop: a timer due now runs before the next row is hashed", async () => {
     let fired = false;
