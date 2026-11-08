@@ -1,6 +1,6 @@
 import type { Hex } from "viem";
 import { SITE_URL } from "@config/app";
-import { intentPath, type WatchAdvice } from "@/lib/watch";
+import { advicePath, type WatchAdvice, type WatchStrategyAction } from "@/lib/watch";
 import type { Condition } from "../monitor/checks.js";
 import { positionUsd, rangeDepth, rangeVerdict, short, tokenLabel, type ManagerSnap, type TokenInfo } from "../monitor/checks.js";
 import { chunk, html, type Entry, type Open, type Step } from "../monitor/alerts.js";
@@ -14,6 +14,10 @@ import type { WatchStrategy } from "./strategies.js";
  * recenter. The condition rides the monitor's alert machine (`step` in alerts.ts) — dwell, one message
  * when it crosses, a reminder while it lasts, one when it goes away — with the strategy's wait as the
  * dwell instead of the monitor's half hour.
+ *
+ * A `notify` strategy (static: it never moves the range) says the same thing as its own notice — out of
+ * range for its wait, earning nothing until the price is back — with a link to the manager and nothing to
+ * sign.
  *
  * In `agent` mode the owner's own agent is meant to act at that point, so the Watcher waits a grace
  * period longer and then says the agent did not.
@@ -54,19 +58,21 @@ export function watchConditions(
     const usd = positionUsd(tokens, p);
     const key = watchKey(w.id, p.salt, p.tickLower, p.tickUpper);
     const r = rangeVerdict(p);
-    const link = `${SITE_URL}${intentPath(w.chainId, w.manager, "recenter", p.salt)}`;
+    const link = `${SITE_URL}${advicePath(w.chainId, w.manager, s.action, p.salt)}`;
     if (!r.inRange) {
       const where = `price ${fmtPct(r.bps)} ${r.side === "below" ? "below the lower" : "above the upper"} edge`;
       const text =
-        w.mode === "agent"
-          ? `${pair} (${short(w.manager)}) — out of range, ${where}. The strategy recenters after ${hours(s.dwellSec)}; your agent has not. Recenter now`
-          : `${pair} (${short(w.manager)}) — out of range, ${where}. The strategy says recenter. Recenter now`;
+        s.action === "notify"
+          ? `${pair} (${short(w.manager)}) — out of range, ${where}. It earns no fees until the price is back. The strategy keeps its range: nothing to sign, the choice is yours. Open the manager`
+          : w.mode === "agent"
+            ? `${pair} (${short(w.manager)}) — out of range, ${where}. The strategy recenters after ${hours(s.dwellSec)}; your agent has not. Recenter now`
+            : `${pair} (${short(w.manager)}) — out of range, ${where}. The strategy says recenter. Recenter now`;
       out.push({
         key,
         kind: "range",
         dwellSec: wait,
         text: `${text}${usd === undefined ? "" : ` · $${usd < 100 ? usd.toFixed(2) : Math.round(usd).toLocaleString("en-US")}`}`,
-        links: { "Recenter now": link },
+        links: s.action === "notify" ? { "Open the manager": link } : { "Recenter now": link },
       });
     } else if (s.hysteresisFrac > 0 && rangeDepth(p) < s.hysteresisFrac) {
       out.push({ key, kind: "range", dwellSec: wait, text: `${pair} — at the edge`, sustain: true });
@@ -75,8 +81,9 @@ export function watchConditions(
   return out;
 }
 
-/** The strategy's wait, plus the agent grace in `agent` mode. */
-export const waitOf = (w: Pick<Watch, "mode">, s: Pick<WatchStrategy, "dwellSec">, agentGraceSec: number) => s.dwellSec + (w.mode === "agent" ? agentGraceSec : 0);
+/** The strategy's wait, plus the agent grace in `agent` mode (a `notify` strategy has nothing for an agent to do). */
+export const waitOf = (w: Pick<Watch, "mode">, s: Pick<WatchStrategy, "dwellSec" | "action">, agentGraceSec: number) =>
+  s.dwellSec + (w.mode === "agent" && s.action === "recenter" ? agentGraceSec : 0);
 
 /** How a watch's condition ended, read off the snapshot that no longer has it. */
 export function resolution(key: string, snap: ManagerSnap | undefined): string {
@@ -89,27 +96,27 @@ export function resolution(key: string, snap: ManagerSnap | undefined): string {
 }
 
 /** The advice `GET /v2/watch/...` serves for one watch: everything currently open, due or still waiting. */
-export function adviceOf(w: Watch, open: Open, now: number, waitSec: number): WatchAdvice[] {
+export function adviceOf(w: Watch, open: Open, now: number, waitSec: number, action: WatchStrategyAction = "recenter"): WatchAdvice[] {
   const out: WatchAdvice[] = [];
   for (const [key, e] of Object.entries(open)) {
     const k = parseWatchKey(key);
     if (!k || k.watchId !== w.id) continue;
-    out.push(adviceEntry(w, k.salt as Hex, e, now, waitSec));
+    out.push(adviceEntry(w, k.salt as Hex, e, now, waitSec, action));
   }
   return out.sort((a, b) => (a.state === b.state ? b.outForSec - a.outForSec : a.state === "due" ? -1 : 1));
 }
 
-function adviceEntry(w: Watch, salt: Hex, e: Entry, now: number, waitSec: number): WatchAdvice {
+function adviceEntry(w: Watch, salt: Hex, e: Entry, now: number, waitSec: number, action: WatchStrategyAction): WatchAdvice {
   const label = e.text.split(" — ")[0] ?? "";
   return {
     salt,
     poolLabel: label.replace(/\s*\(0x[0-9a-fA-F…]+\)$/, ""),
-    action: "recenter",
+    action,
     state: e.notifiedAt !== undefined ? "due" : "waiting",
     outForSec: now - e.firstSeen,
     waitSec,
     text: e.text,
-    path: intentPath(w.chainId, w.manager, "recenter", salt),
+    path: advicePath(w.chainId, w.manager, action, salt),
   };
 }
 
