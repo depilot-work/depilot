@@ -53,14 +53,31 @@ export function intentPath(chainId: number, manager: string, action: WatchAction
 
 export type WatchAction = "recenter";
 
+/**
+ * What a strategy does when a position leaves its range, as far as the Watcher follows it:
+ * - `recenter` — after its wait it recenters; the Watcher says "recenter now" (or that the agent did not);
+ * - `notify` — it never moves the range (a static strategy); the Watcher only tells the owner the position
+ *   is out of range and earning nothing, and there is no action to sign.
+ */
+export type WatchStrategyAction = "recenter" | "notify";
+
+/** Where advice sends the owner: the action already open, or just the manager page when there is none. */
+export function advicePath(chainId: number, manager: string, action: WatchStrategyAction, salt: string): string {
+  return action === "recenter" ? intentPath(chainId, manager, "recenter", salt) : `/manager/${chainId}/${manager}`;
+}
+
+/** `GET /v2/watch/strategy?id=…`: whether the Watcher can follow a strategy, and how — asked before anyone signs. */
+export type WatchStrategyInfo = { ok: true; id: string; title: string; action: WatchStrategyAction; waitSec: number } | { ok: false; id: string; reason: string };
+
 /** One thing the Watcher says about a position right now. */
 export type WatchAdvice = {
   salt: Hex;
   poolLabel: string;
-  action: WatchAction;
+  action: WatchStrategyAction;
   /**
    * `due` — the strategy's wait has passed: act now. `waiting` — out of range, still inside the wait.
-   * In `agent` mode `due` means the agent missed it.
+   * In `agent` mode `due` means the agent missed it. For a `notify` strategy `due` means "out of range
+   * long enough to tell you", nothing to sign.
    */
   state: "due" | "waiting";
   /** Seconds the position has been out of range, as far as the Watcher has seen it. */
@@ -76,7 +93,7 @@ export type WatchView = {
   id: string;
   chainId: number;
   manager: Address;
-  strategy: { id: string; title: string; version: string; slug: string };
+  strategy: { id: string; title: string; version: string; slug: string; action: WatchStrategyAction };
   positions: Hex[];
   mode: WatchMode;
   status: "active" | "expired" | "cancelled" | "owner-changed";

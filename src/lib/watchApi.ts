@@ -1,7 +1,7 @@
 import type { Address, Hex } from "viem";
 import { x402Client, x402HTTPClient } from "@x402/core/client";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
-import type { WatchMode, WatchTerms, WatchView } from "@/lib/watch";
+import type { WatchMode, WatchStrategyInfo, WatchTerms, WatchView } from "@/lib/watch";
 
 // The app's side of the Watcher's API (task_232). Same origin in production — Traefik sends /v2/watch to
 // the lp-monitor process; `NEXT_PUBLIC_WATCH_ORIGIN` points a dev build at a running one.
@@ -25,6 +25,11 @@ async function json<T>(res: Response): Promise<T> {
 
 export async function fetchWatchTerms(): Promise<WatchTerms> {
   return json(await fetch(`${ORIGIN}/v2/watch/terms`, { cache: "no-store" }));
+}
+
+/** Whether the Watcher can follow this strategy, and whether it would call for a recenter or only tell. */
+export async function fetchWatchStrategy(id: string): Promise<WatchStrategyInfo> {
+  return json(await fetch(`${ORIGIN}/v2/watch/strategy?id=${encodeURIComponent(id)}`, { cache: "no-store" }));
 }
 
 export async function fetchWatches(chainId: number, manager: Address): Promise<WatchView[]> {

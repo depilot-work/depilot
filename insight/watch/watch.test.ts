@@ -10,9 +10,9 @@ import type { ChainRead } from "../monitor/collect.js";
 import type { ManagerSnap, PositionSnap, TokenInfo } from "../monitor/checks.js";
 import { handleUpdate } from "./bot.js";
 import { parseWatchKey, resolution, watchConditions, watchKey } from "./rules.js";
-import { Watcher, type PaymentResult, type WatchClient } from "./service.js";
+import { Watcher, type PaymentResult, type WatchClient, type WatcherDeps } from "./service.js";
 import { emptyWatchState, type Watch } from "./store.js";
-import { StrategyCache, hashStrategy, type WatchStrategy } from "./strategies.js";
+import { StrategyCache, WatchStrategyError, hashStrategy, type WatchStrategy } from "./strategies.js";
 
 const owner = privateKeyToAccount(("0x" + "ab".repeat(32)) as Hex);
 const stranger = privateKeyToAccount(("0x" + "cd".repeat(32)) as Hex);
@@ -39,6 +39,7 @@ const strategy: WatchStrategy = {
   chainId: CHAIN,
   product: "volatile",
   pools: [POOL.toLowerCase()],
+  action: "recenter",
   dwellSec: 24 * 3600,
   hysteresisFrac: 0,
 };
@@ -99,6 +100,15 @@ describe("watch rules", () => {
     expect(c.text).toMatch(/your agent has not/);
   });
 
+  it("for a static (notify) strategy says the range is left alone, links the manager, and adds no agent grace", () => {
+    const st: WatchStrategy = { ...strategy, action: "notify", dwellSec: 6 * 3600 };
+    const [c] = watchConditions(watch({ mode: "agent" }), st, snapOf([pos({ sqrtPriceX96: getSqrtRatioAtTick(150) })]), tokens, 7200);
+    expect(c.dwellSec).toBe(6 * 3600);
+    expect(c.text).toMatch(/out of range.*earns no fees.*keeps its range: nothing to sign/);
+    expect(c.text).not.toMatch(/recenter/i);
+    expect(c.links).toEqual({ "Open the manager": `https://unisafe.envelop.is/manager/${CHAIN}/${MANAGER}` });
+  });
+
   it("watches only the subscribed positions", () => {
     const out = getSqrtRatioAtTick(150);
     const cs = watchConditions(watch(), strategy, snapOf([pos({ sqrtPriceX96: out }), pos({ salt: SALT2, sqrtPriceX96: out })]), tokens, 0);
@@ -152,7 +162,7 @@ describe("Watcher", () => {
     },
     verifyTypedData: (a) => verifyTypedData(a as Parameters<typeof verifyTypedData>[0]),
   };
-  const make = () =>
+  const make = (over: Partial<WatcherDeps> = {}) =>
     new Watcher({
       file: join(dir, "watch.json"),
       clientFor: (id) => (id === CHAIN ? client : undefined),
@@ -164,6 +174,7 @@ describe("Watcher", () => {
       bot: { token: "x", username: "unisafe_watch_bot" },
       readManager: async () => ({ snap }),
       log: () => undefined,
+      ...over,
     });
   const sign = async (by = owner, over: Record<string, unknown> = {}) => {
     const message = { manager: MANAGER, strategy: STRATEGY, positions: [SALT], mode: "owner", issuedAt: BigInt(NOW), ...over };
@@ -205,6 +216,41 @@ describe("Watcher", () => {
     const r = await w.subscribe(await sign(owner, { positions: [SALT2], issuedAt: BigInt(NOW + 2) }), {}, NOW + 2);
     expect(r.status).toBe(422);
     expect((r.body as { error: string }).error).toMatch(/not in one of the strategy's pools/);
+  });
+
+  it("follows a static (notify) strategy: owner mode only, advice with nothing to sign", async () => {
+    const st: WatchStrategy = { ...strategy, action: "notify", dwellSec: 3600 };
+    const w = make({ strategies: new StrategyCache(async () => st) });
+    const agent = await w.subscribe(await sign(owner, { mode: "agent" }), {}, NOW);
+    expect(agent.status).toBe(422);
+    expect((agent.body as { error: string }).error).toMatch(/no agent to audit/);
+    expect((await w.subscribe(await sign(owner, { issuedAt: BigInt(NOW + 1) }), {}, NOW + 1)).status).toBe(201);
+    w.state.watches[watchId(CHAIN, MANAGER, STRATEGY)].telegram = { chat: 42, linkedAt: NOW };
+    snap = snapOf([pos({ sqrtPriceX96: getSqrtRatioAtTick(150) })]);
+    await w.cycle(readsOf(snap), NOW + 60);
+    await w.cycle(readsOf(snap), NOW + 3700);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toMatch(/keeps its range/);
+    expect(sent[0].text).not.toContain("?recenter=");
+    const view = ((await w.list(CHAIN, MANAGER, NOW + 3700)).body as { watches: { strategy: { action: string }; advice: { action: string; state: string; path: string }[] }[] }).watches[0];
+    expect(view.strategy.action).toBe("notify");
+    expect(view.advice[0]).toMatchObject({ action: "notify", state: "due", path: `/manager/${CHAIN}/${MANAGER}` });
+  });
+
+  it("answers whether it can follow a strategy before anyone signs, and remembers a refusal", async () => {
+    let loads = 0;
+    const cache = new StrategyCache(async (id) => {
+      loads++;
+      if (id.endsWith("hold-only")) throw new WatchStrategyError(`${id}: the strategy has no out-of-range rule the Watcher can follow`);
+      return { ...strategy, action: "notify", dwellSec: 7200 };
+    });
+    const w = make({ strategies: cache });
+    expect((await w.strategyInfo(STRATEGY)).body).toEqual({ ok: true, id: STRATEGY, title: strategy.title, action: "notify", waitSec: 7200 });
+    const no = await w.strategyInfo("think-tank/hold-only");
+    expect(no.body).toEqual({ ok: false, id: "think-tank/hold-only", reason: "the strategy has no out-of-range rule the Watcher can follow" });
+    await w.strategyInfo("think-tank/hold-only");
+    expect(loads).toBe(2);
+    expect((await w.strategyInfo("../etc/passwd")).status).toBe(400);
   });
 
   it("does not extend a beta watch for free", async () => {

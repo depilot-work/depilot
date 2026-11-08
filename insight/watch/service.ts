@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Address } from "viem";
 import { CHAIN_BY_ID } from "@config/chains";
-import { watchId, type WatchTerms, type WatchView } from "@/lib/watch";
+import { watchId, type WatchStrategyInfo, type WatchTerms, type WatchView } from "@/lib/watch";
 import { step, type Open, type Step } from "../monitor/alerts.js";
 import type { ChainRead, MonitorClient } from "../monitor/collect.js";
 import { readChain } from "../monitor/collect.js";
@@ -121,6 +121,9 @@ export class Watcher {
         throw e;
       }
       if (s.chainId !== chainId) throw new AuthError(`${s.id} is a strategy for chain ${s.chainId}`, 422);
+      if (s.action === "notify" && msg.mode === "agent") {
+        throw new AuthError(`${s.id} never moves its range, so there is no agent to audit: choose "I act myself"`, 422);
+      }
 
       const read = await (this.deps.readManager ?? readOne)(client, chainId, msg.manager);
       const snap = read.snap;
@@ -203,6 +206,16 @@ export class Watcher {
     }
   }
 
+  /** Whether the Watcher can follow a strategy — the app asks before offering it. */
+  async strategyInfo(id: string): Promise<ApiResult> {
+    if (!/^think-tank\/[a-z0-9._-]{1,160}$/.test(id)) return { status: 400, body: { error: "id: not a Think Tank strategy id" } };
+    const r = await this.strategies.check(id);
+    const body: WatchStrategyInfo = r.ok
+      ? { ok: true, id, title: r.s.title, action: r.s.action, waitSec: r.s.dwellSec }
+      : { ok: false, id, reason: r.reason.replace(`${id}: `, "") };
+    return { status: 200, body };
+  }
+
   async list(chainId: number, manager: string, now = Math.floor(Date.now() / 1000)): Promise<ApiResult> {
     const m = manager.toLowerCase();
     const ws = Object.values(this.state.watches).filter((w) => w.chainId === chainId && w.manager.toLowerCase() === m && w.status !== "cancelled");
@@ -216,14 +229,20 @@ export class Watcher {
       id: w.id,
       chainId: w.chainId,
       manager: w.manager,
-      strategy: { id: w.strategy, title: s?.title ?? w.strategy, version: s?.version ?? "", slug: s?.slug ?? w.strategy.replace(/^think-tank\//, "") },
+      strategy: {
+        id: w.strategy,
+        title: s?.title ?? w.strategy,
+        version: s?.version ?? "",
+        slug: s?.slug ?? w.strategy.replace(/^think-tank\//, ""),
+        action: s?.action ?? "recenter",
+      },
       positions: w.positions,
       mode: w.mode,
       status: w.status,
       createdAt: w.createdAt,
       until: w.until,
       telegram: !!w.telegram,
-      advice: w.status === "active" ? adviceOf(w, this.state.open, now, s ? waitOf(w, s, this.agentGraceSec) : 0) : [],
+      advice: w.status === "active" ? adviceOf(w, this.state.open, now, s ? waitOf(w, s, this.agentGraceSec) : 0, s?.action) : [],
     };
   }
 

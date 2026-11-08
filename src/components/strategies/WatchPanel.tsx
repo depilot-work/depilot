@@ -6,7 +6,7 @@ import type { Address, Hex } from "viem";
 import { useAccount, useReadContract, useSignTypedData, useSwitchChain } from "wagmi";
 import type { SupportedChainId } from "@config/chains";
 import { CHAIN_BY_ID } from "@config/chains";
-import { useWatchTerms, useWatches } from "@/hooks/useWatch";
+import { useWatchStrategy, useWatchTerms, useWatches } from "@/hooks/useWatch";
 import { UNWATCH_TYPES, WATCH_TYPES, watchDomain, type WatchMode, type WatchView } from "@/lib/watch";
 import { dueSummary, payHeaders, postUnwatch, postWatch, type PaymentDue, type SignedWatch, type Subscribed } from "@/lib/watchApi";
 
@@ -22,6 +22,7 @@ const OWNER_OF_ABI = [
 ] as const;
 
 const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
+const span = (sec: number) => (sec % 86_400 === 0 ? `${sec / 86_400} d` : sec >= 3600 ? `${Math.round(sec / 3600)} h` : `${Math.round(sec / 60)} min`);
 const chainName = (id: number) => CHAIN_BY_ID[id as SupportedChainId]?.name ?? `chain ${id}`;
 
 export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: number; manager: Address; strategyId: string; salts: string[] }) {
@@ -32,16 +33,21 @@ export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: n
   const owner = useReadContract({ address: manager, abi: OWNER_OF_ABI, functionName: "ownerOf", args: [1n], chainId: chainId as SupportedChainId });
   const terms = useWatchTerms();
   const watches = useWatches(chainId, terms.data ? manager : undefined);
+  const info = useWatchStrategy(strategyId, !!terms.data);
   const [mode, setMode] = useState<WatchMode>("owner");
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [due, setDue] = useState<{ signed: SignedWatch; due: PaymentDue } | null>(null);
   const [telegram, setTelegram] = useState<string | null>(null);
 
-  if (!terms.data || !watches.data) return null;
+  if (!terms.data || !watches.data || !info.data) return null;
   const t = terms.data;
   const isOwner = !!address && typeof owner.data === "string" && owner.data.toLowerCase() === address.toLowerCase();
   const active = watches.data.find((w) => w.strategy.id === strategyId && w.status === "active");
+  // A strategy the Watcher cannot follow is not offered (task_233); an existing watch still shows, to be turned off.
+  if (!info.data.ok && !active) return null;
+  const notifyOnly = (active?.strategy.action ?? (info.data.ok ? info.data.action : "recenter")) === "notify";
+  const wait = info.data.ok ? span(info.data.waitSec) : null;
 
   const onChain = async (id: number) => {
     if (walletChain !== id) await switchChainAsync({ chainId: id as SupportedChainId });
@@ -119,9 +125,11 @@ export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: n
       {active ? (
         <>
           <p className="mt-1">
-            {active.mode === "agent"
-              ? "Your agent acts. The Watcher checks it against the strategy and tells you when the agent misses a recenter."
-              : "The Watcher checks these positions against the strategy and tells you when it calls for a recenter. You sign it here, with your own wallet."}{" "}
+            {notifyOnly
+              ? "The Watcher tells you when a position has been out of range long enough to matter. This strategy keeps its range, so there is nothing to sign: leave it, or move it yourself."
+              : active.mode === "agent"
+                ? "Your agent acts. The Watcher checks it against the strategy and tells you when the agent misses a recenter."
+                : "The Watcher checks these positions against the strategy and tells you when it calls for a recenter. You sign it here, with your own wallet."}{" "}
             {active.positions.length === 1 ? "One position" : `${active.positions.length} positions`} watched.
           </p>
           {isOwner && (
@@ -152,36 +160,40 @@ export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: n
       ) : (
         <>
           <p className="mt-1">
-            We watch the positions you placed by this strategy and tell you, in Telegram and here, when the strategy calls for a recenter.
-            You sign it yourself — the Watcher holds no key and can move nothing. {price}.
+            {notifyOnly
+              ? `We watch the positions you placed by this strategy and tell you, in Telegram and here, when one has been out of range${wait ? ` for ${wait}` : ""} — it earns no fees then. This strategy keeps its range, so there is nothing to sign; the choice is yours.`
+              : "We watch the positions you placed by this strategy and tell you, in Telegram and here, when the strategy calls for a recenter. You sign it yourself."}{" "}
+            The Watcher holds no key and can move nothing. {price}.
           </p>
           {isOwner && salts.length === 0 && <p className="mt-1 text-tx3">Place liquidity by the strategy first: the Watcher follows the positions it creates.</p>}
           {isOwner && salts.length > 0 && !due && (
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
-              <div role="radiogroup" aria-label="Who acts" className="flex overflow-hidden rounded-[9px] border border-line2 text-[11.5px]">
-                {(
-                  [
-                    ["owner", "I act myself"],
-                    ["agent", "My agent acts"],
-                  ] as const
-                ).map(([m, label]) => (
-                  <button
-                    key={m}
-                    role="radio"
-                    aria-checked={mode === m}
-                    onClick={() => setMode(m)}
-                    className={`px-2.5 py-1 ${mode === m ? "bg-accent-soft font-semibold text-accent" : "text-tx2 hover:text-tx"}`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <button onClick={() => sign({ mode })} disabled={!!busy} className="btn-accent px-3 py-1.5 text-[12px]">
+              {!notifyOnly && (
+                <div role="radiogroup" aria-label="Who acts" className="flex overflow-hidden rounded-[9px] border border-line2 text-[11.5px]">
+                  {(
+                    [
+                      ["owner", "I act myself"],
+                      ["agent", "My agent acts"],
+                    ] as const
+                  ).map(([m, label]) => (
+                    <button
+                      key={m}
+                      role="radio"
+                      aria-checked={mode === m}
+                      onClick={() => setMode(m)}
+                      className={`px-2.5 py-1 ${mode === m ? "bg-accent-soft font-semibold text-accent" : "text-tx2 hover:text-tx"}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <button onClick={() => sign({ mode: notifyOnly ? "owner" : mode })} disabled={!!busy} className="btn-accent px-3 py-1.5 text-[12px]">
                 {busy === "sign" ? "Sign in your wallet…" : "Turn on the Watcher"}
               </button>
             </div>
           )}
-          {mode === "agent" && !due && isOwner && salts.length > 0 && (
+          {mode === "agent" && !notifyOnly && !due && isOwner && salts.length > 0 && (
             <p className="mt-1 text-tx3">With an agent the Watcher stays quiet while the agent does its job, and speaks up {Math.round(t.agentGraceSec / 3600)} h after the strategy&apos;s wait if it did not.</p>
           )}
         </>

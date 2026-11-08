@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { WatchStrategyAction } from "@/lib/watch";
 import { THINK_TANK_SHELF_URL_DEFAULT } from "@config/thinkTank";
 import { parseFeed } from "@/lib/data/thinkTank";
 import { offerBlocker, parseManagerTemplate, strategySlug } from "@/lib/strategyTemplate";
@@ -10,9 +11,10 @@ import { offerBlocker, parseManagerTemplate, strategySlug } from "@/lib/strategy
  * sha256, and the manager template for the strategy's pools.
  *
  * Only the `out_of_range` signal is read — the one rule every strategy the factory ships has, and the one
- * whose verdict needs nothing but the position's range and the pool's price. A strategy without it (or
- * without `recenter` among its actions) is watched for nothing, so it is refused at subscribe time
- * rather than accepted and kept silent.
+ * whose verdict needs nothing but the position's range and the pool's price. What the strategy does about
+ * it is its `actions`: with `recenter` the Watcher calls for a recenter; with only `notify` (a static
+ * strategy, task_233) it tells the owner the position is out of range — the strategy's own notice. A
+ * strategy with neither is watched for nothing, so it is refused before anyone signs or pays.
  */
 export type WatchStrategy = {
   id: string;
@@ -24,7 +26,9 @@ export type WatchStrategy = {
   product: "stable" | "volatile";
   /** Pool ids (lowercase) of the strategy's manager template. */
   pools: string[];
-  /** Out of range this long ⇒ the strategy recenters. */
+  /** What the strategy does once a position has been out of range for `dwellSec`. */
+  action: WatchStrategyAction;
+  /** Out of range this long ⇒ the strategy acts (recenters, or notifies). */
   dwellSec: number;
   /** Back inside by this share of the width before "out of range" is over (0 ⇒ the first tick inside). */
   hysteresisFrac: number;
@@ -85,7 +89,8 @@ export async function loadWatchStrategy(id: string, opts: { fetchFn?: Fetch; she
   if (doc.id !== id) throw new WatchStrategyError(`${id}: strategy.json says it is ${String(doc.id)}`);
   const actions = Array.isArray(doc.actions) ? doc.actions : [];
   const dwellMin = param(doc, "dwellMin");
-  if (dwellMin === undefined || !actions.includes("recenter")) {
+  const action: WatchStrategyAction | undefined = actions.includes("recenter") ? "recenter" : actions.includes("notify") ? "notify" : undefined;
+  if (dwellMin === undefined || !action) {
     throw new WatchStrategyError(`${id}: the strategy has no out-of-range rule the Watcher can follow`);
   }
 
@@ -101,6 +106,7 @@ export async function loadWatchStrategy(id: string, opts: { fetchFn?: Fetch; she
     chainId: t.chainId,
     product: t.product,
     pools: t.pools.map((p) => p.poolId.toLowerCase()),
+    action,
     dwellSec: Math.round(dwellMin * 60),
     hysteresisFrac: Math.max(0, Math.min(0.5, param(doc, "hysteresisFrac") ?? 0)),
   };
@@ -135,10 +141,32 @@ export class StrategyCache {
     }
   }
 
+  /**
+   * For the app, before anyone signs: can the Watcher follow this strategy? Answers from the cache when it
+   * has a copy; a refusal is remembered for `failTtlMs` so a page view does not refetch the factory.
+   */
+  async check(id: string, now = Date.now()): Promise<{ ok: true; s: WatchStrategy } | { ok: false; reason: string }> {
+    const e = this.entries.get(id);
+    if (e && now - e.at < this.ttlMs) return { ok: true, s: e.s };
+    const f = this.failures.get(id);
+    if (f && now - f.at < this.failTtlMs) return { ok: false, reason: f.reason };
+    try {
+      return { ok: true, s: await this.fresh(id, now) };
+    } catch (err) {
+      if (e) return { ok: true, s: e.s };
+      const reason = err instanceof WatchStrategyError ? err.message : "The strategy could not be loaded";
+      this.failures.set(id, { reason, at: now });
+      return { ok: false, reason };
+    }
+  }
+  private failures = new Map<string, { reason: string; at: number }>();
+  private failTtlMs = 600_000;
+
   /** Subscribe time: a fresh load, errors surfaced to the caller. */
   async fresh(id: string, now = Date.now()): Promise<WatchStrategy> {
     const s = await this.load(id);
     this.entries.set(id, { s, at: now });
+    this.failures.delete(id);
     return s;
   }
 }

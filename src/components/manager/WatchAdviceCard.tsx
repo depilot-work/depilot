@@ -46,14 +46,18 @@ export function WatchAdviceCard({
                 <span className="text-tx2">
                   {" "}
                   — out of range for {span(a.outForSec)}.{" "}
-                  {a.state === "due"
-                    ? a.mode === "agent"
-                      ? "The strategy says recenter, and your agent has not."
-                      : "The strategy says recenter."
-                    : `The strategy waits ${span(a.waitSec)} before it recenters.`}
+                  {a.action === "notify"
+                    ? a.state === "due"
+                      ? "It earns no fees until the price is back. The strategy keeps its range — the choice is yours."
+                      : `The strategy lets it be for ${span(a.waitSec)} before it tells you.`
+                    : a.state === "due"
+                      ? a.mode === "agent"
+                        ? "The strategy says recenter, and your agent has not."
+                        : "The strategy says recenter."
+                      : `The strategy waits ${span(a.waitSec)} before it recenters.`}
                 </span>
               </div>
-              {a.state === "due" && isOwner && p && (
+              {a.action === "recenter" && a.state === "due" && isOwner && p && (
                 <button onClick={() => onRecenter(p)} className="btn-accent shrink-0 px-3 py-1.5 text-[12px]">
                   Recenter
                 </button>
