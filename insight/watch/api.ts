@@ -9,6 +9,10 @@ import type { ApiResult, Watcher } from "./service.js";
  *   GET  /v2/watch/<chainId>/<manager>   the manager's watches and their advice (public: positions are)
  *   POST /v2/watch                       {chainId, message: Watch, signature, extend?} — start/update (402 when payment is due)
  *   POST /v2/watch/cancel                {chainId, message: Unwatch, signature}
+ *   POST /v2/watch/bind                  {chainId, message: Bind, signature} — share (or, with no positions, forget) a strategy binding
+ *
+ * The manager GET also carries `bindings`: the current owner's signed bindings and active watches, so
+ * every browser shows which positions follow which strategy (task_234).
  *
  * Same origin as the app in production, so no CORS; `WATCH_CORS_ORIGIN` allows a dev origin.
  */
@@ -62,6 +66,7 @@ export async function handleWatch(req: IncomingMessage, res: ServerResponse, w: 
     }
     if (req.method === "POST" && parts.length === 2) return done(await w.subscribe(await readJson(req), req.headers));
     if (req.method === "POST" && parts.length === 3 && parts[2] === "cancel") return done(await w.cancel(await readJson(req)));
+    if (req.method === "POST" && parts.length === 3 && parts[2] === "bind") return done(await w.bind(await readJson(req)));
   } catch {
     return done({ status: 400, body: { error: "bad request body" } });
   }

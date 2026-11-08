@@ -37,11 +37,42 @@ export const UNWATCH_TYPES = {
   ],
 } as const;
 
+/**
+ * "These positions of my manager follow this strategy" (task_234) — the binding the app keeps in
+ * localStorage, signed so any browser can show it. No watching, no payment. An empty `positions` forgets
+ * the binding.
+ */
+export const BIND_TYPES = {
+  Bind: [
+    { name: "manager", type: "address" },
+    { name: "strategy", type: "string" },
+    { name: "positions", type: "bytes32[]" },
+    { name: "issuedAt", type: "uint64" },
+  ],
+} as const;
+
 export type WatchMode = "owner" | "agent";
 export const WATCH_MODES: readonly WatchMode[] = ["owner", "agent"];
 
 export type WatchMessage = { manager: Address; strategy: string; positions: Hex[]; mode: WatchMode; issuedAt: bigint };
 export type UnwatchMessage = { manager: Address; strategy: string; issuedAt: bigint };
+export type BindMessage = { manager: Address; strategy: string; positions: Hex[]; issuedAt: bigint };
+
+/**
+ * A binding every browser sees (task_234): from a signed `Bind`, or from an active watch (which names its
+ * positions the same way). Only the current owner's — a sold manager's bindings are not served.
+ */
+export type SharedBinding = {
+  /** `think-tank/<slug>`. */
+  strategy: string;
+  title: string;
+  version: string;
+  salt: Hex;
+  poolId: Hex;
+  source: "bind" | "watch";
+  /** Unix seconds it was signed. */
+  at: number;
+};
 
 /** A signature older (or further in the future) than this is refused: it proves presence, not history. */
 export const WATCH_SIGNATURE_MAX_AGE_SEC = 600;
@@ -103,9 +134,15 @@ export type WatchView = {
   advice: WatchAdvice[];
 };
 
+/** `GET /v2/watch/<chain>/<manager>`. */
+export type ManagerWatchView = { watches: WatchView[]; bindings: SharedBinding[] };
+
 /** `GET /v2/watch/terms`. */
 export type WatchTerms = {
-  /** USDC per period per watch; 0 ⇒ free while in beta. */
+  /**
+   * USDC per period per manager (task_234): one paid period covers every strategy and position the owner
+   * watches on that manager. 0 ⇒ free while in beta.
+   */
   priceUsdc: number;
   periodDays: number;
   /** null ⇒ no payment taken (beta). */

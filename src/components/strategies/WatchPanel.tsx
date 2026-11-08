@@ -3,10 +3,10 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Address, Hex } from "viem";
-import { useAccount, useReadContract, useSignTypedData, useSwitchChain } from "wagmi";
+import { useAccount, useSignTypedData, useSwitchChain } from "wagmi";
 import type { SupportedChainId } from "@config/chains";
 import { CHAIN_BY_ID } from "@config/chains";
-import { useWatchStrategy, useWatchTerms, useWatches } from "@/hooks/useWatch";
+import { useIsManagerOwner, useWatchStrategy, useWatchTerms, useWatches } from "@/hooks/useWatch";
 import { UNWATCH_TYPES, WATCH_TYPES, watchDomain, type WatchMode, type WatchView } from "@/lib/watch";
 import { dueSummary, payHeaders, postUnwatch, postWatch, type PaymentDue, type SignedWatch, type Subscribed } from "@/lib/watchApi";
 
@@ -17,10 +17,6 @@ import { dueSummary, payHeaders, postUnwatch, postWatch, type PaymentDue, type S
 //
 // Rendered only when the service answers: a build or a host without the Watcher shows nothing.
 
-const OWNER_OF_ABI = [
-  { type: "function", name: "ownerOf", stateMutability: "view", inputs: [{ name: "tokenId", type: "uint256" }], outputs: [{ type: "address" }] },
-] as const;
-
 const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
 const span = (sec: number) => (sec % 86_400 === 0 ? `${sec / 86_400} d` : sec >= 3600 ? `${Math.round(sec / 3600)} h` : `${Math.round(sec / 60)} min`);
 const chainName = (id: number) => CHAIN_BY_ID[id as SupportedChainId]?.name ?? `chain ${id}`;
@@ -30,7 +26,7 @@ export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: n
   const { switchChainAsync } = useSwitchChain();
   const { signTypedDataAsync } = useSignTypedData();
   const qc = useQueryClient();
-  const owner = useReadContract({ address: manager, abi: OWNER_OF_ABI, functionName: "ownerOf", args: [1n], chainId: chainId as SupportedChainId });
+  const isOwner = useIsManagerOwner(chainId, manager);
   const terms = useWatchTerms();
   const watches = useWatches(chainId, terms.data ? manager : undefined);
   const info = useWatchStrategy(strategyId, !!terms.data);
@@ -42,12 +38,15 @@ export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: n
 
   if (!terms.data || !watches.data || !info.data) return null;
   const t = terms.data;
-  const isOwner = !!address && typeof owner.data === "string" && owner.data.toLowerCase() === address.toLowerCase();
   const active = watches.data.find((w) => w.strategy.id === strategyId && w.status === "active");
   // A strategy the Watcher cannot follow is not offered (task_233); an existing watch still shows, to be turned off.
   if (!info.data.ok && !active) return null;
   const notifyOnly = (active?.strategy.action ?? (info.data.ok ? info.data.action : "recenter")) === "notify";
   const wait = info.data.ok ? span(info.data.waitSec) : null;
+  // task_234: one paid period per manager — another strategy's active watch already covers this one.
+  const coveredUntil = Math.max(0, ...watches.data.filter((w) => w.status === "active" && w.strategy.id !== strategyId).map((w) => w.until));
+  // Positions bound to the strategy since the watch was signed: added with one more signature, free.
+  const fresh = active ? salts.filter((x) => !active.positions.some((p) => p.toLowerCase() === x.toLowerCase())) : [];
 
   const onChain = async (id: number) => {
     if (walletChain !== id) await switchChainAsync({ chainId: id as SupportedChainId });
@@ -70,11 +69,11 @@ export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: n
     await qc.invalidateQueries({ queryKey: ["watches", chainId, manager.toLowerCase()] });
   };
 
-  const sign = (opts: { mode: WatchMode; extend?: boolean }) =>
+  const sign = (opts: { mode: WatchMode; extend?: boolean; positions?: string[] }) =>
     run("sign", async () => {
       await onChain(chainId);
       const issuedAt = Math.floor(Date.now() / 1000);
-      const positions = (active?.positions ?? salts) as Hex[];
+      const positions = (opts.positions ?? active?.positions ?? salts) as Hex[];
       const message = { manager, strategy: strategyId, positions, mode: opts.mode, issuedAt: BigInt(issuedAt) };
       const signature = await signTypedDataAsync({ domain: watchDomain(chainId), types: WATCH_TYPES, primaryType: "Watch", message });
       const signed: SignedWatch = { chainId, message: { ...message, issuedAt: String(issuedAt) }, signature, ...(opts.extend ? { extend: true } : {}) };
@@ -106,7 +105,12 @@ export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: n
       await qc.invalidateQueries({ queryKey: ["watches", chainId, manager.toLowerCase()] });
     });
 
-  const price = t.priceUsdc > 0 ? `${t.priceUsdc} USDC per ${t.periodDays} days, paid on ${t.payment ? chainName(Number(t.payment.network.split(":")[1])) : "Base"}` : `Free during the beta, ${t.periodDays} days`;
+  const price =
+    t.priceUsdc > 0 && coveredUntil > 0
+      ? `Already paid for this manager until ${day(coveredUntil)}, so this one costs nothing and ends with it`
+      : t.priceUsdc > 0
+        ? `${t.priceUsdc} USDC per ${t.periodDays} days for the whole manager — every strategy and position on it — paid on ${t.payment ? chainName(Number(t.payment.network.split(":")[1])) : "Base"}`
+        : `Free during the beta, ${t.periodDays} days`;
   const summary = due ? dueSummary(due.due) : null;
 
   return (
@@ -124,6 +128,19 @@ export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: n
 
       {active ? (
         <>
+          {isOwner && fresh.length > 0 && (
+            <p className="mt-1">
+              {fresh.length === 1 ? "One new position follows" : `${fresh.length} new positions follow`} the strategy but is not watched yet.{" "}
+              <button
+                onClick={() => sign({ mode: active.mode, positions: [...active.positions, ...fresh] })}
+                disabled={!!busy}
+                className="text-accent underline underline-offset-2 disabled:opacity-50"
+              >
+                {busy === "sign" ? "Sign in your wallet…" : fresh.length === 1 ? "Watch it too" : `Watch them too`}
+              </button>{" "}
+              <span className="text-tx3">— one signature, no payment.</span>
+            </p>
+          )}
           <p className="mt-1">
             {notifyOnly
               ? "The Watcher tells you when a position has been out of range long enough to matter. This strategy keeps its range, so there is nothing to sign: leave it, or move it yourself."
@@ -147,7 +164,12 @@ export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: n
                 )
               )}
               {t.priceUsdc > 0 && (
-                <button onClick={() => sign({ mode: active.mode, extend: true })} disabled={!!busy} className="btn-ghost px-3 py-1.5 text-[12px]">
+                <button
+                  onClick={() => sign({ mode: active.mode, extend: true })}
+                  disabled={!!busy}
+                  className="btn-ghost px-3 py-1.5 text-[12px]"
+                  title="Extends every watch on this manager"
+                >
                   Extend by {t.periodDays} days
                 </button>
               )}

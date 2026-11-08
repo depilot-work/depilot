@@ -6,8 +6,8 @@ import { useManagerInfo } from "@/hooks/useManagerInfo";
 import { useStrategyTemplate } from "@/hooks/useStrategyTemplate";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { isStrategyPool, parseStrategyParam, type StrategyTemplate } from "@/lib/strategyTemplate";
-import { useStrategyBindings } from "@/hooks/useStrategyBindings";
-import { bindingsFor, boundStrategy } from "@/lib/strategyBinding";
+import { useManagerBindings } from "@/hooks/useManagerBindings";
+import { newestStrategy } from "@/lib/strategyBinding";
 
 /** Where the strategy came from: the link (?strategy=) or a binding this browser stored (task_231). */
 export type StrategyOrigin = "link" | "bound";
@@ -15,7 +15,15 @@ export type StrategyOrigin = "link" | "bound";
 export type ManagerStrategy =
   | { state: "none" }
   | { state: "loading"; slug: string; origin: StrategyOrigin }
-  | { state: "ok"; slug: string; origin: StrategyOrigin; template: StrategyTemplate; salts: string[] }
+  | {
+      state: "ok";
+      slug: string;
+      origin: StrategyOrigin;
+      template: StrategyTemplate;
+      salts: string[];
+      /** Of `salts`, the ones every browser sees (task_234); the rest live only in this browser. */
+      sharedSalts: string[];
+    }
   | { state: "unavailable"; slug: string; origin: StrategyOrigin; reason: string };
 
 // A manager page opened with ?strategy=<slug> (task_227): the strategy whose first placement this visit
@@ -26,10 +34,13 @@ export type ManagerStrategy =
 // task_231: once an allocate by the strategy is confirmed, its positions are bound in this browser
 // (lib/strategyBinding.ts), and the page shows the strategy without the link. The link wins when both
 // are there.
+//
+// task_234: the bindings are this browser's together with the shared ones (the owner's signed bindings
+// and active watches), so the strategy shows on any device and to any visitor.
 export function useManagerStrategy(chainId: number, manager: Address): ManagerStrategy {
   const linked = parseStrategyParam(useSearchParams().get("strategy"));
-  const { bindings } = useStrategyBindings();
-  const bound = boundStrategy(bindings, chainId, manager);
+  const bindings = useManagerBindings(chainId, manager);
+  const bound = newestStrategy(bindings);
   const slug = linked ?? bound;
   const origin: StrategyOrigin = linked ? "link" : "bound";
   const q = useStrategyTemplate(slug);
@@ -42,8 +53,6 @@ export function useManagerStrategy(chainId: number, manager: Address): ManagerSt
   if (!info.pools.some((pc) => isStrategyPool(t, poolIdOf(pc.key)))) {
     return { state: "unavailable", slug, origin, reason: "This manager does not hold the strategy's pool." };
   }
-  const salts = bindingsFor(bindings, chainId, manager)
-    .filter((b) => b.strategy === slug)
-    .map((b) => b.salt);
-  return { state: "ok", slug, origin, template: t, salts };
+  const mine = bindings.filter((b) => b.strategy === slug);
+  return { state: "ok", slug, origin, template: t, salts: mine.map((b) => b.salt), sharedSalts: mine.filter((b) => b.shared).map((b) => b.salt) };
 }

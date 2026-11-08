@@ -32,6 +32,19 @@ export type Watch = {
   /** Set once the "ends in 3 days" note went out for the current `until`. */
   warnedFor?: number;
   payments: { at: number; amount: string; ref: string; network: string }[];
+  /** Pool of each position, by salt (task_234: served as a shared binding). Filled at subscribe, backfilled by the cycle. */
+  pools?: Record<string, Hex>;
+};
+
+/** A signed `Bind` (task_234): the owner's statement that these positions follow this strategy. */
+export type Binding = {
+  id: string;
+  chainId: number;
+  manager: Address;
+  owner: Address;
+  strategy: string;
+  positions: { salt: Hex; poolId: Hex }[];
+  issuedAt: number;
 };
 
 export type WatchState = {
@@ -41,9 +54,11 @@ export type WatchState = {
   open: Open;
   /** Telegram getUpdates offset. */
   tgOffset: number;
+  /** Signed bindings, by `watchId` (chain:manager:strategy). */
+  bindings: Record<string, Binding>;
 };
 
-export const emptyWatchState = (): WatchState => ({ version: 1, watches: {}, open: {}, tgOffset: 0 });
+export const emptyWatchState = (): WatchState => ({ version: 1, watches: {}, open: {}, tgOffset: 0, bindings: {} });
 
 export function loadWatchState(file: string): WatchState {
   for (const f of [file, `${file}.prev`]) {

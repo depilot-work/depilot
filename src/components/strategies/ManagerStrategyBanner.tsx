@@ -1,10 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { Address } from "viem";
 import { useManagerStrategy } from "@/hooks/useManagerStrategy";
 import { useStrategyBindings } from "@/hooks/useStrategyBindings";
+import { signError, useBindStrategy } from "@/hooks/useBindStrategy";
+import { useIsManagerOwner, useWatches } from "@/hooks/useWatch";
 import { withoutStrategy } from "@/lib/strategyBinding";
 import { agentCommand } from "@/lib/strategyAgent";
 import { Notice } from "@/components/ui/Notice";
@@ -22,6 +25,10 @@ import { WatchPanel } from "@/components/strategies/WatchPanel";
 // task_232: the Watcher — the cloud follows the strategy's positions and tells the owner when it calls
 // for an action (WatchPanel).
 //
+// task_234: the binding is shared — the owner signs it once ("Save to all devices") and every browser
+// shows the strategy, as an active watch already does. × forgets a shared binding with one more
+// signature; while the Watcher follows the strategy, it is turned off there first.
+//
 // task_231: "Run it with an agent" — the one command that installs the strategy for the user's own
 // envelop-mcp-lp agent (1.7+) and binds it to this manager's positions in the strategy's pool.
 export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; manager: Address }) {
@@ -30,25 +37,49 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
   const params = useSearchParams();
   const router = useRouter();
   const { update } = useStrategyBindings();
+  const isOwner = useIsManagerOwner(chainId, manager, s.state === "ok" || s.state === "unavailable");
+  const bind = useBindStrategy(chainId, manager);
+  const { data: watches } = useWatches(chainId, manager);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   if (s.state === "none" || s.state === "loading") return null;
   const slug = s.slug;
-  const leave = () => {
+  const shared = s.state === "ok" ? s.sharedSalts : [];
+  const strategyId = `think-tank/${slug}`;
+  const watched = (watches ?? []).some((w) => w.strategy.id === strategyId && w.status === "active");
+  const signing = async (f: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await f();
+    } catch (e) {
+      setError(signError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const leave = async () => {
+    // A shared binding is the owner's to forget, with a signature; a visitor cannot take it off the page.
+    if (shared.length) await bind(strategyId, []);
     update((list) => withoutStrategy(list, chainId, manager, slug));
     const rest = new URLSearchParams(params.toString());
     rest.delete("strategy");
     const q = rest.toString();
     router.replace(q ? `${pathname}?${q}` : pathname, { scroll: false });
   };
-  const close = (
-    <button
-      onClick={leave}
-      className="-mr-1 -mt-1 shrink-0 px-1 text-[20px] leading-none text-tx3 hover:text-tx"
-      aria-label="Leave the strategy"
-      title="Leave the strategy"
-    >
-      ×
-    </button>
-  );
+  const closeTitle = watched ? "The Watcher follows this strategy: turn it off first" : shared.length ? "Leave the strategy on every device (one signature)" : "Leave the strategy";
+  const close =
+    shared.length && !isOwner ? null : (
+      <button
+        onClick={() => signing(leave)}
+        disabled={busy || (watched && shared.length > 0)}
+        className="-mr-1 -mt-1 shrink-0 px-1 text-[20px] leading-none text-tx3 hover:text-tx disabled:opacity-40"
+        aria-label="Leave the strategy"
+        title={closeTitle}
+      >
+        ×
+      </button>
+    );
   if (s.state === "unavailable") {
     return (
       <div className="relative">
@@ -57,6 +88,7 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
           <Link href={`/strategies/${s.slug}`} className="text-accent underline underline-offset-2">
             Open the strategy
           </Link>
+          {error && <span className="mt-1 block text-danger">{error}</span>}
         </Notice>
         <div className="absolute right-3 top-3">{close}</div>
       </div>
@@ -104,10 +136,26 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
       ) : (
         <p className="mt-2 text-[12.5px] leading-relaxed text-tx2">
           <span className="font-semibold text-tx">Following it: </span>
-          {s.salts.length === 1 ? "one position" : `${s.salts.length} positions`} you placed by the playbook, marked
-          “Strategy” in Portfolio. Other positions of this manager are not part of it.
+          {s.salts.length === 1 ? "one position" : `${s.salts.length} positions`} placed by the playbook, marked “Strategy”
+          in Portfolio. Other positions of this manager are not part of it.{" "}
+          {shared.length === s.salts.length ? (
+            <span className="text-tx3">Shown on every device.</span>
+          ) : isOwner ? (
+            <>
+              <span className="text-tx3">{shared.length ? "Some are saved" : "Saved"} only in this browser. </span>
+              <button
+                onClick={() => signing(() => bind(strategyId, s.salts))}
+                disabled={busy}
+                className="text-accent underline underline-offset-2 disabled:opacity-50"
+                title="One signature, no gas: the binding is stored by the Watcher service and shown to anyone who opens this manager"
+              >
+                {busy ? "Sign in your wallet…" : "Save to all devices"}
+              </button>
+            </>
+          ) : null}
         </p>
       )}
+      {error && <p className="mt-1.5 text-[11.5px] text-danger">{error}</p>}
       <WatchPanel chainId={chainId} manager={manager} strategyId={t.strategyId} salts={s.salts} />
       <AgentHandOff chainId={chainId} manager={manager} slug={t.slug} salts={s.salts} operator={t.operator} />
     </div>

@@ -1,5 +1,16 @@
 import type { Address, Hex } from "viem";
-import { UNWATCH_TYPES, WATCH_MODES, WATCH_SIGNATURE_MAX_AGE_SEC, WATCH_TYPES, watchDomain, type UnwatchMessage, type WatchMessage, type WatchMode } from "@/lib/watch";
+import {
+  BIND_TYPES,
+  UNWATCH_TYPES,
+  WATCH_MODES,
+  WATCH_SIGNATURE_MAX_AGE_SEC,
+  WATCH_TYPES,
+  watchDomain,
+  type BindMessage,
+  type UnwatchMessage,
+  type WatchMessage,
+  type WatchMode,
+} from "@/lib/watch";
 
 /**
  * Who may start or stop a watch (task_232): the manager's owner — `ownerOf(1)` on the manager, which is
@@ -43,6 +54,17 @@ export function parseWatchMessage(raw: unknown): WatchMessage {
   return { manager: m.manager as Address, strategy: m.strategy, positions: m.positions as Hex[], mode: m.mode as WatchMode, issuedAt: issued(m.issuedAt) };
 }
 
+/** `Bind`: 0–32 salts; none forgets the binding. */
+export function parseBindMessage(raw: unknown): BindMessage {
+  const m = (raw ?? {}) as Record<string, unknown>;
+  if (typeof m.manager !== "string" || !ADDR.test(m.manager)) throw new AuthError("message.manager: an address");
+  if (typeof m.strategy !== "string" || !/^think-tank\/[a-z0-9][a-z0-9-]{0,199}$/.test(m.strategy)) throw new AuthError("message.strategy: think-tank/<slug>");
+  if (!Array.isArray(m.positions) || m.positions.length > 32 || !m.positions.every((x) => typeof x === "string" && B32.test(x))) {
+    throw new AuthError("message.positions: 0–32 position salts");
+  }
+  return { manager: m.manager as Address, strategy: m.strategy, positions: m.positions as Hex[], issuedAt: issued(m.issuedAt) };
+}
+
 export function parseUnwatchMessage(raw: unknown): UnwatchMessage {
   const m = (raw ?? {}) as Record<string, unknown>;
   if (typeof m.manager !== "string" || !ADDR.test(m.manager)) throw new AuthError("message.manager: an address");
@@ -73,8 +95,8 @@ export async function ownerOf(client: Pick<AuthClient, "readContract">, manager:
 export async function verifyOwner(
   client: AuthClient,
   chainId: number,
-  kind: "Watch" | "Unwatch",
-  message: WatchMessage | UnwatchMessage,
+  kind: "Watch" | "Unwatch" | "Bind",
+  message: WatchMessage | UnwatchMessage | BindMessage,
   signature: unknown,
 ): Promise<Address> {
   if (typeof signature !== "string" || !SIG.test(signature)) throw new AuthError("signature: hex");
@@ -84,7 +106,7 @@ export async function verifyOwner(
     ok = await client.verifyTypedData({
       address: owner,
       domain: watchDomain(chainId),
-      types: kind === "Watch" ? WATCH_TYPES : UNWATCH_TYPES,
+      types: kind === "Watch" ? WATCH_TYPES : kind === "Bind" ? BIND_TYPES : UNWATCH_TYPES,
       primaryType: kind,
       message,
       signature,
