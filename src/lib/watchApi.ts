@@ -1,6 +1,4 @@
 import type { Address, Hex } from "viem";
-import { x402Client, x402HTTPClient } from "@x402/core/client";
-import { ExactEvmScheme } from "@x402/evm/exact/client";
 import type { ManagerWatchView, WatchMode, WatchStrategyInfo, WatchTerms, WatchView } from "@/lib/watch";
 
 // The app's side of the Watcher's API (task_232). Same origin in production — Traefik sends /v2/watch to
@@ -107,6 +105,9 @@ export const PAY_NETWORKS = ["eip155:8453", "eip155:42161", "eip155:84532"] as c
  * server's, shown to the person before they sign, so the client's own spend cap is off.
  */
 export async function payHeaders(due: PaymentDue, signer: PaySigner, chainId: number): Promise<Record<string, string>> {
+  // Loaded here, not at the top: x402 brings zod with it (~100 KiB br), and every page that lists
+  // managers imports this module (task_237). Only the one who presses "Pay" needs it.
+  const [{ x402Client, x402HTTPClient }, { ExactEvmScheme }] = await Promise.all([import("@x402/core/client"), import("@x402/evm/exact/client")]);
   const network = `eip155:${chainId}`;
   const client = x402Client.fromConfig({
     schemes: PAY_NETWORKS.map((n) => ({ network: n, client: new ExactEvmScheme(signer) })),
