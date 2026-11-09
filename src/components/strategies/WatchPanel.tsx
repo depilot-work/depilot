@@ -178,6 +178,7 @@ export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: n
               </button>
             </div>
           )}
+          {isOwner && t.priceUsdc > 0 && <p className="mt-1 text-tx3">Paid until {day(active.until)}: turning it back on before then is free.</p>}
         </>
       ) : (
         <>

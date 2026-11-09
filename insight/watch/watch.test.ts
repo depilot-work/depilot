@@ -439,4 +439,52 @@ describe("Watcher", () => {
     expect(r.status).toBe(200);
     expect(((await w.list(CHAIN, MANAGER, NOW + 6)).body as { watches: unknown[] }).watches).toEqual([]);
   });
+
+  it("keeps the paid period through Turn off: on again before it ends is free, after it ends is charged (task_239)", async () => {
+    const T = NOW + 30 * 86_400;
+    let charged = 0;
+    const w = make({
+      file: join(dir, "paid239.json"),
+      priceUsdc: 2,
+      payment: {
+        terms: { scheme: "x402", network: "eip155:8453", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: owner.address },
+        charge: async (): Promise<PaymentResult> => (charged++, { ok: true, amount: "2000000", ref: "0xtx", network: "eip155:8453" }),
+      },
+    });
+    const unwatch = async (at: number) => {
+      const message = { manager: MANAGER, strategy: STRATEGY, issuedAt: BigInt(at) };
+      const signature = await owner.signTypedData({ domain: watchDomain(CHAIN), types: UNWATCH_TYPES, primaryType: "Unwatch", message });
+      return w.cancel({ chainId: CHAIN, message: { ...message, issuedAt: String(at) }, signature }, at);
+    };
+    const until = (r: { body: unknown }) => (r.body as { watch: { until: number } }).watch.until;
+
+    const first = await w.subscribe(await sign(), {}, NOW);
+    expect(first.status).toBe(201);
+    expect(charged).toBe(1);
+    expect(until(first)).toBe(T);
+
+    expect((await unwatch(NOW + 86_400)).status).toBe(200);
+    const again = await w.subscribe(await sign(owner, { issuedAt: BigInt(NOW + 86_400 + 10) }), {}, NOW + 86_400 + 10);
+    expect(again.status).toBe(201);
+    expect(charged).toBe(1);
+    expect(until(again)).toBe(T);
+    expect(w.state.watches[watchId(CHAIN, MANAGER, STRATEGY)].payments).toHaveLength(1);
+
+    // Off and on once more: the carried payment still marks the period as paid.
+    expect((await unwatch(NOW + 2 * 86_400)).status).toBe(200);
+    expect(until(await w.subscribe(await sign(owner, { issuedAt: BigInt(NOW + 2 * 86_400 + 10) }), {}, NOW + 2 * 86_400 + 10))).toBe(T);
+    expect(charged).toBe(1);
+
+    // Someone else's cancelled paid watch on the manager is not this owner's period.
+    expect((await unwatch(NOW + 3 * 86_400)).status).toBe(200);
+    currentOwner = stranger.address;
+    expect((await w.subscribe(await sign(stranger, { issuedAt: BigInt(NOW + 3 * 86_400 + 10) }), {}, NOW + 3 * 86_400 + 10)).status).toBe(201);
+    expect(charged).toBe(2);
+    currentOwner = owner.address;
+
+    const later = await w.subscribe(await sign(owner, { issuedAt: BigInt(T + 10) }), {}, T + 10);
+    expect(later.status).toBe(201);
+    expect(charged).toBe(3);
+    expect(until(later)).toBe(T + 10 + 30 * 86_400);
+  });
 });

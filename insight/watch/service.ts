@@ -138,11 +138,13 @@ export class Watcher {
       const pools = await this.positionPools(client, chainId, msg.manager, s, msg.positions);
 
       const active = prev?.status === "active" && prev.until > now && prev.owner === owner;
-      // The manager's paid period: the latest `until` of this owner's active watches on it (task_234).
+      // The manager's paid period: the latest `until` of this owner's watches on it (task_234), a turned-off
+      // paid one included (task_239).
       const siblings = this.siblings(chainId, msg.manager, owner, now);
-      const paidUntil = Math.max(0, ...siblings.map((x) => x.until));
+      const paidUntil = this.paidUntil(chainId, msg.manager, owner, now);
       let until = paidUntil > now ? paidUntil : now + this.periodDays * DAY;
-      const payments = active ? [...prev.payments] : [];
+      // A watch turned off inside its period carries its payments over, so the period stays visible as paid.
+      const payments = prev && prev.owner === owner && prev.until > now ? [...prev.payments] : [];
       let paidHeaders: Record<string, string> | undefined;
       const charged = this.priceUsdc > 0 && this.deps.payment && (paidUntil <= now || b.extend === true);
       if (charged) {
@@ -199,6 +201,18 @@ export class Watcher {
     return Object.values(this.state.watches).filter(
       (x) => x.chainId === chainId && x.manager.toLowerCase() === m && x.owner === owner && x.status === "active" && x.until > now,
     );
+  }
+
+  /**
+   * End of this owner's paid period on a manager: active watches, and any watch with payments whatever its
+   * status — turning a paid watch off does not give the period up (task_239).
+   */
+  private paidUntil(chainId: number, manager: string, owner: string, now: number): number {
+    const m = manager.toLowerCase();
+    const ws = Object.values(this.state.watches).filter(
+      (x) => x.chainId === chainId && x.manager.toLowerCase() === m && x.owner === owner && x.until > now && (x.status === "active" || x.payments.length > 0),
+    );
+    return Math.max(0, ...ws.map((x) => x.until));
   }
 
   /** Each salt's pool, after checking the manager is the strategy's kind and every salt is in its pools. */
