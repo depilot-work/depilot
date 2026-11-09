@@ -81,6 +81,9 @@ export function ManagersHub() {
   const wanted = template ? template.product : parseCreateProduct(params.get("create"));
   const ready = slug ? onStrategyChain && owned.status === "ready" && (matches.length === 0 || choice === "new") : wanted !== undefined;
   if (!createOpen && !dismissed && ready && canCreate) setCreateOpen(true);
+  // Not while a strategy's template is still loading (task_238): the wizard would open as the plain one
+  // and only pick the strategy up later.
+  const canCreateNow = canCreate && !(slug && tplQuery.isLoading);
   const close = () => {
     setCreateOpen(false);
     setDismissed(true);
@@ -90,7 +93,7 @@ export function ManagersHub() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h2 className="font-display text-[22px] font-semibold leading-none">Your managers</h2>
-        <button className="btn-accent" disabled={!canCreate} onClick={() => setCreateOpen(true)}>
+        <button className="btn-accent" disabled={!canCreateNow} onClick={() => setCreateOpen(true)}>
           Create manager
         </button>
       </div>
@@ -206,7 +209,7 @@ export function ManagersHub() {
             ))}
             <button
               onClick={() => setCreateOpen(true)}
-              disabled={!canCreate}
+              disabled={!canCreateNow}
               className="flex min-h-[160px] flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-line2 text-tx3 transition hover:border-accent-line hover:text-accent disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:border-line2 disabled:hover:text-tx3"
             >
               <span className="text-3xl leading-none">+</span>

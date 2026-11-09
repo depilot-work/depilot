@@ -135,6 +135,18 @@ export function CreateManagerModal({
     // manager" must land on Volatile, not on the Stable we downgraded them to.
     setProduct(tpl ? tpl.product : initialProduct === "volatile" && volCapable ? "volatile" : "stable");
   }
+  // The strategy can arrive after the wizard opened (task_238: its template still loading), and it
+  // goes away on "Start from scratch". The initialisers above saw only the first `tpl`, so re-seed
+  // product, name and pools whenever it changes — otherwise the banner and locked pools render while
+  // the deploy carries the mount-time product and none of the strategy's pools. Going to undefined
+  // does what startFromScratch does (nothing selected, no name, product kept).
+  const [lastTplSlug, setLastTplSlug] = useState(tpl?.slug);
+  if (tpl?.slug !== lastTplSlug) {
+    setLastTplSlug(tpl?.slug);
+    setSelected(seedPools(tpl));
+    setName(tpl ? templateName(tpl) : "");
+    if (tpl) setProduct(tpl.product);
+  }
   // Volatile on a chain with no volatileImpl leaves `impl` undefined, which silently disables
   // prediction and makes Deploy a no-op. Clear the selection with it — a pool picked for one product
   // has no business seeding the other (the same reason pickProduct clears).
