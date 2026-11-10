@@ -119,6 +119,36 @@ export async function payHeaders(due: PaymentDue, signer: PaySigner, chainId: nu
   return http.encodePaymentSignatureHeader(await client.createPaymentPayload(required));
 }
 
+/** One way to pay a 402: the network, its USDC and the amount in base units (6 decimals). */
+export type PayOption = { chainId: number; asset: Address; amount: bigint };
+
+export function payOptions(due: PaymentDue): PayOption[] {
+  const accepts = (due.required as { accepts?: { network?: string; asset?: string; amount?: string }[] }).accepts ?? [];
+  return accepts.flatMap((a) => {
+    const chainId = Number(String(a.network).split(":")[1]);
+    if (!Number.isFinite(chainId) || !a.asset || !a.amount) return [];
+    return [{ chainId, asset: a.asset as Address, amount: BigInt(a.amount) }];
+  });
+}
+
+/**
+ * The network to pay on (task_241): the first of `prefer` (the manager's chain, then the wallet's), then
+ * the rest, whose USDC covers the price. A balance that could not be read (`undefined`) neither qualifies
+ * nor rules out: only when no balance is known at all is the first option taken, as before. Null when every
+ * known balance is short — the person is told, not sent to a payment that cannot settle.
+ */
+export function pickPayChain(options: PayOption[], balances: (bigint | undefined)[], prefer: (number | undefined)[]): number | null {
+  if (!options.length) return null;
+  const order = [...options.keys()].sort((a, b) => rank(options[a].chainId) - rank(options[b].chainId));
+  function rank(id: number) {
+    const i = prefer.indexOf(id);
+    return i === -1 ? prefer.length : i;
+  }
+  const enough = order.find((i) => balances[i] !== undefined && balances[i]! >= options[i].amount);
+  if (enough !== undefined) return options[enough].chainId;
+  return balances.every((b) => b === undefined) ? options[order[0]].chainId : null;
+}
+
 /** What the 402 asks for, for the button: amount in USDC and the networks it can be paid on. */
 export function dueSummary(due: PaymentDue): { usdc: number; chainIds: number[] } | null {
   const accepts = (due.required as { accepts?: { network?: string; amount?: string }[] }).accepts ?? [];

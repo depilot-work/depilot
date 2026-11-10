@@ -10,7 +10,7 @@ import { telegramSender, type Sender } from "./monitor/telegram.js";
 import { Watcher, type WatchClient } from "./watch/service.js";
 import { handleWatch } from "./watch/api.js";
 import { pollUpdates } from "./watch/bot.js";
-import { AUTHORIZATION_STATE_ABI, x402Gate } from "./watch/payment.js";
+import { AUTHORIZATION_STATE_ABI, BALANCE_OF_ABI, x402Gate } from "./watch/payment.js";
 import { counted, firstDelayMs, formatCounter, gate, newCounter, nextDelayMs, pacedFetch, type RpcCounter } from "./monitor/pace.js";
 
 /**
@@ -141,6 +141,11 @@ const watchPayment =
           const c = watchClients.get(Number(network.split(":")[1]));
           if (!c) return false;
           return (await c.readContract({ address: asset, abi: AUTHORIZATION_STATE_ABI, functionName: "authorizationState", args: [from, nonce] })) === true;
+        },
+        balanceOf: async (network, asset, owner) => {
+          const c = watchClients.get(Number(network.split(":")[1]));
+          if (!c) throw new Error(`no client for ${network}`);
+          return (await c.readContract({ address: asset, abi: BALANCE_OF_ABI, functionName: "balanceOf", args: [owner] })) as bigint;
         },
       })
     : undefined;

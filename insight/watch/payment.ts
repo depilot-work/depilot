@@ -29,7 +29,21 @@ export type X402Config = {
   cdp?: { keyId: string; keySecret: string };
   /** `USDC.authorizationState(from, nonce)` on the payment chain — for a settle whose outcome is unknown. */
   authorizationUsed?: (network: string, asset: Address, from: Address, nonce: Hex) => Promise<boolean>;
+  /** `USDC.balanceOf(owner)` on the payment chain — checked before settle (task_241). */
+  balanceOf?: (network: string, asset: Address, owner: Address) => Promise<bigint>;
 };
+
+const NETWORK_NAMES: Record<string, string> = { "eip155:8453": "Base", "eip155:42161": "Arbitrum", "eip155:84532": "Base Sepolia" };
+
+/**
+ * The answer for a payer whose USDC on the payment network is short of the price, or null (task_241).
+ * Without it the facilitator's settle failed and the person saw a 502 "could not be settled".
+ */
+export function shortOfFunds(balance: bigint, amount: bigint, network: string): string | null {
+  if (balance >= amount) return null;
+  const usd = (x: bigint) => (Number(x) / 1e6).toFixed(2).replace(/\.?0+$/, "") || "0";
+  return `not enough USDC on ${NETWORK_NAMES[network] ?? network}: the wallet holds ${usd(balance)}, the price is ${usd(amount)} — top it up or pay on another network`;
+}
 
 /**
  * Native USDC per network and its EIP-712 domain (EIP-3009) — as in `@x402/evm`'s default asset table.
@@ -119,6 +133,13 @@ export function x402Gate(cfg: X402Config): PaymentGate {
       if (!v.isValid) return required(resource, reqs, `payment invalid: ${v.invalidReason ?? "unknown"}`);
 
       const auth = (payload.payload as { authorization?: { from?: Address; nonce?: Hex } }).authorization;
+      // A wallet short of USDC is answered as such, before settle, not as a settle that failed (task_241).
+      // A balance that cannot be read changes nothing: settle decides, as before.
+      if (auth?.from && cfg.balanceOf) {
+        const balance = await cfg.balanceOf(match.network, match.asset as Address, auth.from).catch(() => undefined);
+        const short = balance === undefined ? null : shortOfFunds(balance, BigInt(amount), match.network);
+        if (short) return required(resource, reqs, short);
+      }
       try {
         const s = await server.settlePayment(payload, match);
         if (!s.success) return required(resource, reqs, `payment not settled: ${s.errorReason ?? "unknown"}`);
@@ -141,6 +162,10 @@ export function x402Gate(cfg: X402Config): PaymentGate {
     },
   };
 }
+
+export const BALANCE_OF_ABI = [
+  { type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ name: "owner", type: "address" }], outputs: [{ type: "uint256" }] },
+] as const;
 
 export const AUTHORIZATION_STATE_ABI = [
   {

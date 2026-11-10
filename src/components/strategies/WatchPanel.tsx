@@ -2,13 +2,13 @@
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import type { Address, Hex } from "viem";
-import { useAccount, useSignTypedData, useSwitchChain } from "wagmi";
+import { erc20Abi, type Address, type Hex } from "viem";
+import { useAccount, useReadContracts, useSignTypedData, useSwitchChain } from "wagmi";
 import type { SupportedChainId } from "@config/chains";
 import { CHAIN_BY_ID } from "@config/chains";
 import { useIsManagerOwner, useWatchStrategy, useWatchTerms, useWatches } from "@/hooks/useWatch";
 import { UNWATCH_TYPES, WATCH_TYPES, watchDomain, type WatchMode, type WatchView } from "@/lib/watch";
-import { dueSummary, payHeaders, postUnwatch, postWatch, type PaymentDue, type SignedWatch, type Subscribed } from "@/lib/watchApi";
+import { dueSummary, payHeaders, payOptions, pickPayChain, postUnwatch, postWatch, type PaymentDue, type SignedWatch, type Subscribed } from "@/lib/watchApi";
 
 // The Watcher on the strategy banner (task_232): turn it on for the positions placed by the strategy,
 // see it running, connect Telegram, turn it off. It holds no key: what it sends is a link to the
@@ -20,6 +20,7 @@ import { dueSummary, payHeaders, postUnwatch, postWatch, type PaymentDue, type S
 const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
 const span = (sec: number) => (sec % 86_400 === 0 ? `${sec / 86_400} d` : sec >= 3600 ? `${Math.round(sec / 3600)} h` : `${Math.round(sec / 60)} min`);
 const chainName = (id: number) => CHAIN_BY_ID[id as SupportedChainId]?.name ?? `chain ${id}`;
+const usdc = (x: bigint) => (Number(x) / 1e6).toFixed(2);
 
 export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: number; manager: Address; strategyId: string; salts: string[] }) {
   const { address, chainId: walletChain } = useAccount();
@@ -35,6 +36,26 @@ export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: n
   const [error, setError] = useState<string | null>(null);
   const [due, setDue] = useState<{ signed: SignedWatch; due: PaymentDue } | null>(null);
   const [telegram, setTelegram] = useState<string | null>(null);
+
+  // task_241: the wallet's USDC on every network the 402 offers, read once the payment is due — the
+  // payment goes where the price is covered, not blindly to the manager's chain.
+  // Only networks this app's wallet config knows (Base Sepolia, offered on staging, is not one).
+  const options = due ? payOptions(due.due).filter((o) => CHAIN_BY_ID[o.chainId as SupportedChainId]) : [];
+  const balances = useReadContracts({
+    contracts: options.map((o) => ({ chainId: o.chainId as SupportedChainId, address: o.asset, abi: erc20Abi, functionName: "balanceOf" as const, args: [address!] as const })),
+    allowFailure: true,
+    query: { enabled: !!address && options.length > 0 },
+  });
+  const known = options.map((_, i) => {
+    const r = balances.data?.[i];
+    return r?.status === "success" ? (r.result as bigint) : undefined;
+  });
+  // No network this app can read (staging): the first one offered, as before task_241.
+  const payChain = !options.length
+    ? (due && dueSummary(due.due)?.chainIds[0]) || undefined
+    : balances.isLoading
+      ? undefined
+      : pickPayChain(options, known, [chainId, walletChain]);
 
   if (!terms.data || !watches.data || !info.data) return null;
   const t = terms.data;
@@ -85,8 +106,7 @@ export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: n
   const pay = () =>
     run("pay", async () => {
       if (!due || !address) return;
-      const s = dueSummary(due.due);
-      const payChain = s && walletChain && s.chainIds.includes(walletChain) ? walletChain : (s?.chainIds[0] ?? 8453);
+      if (!payChain) return;
       await onChain(payChain);
       const headers = await payHeaders(due.due, { address, signTypedData: (m) => signTypedDataAsync(m as Parameters<typeof signTypedDataAsync>[0]) }, payChain);
       const r = await postWatch(due.signed, headers);
@@ -224,11 +244,17 @@ export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: n
 
       {due && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button onClick={pay} disabled={!!busy} className="btn-accent px-3 py-1.5 text-[12px]">
-            {busy === "pay" ? "Sign the payment…" : `Pay ${summary?.usdc ?? t.priceUsdc} USDC`}
-          </button>
-          <span className="text-tx3">
-            One signature, no gas — USDC on {(summary?.chainIds ?? []).map(chainName).join(" or ") || "Base"}.
+          {payChain !== null && (
+            <button onClick={pay} disabled={!!busy || !payChain} className="btn-accent px-3 py-1.5 text-[12px]">
+              {busy === "pay" ? "Sign the payment…" : `Pay ${summary?.usdc ?? t.priceUsdc} USDC${payChain ? ` on ${chainName(payChain)}` : ""}`}
+            </button>
+          )}
+          <span className={payChain === null ? "text-danger" : "text-tx3"}>
+            {payChain === undefined
+              ? "Checking your USDC…"
+              : payChain === null
+                ? `Not enough USDC: ${options.map((o, i) => `${known[i] === undefined ? "?" : usdc(known[i]!)} on ${chainName(o.chainId)}`).join(", ")}; ${summary?.usdc ?? t.priceUsdc} needed on one of them. Top up, then pay.`
+                : "One signature, no gas."}
           </span>
           <button onClick={() => setDue(null)} className="px-1 text-tx3 underline underline-offset-2">
             Cancel
