@@ -202,6 +202,18 @@ export interface SendGuard {
   sent(info: { chainId: number; address: Address; nonce: number; manager: Address; op: string; hash: Hex }): void;
 }
 
+/**
+ * The gas limit a send carries: the estimate plus 25 % (task_228). viem used to send the bare
+ * `eth_estimateGas`, so every recenter ran at 93–94 % of its limit, and on 2026-11-05 one on Unichain
+ * ran out of gas in a nested USDC transfer when the pre-swap crossed one more tick than at the estimate.
+ * Unused gas is not charged. Not an operator policy, so not in the config.
+ */
+export const GAS_HEADROOM_PCT = 125n;
+
+export function withHeadroom(estimate: bigint): bigint {
+  return (estimate * GAS_HEADROOM_PCT) / 100n;
+}
+
 export class Writer {
   constructor(
     private clients: Clients,
@@ -965,9 +977,33 @@ export class Writer {
     const spend = new Map(Object.entries(intent.spendByToken).map(([k, v]) => [k, BigInt(v)] as const));
     this.policy.requireAmountsWithinCap(spend);
     this.policy.requireRateLimit(Date.now());
-    // No gas estimate here: writeContract below estimates on its own, and that estimate is the last
-    // check before the send. A third round trip under the per-chain lock bought nothing (the audit's M7).
+    // No gas estimate in this re-simulation: the one below is the last check before the send. A third
+    // round trip under the per-chain lock bought nothing (the audit's M7).
     await this.simulate(intent.manager, intent.abi, intent.functionName, intent.args, { estimate: false });
+
+    // The gas estimate writeContract used to make on its own, made here so the send carries
+    // it with headroom (task_228). Still before anything is counted or marked, so a revert in it is the
+    // same "nothing left this process" as before — answered send_reverted, the id dropped — and any
+    // other failure leaves the id unspent for a retry.
+    let gas: bigint;
+    try {
+      gas = withHeadroom(
+        await this.clients.publicClient.estimateContractGas({
+          address: intent.manager,
+          abi: intent.abi,
+          functionName: intent.functionName,
+          args: intent.args as unknown[],
+          account: this.account,
+        }),
+      );
+    } catch (err) {
+      if (sentNothing(err, this.account)) {
+        this.store.delete(intent.id);
+        const { errorName, friendly, selector, reason } = decodeRevert(err);
+        throw new SimulateError(errorName, friendly, selector, reason, "send_reverted");
+      }
+      throw err;
+    }
 
     // Both of these happen BEFORE the send, and that ordering is the whole point. If the send throws
     // after the node accepted the transaction, the op is still counted against the ops/hour budget and
@@ -995,6 +1031,7 @@ export class Writer {
         args: intent.args as unknown[],
         chain: this.clients.chain,
         account: this.account,
+        gas,
         ...(nonce !== undefined ? { nonce } : {}),
       });
     } catch (err) {
@@ -1017,7 +1054,7 @@ export class Writer {
     if (this.guard && nonce !== undefined) {
       this.guard.sent({ chainId: intent.chainId, address: this.account.address, nonce, manager: intent.manager, op: intent.op, hash });
     }
-    return { intent, hash, nonce };
+    return { intent, hash, nonce, gas };
   }
 
   /**
@@ -1033,7 +1070,7 @@ export class Writer {
     }
   }
 
-  private async confirm({ intent, hash, nonce }: { intent: Intent; hash: Hex; nonce?: number }) {
+  private async confirm({ intent, hash, nonce, gas }: { intent: Intent; hash: Hex; nonce?: number; gas: bigint }) {
     // Best-effort confirmation + event decode.
     let receiptInfo: Record<string, unknown> = { status: "submitted" };
     try {
@@ -1048,7 +1085,8 @@ export class Writer {
 
     // `nonce`/`from`: with the engine's send guard the nonce was chosen here, and a send that stays
     // `pending` is looked up — and, if dropped, its nonce given back — by them (task_211).
-    return { op: intent.op, manager: intent.manager, txHash: hash, ...(nonce !== undefined ? { nonce, from: this.account.address } : {}), ...receiptInfo };
+    // `gasLimit`: what the send carried, so the next "why out of gas" needs no explorer (task_228).
+    return { op: intent.op, manager: intent.manager, txHash: hash, gasLimit: gas, ...(nonce !== undefined ? { nonce, from: this.account.address } : {}), ...receiptInfo };
   }
 
   // ---- internals ----

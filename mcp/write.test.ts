@@ -3,6 +3,7 @@ import {
   BaseError,
   ContractFunctionExecutionError,
   ContractFunctionRevertedError,
+  createPublicClient,
   createWalletClient,
   custom,
   encodeErrorResult,
@@ -18,7 +19,7 @@ import { computeIntentId, IntentStore, type Intent } from "./intents.js";
 import { PolicyError, PolicyGuard } from "./policy.js";
 import { privateKeyToAccount } from "viem/accounts";
 import { arbitrum } from "viem/chains";
-import { decodeRevert, explicitRange, sentNothing, SimulateError, Writer } from "./write.js";
+import { decodeRevert, explicitRange, GAS_HEADROOM_PCT, sentNothing, SimulateError, withHeadroom, Writer } from "./write.js";
 import { estimateLiquidity, getSqrtRatioAtTick, planAllocLeg, poolIdOf } from "@/lib/planner/allocate";
 import { ARB_USDC, ARB_USDT, ARB_WBTC, ARB_WETH } from "@/test/fixtures";
 
@@ -201,20 +202,23 @@ describe("execute — a revert before anything was sent", () => {
       { retryCount: 0 },
     );
     const account = privateKeyToAccount(KEY);
-    return { wallet: createWalletClient({ account, chain: arbitrum, transport }), methods };
+    // The writer estimates on the public client (task_228); in production both clients share one RPC.
+    const pub = createPublicClient({ chain: arbitrum, transport });
+    return { wallet: createWalletClient({ account, chain: arbitrum, transport }), pub, methods };
   }
 
-  function withWallet(wallet: ReturnType<typeof realWallet>["wallet"]) {
+  function withWallet(wallet: ReturnType<typeof realWallet>["wallet"], pub?: ReturnType<typeof realWallet>["pub"]) {
     const h = harness();
     (h.clients as { walletClient: unknown }).walletClient = wallet;
+    if (pub) h.clients.publicClient.estimateContractGas = vi.fn((args: never) => pub.estimateContractGas(args)) as never;
     return h;
   }
 
   it("answers send_reverted with the decoded name, sends nothing and drops the id", async () => {
-    const { wallet, methods } = realWallet(() => {
+    const { wallet, pub, methods } = realWallet(() => {
       throw { code: 3, message: "execution reverted", data: revertData };
     });
-    const { writer, store, intent } = withWallet(wallet);
+    const { writer, store, intent } = withWallet(wallet, pub);
     const err = await writer.execute(intent.id).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(SimulateError);
     expect((err as SimulateError).code).toBe("send_reverted");
@@ -242,11 +246,11 @@ describe("execute — a revert before anything was sent", () => {
     expect(await reasonOf(() => writer.execute(intent.id))).toBe("intent_already_broadcast");
   });
 
-  it("re-simulates without a second gas estimate; writeContract's own is the last check", async () => {
+  it("re-simulates without a gas estimate; the one estimate before the send is the last check", async () => {
     const { writer, intent, clients } = harness();
     await writer.execute(intent.id);
     expect(clients.publicClient.simulateContract).toHaveBeenCalledTimes(1);
-    expect(clients.publicClient.estimateContractGas).not.toHaveBeenCalled();
+    expect(clients.publicClient.estimateContractGas).toHaveBeenCalledTimes(1);
   });
 
   it("a failing re-simulation sends nothing, marks nothing and counts nothing", async () => {
@@ -1302,5 +1306,29 @@ describe("proposeAllocate sizes a Stable leg on the pool's fixed range", () => {
     const { writer, reader } = writerFor(REAL);
     expect(await reason(() => allocate(writer, leg({ tickLower: -100 })))).toBe("invalid_range");
     expect(reader.stableRange).not.toHaveBeenCalled();
+  });
+});
+
+// task_228: the send carries the estimate plus 25 %, never the bare estimate.
+describe("execute — gas headroom", () => {
+  it("sends with gas = estimate × 125 % and reports it as gasLimit", async () => {
+    const { writer, intent, writeContract, clients } = harness();
+    clients.publicClient.estimateContractGas.mockResolvedValueOnce(453_720n);
+    const res = (await writer.execute(intent.id)) as { gasLimit: bigint };
+    const sent = (writeContract.mock.calls[0] as unknown as [{ gas: bigint }])[0];
+    expect(sent.gas).toBe(567_150n);
+    expect(res.gasLimit).toBe(567_150n);
+    expect(withHeadroom(100n)).toBe((100n * GAS_HEADROOM_PCT) / 100n);
+  });
+
+  // A revert in the estimate: "execute — a revert before anything was sent" above runs it through
+  // viem's real local-account path, now in the writer's own estimate.
+
+  it("any other estimate failure sends nothing and leaves the id for a retry", async () => {
+    const { writer, store, intent, writeContract, clients } = harness();
+    clients.publicClient.estimateContractGas.mockRejectedValueOnce(new Error("fetch failed"));
+    await expect(writer.execute(intent.id)).rejects.toThrow("fetch failed");
+    expect(writeContract).not.toHaveBeenCalled();
+    expect(store.get(intent.id)?.broadcast).toBeUndefined();
   });
 });

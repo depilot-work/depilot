@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.8.0 — a send carries gas headroom
+
+- Every `execute_*` (and the autopilot's sends) now estimates gas itself and sends with the estimate
+  plus 25 % (task_228). viem used to send the bare `eth_estimateGas`: recenters ran at 93–94 % of
+  their limit, and on 2026-11-05 one on Unichain ran out of gas in a nested USDC transfer
+  (`WrappedError … ERC20TransferFailed`, which read like a token problem). Unused gas is not charged.
+- A revert in that estimate is answered `send_reverted` and the id dropped, as before; any other
+  estimate failure now leaves the id unspent (nothing was counted or marked), so the same id can be
+  retried.
+- The `execute_*` answer carries `gasLimit`.
+
 ## 1.7.0 — Envelop Think Tank strategies, run on chosen positions — skill 4.7.0
 
 - `strategy add think-tank/<slug>` (task_230): installs a strategy from the Think Tank shelf

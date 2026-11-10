@@ -235,6 +235,7 @@ describe("Writer with the engine's send guard", () => {
         getBlockNumber: async () => 1000n,
         getTransactionCount: async () => pending,
         simulateContract: async () => ({ request: {} }),
+        estimateContractGas: async () => 100_000n,
         waitForTransactionReceipt: opts.waitForTransactionReceipt ?? (async () => ({ status: "success", blockNumber: 1001n, gasUsed: 1n, logs: [] })),
         getTransaction: opts.getTransaction ?? (async () => ({})),
       },
