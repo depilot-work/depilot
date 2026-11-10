@@ -188,7 +188,7 @@ export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: n
               : "We watch the positions you placed by this strategy and tell you, in Telegram and here, when the strategy calls for a recenter. You sign it yourself."}{" "}
             The Watcher holds no key and can move nothing. {price}.
           </p>
-          {isOwner && salts.length === 0 && <p className="mt-1 text-tx3">Place liquidity by the strategy first: the Watcher follows the positions it creates.</p>}
+          {isOwner && salts.length === 0 && <p className="mt-1 text-tx3">Place liquidity by the strategy first, or have it follow positions already in its pool (above): the Watcher follows the strategy&apos;s positions.</p>}
           {isOwner && salts.length > 0 && !due && (
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2">
               {!notifyOnly && (
