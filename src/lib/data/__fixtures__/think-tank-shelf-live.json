@@ -97,6 +97,18 @@
     "manager_template": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/btc-volatility-range-3sigma/wbtc-usdc-3000-ethereum/manager.json",
     "agent_strategy": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/btc-volatility-range-3sigma/wbtc-usdc-3000-ethereum/envelop/strategy.json",
     "agent_strategy_sha256": "9e8bcb456c2f45c2124edfd11b58152fee077e622080749e03c308a0ada7a705"
+   },
+   "profile": {
+    "risk": "aggressive",
+    "objective": [
+     "usd_return"
+    ],
+    "accumulates": null,
+    "entry_assets": [
+     "BTC",
+     "stable"
+    ],
+    "why": "A BTC range that follows the price within an hour: more fees, more moves, sharper drawdowns in fast markets."
    }
   },
   {
@@ -189,6 +201,19 @@
     "manager_template": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/eth-usdc-fee500-wide-recenter/eth-usdc-fee-500-ts-10/manager.json",
     "agent_strategy": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/eth-usdc-fee500-wide-recenter/eth-usdc-fee-500-ts-10/envelop/strategy.json",
     "agent_strategy_sha256": "2d4a9324c97b00ee77558f6acc62a00b2b638ddaa53e674c84179510cb241fad"
+   },
+   "profile": {
+    "risk": "balanced",
+    "objective": [
+     "usd_return",
+     "cash_flow"
+    ],
+    "accumulates": null,
+    "entry_assets": [
+     "ETH",
+     "stable"
+    ],
+    "why": "A wide ETH/USDC range moved back over the price after a day out of range; each move costs gas and locks in the price change."
    }
   },
   {
@@ -285,6 +310,18 @@
     "manager_template": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/static-range-no-recenter/eth-usdc-3000-base/manager.json",
     "agent_strategy": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/static-range-no-recenter/eth-usdc-3000-base/envelop/strategy.json",
     "agent_strategy_sha256": "8ae606d67d5228dddd6782e101ed7bbddbbe391df565769a8d38870ab1522fb3"
+   },
+   "profile": {
+    "risk": "balanced",
+    "objective": [
+     "cash_flow"
+    ],
+    "accumulates": null,
+    "entry_assets": [
+     "ETH",
+     "stable"
+    ],
+    "why": "Holds a fixed ±6% range on ETH/USDC and collects fees; if ETH leaves the range it waits, earning nothing until it is back."
    }
   },
   {
@@ -385,6 +422,18 @@
     "manager_template": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/static-wide-no-recenter/eth-usdc-3000-ethereum/manager.json",
     "agent_strategy": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/static-wide-no-recenter/eth-usdc-3000-ethereum/envelop/strategy.json",
     "agent_strategy_sha256": "717ff137ca1a59bc66805d68ffe4b707d76af4a293127eae200fae36fedd019f"
+   },
+   "profile": {
+    "risk": "conservative",
+    "objective": [
+     "cash_flow"
+    ],
+    "accumulates": null,
+    "entry_assets": [
+     "ETH",
+     "stable"
+    ],
+    "why": "A wide fixed range that rarely goes out of play: smaller but steady fees, no rebalancing to pay for."
    }
   },
   {
@@ -481,6 +530,19 @@
     "manager_template": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/static-wide-range/usdc-cbbtc-500-base-static/manager.json",
     "agent_strategy": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/static-wide-range/usdc-cbbtc-500-base-static/envelop/strategy.json",
     "agent_strategy_sha256": "59354da28bb3c6e6c514a7a376e5f914b7283bd3801ccef8909f2a5b9117d3de"
+   },
+   "profile": {
+    "risk": "conservative",
+    "objective": [
+     "cash_flow",
+     "usd_return"
+    ],
+    "accumulates": null,
+    "entry_assets": [
+     "BTC",
+     "stable"
+    ],
+    "why": "A wide fixed BTC/USDC range on Base: few surprises, fees while BTC stays within it."
    }
   },
   {
@@ -577,6 +639,19 @@
     "manager_template": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/volatility-range-regime-widen/eth-usdc-500-base/manager.json",
     "agent_strategy": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/volatility-range-regime-widen/eth-usdc-500-base/envelop/strategy.json",
     "agent_strategy_sha256": "48647fb8acc81e1232777ea2ed3cde8745ed7eb7e33e2af76bcb3b3157397540"
+   },
+   "profile": {
+    "risk": "aggressive",
+    "objective": [
+     "usd_return",
+     "cash_flow"
+    ],
+    "accumulates": null,
+    "entry_assets": [
+     "ETH",
+     "stable"
+    ],
+    "why": "A volatility-sized range on a 5 bps pool that widens when markets get wild: frequent moves, more fees and more risk."
    }
   },
   {
@@ -677,6 +752,18 @@
     "manager_template": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/wide-volatility-range-recenter/wbtc-usdc-3000-unichain/manager.json",
     "agent_strategy": "https://gitlab.com/ai-solutions-pipelines/uniswapv4-lp-strategies/-/raw/main/strategies/wide-volatility-range-recenter/wbtc-usdc-3000-unichain/envelop/strategy.json",
     "agent_strategy_sha256": "ae5b03d47f452cc05880602055928e5e32ca13a5b6df6554247bce3806541398"
+   },
+   "profile": {
+    "risk": "aggressive",
+    "objective": [
+     "usd_return"
+    ],
+    "accumulates": null,
+    "entry_assets": [
+     "BTC",
+     "stable"
+    ],
+    "why": "A volatility-sized BTC range on Unichain, recentered after an hour out: active, and exposed to sharp moves."
    }
   }
  ]

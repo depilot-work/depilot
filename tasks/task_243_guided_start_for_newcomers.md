@@ -1,6 +1,25 @@
 # task_243: «Подобрать стратегию» — вход для тех, кто слышал только про ChatGPT
 
-**Статус:** план согласован 2026-11-10 (раздел «Решения»); этап 0 — у фабрики (`task_243_factory_prompt.md`).
+**Статус:**
+- Этапы 1 и 2 сделаны 2026-11-10, ветка `task/243-guided-start`.
+- Этап 0 у фабрики: `task_243_factory_prompt.md`.
+- Этап 3 (`insight/list_strategies`, скилл) не начат.
+
+**Что в коде:**
+- `src/lib/start/{vocab,model,faq,items}.ts`;
+- `src/lib/server/startInterpret.ts` и `POST /api/start/interpret`;
+- `src/components/start/{GuidedStart,StartWizard}.tsx` в Hero;
+- `profile` в `parseStrategy`;
+- события GA4 `start_*` в `analytics/config.mjs`;
+- `ANTHROPIC_API_KEY` в `.env` деплоя.
+
+Пока у витрины нет `profile`, композера на главной нет. Ссылка `#start` открывает диалог для просмотра. Без ключа
+Anthropic ответы своими словами идут в чипы.
+
+**Хвосты:**
+- GTM/GA4 под новые события — `seo-web-ops` (`analytics/apply-gtm.mjs`, `apply-ga4.mjs`);
+- eval-набор из 30–50 формулировок, когда появится ключ;
+- p95 задержки с хоста до API.
 
 ## Зачем
 

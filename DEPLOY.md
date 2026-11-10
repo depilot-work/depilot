@@ -32,6 +32,7 @@ Project → **Settings → CI/CD → Variables** (mark **Masked**; **Protected**
 | `MAINNET_RPC_URL` | runtime | `/api/rpc/1` |
 | `ARBITRUM_RPC_URL` | runtime | `/api/rpc/42161` |
 | `ARBITRUM_RPC_URL_FALLBACK` | runtime | optional (task_176): a second Arbitrum upstream (another provider or key) that `/api/rpc/42161` and the `rpc:42161` probe switch to only when the primary answers HTTP 429. Blank = no fallback. Any chain takes `<VAR>_FALLBACK` the same way; only this one is written into `.env` by the deploy job |
+| `ANTHROPIC_API_KEY` | runtime | optional (task_243): the landing wizard's free-text answers (`POST /api/start/interpret`, Claude Haiku 5.5). Blank = the wizard works on its option chips only. Masked + Protected; set a spend limit on the key in the Anthropic Console |
 | `BASE_RPC_URL` | runtime | `/api/rpc/8453` |
 | `UNICHAIN_SEPOLIA_RPC_URL` | runtime | `/api/rpc/1301` |
 

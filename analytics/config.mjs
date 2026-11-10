@@ -28,6 +28,11 @@ export const EVENTS = [
   // Idle converted inside the manager (task_084). Not a key event: it is not a conversion, and
   // promoting it for visibility would spoil the one funnel metric that is honest (task_111).
   { name: "swap_idle", params: ["chain_id", "fee_bps"] },
+  // task_243: the newcomer wizard on the landing — opened → answered → result → went on.
+  { name: "start_open", params: ["via"] },
+  { name: "start_answer", params: ["question", "answer", "via"] },
+  { name: "start_result", params: ["strategies", "exact", "who"] },
+  { name: "start_next", params: ["strategy", "who"] },
 ];
 
 // Distinct dataLayer param names across all events → GTM Data Layer Variables + GA4 event params.

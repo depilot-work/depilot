@@ -77,6 +77,9 @@ export type ShelfLinks = {
   agent_strategy_sha256: string | null;
 };
 
+import { ENTRY_ASSETS, OBJECTIVES, RISKS, type StrategyProfile } from "@/lib/start/vocab";
+export type { EntryAsset, Objective, Risk, StrategyProfile } from "@/lib/start/vocab";
+
 export type ShelfStrategy = {
   /** Stable across versions — the key every later stage binds a manager to. */
   id: string;
@@ -98,6 +101,8 @@ export type ShelfStrategy = {
   released_at: string | null;
   expires_at: string | null;
   links: ShelfLinks;
+  /** task_243: absent until the factory publishes it; a strategy without one is not offered by the wizard. */
+  profile: StrategyProfile | null;
 };
 
 export type Shelf = {
@@ -169,6 +174,21 @@ function parseBacktest(v: unknown): BacktestResult | null {
 }
 
 /** One strategy entry, or null when it lacks what a tile cannot be drawn without. */
+const oneOf = <T extends string>(all: readonly T[], v: unknown): T | null => (all.includes(v as T) ? (v as T) : null);
+
+/** The `profile` block (task_243), whole or nothing: a half profile would match on the half it has. */
+export function parseProfile(v: unknown): StrategyProfile | null {
+  if (!isObj(v)) return null;
+  const risk = oneOf(RISKS, v.risk);
+  const objective = Array.isArray(v.objective) ? v.objective.flatMap((o) => oneOf(OBJECTIVES, o) ?? []) : [];
+  const entry = Array.isArray(v.entry_assets) ? v.entry_assets.flatMap((a) => oneOf(ENTRY_ASSETS, a) ?? []) : [];
+  const why = str(v.why);
+  if (!risk || !objective.length || !entry.length || !why) return null;
+  const accumulates = v.accumulates === "ETH" || v.accumulates === "BTC" ? v.accumulates : null;
+  if (objective.includes("accumulate") && !accumulates) return null;
+  return { risk, objective, accumulates, entry_assets: entry, why };
+}
+
 export function parseStrategy(v: unknown): ShelfStrategy | null {
   if (!isObj(v)) return null;
   const id = str(v.id);
@@ -227,6 +247,7 @@ export function parseStrategy(v: unknown): ShelfStrategy | null {
       agent_strategy: str(links.agent_strategy),
       agent_strategy_sha256: str(links.agent_strategy_sha256),
     },
+    profile: parseProfile(v.profile),
   };
 }
 
@@ -320,6 +341,7 @@ export function releaseToStrategy(v: unknown, ctx: ReleaseContext): ShelfStrateg
     fee: first ? num(first.fee) : null,
     manager_type: v.manager_type,
     risk_class: v.risk_class,
+    profile: v.profile,
     pools: pools.map((p) => ({ pool_id: p.pool_id, label: p.label, allocation_share: p.allocation_share, tokens: p.tokens })),
     stage: {
       name: stage.name,
