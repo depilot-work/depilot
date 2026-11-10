@@ -9,6 +9,9 @@ import { useStrategyBindings } from "@/hooks/useStrategyBindings";
 import { signError, useBindStrategy } from "@/hooks/useBindStrategy";
 import { useIsManagerOwner, useWatches } from "@/hooks/useWatch";
 import { withoutStrategy } from "@/lib/strategyBinding";
+import { isStrategyPool } from "@/lib/strategyTemplate";
+import { poolIdOf } from "@/lib/planner/allocate";
+import { usePortfolio } from "@/hooks/usePortfolio";
 import { agentCommand } from "@/lib/strategyAgent";
 import { Notice } from "@/components/ui/Notice";
 import { CopyButton } from "@/components/CopyButton";
@@ -29,6 +32,9 @@ import { WatchPanel } from "@/components/strategies/WatchPanel";
 // shows the strategy, as an active watch already does. × forgets a shared binding with one more
 // signature; while the Watcher follows the strategy, it is turned off there first.
 //
+// task_240: positions the owner opened in the strategy's pool before (or without) the strategy can be
+// taken under it with one Bind signature, so the Watcher can follow them without placing anew.
+//
 // task_231: "Run it with an agent" — the one command that installs the strategy for the user's own
 // envelop-mcp-lp agent (1.7+) and binds it to this manager's positions in the strategy's pool.
 export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; manager: Address }) {
@@ -42,6 +48,11 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
   const { data: watches } = useWatches(chainId, manager);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Read only when it can be offered: the owner, the strategy applies, nothing follows it yet.
+  const adoptable = s.state === "ok" && s.salts.length === 0 && isOwner;
+  const { data: portfolio } = usePortfolio(adoptable ? manager : undefined, chainId);
+  const existing =
+    adoptable && portfolio ? portfolio.filter((p) => p.liquidity > 0n && isStrategyPool(s.template, poolIdOf(p.key))).map((p) => p.salt.toLowerCase()) : [];
   if (s.state === "none" || s.state === "loading") return null;
   const slug = s.slug;
   const shared = s.state === "ok" ? s.sharedSalts : [];
@@ -122,6 +133,22 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
             <p className="mt-2 text-[12.5px] leading-relaxed text-tx2">
               <span className="font-semibold text-tx">At start. </span>
               {t.entry}
+            </p>
+          )}
+          {existing.length > 0 && (
+            <p data-testid="strategy-adopt" className="mt-2 text-[12.5px] leading-relaxed text-tx2">
+              <span className="font-semibold text-tx">Already here. </span>
+              This manager has {existing.length === 1 ? "a position" : `${existing.length} positions`} in the strategy&apos;s pool, opened
+              without it. The strategy and the Watcher can follow {existing.length === 1 ? "it" : "them"} as {existing.length === 1 ? "it is" : "they are"}: nothing
+              is moved on chain.{" "}
+              <button
+                onClick={() => signing(() => bind(strategyId, existing))}
+                disabled={busy}
+                className="text-accent underline underline-offset-2 disabled:opacity-50"
+                title="One signature, no gas: the binding is stored by the Watcher service and shown on every device"
+              >
+                {busy ? "Sign in your wallet…" : existing.length === 1 ? "Follow it by the strategy" : `Follow these ${existing.length} by the strategy`}
+              </button>
             </p>
           )}
           <p className="mt-1.5 text-[12px] leading-relaxed text-tx3">
