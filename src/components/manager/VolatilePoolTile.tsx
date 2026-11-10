@@ -184,7 +184,9 @@ export function VolatilePoolTile({
       ? rangeShare0(sqrt, getSqrtRatioAtTick(rowLower), getSqrtRatioAtTick(rowUpper))
       : undefined;
   // Keyed on the number: the callback is a fresh closure on every parent render.
-  useEffect(() => onOpenShare?.(openShare), [openShare]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    onOpenShare?.(openShare);
+  }, [openShare]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Adoption takes over a position's Top-up row, so move any figure typed there onto the row that now
   // owns it. This has to be a real state write, not a value the adopting row merely displays: the

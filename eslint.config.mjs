@@ -35,6 +35,18 @@ const config = [
         "warn",
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_", ignoreRestSiblings: true },
       ],
+      // An effect whose arrow has an expression body returns that expression to React as its cleanup.
+      // `useEffect(() => el.scrollIntoView())` took down the landing wizard on 2026-11-10: recent Chrome
+      // returns a Promise from scroll methods, and React threw "destroy is not a function". Write a
+      // block body; when the call really yields the cleanup, say so with `return`.
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "CallExpression[callee.name=/^use(Layout|Insertion)?Effect$/] > ArrowFunctionExpression.arguments:first-child[expression=true][body.type!='ArrowFunctionExpression']",
+          message: "Effect callback with an expression body: its value becomes the cleanup. Use a block body (and `return` a real cleanup).",
+        },
+      ],
     },
   },
 ];

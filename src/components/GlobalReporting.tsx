@@ -7,6 +7,8 @@ import { installGlobalReporting } from "@/lib/report";
 // and an unawaited rejection — most wallet and RPC failures — reach no React boundary at all. Here and
 // not in the wallet providers, so the marketing pages report too (task_178 moved those to (app)).
 export function GlobalReporting() {
-  useEffect(() => installGlobalReporting(), []);
+  useEffect(() => {
+    installGlobalReporting();
+  }, []);
   return null;
 }

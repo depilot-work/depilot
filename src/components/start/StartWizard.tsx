@@ -251,7 +251,11 @@ function Feed({
   onChange: (k: QuestionKey) => void;
 }) {
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => end.current?.scrollIntoView({ block: "end", behavior: "smooth" }), [answers, notes, current]);
+  // Braces matter: an arrow that returns scrollIntoView's result hands React a "cleanup". Recent Chrome
+  // returns a Promise from scroll methods, and React then throws "destroy is not a function".
+  useEffect(() => {
+    end.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+  }, [answers, notes, current]);
   const notesAfter = (k: QuestionKey | null) => notes.filter((n) => n.after === k).map((n, i) => <Bot key={`${k}-${i}`} tone={n.tone}>{n.text}</Bot>);
   return (
     <div className="min-h-[180px] flex-1 space-y-2.5 overflow-y-auto px-4 py-4">
