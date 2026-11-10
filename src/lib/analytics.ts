@@ -25,6 +25,11 @@ export type AnalyticsEvents = {
   withdraw: { chain_id: number; kind: "idle" | "positions" | "all"; usd_total?: number };
   // Idle converted inside the manager (withdrawTo with no pulls) — never leaves, so not a withdraw.
   swap_idle: { chain_id: number; fee_bps: number };
+  // task_243: the newcomer wizard — answer values are the wizard's own enums, never typed text.
+  start_open: { via: "composer" | "quick" };
+  start_answer: { question: string; answer: string; via: "chip" | "text" | "quick" };
+  start_result: { strategies: number; exact: number; who: string };
+  start_next: { strategy: string; who: string };
 };
 
 export type AnalyticsEvent = keyof AnalyticsEvents;
@@ -43,6 +48,10 @@ export const ANALYTICS_EVENT_PARAMS = {
   allocate: ["chain_id", "positions", "usd_total", "mode"],
   withdraw: ["chain_id", "kind", "usd_total"],
   swap_idle: ["chain_id", "fee_bps"],
+  start_open: ["via"],
+  start_answer: ["question", "answer", "via"],
+  start_result: ["strategies", "exact", "who"],
+  start_next: ["strategy", "who"],
 } as const satisfies { [E in AnalyticsEvent]: readonly (keyof AnalyticsEvents[E] & string)[] };
 
 // Emit a typed event to the dataLayer. Safe to call from any client component; no-op without a

@@ -6,6 +6,7 @@ import { HowItWorks } from "@/components/HowItWorks";
 import { ManagerTypes } from "@/components/ManagerTypes";
 import { TreasurySection } from "@/components/TreasurySection";
 import { FeaturedStrategies } from "@/components/strategies/FeaturedStrategies";
+import { GuidedStart } from "@/components/start/GuidedStart";
 import { JsonLd, faqSchema, softwareAppSchema } from "@/components/seo/JsonLd";
 import { FAQ_ITEMS } from "@/content/landing";
 import { MCP_DOCS_URL, MCP_HTTP_URL, PLUGIN_MARKETPLACE_URL, SKILL_INSTALL, SKILL_ZIP_URL } from "@config/app";
@@ -82,6 +83,10 @@ export default function HomePage() {
               Or start from your AI agent
             </Link>
           </div>
+
+          {/* task_243: the newcomer entry — a composer and quick-start chips that open a 4-question
+              conversation. Below the CTAs, so "Open the app" stays the first action for those who know. */}
+          <GuidedStart />
 
           {/* The agent entry point, in the first screen, as TEXT. It is not a link on purpose: the
               endpoint speaks JSON-RPC over POST and only redirects a browser GET to /agents, so a click

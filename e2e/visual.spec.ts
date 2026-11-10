@@ -16,6 +16,10 @@ const ROUTES: Record<string, string> = {
   // under NEXT_PUBLIC_E2E=1, so it asks the browser-side fixtures for nothing. The landing's row above
   // the Hero comes from the same file.
   strategies: "/strategies",
+  // The newcomer wizard (task_243): the dialog on its first question, and the results for one set of
+  // answers — both opened by the #start link, from the fixture shelf's profiles.
+  "landing-start": "/#start",
+  "landing-start-results": "/#start?who=self&risk=balanced&goal=cash_flow&asset=ETH",
   // One strategy's page (task_225): its template from __fixtures__/think-tank-managers/, also server-side.
   strategy: "/strategies/btc-volatility-range-3sigma--wbtc-usdc-3000-ethereum",
   app: "/app",
