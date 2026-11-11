@@ -29,6 +29,13 @@ export function lagVerdict(cursor: number | undefined, head: number | undefined,
   // reserves a sentinel for "no value". Both raw numbers stay in the row, so the inversion is still
   // visible to anyone who cares.
   const raw = cursor !== undefined && head !== undefined ? head - cursor : undefined;
+  // But only a little ahead. A head further below the index than the whole budget is not the index
+  // being early — it is the head source being wrong (a node resyncing from genesis answered 0 on
+  // 2026-11-11, task_246). Then the lag cannot be measured: null, like a missing client. head_block
+  // keeps the number so the cause is visible.
+  if (raw !== undefined && budget !== undefined && raw < -budget) {
+    return { head_block: head ?? null, lag_blocks: null, budget_blocks: budget, stale: null };
+  }
   const lag = raw === undefined ? undefined : Math.max(0, raw);
   return {
     head_block: head ?? null,

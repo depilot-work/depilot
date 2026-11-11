@@ -26,4 +26,11 @@ describe("lagVerdict", () => {
     expect(lagVerdict(undefined, 110, 50).stale).toBeNull();
     expect(lagVerdict(100, 110, undefined)).toMatchObject({ lag_blocks: 10, budget_blocks: null, stale: null });
   });
+
+  // task_246: 2026-11-11 the mainnet node rolled back to genesis and /healthz said lag 0, stale:false.
+  it("says null, not false, when the head is far BELOW the index — the head source is broken", () => {
+    expect(lagVerdict(26390217, 0, 50)).toEqual({ head_block: 0, lag_blocks: null, budget_blocks: 50, stale: null });
+    expect(lagVerdict(1000, 949, 50)).toMatchObject({ lag_blocks: null, stale: null });
+    expect(lagVerdict(1000, 950, 50)).toMatchObject({ lag_blocks: 0, stale: false });
+  });
 });

@@ -136,6 +136,31 @@ async function timed(
 type RpcResponse = { id?: number; result?: unknown; error?: { code?: number; message?: string } };
 
 /**
+ * How old the newest block may be before the chain counts as stuck, in seconds (task_246). Generous
+ * against ordinary pauses: mainnet slots are 12 s and a missed slot or two is normal; the L2s produce a
+ * block every 1–2 s. On 2026-11-10 the mainnet node sat on one block for four hours while
+ * `eth_blockNumber` kept answering and this probe called it healthy.
+ */
+export const HEAD_MAX_AGE_SECONDS: Record<number, number> = { 1: 120, 130: 60, 8453: 60, 42161: 60, 1301: 300 };
+const DEFAULT_HEAD_MAX_AGE_SECONDS = 120;
+
+/** The `latest` block as `eth_getBlockByNumber` returns it, or undefined when the row lacks it. */
+function headOf(row: RpcResponse | undefined): { number: number; timestamp: number } | undefined {
+  const b = row?.result as { number?: unknown; timestamp?: unknown } | null | undefined;
+  if (!b || typeof b !== "object" || typeof b.number !== "string" || typeof b.timestamp !== "string") return undefined;
+  const number = Number(b.number);
+  const timestamp = Number(b.timestamp);
+  return Number.isFinite(number) && Number.isFinite(timestamp) ? { number, timestamp } : undefined;
+}
+
+/** A row that carried what was asked: an error, a string result, or a block with its timestamp. */
+function rowAnswered(r: RpcResponse): boolean {
+  if (typeof r.id !== "number") return false;
+  if (r.error || typeof r.result === "string") return true;
+  return headOf(r) !== undefined;
+}
+
+/**
  * A JSON-RPC row that says "not now" rather than "no": the provider's per-second limit inside an
  * HTTP 200. QuickNode answers -32007 ("request limit reached"), others -32005/-32029 or a plain
  * 429 in the code; the message is the more stable signal across providers. Retried like HTTP 429.
@@ -147,7 +172,9 @@ function isThrottleError(error: RpcResponse["error"] | undefined): boolean {
 }
 
 /**
- * One batched JSON-RPC round-trip per chain: `eth_blockNumber` proves the upstream answers, and
+ * One batched JSON-RPC round-trip per chain: `eth_getBlockByNumber("latest")` proves the upstream
+ * answers AND that its head moves — the block's age is held to HEAD_MAX_AGE_SECONDS and block 0 is
+ * never healthy (task_246) — and
  * `eth_getCode` at the chain's UniLens proves the addresses we ship in deployments.json are really
  * deployed there. A wrong or empty address is indistinguishable from a healthy chain otherwise —
  * the app just reads nothing.
@@ -165,7 +192,7 @@ export async function probeChain(chainId: number, opts: ProbeOptions = {}): Prom
 
     const lens = deploymentAddresses(chainId).lens;
     const calls = [
-      { jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] },
+      { jsonrpc: "2.0", id: 1, method: "eth_getBlockByNumber", params: ["latest", false] },
       ...(lens ? [{ jsonrpc: "2.0", id: 2, method: "eth_getCode", params: [lens, "latest"] }] : []),
     ];
 
@@ -174,8 +201,9 @@ export async function probeChain(chainId: number, opts: ProbeOptions = {}): Prom
       if (!a.res.ok) return { ok: false, detail: `upstream HTTP ${a.res.status}${retried}` };
       const block = a.rows.find((r) => r.id === 1);
       const code = a.rows.find((r) => r.id === 2);
-      if (typeof block?.result !== "string") {
-        return { ok: false, detail: `${rpcRowDetail("eth_blockNumber", block)}${retried}` };
+      const head = headOf(block);
+      if (!head) {
+        return { ok: false, detail: `${rpcRowDetail("eth_getBlockByNumber", block)}${retried}` };
       }
       if (lens) {
         if (typeof code?.result !== "string") {
@@ -183,7 +211,12 @@ export async function probeChain(chainId: number, opts: ProbeOptions = {}): Prom
         }
         if (code.result === "0x") return { ok: false, detail: `no code at lens ${lens}` };
       }
-      return { ok: true, detail: `block ${Number(block.result)}${retried}` };
+      // A node that rolled back to genesis answers block 0 quickly and cheerfully (2026-11-11).
+      if (head.number === 0) return { ok: false, detail: `head block 0: node is not synced${retried}` };
+      const age = Math.round(now() / 1000 - head.timestamp);
+      const maxAge = HEAD_MAX_AGE_SECONDS[chainId] ?? DEFAULT_HEAD_MAX_AGE_SECONDS;
+      if (age > maxAge) return { ok: false, detail: `head ${head.number} is ${age}s old (limit ${maxAge}s)${retried}` };
+      return { ok: true, detail: `block ${head.number}${retried}` };
     };
 
     // The hostname is not the secret — the path is. Naming it is what lets a 429 from one provider
@@ -274,7 +307,9 @@ const RPC_RETRY_DELAY_MS = 300;
 function throttledRow(rows: RpcResponse[], expected: number): string | undefined {
   const limited = rows.find((r) => isThrottleError(r.error));
   if (limited) return `rpc ${limited.error?.code ?? "error"}`;
-  if (rows.filter((r) => typeof r.id === "number").length < expected) return `${rows.length}/${expected} rows`;
+  // A block row without its timestamp is a missing row, not health (task_246).
+  const answered = rows.filter(rowAnswered).length;
+  if (answered < expected) return `${answered}/${expected} rows`;
   return undefined;
 }
 
@@ -282,6 +317,7 @@ function throttledRow(rows: RpcResponse[], expected: number): string | undefined
 function rpcRowDetail(method: string, row: RpcResponse | undefined): string {
   if (!row) return `${method}: no row in batch response`;
   if (row.error) return `${method}: rpc ${row.error.code ?? "error"} ${row.error.message ?? ""}`.trimEnd();
+  if (row.result !== undefined && row.result !== null) return `${method}: malformed result`;
   return `${method}: no result`;
 }
 

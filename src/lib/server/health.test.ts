@@ -34,6 +34,12 @@ const check = (over: Partial<HealthCheck> = {}): HealthCheck => ({
 const jsonResponse = (body: unknown, status = 200) =>
   ({ ok: status >= 200 && status < 300, status, json: async () => body }) as Response;
 
+/** An `eth_getBlockByNumber("latest", false)` result: block `n`, produced `ageSeconds` ago (task_246). */
+const headBlock = (n = 16, ageSeconds = 0) => ({
+  number: `0x${n.toString(16)}`,
+  timestamp: `0x${(Math.floor(Date.now() / 1000) - ageSeconds).toString(16)}`,
+});
+
 describe("probeDiscovery — возраст снимка", () => {
   const jsonPools = (over: Record<string, unknown> = {}) =>
     jsonResponse({ pools: [{ poolId: "0x1" }], source: "gateway", ...over });
@@ -123,7 +129,7 @@ describe("probeChain", () => {
   it("passes when the upstream returns a block and the lens has code", async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse([
-        { id: 1, result: "0x10" },
+        { id: 1, result: headBlock() },
         { id: 2, result: "0x6080" },
       ]),
     );
@@ -136,7 +142,7 @@ describe("probeChain", () => {
   it("fails when the deployed lens address has no code — a wrong address reads like a healthy chain", async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse([
-        { id: 1, result: "0x10" },
+        { id: 1, result: headBlock() },
         { id: 2, result: "0x" },
       ]),
     );
@@ -162,7 +168,7 @@ describe("probeChain", () => {
       jsonResponse([{ id: 1, error: { code: -32601, message: "method not found" } }, { id: 2, result: "0x6080" }]),
     );
     const out = await probeChain(130, { fetchImpl: fetchImpl as unknown as typeof fetch, env });
-    expect(out).toMatchObject({ ok: false, detail: "eth_blockNumber: rpc -32601 method not found" });
+    expect(out).toMatchObject({ ok: false, detail: "eth_getBlockByNumber: rpc -32601 method not found" });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
@@ -172,21 +178,21 @@ describe("probeChain", () => {
   describe("a limit error inside a 200 batch is the provider blinking, not a missing contract", () => {
     const limited = { id: 2, error: { code: -32007, message: "30/second request limit reached" } };
     const clean = [
-      { id: 1, result: "0x10" },
+      { id: 1, result: headBlock() },
       { id: 2, result: "0x6080" },
     ];
 
     it("passes with a note when the retry answers cleanly", async () => {
       const fetchImpl = vi
         .fn()
-        .mockImplementationOnce(async () => jsonResponse([{ id: 1, result: "0x10" }, limited]))
+        .mockImplementationOnce(async () => jsonResponse([{ id: 1, result: headBlock() }, limited]))
         .mockImplementationOnce(async () => jsonResponse(clean));
       const out = await probeChain(130, { fetchImpl: fetchImpl as unknown as typeof fetch, env });
       expect(out).toMatchObject({ ok: true, detail: "block 16 (rpc.example, 2 attempts, first: rpc -32007)" });
     });
 
     it("names the provider's error when the retry is throttled too — never 'no code'", async () => {
-      const fetchImpl = vi.fn(async () => jsonResponse([{ id: 1, result: "0x10" }, limited]));
+      const fetchImpl = vi.fn(async () => jsonResponse([{ id: 1, result: headBlock() }, limited]));
       const out = await probeChain(130, { fetchImpl: fetchImpl as unknown as typeof fetch, env });
       expect(out.ok).toBe(false);
       expect(out.detail).toBe(
@@ -196,7 +202,7 @@ describe("probeChain", () => {
     });
 
     it("treats a batch that came back without the eth_getCode row the same way", async () => {
-      const fetchImpl = vi.fn(async () => jsonResponse([{ id: 1, result: "0x10" }]));
+      const fetchImpl = vi.fn(async () => jsonResponse([{ id: 1, result: headBlock() }]));
       const out = await probeChain(130, { fetchImpl: fetchImpl as unknown as typeof fetch, env });
       expect(out).toMatchObject({
         ok: false,
@@ -209,7 +215,7 @@ describe("probeChain", () => {
       const fetchImpl = vi
         .fn()
         .mockImplementationOnce(async () =>
-          jsonResponse([{ id: 1, result: "0x10" }, { id: 2, error: { code: -32000, message: "Too Many Requests" } }]),
+          jsonResponse([{ id: 1, result: headBlock() }, { id: 2, error: { code: -32000, message: "Too Many Requests" } }]),
         )
         .mockImplementationOnce(async () => jsonResponse(clean));
       const out = await probeChain(130, { fetchImpl: fetchImpl as unknown as typeof fetch, env });
@@ -234,7 +240,7 @@ describe("probeChain", () => {
       .mockImplementationOnce(async () => {
         throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
       })
-      .mockImplementationOnce(async () => jsonResponse([{ id: 1, result: "0x10" }, { id: 2, result: "0x6080" }]));
+      .mockImplementationOnce(async () => jsonResponse([{ id: 1, result: headBlock() }, { id: 2, result: "0x6080" }]));
     const out = await probeChain(130, { fetchImpl: fetchImpl as unknown as typeof fetch, env });
     expect(out).toMatchObject({ ok: true, detail: "block 16 (rpc.example, 2 attempts, first: TimeoutError)" });
   });
@@ -266,7 +272,7 @@ describe("probeChain", () => {
 
   it("asks the fallback when the primary still throttles, and names both", async () => {
     const fetchImpl = vi.fn(async (url: string) =>
-      url.startsWith("https://rpc.example") ? jsonResponse({}, 429) : jsonResponse([{ id: 1, result: "0x10" }, { id: 2, result: "0x6080" }]),
+      url.startsWith("https://rpc.example") ? jsonResponse({}, 429) : jsonResponse([{ id: 1, result: headBlock() }, { id: 2, result: "0x6080" }]),
     );
     const out = await probeChain(130, {
       fetchImpl: fetchImpl as unknown as typeof fetch,
@@ -287,6 +293,62 @@ describe("probeChain", () => {
     });
     expect(out).toMatchObject({ ok: false, detail: "upstream HTTP 403" });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  // task_246: 2026-11-10 the mainnet node sat on one block for four hours, then rolled back to genesis,
+  // and every probe of it was green — eth_blockNumber answered, nobody asked how old the block was.
+  describe("a head that does not move is not a healthy chain", () => {
+    const mainnet = { MAINNET_RPC_URL: "https://rpc.example/key" };
+    const serve = (head: unknown) => vi.fn(async () => jsonResponse([{ id: 1, result: head }, { id: 2, result: "0x6080" }]));
+
+    it("asks for the latest block, not just its number", async () => {
+      const fetchImpl = serve(headBlock());
+      await probeChain(1, { fetchImpl: fetchImpl as unknown as typeof fetch, env: mainnet });
+      const body = JSON.parse((fetchImpl.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+      expect(body[0]).toMatchObject({ id: 1, method: "eth_getBlockByNumber", params: ["latest", false] });
+    });
+
+    it("fails when the mainnet head is ten minutes old, and says how old", async () => {
+      const fetchImpl = serve(headBlock(26387208, 600));
+      const out = await probeChain(1, { fetchImpl: fetchImpl as unknown as typeof fetch, env: mainnet });
+      expect(out).toMatchObject({ ok: false, critical: true });
+      expect(out.detail).toMatch(/^head 26387208 is 60\ds old \(limit 120s\)$/);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+
+    it("passes a fresh head, and a mainnet head inside its slot-skip allowance", async () => {
+      const fresh = await probeChain(1, { fetchImpl: serve(headBlock(100, 5)) as unknown as typeof fetch, env: mainnet });
+      expect(fresh).toMatchObject({ ok: true, detail: "block 100" });
+      const skipped = await probeChain(1, { fetchImpl: serve(headBlock(100, 90)) as unknown as typeof fetch, env: mainnet });
+      expect(skipped.ok).toBe(true);
+    });
+
+    it("holds an L2 to a tighter limit than mainnet", async () => {
+      const out = await probeChain(130, { fetchImpl: serve(headBlock(100, 90)) as unknown as typeof fetch, env });
+      expect(out.ok).toBe(false);
+      expect(out.detail).toMatch(/limit 60s/);
+    });
+
+    it("never calls block 0 healthy — a node resyncing from genesis", async () => {
+      const out = await probeChain(1, { fetchImpl: serve(headBlock(0)) as unknown as typeof fetch, env: mainnet });
+      expect(out).toMatchObject({ ok: false, detail: "head block 0: node is not synced" });
+    });
+
+    it("treats a block without a timestamp as a missing row: retried, then named — never health", async () => {
+      const fetchImpl = serve({ number: "0x10" });
+      const out = await probeChain(1, { fetchImpl: fetchImpl as unknown as typeof fetch, env: mainnet });
+      expect(out).toMatchObject({
+        ok: false,
+        detail: "eth_getBlockByNumber: malformed result (rpc.example, 2 attempts, first: 1/2 rows)",
+      });
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
+    it("treats a null block the same way", async () => {
+      const fetchImpl = serve(null);
+      const out = await probeChain(1, { fetchImpl: fetchImpl as unknown as typeof fetch, env: mainnet });
+      expect(out).toMatchObject({ ok: false, detail: "eth_getBlockByNumber: no result (rpc.example, 2 attempts, first: 1/2 rows)" });
+    });
   });
 
   it("marks the testnet non-critical so its flakiness cannot degrade production", async () => {
@@ -548,7 +610,7 @@ describe("healthReport", () => {
       if (u.includes("shelf.json")) return jsonResponse({ ...shelfFixture, generated_at: new Date().toISOString() });
       if (u.includes("rpc.example")) {
         if (broken.rpc) throw new Error("network down");
-        return jsonResponse([{ id: 1, result: "0x1" }, { id: 2, result: "0x60" }]);
+        return jsonResponse([{ id: 1, result: headBlock(1) }, { id: 2, result: "0x60" }]);
       }
       if (u.includes("/api/prices/")) {
         if (broken.prices) return jsonResponse({ prices: {}, source: "empty" }, 502);
