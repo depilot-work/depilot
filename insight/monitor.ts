@@ -12,6 +12,7 @@ import { Watcher, type WatchClient } from "./watch/service.js";
 import { handleWatch } from "./watch/api.js";
 import { pollUpdates } from "./watch/bot.js";
 import { AUTHORIZATION_STATE_ABI, BALANCE_OF_ABI, x402Gate } from "./watch/payment.js";
+import { readRelayer, relayerConditions, relayerObserved, isRelayerKey } from "./monitor/relayer.js";
 import { counted, firstDelayMs, formatCounter, gate, newCounter, nextDelayMs, pacedFetch, type RpcCounter } from "./monitor/pace.js";
 
 /**
@@ -42,6 +43,8 @@ const CLEAR = num("MONITOR_CLEAR_SEC", 900);
 const MARKET_CLEAR = num("MONITOR_MARKET_CLEAR_SEC", 3600);
 const clearOf = (k: Kind) => (k === "spot" || k === "range" ? MARKET_CLEAR : CLEAR);
 const STATE_FILE = env.MONITOR_STATE_FILE ?? "/data/monitor-state.json";
+// The relayer (task_249, stage 2): read every cycle, alerted on like rpc/sequencer. "off" turns it off.
+const RELAYER_URL = env.RELAYER_URL === "off" ? undefined : (env.RELAYER_URL?.trim() || "http://lp_relayer_prod:8790");
 const PORT = num("MONITOR_PORT", 8788);
 const CHAINS = (env.MONITOR_CHAINS ?? "1,130,8453,42161").split(",").map((s) => Number(s.trim())).filter(Boolean);
 // Pacing and phase (task_176): the monitor shares its provider key with the site, lp-insight and
@@ -170,7 +173,14 @@ const watcher = new Watcher({
   priceUsdc: WATCH_PRICE,
 });
 void watcher.warmTitles().catch(() => undefined);
-const health: { startedAt: number; lastCycleAt?: number; lastCycleMs?: number; open: number; chains: Record<string, ChainHealth> } = {
+const health: {
+  startedAt: number;
+  lastCycleAt?: number;
+  lastCycleMs?: number;
+  open: number;
+  chains: Record<string, ChainHealth>;
+  relayer?: { ok: boolean; at: number; error?: string; chains?: Record<string, string> };
+} = {
   startedAt: Math.floor(Date.now() / 1000),
   open: 0,
   chains: {},
@@ -238,8 +248,19 @@ async function cycle(state: State): Promise<State> {
     console.error("[watch] cycle failed:", e);
   }
 
+  let relayerAnswered = false;
+  if (RELAYER_URL) {
+    const r = await readRelayer(RELAYER_URL);
+    relayerAnswered = !("error" in r);
+    health.relayer = "error" in r ? { ok: false, error: r.error, at: now } : { ok: true, at: now, chains: Object.fromEntries(r.chains.map((c) => [c.chainId, `${c.status}/${c.capacity}`])) };
+    conditions.push(...relayerConditions(r, { downDwellSec: RPC_DWELL }));
+  }
+
   const merged = mergeConditions(conditions);
-  const s = step(state.open, merged, observedBy(observedChains, observedManagers, state.open), now, RENOTIFY, clearOf);
+  const chainsObserved = observedBy(observedChains, observedManagers, state.open);
+  const relayerSeen = relayerObserved(relayerAnswered);
+  const observed = (key: string) => (isRelayerKey(key) ? !!RELAYER_URL && relayerSeen(key) : chainsObserved(key));
+  const s = step(state.open, merged, observed, now, RENOTIFY, clearOf);
   const next = await deliver(s, state.open, now);
   health.lastCycleAt = now;
   health.lastCycleMs = Date.now() - t0;
@@ -288,6 +309,23 @@ function healthy() {
 
 createServer(async (req, res) => {
   if (await handleWatch(req, res, watcher)) return;
+  // The relayer has no public route; its liveness is republished here for the site synthetic (task_249).
+  if (req.url === "/healthz/relayer") {
+    let status = 503;
+    let body = JSON.stringify({ status: "unreachable" });
+    if (RELAYER_URL) {
+      try {
+        const r = await fetch(`${RELAYER_URL}/healthz`, { signal: AbortSignal.timeout(5_000) });
+        status = r.status === 200 ? 200 : 503;
+        body = await r.text();
+      } catch {
+        // unreachable
+      }
+    } else body = JSON.stringify({ status: "disabled" });
+    res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+    res.end(body);
+    return;
+  }
   if (req.url === "/healthz/monitor" || req.url === "/healthz") {
     const h = healthy();
     res.writeHead(h.ok ? 200 : 503, { "content-type": "application/json", "cache-control": "no-store" });

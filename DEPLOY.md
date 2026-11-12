@@ -62,6 +62,67 @@ The project must have access to the **`envshell-ha`** runner (shared with the ot
   after ~75 s. Rollback: PATCH `{"enabled":false}` on the rule (ruleset phase
   `http_ratelimit` of the `envelop.is` zone) — needs a token with Zone → WAF → Edit.
 
+### 4. Релейер — `lp_relayer_prod` (task_249, этап 2)
+
+Создаёт менеджеры за USDC для сторонних агентов: агент платит x402 (газ + 50 %, не меньше $0.10), релейер
+своим ключом отправляет `createManagerNondeterministic`. Третий entrypoint образа lp-insight
+(`node relayer.mjs`), сервис `lp-relayer` в `insight/docker-compose.yaml`. **Единственный контейнер с
+ключом.** Без Traefik и портов: сеть `relayer_internal` (`internal: true`, к ней подключены только
+lp-insight и lp-monitor) + `relayer_egress` (выход к RPC и фасилитатору). `read_only`, `cap_drop: ALL`,
+`no-new-privileges`, uid 1001, core dump 0.
+
+**Ключ** генерирует сам процесс при первом старте в том `relayer_keys` (`/keys/relayer.key`, 0600); в лог
+пишется только адрес. Ни в env, ни в образе, ни в CI ключа нет, бэкапа нет намеренно.
+
+> ⚠️ **Никогда `docker compose down -v` и `docker volume prune` для проекта `insight`.** Потеря тома
+> `relayer_keys` = потеря ETH релейера на всех сетях **и смена адреса**, опубликованного в подвале сайта.
+> Том `relayer_data` — котировки, операции, использованные авторизации, in-flight транзакции.
+
+**`/home/devops/hostenv/relayer.env`** (0640, создаёт envelop-devops **до** первого деплоя с релейером —
+без него контейнер стартует без RPC, и через 15 минут WatchDog получит «релейер не видит сеть»):
+
+| Переменная | Обязательна | Что |
+| --- | --- | --- |
+| `BASE_RPC_URL` | да | RPC Base (8453) — исполнение и проверка оплаты на Base |
+| `ARBITRUM_RPC_URL` | да | RPC Arbitrum (42161) |
+| `UNICHAIN_RPC_URL` | да | RPC Unichain (130) |
+| `CDP_API_KEY_ID` | да | ключ CDP для x402-фасилитатора (тот же вид, что у Сторожа в `monitor.env`) |
+| `CDP_API_KEY_SECRET` | да | его секрет (PEM EC или base64 Ed25519) |
+| `RELAYER_PAY_TO` | да | куда идёт USDC за создания (казна). **Не адрес релейера** — при совпадении оплата выключается |
+| `RELAYER_RPC_URL_<chainId>` | нет | свой RPC релейера поверх общего (как `MONITOR_RPC_URL_*`) |
+| `RELAYER_X402_NETWORKS` | нет | сети оплаты, по умолчанию `eip155:8453,eip155:42161` |
+| `RELAYER_MIN_USDC` / `RELAYER_MARKUP` | нет | минимум цены (0.10) и наценка (1.5) |
+| `RELAYER_QUOTE_TTL_SEC` | нет | срок котировки, 120 |
+| `RELAYER_RESERVE_CREATIONS` | нет | запас в созданиях, ниже которого котировка отказывает, 1 |
+| `RELAYER_MAX_PER_HOUR` / `RELAYER_MAX_PER_OWNER_DAY` / `RELAYER_MAX_PER_PAYER_DAY` | нет | 20 / 5 / 10 |
+| `RELAYER_DAILY_GAS_ETH` | нет | газовый бюджет сети на скользящие сутки, 0.01 ETH |
+| `RELAYER_BREAKER_REVERTS` / `RELAYER_PAUSE_SEC` | нет | 3 revert подряд → пауза сети на 6 ч |
+| `RELAYER_MAX_FEE_GWEI_<chainId>` | нет | потолок maxFeePerGas, по умолчанию 2 gwei |
+
+Без `RELAYER_PAY_TO` или CDP-ключа релейер отдаёт `/status` и котировки, но создания отклоняет (503,
+ничего не списано). Telegram-токена у релейера нет: алерты (запас < 5 созданий, пауза, недоступна сеть,
+релейер не отвечает) шлёт lp-monitor в Envelop-WatchDog.
+
+**Адрес и пополнение:** `docker exec lp_relayer_prod node relayer.mjs address`, либо `GET
+https://unisafe.envelop.is/v2/relayer`. Пополнять ETH на Base/Arbitrum/Unichain вручную через очередь
+devops; USDC с `RELAYER_PAY_TO` в ETH менять тоже вручную.
+
+**Ротация ключа** (только CLI): `docker exec lp_relayer_prod node relayer.mjs rotate` — блокирует новые
+создания, ждёт пустой in-flight, делает новый ключ, переводит остаток ETH на всех сетях, старый файл
+переименовывает в `retired-<время>-<адрес>.key` (не удаляет); сервис сам перезапускается на новом ключе.
+Остановленную на полпути ротацию запускать повторно — новый ключ тот же. После ротации адрес в подвале
+меняется.
+
+**Пауза (circuit breaker)** снимается сама через `RELAYER_PAUSE_SEC` или раньше:
+`docker exec lp_relayer_prod node relayer.mjs unpause <chainId>`.
+
+**Возвраты:** операция, оплаченная, но не создавшая менеджер (`status: failed`, `refund`), возвращается
+вручную — `quoteId`, плательщик и ссылка на settle лежат в `relayer_data` (`relayer-state.json`, `ops`) и в
+логе (`FAILED … refund by hand`).
+
+**Синтетика:** `https://unisafe.envelop.is/healthz/relayer` (lp-monitor пересылает `/healthz` релейера —
+200, пока снимок статуса свежее трёх интервалов).
+
 ## Deploy
 
 Push to `master` → the pipeline runs `test`, then the `deploy` job. Deploy is gated on `master`

@@ -130,7 +130,24 @@ async function cdpAuth(keyId: string, keySecret: string, url: string) {
   return { verify: one("verify"), settle: one("settle"), supported: one("supported") };
 }
 
-export function x402Gate(cfg: X402Config): PaymentGate {
+/** What one charge is for. Default: the gate's own `priceUsdc` and the Watcher's description. */
+export type ChargeOpts = {
+  /** USDC base units (6 decimals) as a decimal string — a quoted price (task_249: the relayer's create). */
+  amount?: string;
+  description?: string;
+};
+
+/**
+ * The Watcher's gate plus what a caller with a price per request needs (task_249, stage 2): `charge` takes
+ * the amount, and `demand` answers a 402 for it without looking at any payment — for a price that moved
+ * since it was quoted, so the payer re-signs before anything is settled.
+ */
+export type X402Gate = PaymentGate & {
+  charge(headers: Record<string, string | string[] | undefined>, resource: string, opts?: ChargeOpts): Promise<PaymentResult>;
+  demand(resource: string, opts: ChargeOpts, error?: string): Promise<PaymentResult>;
+};
+
+export function x402Gate(cfg: X402Config): X402Gate {
   const facilitator = new HTTPFacilitatorClient({
     url: cfg.facilitatorUrl,
     timeoutMs: 60_000,
@@ -142,9 +159,10 @@ export function x402Gate(cfg: X402Config): PaymentGate {
   /** Authorizations between "presented" and "answered" — the same one sent twice at once is refused. */
   const inFlight = new Set<string>();
   const verify = cfg.verifyTypedData ?? (async (_n: string, args: Parameters<typeof verifyTypedData>[0]) => verifyTypedData(args));
-  const amount = String(Math.round(cfg.priceUsdc * 1e6));
+  const defaultAmount = String(Math.round(cfg.priceUsdc * 1e6));
+  const DEFAULT_DESCRIPTION = "Envelop Watcher: one period of one watch";
 
-  const requirements = async () => {
+  const requirements = async (amount: string) => {
     ready ??= server.initialize().catch((e) => {
       ready = undefined;
       throw e;
@@ -168,38 +186,47 @@ export function x402Gate(cfg: X402Config): PaymentGate {
     return all;
   };
 
-  const required = async (resource: string, reqs: Awaited<ReturnType<typeof requirements>>, error?: string): Promise<PaymentResult> => {
-    const pr = await server.createPaymentRequiredResponse(reqs, { url: resource, description: "Envelop Watcher: one period of one watch", mimeType: "application/json" }, error);
+  const required = async (resource: string, reqs: Awaited<ReturnType<typeof requirements>>, error?: string, description = DEFAULT_DESCRIPTION): Promise<PaymentResult> => {
+    const pr = await server.createPaymentRequiredResponse(reqs, { url: resource, description, mimeType: "application/json" }, error);
     return { ok: false, status: 402, body: { ...pr, error: error ?? "payment required" }, headers: { "PAYMENT-REQUIRED": encodePaymentRequiredHeader(pr), "cache-control": "private, no-store" } };
   };
 
   return {
     terms: { scheme: "x402", network: cfg.networks[0], asset: USDC_BY_NETWORK[cfg.networks[0]]?.asset, payTo: cfg.payTo },
-    async charge(headers, resource) {
+    async demand(resource, opts, error) {
+      try {
+        return await required(resource, await requirements(opts.amount ?? defaultAmount), error, opts.description);
+      } catch (e) {
+        console.error("[x402] facilitator unavailable:", String(e).slice(0, 200));
+        return { ok: false, status: 503, body: { error: "payments are unavailable right now; try later" } };
+      }
+    },
+    async charge(headers: Record<string, string | string[] | undefined>, resource: string, opts: ChargeOpts = {}) {
+      const amount = opts.amount ?? defaultAmount;
       let reqs;
       try {
-        reqs = await requirements();
+        reqs = await requirements(amount);
       } catch (e) {
         console.error("[watch] x402 facilitator unavailable:", String(e).slice(0, 200));
         return { ok: false, status: 503, body: { error: "payments are unavailable right now; try later" } };
       }
       const sig = header(headers, "payment-signature");
-      if (!sig) return required(resource, reqs);
+      if (!sig) return required(resource, reqs, undefined, opts.description);
       let payload;
       try {
         payload = decodePaymentSignatureHeader(sig);
       } catch {
-        return required(resource, reqs, "PAYMENT-SIGNATURE is not a payment payload");
+        return required(resource, reqs, "PAYMENT-SIGNATURE is not a payment payload", opts.description);
       }
       const match = server.findMatchingRequirements(reqs, payload);
-      if (!match) return required(resource, reqs, "the payment does not match this price");
+      if (!match) return required(resource, reqs, "the payment does not match this price", opts.description);
       const v = await server.verifyPayment(payload, match);
-      if (!v.isValid) return required(resource, reqs, `payment invalid: ${v.invalidReason ?? "unknown"}`);
+      if (!v.isValid) return required(resource, reqs, `payment invalid: ${v.invalidReason ?? "unknown"}`, opts.description);
 
       const inner = payload.payload as { authorization?: Partial<Authorization>; signature?: unknown };
       const auth = inner.authorization;
       const problem = await authorizationProblem(auth, inner.signature, match.network, cfg.payTo, amount, Math.floor(Date.now() / 1000), verify);
-      if (problem) return required(resource, reqs, `payment invalid: ${problem}`);
+      if (problem) return required(resource, reqs, `payment invalid: ${problem}`, opts.description);
       const key = authorizationKey(match.network, auth!.from!, auth!.nonce!);
       if (inFlight.has(key)) return { ok: false, status: 409, body: { error: "this payment is already being processed" } };
       inFlight.add(key);
@@ -209,11 +236,11 @@ export function x402Gate(cfg: X402Config): PaymentGate {
         if (cfg.balanceOf) {
           const balance = await cfg.balanceOf(match.network, match.asset as Address, auth!.from!).catch(() => undefined);
           const short = balance === undefined ? null : shortOfFunds(balance, BigInt(amount), match.network);
-          if (short) return required(resource, reqs, short);
+          if (short) return required(resource, reqs, short, opts.description);
         }
         try {
           const s = await server.settlePayment(payload, match);
-          if (!s.success) return required(resource, reqs, `payment not settled: ${s.errorReason ?? "unknown"}`);
+          if (!s.success) return required(resource, reqs, `payment not settled: ${s.errorReason ?? "unknown"}`, opts.description);
           return { ok: true, amount, ref: s.transaction, network: s.network, nonce: key, headers: { "PAYMENT-RESPONSE": encodePaymentResponseHeader(s) } };
         } catch (e) {
           // Indeterminate: the facilitator may have settled. The token contract knows; the signature was

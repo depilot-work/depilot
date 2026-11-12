@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — skill 4.9.0
+
+- The skill documents creating a manager through Envelop's relayer on the hosted `envelop-lp-insight` 0.8.0
+  (task_249, stage 2): `quote_create_manager` (free; price = gas + 50 %, at least $0.10 in USDC),
+  `create_manager` (paid by x402 in `_meta` or plain HTTP 402 at `payUrl`), `get_operation`,
+  `relayer_status`. No change to this server's tools.
+
 ## Unreleased — skill 4.8.0
 
 - The skill documents the hosted `envelop-lp-insight` 0.7.0 tools (task_249): Think Tank strategies

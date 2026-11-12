@@ -62,9 +62,18 @@ const text = (v: unknown) => JSON.stringify(v, null, 2);
 const ok = (v: unknown, meta?: Record<string, unknown>): ToolResult => ({ content: [{ type: "text", text: text(v) }], ...(meta ? { _meta: meta } : {}) });
 const fail = (v: unknown): ToolResult => ({ content: [{ type: "text", text: text(v) }], isError: true });
 
-type Raw = { status: number; body: unknown; headers: Headers };
+export type Raw = { status: number; body: unknown; headers: Headers };
 
-async function request(deps: WatchApiDeps, method: "GET" | "POST", path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Raw> {
+/** A JSON call to a service on the docker network; unreachable → a 503 AgentInputError naming it (`label`). */
+export async function request(
+  deps: { baseUrl: string; fetchFn?: typeof fetch },
+  method: "GET" | "POST",
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+  label = "The Watcher",
+  timeoutMs?: number,
+): Promise<Raw> {
   const f = deps.fetchFn ?? fetch;
   let res: Response;
   try {
@@ -73,10 +82,10 @@ async function request(deps: WatchApiDeps, method: "GET" | "POST", path: string,
       headers: { accept: "application/json", ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       // A subscribe settles a payment through the facilitator, which may take most of a minute.
-      signal: AbortSignal.timeout(method === "POST" ? 90_000 : 20_000),
+      signal: AbortSignal.timeout(timeoutMs ?? (method === "POST" ? 90_000 : 20_000)),
     });
   } catch (e) {
-    throw new AgentInputError(`The Watcher is unreachable: ${(e as Error).message}`, 503);
+    throw new AgentInputError(`${label} is unreachable: ${(e as Error).message}`, 503);
   }
   const raw = await res.text();
   let parsed: unknown = raw;
@@ -88,11 +97,11 @@ async function request(deps: WatchApiDeps, method: "GET" | "POST", path: string,
   return { status: res.status, body: parsed, headers: res.headers };
 }
 
-function fromGet(r: Raw): ToolResult {
+export function fromGet(r: Raw): ToolResult {
   return r.status >= 200 && r.status < 300 ? ok(r.body) : fail({ status: r.status, ...(isObj(r.body) ? r.body : { body: r.body }) });
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+export const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 // ─────────────────────────── reads ───────────────────────────
 
@@ -218,6 +227,23 @@ export async function watchPost(
   if (pay.error) return fail({ error: pay.error });
   const r = await request(deps, "POST", REST_PATH[kind], body, pay.header ? { "PAYMENT-SIGNATURE": pay.header } : {});
 
+  return paidResult(r, {
+    payUrl: `${deps.publicUrl.replace(/\/$/, "")}${REST_PATH[kind]}`,
+    payBody: body,
+    payHow:
+      `Payment is due. An x402 MCP client retries this call with the PaymentPayload in _meta["${MCP_PAYMENT_META_KEY}"]. ` +
+      "Any other client pays by plain HTTP x402: POST payBody as JSON to payUrl, answer its 402 with a PAYMENT-SIGNATURE header " +
+      "(an x402 wallet tool does this). The owner's signature is good for 10 minutes; past that, watch_prepare again.",
+  });
+}
+
+/**
+ * A paid REST call's answer as an MCP tool result (x402 MCP transport v2): a 402 becomes `isError` with the
+ * PaymentRequired (from the PAYMENT-REQUIRED header, else the body) as `structuredContent` and as JSON text,
+ * plus where a client without `_meta` payment pays by plain HTTP 402; a success carries the settle receipt in
+ * `_meta["x402/payment-response"]`. Shared by the Watcher and the relayer's create (task_249).
+ */
+export function paidResult(r: Raw, pay: { payUrl: string; payBody?: unknown; payHow: string }): ToolResult {
   if (r.status === 402) {
     let pr: unknown = r.body;
     const h = r.headers.get("payment-required");
@@ -231,12 +257,9 @@ export async function watchPost(
     const required = {
       ...(isObj(pr) ? pr : {}),
       ...(isObj(r.body) && typeof r.body.error === "string" ? { error: r.body.error } : {}),
-      payUrl: `${deps.publicUrl.replace(/\/$/, "")}${REST_PATH[kind]}`,
-      payBody: body,
-      payHow:
-        `Payment is due. An x402 MCP client retries this call with the PaymentPayload in _meta["${MCP_PAYMENT_META_KEY}"]. ` +
-        "Any other client pays by plain HTTP x402: POST payBody as JSON to payUrl, answer its 402 with a PAYMENT-SIGNATURE header " +
-        "(an x402 wallet tool does this). The owner's signature is good for 10 minutes; past that, watch_prepare again.",
+      payUrl: pay.payUrl,
+      ...(pay.payBody !== undefined ? { payBody: pay.payBody } : {}),
+      payHow: pay.payHow,
     };
     return { content: [{ type: "text", text: JSON.stringify(required) }], isError: true, structuredContent: required };
   }

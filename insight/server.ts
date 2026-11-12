@@ -18,6 +18,7 @@ import { makeUsage } from "./usage.js";
 import { handleAgentRest, registerAgentTools, type AgentDeps } from "./agent/tools.js";
 import { AgentInputError } from "./agent/errors.js";
 import type { SimClient } from "./agent/prepare.js";
+import { handleRelayerRest, registerRelayerTools, type RelayerApiDeps } from "./agent/relayer.js";
 
 /**
  * One process, two surfaces over the same reads: MCP over HTTP for an agent, plain REST for the
@@ -30,7 +31,8 @@ import type { SimClient } from "./agent/prepare.js";
  * Since task_249 it also hands a manager's OWNER unsigned transactions (prepare_*) and EIP-712 typed data
  * (watch_prepare) — built by the app's own encoders and simulated, signed by the owner's wallet or not at
  * all. That boundary is the point, so it is worth being blunt: nothing in this process can spend
- * anything, however wrong it gets.
+ * anything, however wrong it gets. The relayer that creates managers for USDC (task_249, stage 2) is a
+ * separate container with its own key; this process passes it a quoteId and a payment, nothing else.
  */
 
 const config = loadConfig();
@@ -52,6 +54,8 @@ const agent: AgentDeps = {
   strategies: { publicBase },
   watch: { baseUrl: process.env.WATCH_API_URL?.trim() || "http://lp_monitor_prod:8788", publicUrl: publicBase },
 };
+// The relayer (task_249, stage 2): a separate container with its own key; this process only proxies to it.
+const relayerApi: RelayerApiDeps = { baseUrl: process.env.RELAYER_URL?.trim() || "http://lp_relayer_prod:8790", publicUrl: publicBase };
 const usage = makeUsage({ file: process.env.INSIGHT_USAGE_FILE?.trim() || "/data/insight-usage.json" });
 setInterval(() => usage.flush(), 60_000).unref();
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
@@ -69,7 +73,7 @@ const zOwner = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Wallet address 
 const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
 
 // Keep equal to insight/package.json and server.json (the registry job checks those two, not this).
-const VERSION = "0.7.0";
+const VERSION = "0.8.0";
 
 function buildMcpServer() {
   const server = new McpServer({ name: "envelop-lp-insight", version: VERSION }, { instructions: instructions(VERSION) });
@@ -207,6 +211,7 @@ function buildMcpServer() {
   );
 
   registerAgentTools(server, agent);
+  registerRelayerTools(server, relayerApi);
 
   return server;
 }
@@ -314,6 +319,20 @@ async function handleRest(req: IncomingMessage, url: URL, res: ServerResponse) {
   if (a) {
     if (a.headers) for (const [k, v] of Object.entries(a.headers)) res.setHeader(k, v);
     return send(res, a.status, a.body);
+  }
+  // Creating a manager through the relayer, and its public snapshot (task_249, stage 2).
+  const rel = await handleRelayerRest(req, url, relayerApi, async () => {
+    const raw = await readBody(req, 64 * 1024);
+    if (raw === undefined) throw new AgentInputError("request too large", 413);
+    try {
+      return JSON.parse(raw || "{}");
+    } catch {
+      throw new AgentInputError("body: not JSON");
+    }
+  });
+  if (rel) {
+    if (rel.headers) for (const [k, v] of Object.entries(rel.headers)) res.setHeader(k, v);
+    return send(res, rel.status, rel.body);
   }
 
   // The managers a wallet owns (task_217). One segment after /managers, so it never collides with the

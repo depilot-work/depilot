@@ -24,7 +24,7 @@ import type { Open } from "./alerts.js";
  * next to each other, and nowhere else.
  */
 
-export type Kind = "range" | "oracle" | "spot" | "idle" | "read" | "rpc" | "sequencer";
+export type Kind = "range" | "oracle" | "spot" | "idle" | "read" | "rpc" | "sequencer" | "relayer";
 
 export type Condition = {
   key: string;

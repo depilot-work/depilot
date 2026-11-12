@@ -71,6 +71,9 @@ The hosted tools and their parameters:
 | `insight/prepare_deposit` | `chainId`, `manager`, `token` (0x0 = native), `amount` (raw), `from` | Same shape: a plain transfer to the manager, no approve |
 | `insight/prepare_withdraw` | `chainId`, `manager`, `recipient`, `items[]` (`token`, `amount`), `from` | Same shape: idle balance out through the owner escape hatch. Liquidity inside positions is withdrawn in the app |
 | `insight/prepare_create_manager` | `chainId`, `owner`, `from`, `strategy` **or** `product` + `pools[]`, `name?` | Same shape: `LPManagerFactory.createManagerNondeterministic`; anyone may send it, the NFT goes to `owner`; the new address is the `proxy` of the receipt's `EnvelopV2Deployment` event |
+| `insight/quote_create_manager` | `chainId` (8453, 42161, 130), `owner`, `strategy` **or** `product` + `pools[]`, `name?` | Free. A creation **without gas of your own**: Envelop's relayer sends the create and the NFT goes to `owner` (explicit — the payer is never assumed to be the owner). `{quoteId, priceUsdc, amount, payment{networks, payTo}, expiresAt (≈2 min), owner, product, pools, relayer{address, balance, capacity}, cost{gas, l1FeeWei, costWei, ethUsd}, warnings, payUrl, next}`. Price = gas × 1.2 × fee + L1 fee, × 1.5, rounded up to the cent, at least **$0.10** (on these chains almost always exactly $0.10). Refused with nothing to pay when the create would revert, the relayer is out of gas there, or a limit is hit |
+| `insight/create_manager` | `quoteId` | **Paid** (the quoted USDC, on Base or Arbitrum whatever the manager's chain). Without payment: an error whose `structuredContent` is the x402 `PaymentRequired` plus `payUrl` — an x402 MCP client retries with `_meta["x402/payment"]`, anyone else POSTs to `payUrl` and pays its HTTP 402 with an x402 wallet. Gas rose since the quote → a new `PaymentRequired`, nothing charged. Then the operation: `status` (`sent` / `done` / `failed`), `manager` (from the factory's `EnvelopV2Deployment` event), `txHash`, `appUrl`. One quote = one manager; calling again returns the same operation |
+| `insight/get_operation` / `relayer_status` | `quoteId` / — | Free. A quote's state (`quoted`, `expired`, `paid`, `sent`, `done`, `failed` — a failure after payment is refunded by hand) / the relayer's address and, per chain, `balance`, `costUsd` of a typical create, `capacity` (creations of gas left) and `status` (`ok`, `low` < 5, `empty`, `paused`, `unavailable`) |
 
 Every history and operators answer carries `source` (`graph` = the index, `oracle` = the Envelop history API,
 `chain` = a log scan, `lens` = the contract's own view through UniLens, one call that cannot lag — the
@@ -86,7 +89,11 @@ they are absent, not zero. The log scan declines on chains where the factory is 
 
 The hosted server never signs. Its `prepare_*` and `watch_prepare` answers are for the manager's
 **owner's** wallet — not for this server, whose key is an operator's and could not send them anyway
-(owner-only calls revert with `NotOwnerNFT`).
+(owner-only calls revert with `NotOwnerNFT`). The one exception is a separate service behind it: Envelop's
+relayer, whose own key sends exactly one kind of transaction — the create a paid quote names
+(`quote_create_manager` → `create_manager`). It never sends anything else for anyone, and the hosted
+server only hands it a `quoteId` and the payment. To create a manager on Ethereum mainnet, or with gas of
+your own, use `prepare_create_manager`.
 
 `insight/suggest_move` returns **numbers, never calldata**. Feed them to `propose_move` below, which
 re-derives every one of them against chain state and puts them through the policy and the oracle guard.
