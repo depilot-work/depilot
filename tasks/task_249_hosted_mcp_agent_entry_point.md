@@ -1,6 +1,6 @@
 # task_249 — облачный MCP как полная точка входа для сторонних агентов (создание менеджера за USDC, Сторож, действия владельца)
 
-**Статус:** решения приняты 2026-11-12, этап 1 в работе.
+**Статус:** решения приняты 2026-11-12; этап 1 сделан на ветке `task/249-stage1` (не смержен, не задеплоен).
 
 ## Требование владельца (2026-11-12)
 
@@ -104,3 +104,61 @@
   дороже оплаченного → новый 402, повтор/подделка авторизации (как task_247), owner-смарт-аккаунт отклонён.
 * Форк: создание на каждой сети, адрес из события, `ownerOf(1) == owner`.
 * Живой: агент на `@x402/mcp` и агент через `payUrl` создают менеджер на Base Sepolia, затем в проде на Arbitrum.
+
+## Этап 1 — сделано (2026-11-12, ветка `task/249-stage1`)
+
+envelop-lp-insight **0.7.0** (server.ts `VERSION`, `insight/package.json`, `insight/server.json`), 19 инструментов
+(6 прежних + 13 новых). Ключей по-прежнему нет, подписи — только у владельца/отправителя.
+
+**Новые модули** — `insight/agent/`:
+
+| Файл | Что |
+|---|---|
+| `strategies.ts` | `list_strategies` (витрина через `getShelf` из `src/lib/data/thinkTank` — тот же парсер и правила свежести), `get_strategy` (запись + `strategy.json`/`STRATEGY.md` только при совпадении `hashStrategy` с sha256 витрины, иначе `rules.ok: false` без содержимого; шаблон менеджера через `getStrategyTemplate`) |
+| `watch.ts` | прокси к REST Сторожа в lp-monitor (`WATCH_API_URL`, дефолт `http://lp_monitor_prod:8788`, добавлен в compose): `watch_terms`, `watch_strategy`, `watch_status`, `watch_subscribe`/`watch_cancel`/`watch_bind`; `watch_prepare` — EIP-712 typed data (`watchDomain` + типы из `src/lib/watch.ts`, `issuedAt` = сейчас, `EIP712Domain` включён для `eth_signTypedData_v4`), `signer` = `ownerOf(1)` |
+| `prepare.ts` | `prepare_set_operator`, `prepare_deposit` (transfer без approve, как `useDeposit`), `prepare_withdraw` (idle через `encodeIdleWithdrawBatch` → `executeEncodedTxBatch`), `prepare_create_manager` (`createManagerNondeterministic`, `initData` из `buildInitData`; `strategy` → пулы из шаблона Think Tank, либо `product`+`pools`). Ответ `{chainId, to, data, value, description, simulation, warnings, next}`; `simulation` — `eth_call` от `from`, revert декодируется по `REVERT_ABI` + ошибки фабрики/ERC-20 |
+| `tools.ts` | регистрация 13 инструментов в McpServer и REST-двойники: `GET /v2/strategies`, `GET /v2/strategies/<slug>`, `POST /v2/prepare/{set_operator,deposit,withdraw,create_manager,watch}` (тело = аргументы инструмента, та же zod-схема). REST Сторожа уже есть у монитора (`/v2/watch/*`, Traefik) — дублировать не стали |
+
+**Оплата Сторожа в MCP (x402 MCP transport v2).** `_meta` запроса в SDK 1.32.1 доступен в обработчике
+инструмента как `extra._meta` (= `request.params._meta`, `RequestMetaSchema` — `looseObject`, чужие ключи не
+режутся; проверено и по исходнику, и тестом через настоящие `McpServer` + `Client` на `InMemoryTransport`).
+`_meta["x402/payment"]` проверяется `parsePaymentPayload` (`@x402/core/schemas`, только v2) и уходит в REST
+заголовком `PAYMENT-SIGNATURE` (`encodePaymentSignatureHeader`). 402 → `isError: true`, `structuredContent` =
+PaymentRequired (из заголовка `PAYMENT-REQUIRED`, иначе тело) + `payUrl`/`payBody`/`payHow`, то же JSON-строкой в
+`content[0].text` (парсится `parsePaymentRequired` — так читает клиент `@x402/mcp`). Успех с `PAYMENT-RESPONSE`
+→ `_meta["x402/payment-response"]` (декодированный SettleResponse). Платёж к `watch_cancel`/`watch_bind` не
+пересылается.
+
+**`@x402/mcp` не ставили.** Нужны были только две строки-ключа; они сверены с `dist` пакета 2.30.0
+(`MCP_PAYMENT_META_KEY = "x402/payment"`, `MCP_PAYMENT_RESPONSE_META_KEY = "x402/payment-response"`) и заведены
+константами в `agent/watch.ts`. Без новой зависимости — без нового пункта audit-gate. Понадобится на этапе 2
+(`createPaymentWrapper` для `create_manager`) — тогда ставить с точной версией.
+
+**Скилл 4.8.0** (`references/tools.md` — строки новых инструментов и абзац «hosted никогда не подписывает, prepare_*
+— для кошелька владельца»; SKILL.md — абзац про hosted; `public/skills/envelop-mcp-lp-4.8.0.zip.sha256`;
+`mcp/CHANGELOG.md` — Unreleased). `insight/skill.ts` `instructions` перечисляют все группы инструментов.
+
+**Чего нет на этапе 1:** вывод ликвидности из позиций (`withdrawTo` требует плана по живым ценам — остаётся в
+приложении), оракул/фиды владельца, `/agents`-страница (этап 3), релейер и котировка (этап 2).
+
+**Проверка:**
+* vitest `insight/agent/*.test.ts` — 29 тестов: стратегии (витрина-фикстура приложения, sha256 ок/не совпал/не
+  загрузился, 404), prepare_* (calldata декодируется обратно в аргументы, initData → `initialize` с owner/oracle/
+  descriptor/пулами, стабильные диапазоны, revert `NotOwnerNFT`/`OwnerMismatch` по имени, отказы), Сторож
+  (фейковый монитор на сокете: прокси GET, 402 → PaymentRequired + payUrl, `_meta` → `PAYMENT-SIGNATURE` и
+  `PAYMENT-RESPONSE` → `_meta`, битый `_meta`, 403, недоступный монитор → 503; typed data подписывается viem-аккаунтом
+  и проходит `parseWatchMessage` + `verifyTypedData` Сторожа), REST-двойники.
+* `cd insight && npm run typecheck && npm run build` — зелёные (bundle 4.76 MB, secret scan clean);
+  корень: `npm run lint`, `npm run typecheck`, `npm run coverage -- --testTimeout=20000` — 178 файлов / 2457 тестов
+  зелёные; `cd mcp && npm run check:skill` — ok.
+* Живой smoke (локально, `PORT=8799`, публичные RPC Base/Arbitrum, без индекса, `WATCH_API_URL` = прод через
+  Traefik): `tools/list` = 19; `list_strategies` — 12 стратегий, свежая витрина; `get_strategy` — правила
+  сверены по sha256; `watch_terms` — прод (2 USDC/30 дн., x402 на Base); `watch_strategy` — честный отказ для
+  стратегии без out-of-range; `prepare_create_manager` на Base (по стратегии) и Arbitrum (явный пул) —
+  `eth_call` ok, адрес из симуляции; `prepare_set_operator` на реальном менеджере Arbitrum от чужого адреса →
+  `NotOwnerNFT` + предупреждение с владельцем; `watch_subscribe` со старой подписью → 400 Сторожа; битый `_meta` →
+  ошибка без запроса к Сторожу. REST `GET /v2/strategies` 200, `POST /v2/prepare/set_operator` 200, кривое тело → 400.
+
+**Перед деплоем:** выкат обоих контейнеров (insight получает `WATCH_API_URL` из compose); MCP Registry получит
+0.7.0 через CI-джобу `mcp-registry`. Описание в Registry больше не «Read-only» — проверить, что обещание «No keys»
+по-прежнему верно (верно).
