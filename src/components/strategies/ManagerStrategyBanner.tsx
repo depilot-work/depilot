@@ -45,7 +45,8 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
   const router = useRouter();
   const { update } = useStrategyBindings();
   // task_248: binding, leaving and the Watcher are the owner's; placing liquidity and running an agent
-  // are the owner's or an operator's. A visitor reads the strategy and nothing on this card asks them to act.
+  // are the owner's or an operator's. A visitor does not see the card at all (owner, 2026-11-12): it is
+  // the owner's working surface, not a description of the manager.
   const role = useManagerRole(chainId, manager, s.state === "ok" || s.state === "unavailable");
   const isOwner = role.isOwner;
   const bind = useBindStrategy(chainId, manager);
@@ -58,6 +59,7 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
   const existing =
     adoptable && portfolio ? portfolio.filter((p) => p.liquidity > 0n && isStrategyPool(s.template, poolIdOf(p.key))).map((p) => p.salt.toLowerCase()) : [];
   if (s.state === "none" || s.state === "loading") return null;
+  if (role.loading || !role.canOperate) return null;
   const slug = s.slug;
   const shared = s.state === "ok" ? s.sharedSalts : [];
   const strategyId = `think-tank/${slug}`;

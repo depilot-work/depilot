@@ -173,13 +173,19 @@ describe("PositionCard", () => {
 describe("ManagerStrategyBanner", () => {
   const banner = () => render(<ManagerStrategyBanner chainId={42161} manager={MANAGER} />);
 
-  it("a visitor reads the strategy and is asked to do nothing", () => {
-    banner();
-    expect(screen.getByText("Steady")).toBeInTheDocument();
-    expect(screen.queryByText("Place liquidity as the playbook says")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Leave the strategy" })).toBeNull();
-    expect(screen.queryByTestId("strategy-agent")).toBeNull();
-    expect(screen.getByTestId("watch-panel")).toHaveTextContent("not owner");
+  it("a visitor does not see the strategy card at all", () => {
+    const { container } = banner();
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByText("Steady")).toBeNull();
+  });
+  it("shows nothing until the role is known", () => {
+    role.loading = true;
+    try {
+      const { container } = banner();
+      expect(container).toBeEmptyDOMElement();
+    } finally {
+      role.loading = false;
+    }
   });
   it("an operator may place and run an agent, not leave or bind", () => {
     as("operator");
