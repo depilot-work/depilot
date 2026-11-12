@@ -1,11 +1,19 @@
 import Link from "next/link";
 import { APP_NAME, ENVELOP_URL, GITHUB_URL } from "@config/app";
 import { GithubIcon } from "@/components/ui/Icon";
+import { RelayerFooter } from "@/components/footer/RelayerFooter";
+import { TreasuryFooter } from "@/components/footer/TreasuryFooter";
 
-// Site footer (server-rendered on every page) — crawlable internal + external links.
+// Site footer (server-rendered on every page) — crawlable internal + external links, and since task_250
+// the protocol's public addresses: each network's Treasury (static) and the relayer (fetched after paint,
+// see RelayerFooter — so no page here becomes dynamic because of the footer).
 export function Footer() {
   return (
     <footer className="mt-16 border-t border-line">
+      <div className="mx-auto grid w-full max-w-[1160px] gap-6 px-7 pt-7 md:grid-cols-2 md:gap-10">
+        <TreasuryFooter />
+        <RelayerFooter />
+      </div>
       <div className="mx-auto flex w-full max-w-[1160px] flex-wrap items-center justify-between gap-4 px-7 py-7 text-[12.5px] text-tx2">
         <nav aria-label="Footer" className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <Link href="/" className="hover:text-tx">

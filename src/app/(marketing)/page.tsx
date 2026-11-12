@@ -4,15 +4,15 @@ import { AgentTrustBoundary } from "@/components/AgentTrustBoundary";
 import { CopyButton } from "@/components/CopyButton";
 import { HowItWorks } from "@/components/HowItWorks";
 import { ManagerTypes } from "@/components/ManagerTypes";
-import { TreasurySection } from "@/components/TreasurySection";
 import { FeaturedStrategies } from "@/components/strategies/FeaturedStrategies";
 import { GuidedStart } from "@/components/start/GuidedStart";
 import { JsonLd, faqSchema, softwareAppSchema } from "@/components/seo/JsonLd";
 import { FAQ_ITEMS } from "@/content/landing";
 import { MCP_DOCS_URL, MCP_HTTP_URL, PLUGIN_MARKETPLACE_URL, SKILL_INSTALL, SKILL_ZIP_URL } from "@config/app";
 
-// Server-rendered landing: real marketing HTML for crawlers/AI (hero, how-it-works, chains, fees, FAQ,
-// treasury). The wallet-gated app lives on its own route (/app). No "use client" here.
+// Server-rendered landing: real marketing HTML for crawlers/AI (hero, how-it-works, chains, fees, FAQ).
+// The wallet-gated app lives on its own route (/app). No "use client" here. The Treasury addresses
+// moved to the site footer, on every page (task_250).
 
 // The Think Tank row above the Hero reads a feed that refreshes every 5 minutes (task_223). Same value
 // as THINK_TANK_REVALIDATE_SECONDS; a literal because Next reads segment config statically.
@@ -275,8 +275,6 @@ export default function HomePage() {
           ))}
         </div>
       </section>
-
-      <TreasurySection />
 
       <JsonLd data={softwareAppSchema()} />
       <JsonLd data={faqSchema(FAQ_ITEMS)} />
