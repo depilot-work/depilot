@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -487,4 +487,83 @@ describe("Watcher", () => {
     expect(charged).toBe(3);
     expect(until(later)).toBe(T + 10 + 30 * 86_400);
   });
+
+  // ─────────────── task_247: deep tests ───────────────
+
+  const paidGate = (charge: () => Promise<PaymentResult>) => ({
+    terms: { scheme: "x402" as const, network: "eip155:8453", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as Address, payTo: owner.address },
+    charge,
+  });
+
+  it("charges once when two Turn-ons for one manager race (task_247)", async () => {
+    const STRATEGY2 = "think-tank/eth-usdc-static";
+    let charged = 0;
+    const w = make({
+      file: join(dir, "race.json"),
+      strategies: new StrategyCache(async (id) => ({ ...strategy, id })),
+      priceUsdc: 2,
+      payment: paidGate(async () => {
+        charged++;
+        await new Promise((r) => setTimeout(r, 20)); // settle takes a while on chain
+        return { ok: true, amount: "2000000", ref: `0xtx${charged}`, network: "eip155:8453", nonce: `eip155:8453:${owner.address}:0x${String(charged).padStart(64, "0")}` };
+      }),
+    });
+    const [a, b] = await Promise.all([w.subscribe(await sign(), {}, NOW), w.subscribe(await sign(owner, { strategy: STRATEGY2, issuedAt: BigInt(NOW + 1) }), {}, NOW + 1)]);
+    expect([a.status, b.status].sort()).toEqual([201, 201]);
+    expect(charged).toBe(1);
+  });
+
+  it("does not let one payment buy two periods (task_247)", async () => {
+    const MANAGER2 = "0x00000000000000000000000000000000000000aa" as Address;
+    const receipt: PaymentResult = { ok: true, amount: "2000000", ref: "authorization:0x01", network: "eip155:8453", nonce: `eip155:8453:${owner.address.toLowerCase()}:0x${"01".padStart(64, "0")}` };
+    const w = make({ file: join(dir, "replay.json"), priceUsdc: 2, payment: paidGate(async () => receipt) });
+    expect((await w.subscribe(await sign(), {}, NOW)).status).toBe(201);
+    const again = await w.subscribe(await sign(owner, { manager: MANAGER2, issuedAt: BigInt(NOW + 1) }), {}, NOW + 1);
+    expect(again.status).toBe(409);
+    expect(Object.keys(w.state.watches)).toHaveLength(1);
+  });
+
+  it("stores each position once (task_247)", async () => {
+    const w = make();
+    const r = await w.subscribe(await sign(owner, { positions: [SALT, SALT.toUpperCase().replace("0X", "0x")] }), {}, NOW);
+    expect(r.status).toBe(201);
+    expect(w.state.watches[watchId(CHAIN, MANAGER, STRATEGY)].positions).toEqual([SALT.toLowerCase()]);
+  });
+
+  it("refuses a Watch signature for another chain, and an Unwatch or Bind passed off as a Watch (task_247)", async () => {
+    const w = make();
+    const message = { manager: MANAGER, strategy: STRATEGY, positions: [SALT], mode: "owner", issuedAt: BigInt(NOW) };
+    const other = await owner.signTypedData({ domain: watchDomain(8453), types: WATCH_TYPES, primaryType: "Watch", message: message as never });
+    expect((await w.subscribe({ chainId: CHAIN, message: { ...message, issuedAt: String(NOW) }, signature: other }, {}, NOW)).status).toBe(403);
+    const asBind = await owner.signTypedData({ domain: watchDomain(CHAIN), types: BIND_TYPES, primaryType: "Bind", message: { manager: MANAGER, strategy: STRATEGY, positions: [SALT], issuedAt: BigInt(NOW) } });
+    expect((await w.subscribe({ chainId: CHAIN, message: { ...message, issuedAt: String(NOW) }, signature: asBind }, {}, NOW)).status).toBe(403);
+    expect((await w.subscribe({ chainId: 1, message: { ...message, issuedAt: String(NOW) }, signature: other }, {}, NOW)).status).toBe(400);
+    expect((await w.subscribe({ chainId: CHAIN, message: { ...message, issuedAt: String(NOW + 601) }, signature: other }, {}, NOW)).status).toBe(400);
+  });
+
+  it("answers a manager it cannot read as 404 or 502, never a watch (task_247)", async () => {
+    const w = make({ readManager: async () => ({ error: "rpc down" }) });
+    const r = await w.subscribe(await sign(), {}, NOW);
+    expect(r).toMatchObject({ status: 502, body: { error: expect.stringMatching(/rpc down/) } });
+    const gone = make({ file: join(dir, "gone.json") });
+    const noOwner = { ...client, readContract: async () => { throw new Error("revert"); } };
+    const w2 = make({ file: join(dir, "gone2.json"), clientFor: () => noOwner });
+    expect((await w2.subscribe(await sign(), {}, NOW)).status).toBe(404);
+    expect(Object.keys(gone.state.watches)).toHaveLength(0);
+  });
+
+  it("keeps a torn state file aside instead of starting over on top of it (task_247)", async () => {
+    const file = join(dir, "torn.json");
+    const w = make({ file });
+    await w.subscribe(await sign(), {}, NOW);
+    w.save(); // `.prev` is the copy before the last write
+    writeFileSync(file, "{\"version\":1,\"watc");
+    expect(Object.keys(make({ file }).state.watches)).toHaveLength(1); // the previous copy
+    writeFileSync(`${file}.prev`, "garbage");
+    const fresh = make({ file });
+    expect(fresh.state.watches).toEqual({});
+    fresh.save();
+    expect(readdirSync(dir).some((f) => f.startsWith("torn.json.corrupt-"))).toBe(true);
+  });
 });
+

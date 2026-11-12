@@ -1,7 +1,7 @@
 import { HTTPFacilitatorClient, x402ResourceServer } from "@x402/core/server";
 import { decodePaymentSignatureHeader, encodePaymentRequiredHeader, encodePaymentResponseHeader } from "@x402/core/http";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
-import type { Address, Hex } from "viem";
+import { verifyTypedData, type Address, type Hex } from "viem";
 import { cdpJwt } from "./cdpJwt.js";
 import type { PaymentGate, PaymentResult } from "./service.js";
 
@@ -31,7 +31,68 @@ export type X402Config = {
   authorizationUsed?: (network: string, asset: Address, from: Address, nonce: Hex) => Promise<boolean>;
   /** `USDC.balanceOf(owner)` on the payment chain — checked before settle (task_241). */
   balanceOf?: (network: string, asset: Address, owner: Address) => Promise<bigint>;
+  /**
+   * EIP-712 check of the payer's authorization on the payment chain — through the chain's client, so a
+   * contract wallet (ERC-1271/6492) passes too (task_247). Default: an EOA check, offline.
+   */
+  verifyTypedData?: (network: string, args: Parameters<typeof verifyTypedData>[0]) => Promise<boolean>;
 };
+
+const TRANSFER_WITH_AUTHORIZATION = {
+  TransferWithAuthorization: [
+    { name: "from", type: "address" },
+    { name: "to", type: "address" },
+    { name: "value", type: "uint256" },
+    { name: "validAfter", type: "uint256" },
+    { name: "validBefore", type: "uint256" },
+    { name: "nonce", type: "bytes32" },
+  ],
+} as const;
+
+type Authorization = { from: Address; to: Address; value: string; validAfter: string; validBefore: string; nonce: Hex };
+
+/** `network:from:nonce`, lowercase — one EIP-3009 authorization, wherever it is presented. */
+export const authorizationKey = (network: string, from: string, nonce: string) => `${network}:${from}:${nonce}`.toLowerCase();
+
+/**
+ * Why this authorization cannot pay `amount` to `payTo` now, or null. With `paymentFlow: "upfront"` the
+ * resource server never calls the facilitator's /verify (validity "is established by settle"), so before
+ * task_247 nothing looked at the signature before settle — and a settle that errored was then judged by
+ * `authorizationState` alone: any spent authorization (public on chain), replayed or forged, bought a period.
+ */
+export async function authorizationProblem(
+  auth: Partial<Authorization> | undefined,
+  signature: unknown,
+  network: string,
+  payTo: Address,
+  amount: string,
+  nowSec: number,
+  verify: NonNullable<X402Config["verifyTypedData"]>,
+): Promise<string | null> {
+  const usdc = USDC_BY_NETWORK[network];
+  if (!usdc) return `no USDC known on ${network}`;
+  if (!auth?.from || !auth.to || auth.value === undefined || auth.validAfter === undefined || auth.validBefore === undefined || !auth.nonce || typeof signature !== "string") {
+    return "the payment carries no EIP-3009 authorization";
+  }
+  if (auth.to.toLowerCase() !== payTo.toLowerCase()) return "the authorization pays someone else";
+  if (String(auth.value) !== amount) return "the authorization is not for this price";
+  if (BigInt(auth.validAfter) > BigInt(nowSec)) return "the authorization is not valid yet";
+  if (BigInt(auth.validBefore) <= BigInt(nowSec)) return "the authorization has expired";
+  let ok = false;
+  try {
+    ok = await verify(network, {
+      address: auth.from,
+      domain: { name: usdc.name, version: usdc.version, chainId: Number(network.split(":")[1]), verifyingContract: usdc.asset },
+      types: TRANSFER_WITH_AUTHORIZATION,
+      primaryType: "TransferWithAuthorization",
+      message: { from: auth.from, to: auth.to, value: BigInt(auth.value), validAfter: BigInt(auth.validAfter), validBefore: BigInt(auth.validBefore), nonce: auth.nonce },
+      signature: signature as Hex,
+    });
+  } catch {
+    ok = false;
+  }
+  return ok ? null : "the authorization is not signed by its payer";
+}
 
 const NETWORK_NAMES: Record<string, string> = { "eip155:8453": "Base", "eip155:42161": "Arbitrum", "eip155:84532": "Base Sepolia" };
 
@@ -78,6 +139,9 @@ export function x402Gate(cfg: X402Config): PaymentGate {
   const server = new x402ResourceServer(facilitator);
   for (const n of cfg.networks) server.register(n as `${string}:${string}`, new ExactEvmScheme());
   let ready: Promise<void> | undefined;
+  /** Authorizations between "presented" and "answered" — the same one sent twice at once is refused. */
+  const inFlight = new Set<string>();
+  const verify = cfg.verifyTypedData ?? (async (_n: string, args: Parameters<typeof verifyTypedData>[0]) => verifyTypedData(args));
   const amount = String(Math.round(cfg.priceUsdc * 1e6));
 
   const requirements = async () => {
@@ -132,32 +196,43 @@ export function x402Gate(cfg: X402Config): PaymentGate {
       const v = await server.verifyPayment(payload, match);
       if (!v.isValid) return required(resource, reqs, `payment invalid: ${v.invalidReason ?? "unknown"}`);
 
-      const auth = (payload.payload as { authorization?: { from?: Address; nonce?: Hex } }).authorization;
-      // A wallet short of USDC is answered as such, before settle, not as a settle that failed (task_241).
-      // A balance that cannot be read changes nothing: settle decides, as before.
-      if (auth?.from && cfg.balanceOf) {
-        const balance = await cfg.balanceOf(match.network, match.asset as Address, auth.from).catch(() => undefined);
-        const short = balance === undefined ? null : shortOfFunds(balance, BigInt(amount), match.network);
-        if (short) return required(resource, reqs, short);
-      }
+      const inner = payload.payload as { authorization?: Partial<Authorization>; signature?: unknown };
+      const auth = inner.authorization;
+      const problem = await authorizationProblem(auth, inner.signature, match.network, cfg.payTo, amount, Math.floor(Date.now() / 1000), verify);
+      if (problem) return required(resource, reqs, `payment invalid: ${problem}`);
+      const key = authorizationKey(match.network, auth!.from!, auth!.nonce!);
+      if (inFlight.has(key)) return { ok: false, status: 409, body: { error: "this payment is already being processed" } };
+      inFlight.add(key);
       try {
-        const s = await server.settlePayment(payload, match);
-        if (!s.success) return required(resource, reqs, `payment not settled: ${s.errorReason ?? "unknown"}`);
-        return { ok: true, amount, ref: s.transaction, network: s.network, headers: { "PAYMENT-RESPONSE": encodePaymentResponseHeader(s) } };
-      } catch (e) {
-        // Indeterminate: the facilitator may have settled. The token contract knows.
-        if (auth?.from && auth.nonce && cfg.authorizationUsed) {
-          try {
-            if (await cfg.authorizationUsed(match.network, match.asset as Address, auth.from, auth.nonce)) {
-              console.warn(`[watch] settle errored but authorization ${auth.nonce} is used on ${match.network}: treating as paid`);
-              return { ok: true, amount, ref: `authorization:${auth.nonce}`, network: match.network };
-            }
-          } catch {
-            // fall through
-          }
+        // A wallet short of USDC is answered as such, before settle, not as a settle that failed (task_241).
+        // A balance that cannot be read changes nothing: settle decides, as before.
+        if (cfg.balanceOf) {
+          const balance = await cfg.balanceOf(match.network, match.asset as Address, auth!.from!).catch(() => undefined);
+          const short = balance === undefined ? null : shortOfFunds(balance, BigInt(amount), match.network);
+          if (short) return required(resource, reqs, short);
         }
-        console.error("[watch] x402 settle failed:", String(e).slice(0, 300));
-        return { ok: false, status: 502, body: { error: "the payment could not be settled; if your USDC left, the watch will be activated on retry" } };
+        try {
+          const s = await server.settlePayment(payload, match);
+          if (!s.success) return required(resource, reqs, `payment not settled: ${s.errorReason ?? "unknown"}`);
+          return { ok: true, amount, ref: s.transaction, network: s.network, nonce: key, headers: { "PAYMENT-RESPONSE": encodePaymentResponseHeader(s) } };
+        } catch (e) {
+          // Indeterminate: the facilitator may have settled. The token contract knows; the signature was
+          // checked above, and the caller refuses a nonce that already bought something (task_247).
+          if (cfg.authorizationUsed) {
+            try {
+              if (await cfg.authorizationUsed(match.network, match.asset as Address, auth!.from!, auth!.nonce!)) {
+                console.warn(`[watch] settle errored but authorization ${auth!.nonce} is used on ${match.network}: treating as paid`);
+                return { ok: true, amount, ref: `authorization:${auth!.nonce}`, network: match.network, nonce: key };
+              }
+            } catch {
+              // fall through
+            }
+          }
+          console.error("[watch] x402 settle failed:", String(e).slice(0, 300));
+          return { ok: false, status: 502, body: { error: "the payment could not be settled; if your USDC left, the watch will be activated on retry" } };
+        }
+      } finally {
+        inFlight.delete(key);
       }
     },
   };

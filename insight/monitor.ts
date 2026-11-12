@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { verifyTypedData } from "viem";
 import { CHAIN_BY_ID } from "@config/chains";
 import { makeClients } from "./config.js";
 import { evaluateManager, managerLinks, mergeConditions, observedBy, short, type CheckConfig, type Condition, type Kind } from "./monitor/checks.js";
@@ -141,6 +142,13 @@ const watchPayment =
           const c = watchClients.get(Number(network.split(":")[1]));
           if (!c) return false;
           return (await c.readContract({ address: asset, abi: AUTHORIZATION_STATE_ABI, functionName: "authorizationState", args: [from, nonce] })) === true;
+        },
+        // A contract-wallet payer (ERC-1271/6492) is checked by the chain; with no client, the EOA check (task_247).
+        // Offline first (an EOA: no RPC, so a flaky node cannot refuse an honest payment), then the chain.
+        verifyTypedData: async (network, args) => {
+          if (await verifyTypedData(args).catch(() => false)) return true;
+          const c = watchClients.get(Number(network.split(":")[1]));
+          return c ? c.verifyTypedData(args as never) : false;
         },
         balanceOf: async (network, asset, owner) => {
           const c = watchClients.get(Number(network.split(":")[1]));

@@ -32,7 +32,15 @@ import { StrategyCache, WatchStrategyError, type WatchStrategy } from "./strateg
 
 export type WatchClient = MonitorClient & AuthClient;
 
-export type PaymentResult = { ok: true; amount: string; ref: string; network: string; headers?: Record<string, string> } | { ok: false; status: number; body: unknown; headers?: Record<string, string> };
+export type PaymentResult = {
+  ok: true;
+  amount: string;
+  ref: string;
+  network: string;
+  /** `network:from:nonce` of the EIP-3009 authorization (task_247): one authorization buys one period. */
+  nonce?: string;
+  headers?: Record<string, string>;
+} | { ok: false; status: number; body: unknown; headers?: Record<string, string> };
 
 export type PaymentGate = {
   terms: NonNullable<WatchTerms["payment"]>;
@@ -111,7 +119,35 @@ export class Watcher {
 
   // ─────────────────────────── API ───────────────────────────
 
+  /**
+   * One request at a time per manager (task_247): subscribe reads the paid period, awaits a settle that
+   * takes seconds, then writes. Two Turn-ons racing each saw "unpaid" and each charged.
+   */
+  private locks = new Map<string, Promise<unknown>>();
+  private async serial<T>(body: unknown, fn: () => Promise<T>): Promise<T> {
+    const b = (body ?? {}) as { chainId?: unknown; message?: { manager?: unknown } };
+    const key = `${String(b.chainId)}:${String(b.message?.manager ?? "").toLowerCase()}`;
+    const prev = this.locks.get(key) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.catch(() => undefined);
+    this.locks.set(key, tail);
+    try {
+      return await run;
+    } finally {
+      if (this.locks.get(key) === tail) this.locks.delete(key);
+    }
+  }
+
+  /** True when this authorization already bought a period of some watch (task_247). */
+  private spent(nonce: string): boolean {
+    return Object.values(this.state.watches).some((w) => w.payments.some((p) => p.nonce === nonce));
+  }
+
   async subscribe(body: unknown, headers: Record<string, string | string[] | undefined>, now = Math.floor(Date.now() / 1000)): Promise<ApiResult> {
+    return this.serial(body, () => this.subscribeNow(body, headers, now));
+  }
+
+  private async subscribeNow(body: unknown, headers: Record<string, string | string[] | undefined>, now: number): Promise<ApiResult> {
     try {
       const b = (body ?? {}) as Record<string, unknown>;
       const chainId = Number(b.chainId);
@@ -151,8 +187,12 @@ export class Watcher {
         const resource = `${chainId}:${msg.manager.toLowerCase()}@${this.periodDays}d`;
         const r = await this.deps.payment!.charge(headers, resource);
         if (!r.ok) return { status: r.status, body: r.body, headers: r.headers };
+        if (r.nonce && this.spent(r.nonce)) {
+          this.log(`[watch] refused ${id}: authorization ${r.nonce} already paid for a watch`);
+          return { status: 409, body: { error: "this payment was already used; sign a new one" } };
+        }
         until = Math.max(paidUntil, now) + this.periodDays * DAY;
-        payments.push({ at: now, amount: r.amount, ref: r.ref, network: r.network });
+        payments.push({ at: now, amount: r.amount, ref: r.ref, network: r.network, ...(r.nonce ? { nonce: r.nonce } : {}) });
         paidHeaders = r.headers;
         for (const x of siblings) x.until = until;
       }
@@ -163,7 +203,7 @@ export class Watcher {
         manager: msg.manager,
         owner,
         strategy: msg.strategy,
-        positions: msg.positions.map((x) => x.toLowerCase() as `0x${string}`),
+        positions: [...new Set(msg.positions.map((x) => x.toLowerCase() as `0x${string}`))],
         mode: msg.mode,
         status: "active",
         createdAt: active ? prev.createdAt : now,
@@ -332,6 +372,10 @@ export class Watcher {
   }
 
   async cancel(body: unknown, now = Math.floor(Date.now() / 1000)): Promise<ApiResult> {
+    return this.serial(body, () => this.cancelNow(body, now));
+  }
+
+  private async cancelNow(body: unknown, now: number): Promise<ApiResult> {
     try {
       const b = (body ?? {}) as Record<string, unknown>;
       const chainId = Number(b.chainId);
