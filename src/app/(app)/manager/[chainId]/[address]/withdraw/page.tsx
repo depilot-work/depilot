@@ -13,6 +13,7 @@ import { useWithdrawFlow, type WithdrawSeqStep } from "@/hooks/useWithdrawFlow";
 import { idleOf, idleView } from "@/lib/managerView";
 import { useMode } from "@/mode/ModeProvider";
 import { ManagerNav } from "@/components/ManagerNav";
+import { RoleGate } from "@/components/manager/RoleGate";
 import { OptimizeChip } from "@/components/ai/OptimizeChip";
 import { Notice } from "@/components/ui/Notice";
 import { ReceiptUnknownNotice } from "@/components/ui/RevertNotice";
@@ -39,10 +40,23 @@ export default function WithdrawPage(props: { params: Promise<{ chainId: string;
 
 function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: string; address: string }> }) {
   const params = use(paramsPromise);
-  const router = useRouter();
   const chainId = Number(params.chainId);
   const manager = params.address as Address;
   const base = `/manager/${chainId}/${manager}`;
+  // task_248: withdrawing is `onlyOwnerNFT` — an operator cannot either. Anyone else gets a line, not a form.
+  return (
+    <div className="space-y-6">
+      <BackLink />
+      <ManagerNav base={base} chainId={chainId} manager={manager} />
+      <RoleGate chainId={chainId} manager={manager} allow="owner" what="withdraw from this manager">
+        <WithdrawForm chainId={chainId} manager={manager} base={base} />
+      </RoleGate>
+    </div>
+  );
+}
+
+function WithdrawForm({ chainId, manager, base }: { chainId: number; manager: Address; base: string }) {
+  const router = useRouter();
   const { address: owner } = useAccount();
   const { mode } = useMode();
   const advanced = mode === "advanced";
@@ -243,10 +257,6 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
     : `Withdraw to ${destLabel}`;
 
   return (
-    <div className="space-y-6">
-      <BackLink />
-      <ManagerNav base={base} />
-
       <div className="mx-auto max-w-[560px] space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -475,7 +485,6 @@ function WithdrawInner({ params: paramsPromise }: { params: Promise<{ chainId: s
           }}
         />
       </div>
-    </div>
   );
 }
 

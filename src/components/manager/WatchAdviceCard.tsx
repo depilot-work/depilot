@@ -20,13 +20,14 @@ export function WatchAdviceCard({
   chainId,
   manager,
   positions,
-  isOwner,
+  canAct,
   onRecenter,
 }: {
   chainId: number;
   manager: Address;
   positions: readonly PositionView[] | undefined;
-  isOwner: boolean;
+  /** The wallet may recenter: the owner or an operator (task_248). Without it the advice stays, as text. */
+  canAct: boolean;
   onRecenter: (p: PositionView) => void;
 }) {
   const { data } = useWatches(chainId, manager);
@@ -57,7 +58,7 @@ export function WatchAdviceCard({
                       : `The strategy waits ${span(a.waitSec)} before it recenters.`}
                 </span>
               </div>
-              {a.action === "recenter" && a.state === "due" && isOwner && p && (
+              {a.action === "recenter" && a.state === "due" && canAct && p && (
                 <button onClick={() => onRecenter(p)} className="btn-accent shrink-0 px-3 py-1.5 text-[12px]">
                   Recenter
                 </button>

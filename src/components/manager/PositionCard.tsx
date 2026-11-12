@@ -63,7 +63,7 @@ export function PositionCard({
   /** Flips this card against the global mode. Takes the salt so the page can pass one stable function. */
   onToggleDetails?: (salt: string) => void;
   busy: boolean;
-  onCollect: () => void;
+  onCollect?: () => void; // undefined ⇒ hidden: the wallet may not collect here (task_248)
   onRecenter?: () => void; // volatile only — opens the Recenter modal (undefined ⇒ button hidden)
   // Volatile managers created from the 2026-09-08 release onward. Older clones have no moveLiquidity
   // at all, so the button is absent rather than present and reverting.
@@ -315,9 +315,11 @@ export function PositionCard({
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <button className="btn-soft" disabled={busy || noFees} onClick={onCollect}>
-              Collect fees
-            </button>
+            {onCollect && (
+              <button className="btn-soft" disabled={busy || noFees} onClick={onCollect}>
+                Collect fees
+              </button>
+            )}
             {onMove && (
               <button className="btn-soft" disabled={busy} onClick={onMove} title="Move this position into another of the manager's pools, in one transaction">
                 Move

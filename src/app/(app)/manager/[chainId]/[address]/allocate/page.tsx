@@ -17,6 +17,7 @@ import { useManagerStrategy } from "@/hooks/useManagerStrategy";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { VolatileAllocate } from "@/components/manager/VolatileAllocate";
+import { RoleGate } from "@/components/manager/RoleGate";
 import { IdleSummary } from "@/components/manager/IdleSummary";
 import { AllocRow, DisabledPoolRow } from "@/components/manager/AllocRow";
 import { StableOracleNotice } from "@/components/manager/OracleNotices";
@@ -35,10 +36,23 @@ import { TxFeedback } from "@/components/ui/TxFeedback";
 
 export default function AllocatePage(props: { params: Promise<{ chainId: string; address: string }> }) {
   const params = use(props.params);
-  const router = useRouter();
   const chainId = Number(params.chainId);
   const manager = params.address as Address;
   const base = `/manager/${chainId}/${manager}`;
+  // task_248: allocate is `onlyAuthorized` — the owner or an operator. Anyone else gets a line, not a form.
+  return (
+    <div className="space-y-6">
+      <BackLink />
+      <ManagerNav base={base} chainId={chainId} manager={manager} />
+      <RoleGate chainId={chainId} manager={manager} allow="operate" what="allocate this manager's funds">
+        <AllocateForm chainId={chainId} manager={manager} base={base} />
+      </RoleGate>
+    </div>
+  );
+}
+
+function AllocateForm({ chainId, manager, base }: { chainId: number; manager: Address; base: string }) {
+  const router = useRouter();
   const toast = useToast();
 
   const { data: info } = useManagerInfo(manager, chainId);
@@ -208,20 +222,11 @@ export default function AllocatePage(props: { params: Promise<{ chainId: string;
 
   // Volatile managers use per-call ranges + multi-position-per-pool — a distinct allocate flow.
   if (isVol) {
-    return (
-      <div className="space-y-6">
-        <BackLink />
-        <ManagerNav base={base} />
-        <VolatileAllocate manager={manager} chainId={chainId} base={base} info={info} get={get} strategy={strategy.state === "ok" ? strategy.template : undefined} />
-      </div>
-    );
+    return <VolatileAllocate manager={manager} chainId={chainId} base={base} info={info} get={get} strategy={strategy.state === "ok" ? strategy.template : undefined} />;
   }
 
   return (
     <div className="space-y-6">
-      <BackLink />
-      <ManagerNav base={base} />
-
       {flow.result ? (
         <AllocResult result={flow.result} get={get} onDone={() => { flow.dismissResult(); router.push(base); }} />
       ) : (

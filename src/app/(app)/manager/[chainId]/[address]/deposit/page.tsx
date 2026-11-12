@@ -72,7 +72,7 @@ export default function DepositPage(props: { params: Promise<{ chainId: string; 
   return (
     <div className="space-y-6">
       <BackLink />
-      <ManagerNav base={base} />
+      <ManagerNav base={base} chainId={chainId} manager={manager} />
 
       <div className="mx-auto max-w-[520px] space-y-4">
         <div>
