@@ -7,7 +7,8 @@ import type { Address } from "viem";
 import { useManagerStrategy } from "@/hooks/useManagerStrategy";
 import { useStrategyBindings } from "@/hooks/useStrategyBindings";
 import { signError, useBindStrategy } from "@/hooks/useBindStrategy";
-import { useIsManagerOwner, useWatches } from "@/hooks/useWatch";
+import { useWatches } from "@/hooks/useWatch";
+import { useManagerRole } from "@/hooks/useManagerRole";
 import { withoutStrategy } from "@/lib/strategyBinding";
 import { isStrategyPool } from "@/lib/strategyTemplate";
 import { poolIdOf } from "@/lib/planner/allocate";
@@ -43,7 +44,10 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
   const params = useSearchParams();
   const router = useRouter();
   const { update } = useStrategyBindings();
-  const isOwner = useIsManagerOwner(chainId, manager, s.state === "ok" || s.state === "unavailable");
+  // task_248: binding, leaving and the Watcher are the owner's; placing liquidity and running an agent
+  // are the owner's or an operator's. A visitor reads the strategy and nothing on this card asks them to act.
+  const role = useManagerRole(chainId, manager, s.state === "ok" || s.state === "unavailable");
+  const isOwner = role.isOwner;
   const bind = useBindStrategy(chainId, manager);
   const { data: watches } = useWatches(chainId, manager);
   const [busy, setBusy] = useState(false);
@@ -79,18 +83,17 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
     router.replace(q ? `${pathname}?${q}` : pathname, { scroll: false });
   };
   const closeTitle = watched ? "The Watcher follows this strategy: turn it off first" : shared.length ? "Leave the strategy on every device (one signature)" : "Leave the strategy";
-  const close =
-    shared.length && !isOwner ? null : (
-      <button
-        onClick={() => signing(leave)}
-        disabled={busy || (watched && shared.length > 0)}
-        className="-mr-1 -mt-1 shrink-0 px-1 text-[20px] leading-none text-tx3 hover:text-tx disabled:opacity-40"
-        aria-label="Leave the strategy"
-        title={closeTitle}
-      >
-        ×
-      </button>
-    );
+  const close = !isOwner ? null : (
+    <button
+      onClick={() => signing(leave)}
+      disabled={busy || (watched && shared.length > 0)}
+      className="-mr-1 -mt-1 shrink-0 px-1 text-[20px] leading-none text-tx3 hover:text-tx disabled:opacity-40"
+      aria-label="Leave the strategy"
+      title={closeTitle}
+    >
+      ×
+    </button>
+  );
   if (s.state === "unavailable") {
     return (
       <div className="relative">
@@ -119,7 +122,7 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
           </Link>
         </div>
         <div className="flex shrink-0 items-start gap-3">
-          {!onAllocate && (
+          {!onAllocate && role.canOperate && (
             <Link href={`${base}/allocate?strategy=${t.slug}`} className="btn-accent px-3.5 py-2 text-[12.5px]">
               Place liquidity as the playbook says
             </Link>
@@ -183,8 +186,8 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
         </p>
       )}
       {error && <p className="mt-1.5 text-[11.5px] text-danger">{error}</p>}
-      <WatchPanel chainId={chainId} manager={manager} strategyId={t.strategyId} salts={s.salts} />
-      <AgentHandOff chainId={chainId} manager={manager} slug={t.slug} salts={s.salts} operator={t.operator} />
+      <WatchPanel chainId={chainId} manager={manager} strategyId={t.strategyId} salts={s.salts} isOwner={isOwner} />
+      {role.canOperate && <AgentHandOff chainId={chainId} manager={manager} slug={t.slug} salts={s.salts} operator={t.operator} />}
     </div>
   );
 }

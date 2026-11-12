@@ -7,6 +7,7 @@ import { isAddress, type Address } from "viem";
 
 import { useManagerView } from "@/hooks/useManagerView";
 import { useOperators } from "@/hooks/useOperators";
+import { useManagerRole } from "@/hooks/useManagerRole";
 import { useNftTransfer, DEAD_ADDRESS } from "@/hooks/useNftTransfer";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
 import { useMode } from "@/mode/ModeProvider";
@@ -28,7 +29,11 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
   const advanced = mode === "advanced";
   const toast = useToast();
 
-  const { info, positions, isOwner } = useManagerView(manager, chainId);
+  const { info, positions } = useManagerView(manager, chainId);
+  // task_248: everything that changes here is `onlyOwnerNFT`. The list and the oracle's figures are for
+  // anyone; the controls show only to the owner, and only once that is known.
+  const role = useManagerRole(chainId, manager);
+  const isOwner = role.isOwner;
   const { operators, truncated, isLoading, setOperator, hash, isPending, isConfirming, error, reverted, receiptError } =
     useOperators(manager, chainId);
   const burn = useNftTransfer(manager, chainId);
@@ -71,7 +76,7 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
   return (
     <div className="space-y-6">
       <BackLink />
-      <ManagerNav base={base} />
+      <ManagerNav base={base} chainId={chainId} manager={manager} />
 
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -83,8 +88,8 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
         </div>
       </div>
 
-      {!isOwner && info && (
-        <Notice tone="warn">Connected wallet isn&apos;t the owner ({shortAddr(info.owner)}); changes will revert.</Notice>
+      {!role.loading && !isOwner && info && (
+        <Notice>Only the owner ({shortAddr(info.owner)}) can add or revoke operators, wire the oracle, transfer or burn this manager.</Notice>
       )}
 
       {truncated && (
@@ -109,61 +114,65 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
               <span className="num text-[13px] text-tx">{advanced ? op : shortAddr(op, 8, 6)}</span>
               <CopyButton value={op} />
               <span className="pill">Operator</span>
-              <button
-                className="ml-auto text-[13px] font-semibold text-tx3 transition hover:text-danger disabled:opacity-50"
-                disabled={busy || !isOwner}
-                onClick={() => {
-                  setOperator(op, false);
-                  toast("Revoking operator…");
-                }}
-              >
-                Revoke
-              </button>
+              {isOwner && (
+                <button
+                  className="ml-auto text-[13px] font-semibold text-tx3 transition hover:text-danger disabled:opacity-50"
+                  disabled={busy}
+                  onClick={() => {
+                    setOperator(op, false);
+                    toast("Revoking operator…");
+                  }}
+                >
+                  Revoke
+                </button>
+              )}
             </div>
           ))
         )}
       </div>
 
-      <div className="card space-y-2.5 p-4">
-        <label className="text-[12.5px] font-semibold text-tx2">Add operator</label>
-        {/* R-14 from the 2026-09-04 audit: the two ways to "give someone access" are not comparable.
-            setOperator is bounded by the contract; an NFT approval is not, and reads as harmless. */}
-        <p className="text-[12.5px] text-tx2">
-          An operator can rebalance this manager and can never withdraw from it — the contract enforces
-          that. An <strong>NFT approval</strong> is a different thing entirely: approving this manager&apos;s
-          token (<span className="num">setApprovalForAll</span> on the collection) lets that address take
-          the NFT, and with it the funds. Grant operators here; never approve the token to a bot.
-        </p>
-        <div className="flex gap-2">
-          <input
-            className="num flex-1 rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[13px] outline-none placeholder:text-tx3"
-            placeholder="0x…"
-            value={newOp}
-            onChange={(e) => setNewOp(e.target.value)}
-          />
-          <button
-            className="btn-accent"
-            disabled={busy || !isOwner || !isAddress(newOp)}
-            onClick={() => {
-              setOperator(newOp as Address, true);
-              toast("Adding operator…");
-              setNewOp("");
-            }}
-          >
-            {busy ? "…" : "Add"}
-          </button>
+      {isOwner && (
+        <div className="card space-y-2.5 p-4">
+          <label className="text-[12.5px] font-semibold text-tx2">Add operator</label>
+          {/* R-14 from the 2026-09-04 audit: the two ways to "give someone access" are not comparable.
+              setOperator is bounded by the contract; an NFT approval is not, and reads as harmless. */}
+          <p className="text-[12.5px] text-tx2">
+            An operator can rebalance this manager and can never withdraw from it — the contract enforces
+            that. An <strong>NFT approval</strong> is a different thing entirely: approving this manager&apos;s
+            token (<span className="num">setApprovalForAll</span> on the collection) lets that address take
+            the NFT, and with it the funds. Grant operators here; never approve the token to a bot.
+          </p>
+          <div className="flex gap-2">
+            <input
+              className="num flex-1 rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[13px] outline-none placeholder:text-tx3"
+              placeholder="0x…"
+              value={newOp}
+              onChange={(e) => setNewOp(e.target.value)}
+            />
+            <button
+              className="btn-accent"
+              disabled={busy || !isAddress(newOp)}
+              onClick={() => {
+                setOperator(newOp as Address, true);
+                toast("Adding operator…");
+                setNewOp("");
+              }}
+            >
+              {busy ? "…" : "Add"}
+            </button>
+          </div>
+          {newOp && !isAddress(newOp) && <p className="text-[12px] text-danger">Invalid address.</p>}
         </div>
-        {newOp && !isAddress(newOp) && <p className="text-[12px] text-danger">Invalid address.</p>}
-      </div>
+      )}
 
       <TxFeedback status={{ error, reverted, receiptError, hash }} what="the operator change" chainId={chainId} />
 
       {/* Both products, not only Volatile. Since task_053 the oracle gates operator *adds* as well as
           swaps, so a Stable manager without one has a dead operator too — and this card was the only
           place to set it, which left a Stable owner with no way at all. */}
-      <OracleSection manager={manager} chainId={chainId} isOwner={isOwner} />
+      <OracleSection manager={manager} chainId={chainId} isOwner={role.loading ? undefined : isOwner} />
 
-      {advanced && (
+      {advanced && isOwner && (
         <div className="card space-y-4 border border-danger p-4">
           <h2 className="font-display text-[15px] font-semibold text-danger">Danger zone</h2>
 
@@ -177,37 +186,33 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
                 control it.
               </p>
             </div>
-            {!isOwner ? (
-              <Notice tone="warn">Only the owner can transfer this manager.</Notice>
-            ) : (
-              <div className="space-y-2.5">
-                <input
-                  className="num w-full rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[13px] outline-none placeholder:text-tx3"
-                  placeholder="New owner address 0x…"
-                  value={newOwner}
-                  onChange={(e) => setNewOwner(e.target.value)}
-                />
-                {recipient && !isAddress(recipient) && <p className="text-[12px] text-danger">Invalid address.</p>}
-                {isAddress(recipient) && isSelf && <p className="text-[12px] text-danger">That’s already the owner.</p>}
-                {isAddress(recipient) && isManager && <p className="text-[12px] text-danger">Can’t send to the manager itself.</p>}
-                {isAddress(recipient) && isDeadOrZero && <p className="text-[12px] text-danger">Use Burn below to retire the manager.</p>}
-                <label className="flex items-start gap-2 text-[12px] text-tx2">
-                  <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 accent-danger" />
-                  I understand this transfers all funds and control to this address.
-                </label>
-                <button
-                  className="rounded-[11px] border border-danger px-4 py-2.5 text-[13px] font-semibold text-danger transition hover:bg-danger hover:text-white disabled:opacity-50"
-                  disabled={!canTransfer}
-                  onClick={() => {
-                    xfer.transfer(info!.owner, recipient as Address);
-                    toast("Transferring manager…");
-                  }}
-                >
-                  {xferBusy ? "Transferring…" : "Transfer manager"}
-                </button>
-                <TxFeedback status={xfer} what="the transfer" chainId={chainId} />
-              </div>
-            )}
+            <div className="space-y-2.5">
+              <input
+                className="num w-full rounded-[11px] border border-line2 bg-bg px-3 py-2.5 text-[13px] outline-none placeholder:text-tx3"
+                placeholder="New owner address 0x…"
+                value={newOwner}
+                onChange={(e) => setNewOwner(e.target.value)}
+              />
+              {recipient && !isAddress(recipient) && <p className="text-[12px] text-danger">Invalid address.</p>}
+              {isAddress(recipient) && isSelf && <p className="text-[12px] text-danger">That’s already the owner.</p>}
+              {isAddress(recipient) && isManager && <p className="text-[12px] text-danger">Can’t send to the manager itself.</p>}
+              {isAddress(recipient) && isDeadOrZero && <p className="text-[12px] text-danger">Use Burn below to retire the manager.</p>}
+              <label className="flex items-start gap-2 text-[12px] text-tx2">
+                <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 accent-danger" />
+                I understand this transfers all funds and control to this address.
+              </label>
+              <button
+                className="rounded-[11px] border border-danger px-4 py-2.5 text-[13px] font-semibold text-danger transition hover:bg-danger hover:text-white disabled:opacity-50"
+                disabled={!canTransfer}
+                onClick={() => {
+                  xfer.transfer(info!.owner, recipient as Address);
+                  toast("Transferring manager…");
+                }}
+              >
+                {xferBusy ? "Transferring…" : "Transfer manager"}
+              </button>
+              <TxFeedback status={xfer} what="the transfer" chainId={chainId} />
+            </div>
           </div>
 
           <div className="border-t border-line" />
@@ -222,9 +227,7 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
                 out of your list. The contract forbids address(0), so a dead address is used. This cannot be undone.
               </p>
             </div>
-            {!isOwner ? (
-              <Notice tone="warn">Only the owner can burn this manager.</Notice>
-            ) : !emptyKnown ? (
+            {!emptyKnown ? (
               <div className="text-[12.5px] text-tx3">Checking balances…</div>
             ) : !idleEmpty || !noPositions ? (
               <Notice tone="warn">

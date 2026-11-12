@@ -6,7 +6,7 @@ import { erc20Abi, type Address, type Hex } from "viem";
 import { useAccount, useReadContracts, useSignTypedData, useSwitchChain } from "wagmi";
 import type { SupportedChainId } from "@config/chains";
 import { CHAIN_BY_ID } from "@config/chains";
-import { useIsManagerOwner, useWatchStrategy, useWatchTerms, useWatches } from "@/hooks/useWatch";
+import { useWatchStrategy, useWatchTerms, useWatches } from "@/hooks/useWatch";
 import { UNWATCH_TYPES, WATCH_TYPES, watchDomain, type WatchMode, type WatchView } from "@/lib/watch";
 import { dueSummary, payHeaders, payOptions, pickPayChain, postUnwatch, postWatch, type PaymentDue, type SignedWatch, type Subscribed } from "@/lib/watchApi";
 
@@ -22,12 +22,12 @@ const span = (sec: number) => (sec % 86_400 === 0 ? `${sec / 86_400} d` : sec >=
 const chainName = (id: number) => CHAIN_BY_ID[id as SupportedChainId]?.name ?? `chain ${id}`;
 const usdc = (x: bigint) => (Number(x) / 1e6).toFixed(2);
 
-export function WatchPanel({ chainId, manager, strategyId, salts }: { chainId: number; manager: Address; strategyId: string; salts: string[] }) {
+// `isOwner` comes from the banner's role read (task_248): every control here is the owner's signature.
+export function WatchPanel({ chainId, manager, strategyId, salts, isOwner }: { chainId: number; manager: Address; strategyId: string; salts: string[]; isOwner: boolean }) {
   const { address, chainId: walletChain } = useAccount();
   const { switchChainAsync } = useSwitchChain();
   const { signTypedDataAsync } = useSignTypedData();
   const qc = useQueryClient();
-  const isOwner = useIsManagerOwner(chainId, manager);
   const terms = useWatchTerms();
   const watches = useWatches(chainId, terms.data ? manager : undefined);
   const info = useWatchStrategy(strategyId, !!terms.data);

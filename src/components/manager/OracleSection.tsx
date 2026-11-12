@@ -27,7 +27,8 @@ const ZERO = "0x0000000000000000000000000000000000000000";
 // pool may sit from the reference when liquidity is added; and the mid offset bounds how far the
 // *midpoint of the range* may sit from the reference — which is the loss an operator accepts per
 // operation, not a switch that closes a pool.
-export function OracleSection({ manager, chainId, isOwner }: { manager: Address; chainId: number; isOwner: boolean }) {
+// `isOwner` undefined: not known yet (task_248) — neither the button nor the "owner only" line.
+export function OracleSection({ manager, chainId, isOwner }: { manager: Address; chainId: number; isOwner: boolean | undefined }) {
   const toast = useToast();
   const defaultOracle = deploymentAddresses(chainId).oracle;
   const { current, refetchCurrent, setPriceOracle, ...tx } = useSetPriceOracle(manager, chainId);
@@ -155,7 +156,7 @@ export function OracleSection({ manager, chainId, isOwner }: { manager: Address;
           {isPending ? "Confirm in wallet…" : isConfirming ? "Setting…" : "Use default oracle"}
         </button>
       )}
-      {!isOwner && <Notice>Only the manager owner can wire the oracle.</Notice>}
+      {isOwner === false && <Notice>Only the manager owner can wire the oracle.</Notice>}
       <TxFeedback status={tx} what="wiring the oracle" chainId={chainId} />
     </div>
   );

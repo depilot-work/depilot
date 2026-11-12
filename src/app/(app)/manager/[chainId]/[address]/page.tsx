@@ -40,6 +40,7 @@ import { poolLiquidityFor } from "@/lib/managerView";
 import { MoveModal } from "@/components/manager/MoveModal";
 import { useMoveSupport } from "@/hooks/useMove";
 import { useManagerBindings } from "@/hooks/useManagerBindings";
+import { useManagerRole } from "@/hooks/useManagerRole";
 
 export default function ManagerPage(props: { params: Promise<{ chainId: string; address: string }> }) {
   const params = use(props.params);
@@ -58,6 +59,9 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
 
   const { info, positions, idle, isOwner, tvl, unpriced, get, priceGet, product, refetch } = useManagerView(manager, chainId, { poll: true });
   const isVol = product === "volatile";
+  // task_248: what the connected wallet may do here. `isOwner` above stays as it was — the recenter and
+  // move popups read it to decide whether the oracle bounds apply (an operator's call), not to gate.
+  const role = useManagerRole(chainId, manager);
   const nft = useManagerNft(manager, chainId);
   const fees = useFeeActions(manager, chainId, product);
   const [claimTarget, setClaimTarget] = useState<PositionView | null>(null);
@@ -69,7 +73,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const router = useRouter();
   const pathname = usePathname();
   const intentSalt = search.get("recenter")?.toLowerCase();
-  const intentTarget = isVolatileIntent(product, intentSalt) ? (positions?.find((p) => p.salt.toLowerCase() === intentSalt) ?? null) : null;
+  const intentTarget = role.canOperate && isVolatileIntent(product, intentSalt) ? (positions?.find((p) => p.salt.toLowerCase() === intentSalt) ?? null) : null;
   const recenterOpen = recenterTarget ?? intentTarget;
   const closeRecenter = () => {
     setRecenterTarget(null);
@@ -146,7 +150,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   return (
     <div className="space-y-6">
       <BackLink />
-      <ManagerNav base={base} />
+      <ManagerNav base={base} chainId={chainId} manager={manager} />
 
       {/* Hero */}
       <div className="relative overflow-hidden rounded-[20px] border border-line bg-gradient-to-b from-s1 to-[#0C0F14] px-7 py-6">
@@ -255,7 +259,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
         </div>
       </div>
 
-      {(!nft.hasDescriptor || descriptorStale) && (
+      {role.isOwner && (!nft.hasDescriptor || descriptorStale) && (
         <DescriptorNotice
           manager={manager}
           chainId={chainId}
@@ -271,12 +275,12 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
         chainId={chainId}
         get={get}
         price={priceGet}
-        withdrawBase={base}
+        withdrawBase={role.isOwner ? base : undefined}
       />
 
       <AvailablePools pools={info?.pools ?? []} chainId={chainId} get={get} positions={positions} />
 
-      {isVol && <WatchAdviceCard chainId={chainId} manager={manager} positions={positions} isOwner={isOwner} onRecenter={setRecenterTarget} />}
+      {isVol && <WatchAdviceCard chainId={chainId} manager={manager} positions={positions} canAct={role.canOperate} onRecenter={setRecenterTarget} />}
 
       <section>
         <div className="mb-3 flex items-center justify-between">
@@ -309,15 +313,15 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 advanced={isExpanded(p.salt, flipped, advanced)}
                 onToggleDetails={toggleCard}
                 busy={busy}
-                onCollect={() => openClaim(p)}
-                onRecenter={isVol ? () => setRecenterTarget(p) : undefined}
-                onMove={isVol && supportsMove ? () => setMoveTarget(p) : undefined}
+                onCollect={role.canOperate ? () => openClaim(p) : undefined}
+                onRecenter={role.canOperate && isVol ? () => setRecenterTarget(p) : undefined}
+                onMove={role.canOperate && isVol && supportsMove ? () => setMoveTarget(p) : undefined}
                 strategy={boundBySalt.get(p.salt.toLowerCase())}
               />
             ))}
           </div>
         ) : (
-          <Notice>No open positions yet. Use Allocate to deploy idle balances into pools.</Notice>
+          <Notice>No open positions yet.{role.canOperate ? " Use Allocate to deploy idle balances into pools." : ""}</Notice>
         )}
         {/* The popup shows its own outcome while it is open; this is for the one that lands after it
             was closed mid-flight — a revert then would otherwise have nowhere to be said. */}
