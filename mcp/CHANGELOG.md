@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — skill 4.8.0
+
+- The skill documents the hosted `envelop-lp-insight` 0.7.0 tools (task_249): Think Tank strategies
+  (`list_strategies`, `get_strategy`), the Watcher (`watch_*`, x402 in `_meta` or by plain HTTP 402) and
+  unsigned owner transactions (`prepare_set_operator`, `prepare_deposit`, `prepare_withdraw`,
+  `prepare_create_manager`). No change to this server's tools.
+
 ## 1.8.0 — a send carries gas headroom
 
 - Every `execute_*` (and the autopilot's sends) now estimates gas itself and sends with the estimate
