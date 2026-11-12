@@ -289,7 +289,32 @@ export async function prepareWithdraw(a: Args<typeof withdrawShape>, deps: Prepa
   );
 }
 
-export async function prepareCreateManager(a: Args<typeof createManagerShape>, deps: PrepareDeps): Promise<PreparedTx & { implementation: Address; product: Product; pools: number; strategy?: string; simulatedManager?: Address }> {
+/** The parameters a create is made of, checked: everything `createManagerShape` holds except who sends it. */
+export type CreateSpec = Omit<Args<typeof createManagerShape>, "from">;
+
+export type ResolvedCreate = {
+  chainId: number;
+  owner: Address;
+  product: Product;
+  pools: PoolConfig[];
+  strategy?: string;
+  name: string;
+  factory: Address;
+  implementation: Address;
+  oracle: Address;
+  descriptor?: Address;
+  initData: Hex;
+  /** `createManagerNondeterministic(implementation, owner, initData)` calldata. */
+  data: Hex;
+};
+
+/**
+ * Turn a create request into the exact calldata, or refuse it (AgentInputError). The one place that
+ * decides what a manager is created with: `prepare_create_manager` (the sender signs) and the relayer's
+ * quote (task_249, stage 2: the relayer signs) both build from here, so the bytes a quote is priced on are
+ * the bytes a prepared transaction would carry.
+ */
+export async function resolveCreate(a: CreateSpec, deps: Pick<PrepareDeps, "strategies">): Promise<ResolvedCreate> {
   if (!!a.strategy === !!a.pools) throw new AgentInputError("Give either `strategy` or `pools` (with `product`), not both and not neither");
   let product: Product;
   let pools: PoolConfig[];
@@ -337,6 +362,27 @@ export async function prepareCreateManager(a: Args<typeof createManagerShape>, d
   if (!initData) throw new AgentInputError("These pools cannot be encoded: for a stable manager each range must be on the pool's tick spacing, lower below upper");
 
   const data = encodeFunctionData({ abi: LPManagerFactoryAbi, functionName: "createManagerNondeterministic", args: [implementation, owner, initData] });
+  return {
+    chainId: a.chainId,
+    owner,
+    product,
+    pools,
+    ...(strategyId ? { strategy: strategyId } : {}),
+    name,
+    factory: addrs.factory,
+    implementation,
+    oracle: addrs.oracle,
+    ...(addrs.descriptor ? { descriptor: addrs.descriptor } : {}),
+    initData,
+    data,
+  };
+}
+
+export async function prepareCreateManager(a: Args<typeof createManagerShape>, deps: PrepareDeps): Promise<PreparedTx & { implementation: Address; product: Product; pools: number; strategy?: string; simulatedManager?: Address }> {
+  const r = await resolveCreate(a, deps);
+  const { owner, product, pools, implementation, data } = r;
+  const strategyId = r.strategy;
+  const addrs = { factory: r.factory, oracle: r.oracle };
   const sim = await simulate(deps.clientFor(a.chainId), a.from as Address, addrs.factory, data, 0n);
   let simulatedManager: Address | undefined;
   if (sim.ok === true && sim.returnData) {
