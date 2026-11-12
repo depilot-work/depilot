@@ -1,6 +1,6 @@
 # task_249 — облачный MCP как полная точка входа для сторонних агентов (создание менеджера за USDC, Сторож, действия владельца)
 
-**Статус:** решения приняты 2026-11-12; этап 1 сделан на ветке `task/249-stage1` (не смержен, не задеплоен).
+**Статус:** решения приняты 2026-11-12; этап 1 сделан (`task/249-stage1`, в master); этап 2 сделан на ветке `task/249-stage2` (не смержен, не задеплоен).
 
 ## Требование владельца (2026-11-12)
 
@@ -207,3 +207,134 @@ PaymentRequired (из заголовка `PAYMENT-REQUIRED`, иначе тело
 
 Проверить на этапе 2: замер `gasUsed` на 1/4/32 пулах по сетям; `estimateTotalFee` против реальных receipts;
 что серверный fetch в подвале корневого layout не делает все страницы динамическими.
+
+## Этап 2 — сделано (2026-11-12, ветка `task/249-stage2`)
+
+envelop-lp-insight **0.8.0** (server.ts `VERSION`, `insight/package.json`, `insight/server.json`, package-lock),
+23 инструмента (+4). Скилл **4.9.0**. insight по-прежнему без ключей: ключ — только у нового контейнера
+`lp_relayer_prod`.
+
+### Замер газа `createManagerNondeterministic` (2026-11-12, v2.2.0, `eth_estimateGas`)
+
+`insight/relayer/measure.ts` (перезапуск: `npx tsx --tsconfig insight/tsconfig.json insight/relayer/measure.ts`,
+RPC из `BASE_RPC_URL`/`ARBITRUM_RPC_URL`/`UNICHAIN_RPC_URL`, без них — публичные). Пулам не нужно существовать в
+PoolManager (`initialize` хранит ключи и объединение валют, состояние пула не читает), поэтому наборы — пары
+оракульных токенов сети × fee-тиры (`TOKENS_FOR_MEASURE`, 32 различных ключа набираются на всех трёх сетях;
+на Unichain всего 7 токенов, поэтому часть ключей — неинициализированные пулы). «32 adv» — 32 пула на 64
+различных валютах: худшее, что может прислать произвольный `product + pools`. Стоимость = gas × 1.2 ×
+maxFeePerGas + L1; цена — при ETH = $2045 (Chainlink в момент замера), × 1.5, не ниже $0.10.
+
+| Сеть (maxFee) | Продукт | Пулов | gas | L1 fee, ETH | cost, ETH | Цена |
+|---|---|---|---|---|---|---|
+| Base (0.007 gwei) | stable | 1 | 444 629 | 1.1e-9 | 3.7e-6 | $0.10 |
+| | stable | 4 | 830 014 | 1.4e-9 | 7.0e-6 | $0.10 |
+| | stable | 32 | 3 781 018 | 2.6e-9 | 3.18e-5 | $0.10 |
+| | stable | 32 adv | 6 545 190 | 8.0e-9 | 5.50e-5 | $0.17 |
+| | volatile | 1 / 4 / 32 / 32 adv | 415 782 / 720 527 / 2 927 288 / 5 624 390 | ≤ 8.5e-9 | ≤ 4.73e-5 | $0.10 … $0.15 |
+| Arbitrum (0.024 gwei) | stable | 1 | 445 050 | в gas | 1.28e-5 | $0.10 |
+| | stable | 4 | 824 882 | в gas | 2.38e-5 | $0.10 |
+| | stable | 32 | 3 657 416 | в gas | 1.053e-4 | $0.33 |
+| | stable | 32 adv | 6 484 314 | в gas | 1.867e-4 | $0.58 |
+| | volatile | 1 / 4 / 32 / 32 adv | 416 192 / 716 145 / 2 798 355 / 5 624 853 | в gas | ≤ 1.62e-4 | $0.10 … $0.50 |
+| Unichain (0.0016 gwei) | stable | 1 | 444 653 | 1.0e-9 | 8.5e-7 | $0.10 |
+| | stable | 4 | 830 040 | 1.3e-9 | 1.6e-6 | $0.10 |
+| | stable | 32 | 3 584 965 | 2.3e-9 | 6.9e-6 | $0.10 |
+| | stable | 32 adv | 6 545 214 | 7.3e-9 | 1.26e-5 | $0.10 |
+| | volatile | 1 / 4 / 32 / 32 adv | 415 794 / 720 539 / 2 727 522 / 5 624 403 | ≤ 7.2e-9 | ≤ 1.08e-5 | $0.10 |
+
+Выводы: на L2 газ + 50 % почти всегда ниже минимума — цена де-факто **$0.10**; дороже только крупные наборы на
+Arbitrum. L1 fee на Base/Unichain — доли цента. Константы в `insight/relayer/chains.ts`: `GAS_CEILING` = худший
+замер + 25 % (Base/Unichain 8.2 M; Arbitrum 12 M — его оценка включает L1-постинг в L2-газе и растёт с газом L1),
+`TYPICAL_GAS` = 830 000 (4 пула Stable; по нему считается публикуемый запас N), `MAX_FEE_CEILING_WEI` = 2 gwei
+(≈100× от обычного). Форк Arbitrum: 4 пула Stable — `gasUsed` 749 713 при оценке 766 011.
+
+### Релейер — `insight/relayer/` + `insight/relayer.ts` → `dist/relayer.mjs`
+
+| Файл | Что |
+|---|---|
+| `chains.ts` | сети 8453/42161/130 (mainnet нет), потолки газа и fee, Chainlink ETH/USD (адреса и heartbeat из `uniswap-smart-wallet/script/oracle_feeds.json`: Base `0x7104…Bb70` 2100 с, Arbitrum `0x639F…a612` 2655 с, Unichain `0xBcE7…8CCa` 87 300 с, 18 знаков) |
+| `key.ts` | самогенерация (`generatePrivateKey`), tmp O_EXCL 0600 + fsync + `link` (EEXIST — не перезаписывает) + fsync каталога; `readKey` отказывает при правах шире 0600; ротация: `relayer.next.key` (переиспользуется при повторе), старый → `retired-<время>-<адрес>.key` |
+| `sign.ts` | **`signCreate` — единственная подпись сервиса.** Инварианты: сеть релейера, `to == factory[chainId]` из deployments.json, селектор и каноническое ABI-кодирование `createManagerNondeterministic`, `value == 0`, impl = ТЕКУЩИЙ Stable/Volatile сети (прошлые отклоняются) **и** `isImplementation` на цепочке, `initData` декодируется (owner == expectedOwner ≠ 0, oracle и descriptor деплоя, 1..32 пула, каноничная), gas ≤ потолка, maxFee ≤ потолка, priority ≤ maxFee |
+| `price.ts` | `estimateCost` (estimateGas от адреса релейера на точном calldata, L1 + operator fee на OP-stack, лимит = gas × 1.2 до потолка, выше — отказ), `priceUsdcAtomic` (× 1.5, вверх до цента, ≥ $0.10), `ethUsd` (Chainlink со staleness; иначе `insight /v2/prices` — цена WETH; иначе котировки нет), `errText` (сообщения без URL — в URL RPC ключ провайдера) |
+| `worker.ts` | последовательный nonce-воркер на сеть: `pending`-nonce → подпись → запись in-flight `{nonce, txs[hash, raw, fees]}` в `/data` **до** отправки → ожидание квитанции любого хэша; через 30 с — замена той же nonce с +25 % (до потолка, до 3 раз); после рестарта `recover()` досматривает in-flight (повторная отправка raw, квитанция или «nonce занят чужой транзакцией») прежде новой nonce |
+| `service.ts` | котировка (resolveCreate → buildInitData, симуляция, цена, запас N, лимиты, предупреждение про owner-контракт; owner = релейер — отказ), создание (повтор quoteId → статус; истёкшая → 410; re-sim → дороже → новый 402 через `gate.demand` без settle; запас; реестр авторизаций и лимит payer до settle; `gate.charge` (x402Gate из `watch/payment.ts`: verify + `authorizationProblem` + `inFlight` + balance + settle); операция `paid` → воркер → `sent` → `done` (адрес из `EnvelopV2Deployment` в квитанции) / `failed` + `refund: manual`), лимиты (час/сеть 20, owner/сутки 5, payer/сутки 10, газ/сутки 0.01 ETH), circuit breaker (3 revert подряд или gasUsed > 1.5 × оценки → пауза 6 ч), снимок `/status` |
+| `api.ts` | `GET /healthz`, `GET /status`, `POST /quote`, `POST /create/{quoteId}` (оплата — заголовок PAYMENT-SIGNATURE или PaymentPayload в JSON-теле), `GET /op/{quoteId}`; сырых to/data/value нет |
+| `store.ts` | `/data/relayer-state.json` (tmp + fsync + rename): котировки, операции, использованные авторизации, breaker, in-flight |
+| `rotate.ts` | `node relayer.mjs rotate`: lock `/data/rotating` (сервис перестаёт котировать/создавать) → 90 с grace → ждать пустого in-flight → новый ключ → перевод остатка ETH на всех сетях (единственная подпись вне signCreate: перевод без data только на новый ключ) → переименование; сервис видит новый адрес и перезапускается |
+| `client.ts`, `measure.ts`, `fixtures.ts` | viem-клиент с op-stack L1; замер газа; тестовые фейки |
+
+`x402Gate` (`watch/payment.ts`) обобщён, а не скопирован: `charge(headers, resource, {amount, description})` и
+`demand(resource, opts, error)` — 402 на произвольную сумму без чтения платежа. Сторож работает как прежде.
+`agent/watch.ts`: `request` и `paidResult` (402 → `isError` + PaymentRequired + payUrl; успех →
+`_meta["x402/payment-response"]`) — общие для Сторожа и create. `agent/prepare.ts`: `resolveCreate` — единый
+источник calldata для `prepare_create_manager` и котировки. **`@x402/mcp` не ставили** — хватило этих двух
+функций, новой зависимости и пункта audit-gate нет.
+
+CLI: `node relayer.mjs` (сервис), `rotate`, `unpause <chainId>` (флаг-файл, сервис снимает паузу на ближайшем
+тике), `address`.
+
+**Compose** (`insight/docker-compose.yaml`): сервис `lp-relayer` (`lp_relayer_prod`, тот же образ,
+`command: node relayer.mjs`), тома `relayer_keys:/keys` и `relayer_data:/data` (каталог `/keys` 0700 в образе),
+сети `relayer_internal` (`internal: true`; туда же lp-insight и lp-monitor) и `relayer_egress` (bridge), без
+Traefik и портов, `read_only` + tmpfs `/tmp`, `cap_drop: [ALL]`, `no-new-privileges`, `user: 1001:1001`,
+`ulimits.core 0`, `NODE_OPTIONS=--disallow-code-generation-from-strings` (бандл с ним проверен), healthcheck на
+`/healthz`. Предупреждение против `down -v` / `volume prune` — в compose и DEPLOY.md («4. Релейер»).
+
+**`/home/devops/hostenv/relayer.env`** (создаёт devops; подробно — DEPLOY.md): обязательные `BASE_RPC_URL`,
+`ARBITRUM_RPC_URL`, `UNICHAIN_RPC_URL`, `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET`, `RELAYER_PAY_TO` (≠ адрес
+релейера); необязательные `RELAYER_RPC_URL_<chainId>`, `RELAYER_X402_NETWORKS`, `RELAYER_MIN_USDC`,
+`RELAYER_MARKUP`, `RELAYER_QUOTE_TTL_SEC`, `RELAYER_RESERVE_CREATIONS`, `RELAYER_MAX_PER_HOUR`,
+`RELAYER_MAX_PER_OWNER_DAY`, `RELAYER_MAX_PER_PAYER_DAY`, `RELAYER_DAILY_GAS_ETH`, `RELAYER_BREAKER_REVERTS`,
+`RELAYER_PAUSE_SEC`, `RELAYER_MAX_FEE_GWEI_<chainId>`. Telegram-токена нет. Без PAY_TO/CDP — котировки есть,
+создания 503.
+
+### insight 0.8.0
+
+* MCP: `quote_create_manager` (бесплатно; quoteId, цена, сети оплаты, expiresAt, owner, баланс и запас релейера
+  на сети, payUrl, next), `create_manager(quoteId)` (платный: `_meta["x402/payment"]` → PAYMENT-SIGNATURE к
+  релейеру; без оплаты — `isError` + PaymentRequired в `structuredContent` и в `content[0].text` + payUrl/payHow),
+  `get_operation`, `relayer_status`.
+* REST: `POST /v2/agent/quote`, `POST /v2/agent/create/{quoteId}` (HTTP 402 с PAYMENT-REQUIRED / PAYMENT-RESPONSE),
+  `GET /v2/agent/op/{quoteId}`, **`GET /v2/relayer`** — ровно `{address, updatedAt, chains:[{chainId, name,
+  balanceWei, balance, symbol, costWei, costUsd, capacity, status}]}` (причины пауз не публикуются),
+  `Cache-Control: public, s-maxage=120`; 503 `{error}` без релейера. Маршруты под существующим `/v2` lp-insight —
+  Traefik не меняли; CF rate-limit `/v2` на них распространяется.
+* `RELAYER_URL` (дефолт `http://lp_relayer_prod:8790`) в compose у lp-insight и lp-monitor.
+* `instructions` (skill.ts) и скилл 4.9.0 (tools.md — 3 строки инструментов и абзац «релейер — единственное
+  исключение из "hosted не подписывает"»; SKILL.md; CHANGELOG; `public/skills/envelop-mcp-lp-4.9.0.zip.sha256`).
+  `description` в server.json (Registry): «…owner txs, create for USDC.» вместо «No keys.» — у insight ключей
+  по-прежнему нет, но сервис в целом теперь их держит.
+
+### lp-monitor
+
+Каждый цикл — `GET relayer/status` (`monitor/relayer.ts`): условия kind `relayer` (ops-класс, как rpc/sequencer →
+Envelop-WatchDog; не POSITION_KINDS): запас < 5 созданий (гистерезис: гаснет от 7) с адресом для пополнения,
+пауза сети, сеть unavailable (dwell как у rpc), релейер не отвечает (`relayer:down`, dwell 15 мин). Молчащий
+релейер не «закрывает» алерты сетей. `/healthz/relayer` монитора пересылает `/healthz` релейера (200, пока снимок
+свежее трёх интервалов); Traefik-правило lp-monitor дополнено `Path(/healthz/relayer)`. **Синтетику на CI-боксе
+(`ops/monitoring/unisafe-synthetic.sh`, qa-workspace) нужно дополнить этим URL — не сделано.**
+
+### Проверка
+
+* Unit (vitest): `relayer/key` 4, `sign` 14 (каждое нарушение инварианта), `price` 5, `worker` 6 (запись до
+  отправки, последовательные nonce, замена той же nonce, рестарт с in-flight, чужая nonce, отказ узла), `service` 15
+  (котировка: газ/L1/минимум/TTL/запас; отказ N<1 без 402; create: 402 → оплата → done, повтор quoteId → статус;
+  settle не прошёл → не подписывали; дороже → 402 без settle, старая сумма не проходит, новая проходит; повтор
+  авторизации на другой котировке → 409 до settle; 410/404/нет газа; без оплаты 503; лимиты owner/payer/час/газ;
+  breaker 3 revert → paused → unpause; impl отозван на цепочке → failed без отправки; формат `/status`), `api` 2,
+  `agent/relayer` 7 (настоящий API релейера на сокете + McpServer/Client InMemoryTransport: 4 инструмента, quote →
+  create без оплаты → PaymentRequired → `_meta` → done; битый `_meta`; `/v2/relayer` ровно нужные поля + кэш + 503;
+  HTTP-402 путь), `monitor/relayer` 5.
+* Форк (`relayer/fork.test.ts`, env `RELAYER_FORK_RPC` или `ARBITRUM_RPC_URL` + anvil, иначе skip): anvil-форк
+  Arbitrum (`--hardfork shanghai` — иначе anvil 1.8 на форке Arbitrum отвечает «Excess blob gas not set»), настоящий
+  релейер с ключом, фабрика и v2.2-impl; котировка → оплата (фейковый фасилитатор) → `done`, менеджер из события,
+  `ownerOf(1) == owner`. Прогнан с публичным RPC Arbitrum — зелёный.
+* Живой локальный запуск бандла (`node --disallow-code-generation-from-strings dist/relayer.mjs`, публичные RPC):
+  ключ создан 0600, `/healthz` ok, `/status` по трём сетям (баланс 0 → `empty`, typical cost Base $0.014,
+  Arbitrum $0.049, Unichain $0.003), котировка → 503 «out of gas, nothing is charged», кривое тело → 400.
+* Сводка прогонов — в отчёте ветки.
+
+**Не сделано / перед деплоем:** создать `relayer.env` (devops) **до** выката — иначе после деплоя WatchDog получит
+«релейер не видит сеть»; пополнить адрес релейера ETH на трёх сетях; добавить `/healthz/relayer` в синтетику;
+живой прогон агентом с x402-кошельком (этап 3); форк-тесты Base/Unichain не писали (anvil-форк OP-stack не
+считает L1 fee как сеть — Arbitrum-форк покрывает поток, L1 покрыт unit-тестами и живым `/status`).
