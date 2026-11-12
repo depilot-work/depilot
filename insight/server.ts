@@ -15,16 +15,21 @@ import { indexedToBlock } from "./sources/graphHistory.js";
 import { NoSourceAnswered } from "./sources/types.js";
 import { SCHEME, SKILL_FILES, SKILL_TITLES, instructions, readSkillFile, skillDir } from "./skill.js";
 import { makeUsage } from "./usage.js";
+import { handleAgentRest, registerAgentTools, type AgentDeps } from "./agent/tools.js";
+import { AgentInputError } from "./agent/errors.js";
+import type { SimClient } from "./agent/prepare.js";
 
 /**
  * One process, two surfaces over the same reads: MCP over HTTP for an agent, plain REST for the
  * frontend. They are the same functions — a difference between what an agent can ask and what the app
  * can ask would be a bug waiting to be found by whichever one is used less.
  *
- * There is no signer here and no key. The service answers questions and, later, makes suggestions; a
- * suggestion is numbers, and turning numbers into a transaction happens in the local MCP server, which
- * re-derives every parameter and checks it against chain state before anything is signed. That boundary
- * is the point of splitting the two, so it is worth being blunt: nothing in this process can spend
+ * There is no signer here and no key. The service answers questions and makes suggestions; a
+ * suggestion is numbers, and turning an operator's numbers into a transaction happens in the local MCP
+ * server, which re-derives every parameter and checks it against chain state before anything is signed.
+ * Since task_249 it also hands a manager's OWNER unsigned transactions (prepare_*) and EIP-712 typed data
+ * (watch_prepare) — built by the app's own encoders and simulated, signed by the owner's wallet or not at
+ * all. That boundary is the point, so it is worth being blunt: nothing in this process can spend
  * anything, however wrong it gets.
  */
 
@@ -36,6 +41,17 @@ const lens = makeLens(clients as unknown as Map<number, ContractClient>);
 const prices = makePrices({ clientFor: (chainId) => clients.get(chainId) as unknown as GasClient | undefined });
 // Call counts for the hosted server (task_171): on the shared volume when there is one, so a deploy does
 // not reset the week the duty report compares against.
+// The agent entry point (task_249): Think Tank strategies, the Watcher (a proxy to the lp-monitor process
+// over the docker network) and unsigned owner transactions. Still no key here.
+const publicBase = (process.env.INSIGHT_PUBLIC_URL?.trim() || "https://unisafe.envelop.is").replace(/\/$/, "");
+const agent: AgentDeps = {
+  prepare: {
+    clientFor: (chainId) => clients.get(chainId) as unknown as SimClient | undefined,
+    strategies: { publicBase },
+  },
+  strategies: { publicBase },
+  watch: { baseUrl: process.env.WATCH_API_URL?.trim() || "http://lp_monitor_prod:8788", publicUrl: publicBase },
+};
 const usage = makeUsage({ file: process.env.INSIGHT_USAGE_FILE?.trim() || "/data/insight-usage.json" });
 setInterval(() => usage.flush(), 60_000).unref();
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
@@ -53,7 +69,7 @@ const zOwner = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Wallet address 
 const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
 
 // Keep equal to insight/package.json and server.json (the registry job checks those two, not this).
-const VERSION = "0.6.0";
+const VERSION = "0.7.0";
 
 function buildMcpServer() {
   const server = new McpServer({ name: "envelop-lp-insight", version: VERSION }, { instructions: instructions(VERSION) });
@@ -190,6 +206,8 @@ function buildMcpServer() {
     async ({ chainId, tokens }) => json(await prices(chainId, tokens)),
   );
 
+  registerAgentTools(server, agent);
+
   return server;
 }
 
@@ -282,7 +300,22 @@ function readBody(req: IncomingMessage, limit: number): Promise<string | undefin
   });
 }
 
-async function handleRest(url: URL, res: ServerResponse) {
+async function handleRest(req: IncomingMessage, url: URL, res: ServerResponse) {
+  // Strategies and prepare_* (task_249) — the same functions as the MCP tools.
+  const a = await handleAgentRest(req, url, agent, async () => {
+    const raw = await readBody(req, 64 * 1024);
+    if (raw === undefined) throw new AgentInputError("request too large", 413);
+    try {
+      return JSON.parse(raw || "{}");
+    } catch {
+      throw new AgentInputError("body: not JSON");
+    }
+  });
+  if (a) {
+    if (a.headers) for (const [k, v] of Object.entries(a.headers)) res.setHeader(k, v);
+    return send(res, a.status, a.body);
+  }
+
   // The managers a wallet owns (task_217). One segment after /managers, so it never collides with the
   // per-manager routes below, which all start with a chain id.
   const owned = url.pathname.match(/^\/v2\/managers\/(0x[0-9a-fA-F]{40})$/);
@@ -400,7 +433,7 @@ const server = createServer((req, res) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
 
   const handler =
-    url.pathname === "/healthz" ? handleHealth(res) : url.pathname === "/mcp" ? handleMcp(req, res) : handleRest(url, res);
+    url.pathname === "/healthz" ? handleHealth(res) : url.pathname === "/mcp" ? handleMcp(req, res) : handleRest(req, url, res);
   handler.catch((err: unknown) => {
     if (res.headersSent) return;
     if (err instanceof NoSourceAnswered) {

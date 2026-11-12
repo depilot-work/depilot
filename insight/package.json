@@ -1,8 +1,8 @@
 {
   "name": "@envelop/lp-insight",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "type": "module",
-  "description": "Read and strategy service for Envelop Uniswap v4 LP managers: position history, realised yield, operators, pool ranking. Serves MCP over HTTP and plain REST. Holds no keys and signs nothing.",
+  "description": "Read and strategy service for Envelop Uniswap v4 LP managers: position history, realised yield, operators, pool ranking, Think Tank strategies, the Watcher, unsigned owner transactions. Serves MCP over HTTP and plain REST. Holds no keys and signs nothing.",
   "license": "MIT",
   "engines": {
     "node": ">=24"

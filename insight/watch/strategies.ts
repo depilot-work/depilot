@@ -38,7 +38,8 @@ export class WatchStrategyError extends Error {}
 
 type Fetch = typeof fetch;
 
-async function get(fetchFn: Fetch, url: string, what: string): Promise<Response> {
+/** An https GET that names what failed to load — shared with the agent tools (insight/agent/strategies.ts). */
+export async function get(fetchFn: Fetch, url: string, what: string): Promise<Response> {
   if (!/^https:\/\//.test(url)) throw new WatchStrategyError(`${what}: not an https URL`);
   let res: Response;
   try {

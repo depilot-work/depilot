@@ -49,14 +49,23 @@ export function readSkillFile(rel: string): string {
 export function instructions(serverVersion: string): string {
   const v = skillVersionOf(skillDir);
   return (
-    `envelop-lp-insight ${serverVersion} — read-only history and analytics for Envelop unisafe Uniswap v4 ` +
-    `LP managers: which managers a wallet owns, what a position has earned since it opened, who a manager's operators are, which of its ` +
-    `pools pays best and whether moving is worth it. Holds no keys and cannot sign.\n\n` +
-    `Not here: allocate, recenter, move, claim, reinvest — anything that becomes a transaction. Those are ` +
-    `the local \`envelop-mcp-lp\` server's (it holds the operator key and re-derives every number you pass ` +
-    `it before signing) or the owner's own, in the app at https://unisafe.envelop.is. A suggestion from ` +
-    `here is numbers, never calldata.\n\n` +
-    `Every answer carries \`source\` and \`indexed_to_block\` — an answer from the index that is behind the ` +
+    `envelop-lp-insight ${serverVersion} — the hosted entry point for Envelop unisafe Uniswap v4 LP managers. ` +
+    `Holds no keys and cannot sign.\n\n` +
+    `Reads: which managers a wallet owns (list_managers), what a position has earned since it opened ` +
+    `(get_position_history), a manager's operators (list_operators), which of its pools pays best and whether moving ` +
+    `is worth it (rank_pools, suggest_move), prices and gas (get_prices), Think Tank strategies (list_strategies, ` +
+    `get_strategy).\n\n` +
+    `For a manager's OWNER (the wallet holding ownerOf(1)), unsigned: prepare_create_manager, prepare_deposit, ` +
+    `prepare_withdraw (idle funds), prepare_set_operator — each an unsigned transaction {chainId, to, data, value} ` +
+    `with an eth_call simulation from the sender, who signs and sends it with their own wallet (a create may come from anyone; the NFT goes to the named owner). The Watcher ` +
+    `(watch_terms, watch_strategy, watch_status; watch_prepare → owner signs EIP-712 → watch_subscribe / ` +
+    `watch_cancel / watch_bind) follows a manager against a strategy; a paid Watch takes x402 in ` +
+    `_meta["x402/payment"] or, for clients without it, plain HTTP 402 at the payUrl the error returns.\n\n` +
+    `Not here: allocate, recenter, move, claim, reinvest — operator actions. Those are the local ` +
+    `\`envelop-mcp-lp\` server's (it holds the operator key and re-derives every number you pass it before ` +
+    `signing) or the owner's own, in the app at https://unisafe.envelop.is. A suggestion from here is numbers, ` +
+    `never operator calldata.\n\n` +
+    `Every history answer carries \`source\` and \`indexed_to_block\` — an answer from the index that is behind the ` +
     `block you care about is not an answer about that block.\n\n` +
     `The product explanation, the two fee numbers, the roles and the deep links live in the ` +
     `\`${SKILL_NAME}\` skill${v ? ` (version ${v})` : ""}. If a copy is already loaded in your context, use ` +

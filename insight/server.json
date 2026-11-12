@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "is.envelop.unisafe/insight",
   "title": "unisafe LP insight",
-  "description": "Read-only Uniswap v4 LP manager data: position history, fees, operators, best pool. No keys.",
-  "version": "0.6.0",
+  "description": "Uniswap v4 LP managers for agents: history, best pool, strategies, Watcher, owner txs. No keys.",
+  "version": "0.7.0",
   "websiteUrl": "https://unisafe.envelop.is/agents",
   "remotes": [
     {
