@@ -22,6 +22,7 @@ const config = [
       "mcp/dist/", // generated esbuild bundle (inlined third-party code)
       "insight/dist/", // same, for the hosted read/strategy service
       ".seo-ops/", // gitignored operator scripts of the seo-web-ops subagent, not shipped code
+      ".claude/", // agent worktrees (whole repo copies with node_modules): linting them ran eslint out of memory
     ],
   },
   ...nextCoreWebVitals,
