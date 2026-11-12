@@ -48,6 +48,10 @@ services:
     # created in the image owned by the runtime user, so a fresh volume is writable.
     volumes:
       - lp_insight_data:/data
+    # The Watcher's REST (task_249): the MCP watch_* tools proxy to lp-monitor over this network rather
+    # than through the public host, so a call does not go out through Cloudflare and back in.
+    environment:
+      WATCH_API_URL: http://lp_monitor_prod:8788
     networks:
       - hostenv_oracle
     logging: *short-logging
