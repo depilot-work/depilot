@@ -2,7 +2,7 @@
 name: envelop-mcp-lp
 description: Use for Envelop unisafe (unisafe.envelop.is) Uniswap v4 LP managers — both explaining the product to someone meeting it for the first time (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through the two MCP servers — envelop-mcp-lp (local, holds the operator key; allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and envelop-lp-insight (hosted, no key; which managers a wallet owns, position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it, Think Tank strategies, the Watcher) — or installing and connecting either. Trigger on "unisafe", "manager NFT", "my managers", "what is a manager", "recenter", "allocate", "move liquidity", "claim fees", "reinvest", "LP position", "position history", "which pool pays best", "Think Tank strategy", "think-tank/", or any envelop-mcp-lp / envelop-lp-insight tool call.
 metadata:
-  version: 4.8.0
+  version: 4.9.0
   audience: agents operating live on-chain LP positions
   server: envelop-mcp-lp (@envelop/mcp-lp)
   package: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
@@ -69,7 +69,9 @@ key and does nothing else: it builds calldata, checks it against the policy, sim
 History, realised fees, operator lists and pool ranking live on the **hosted** server
 (`envelop-lp-insight`, `https://unisafe.envelop.is/mcp`), which holds no key and cannot sign. It also
 serves Think Tank strategies, the Watcher, and unsigned transactions and typed data for a manager's
-**owner** to sign with their own wallet (create a manager, deposit, withdraw idle, set an operator) — see
+**owner** to sign with their own wallet (create a manager, deposit, withdraw idle, set an operator), and
+a paid way to have a manager created without gas of your own (`quote_create_manager` → `create_manager`,
+about $0.10 in USDC; Envelop's relayer sends it, the NFT goes to the owner you name) — see
 [references/tools.md](references/tools.md). Its tools
 are written `insight/<name>` in this skill to keep them apart; the prefix is not part of the name.
 Connect both — the plugin does. If only one is available, say what you cannot answer with it rather
