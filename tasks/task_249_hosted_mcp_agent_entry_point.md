@@ -162,3 +162,48 @@ PaymentRequired (из заголовка `PAYMENT-REQUIRED`, иначе тело
 **Перед деплоем:** выкат обоих контейнеров (insight получает `WATCH_API_URL` из compose); MCP Registry получит
 0.7.0 через CI-джобу `mcp-registry`. Описание в Registry больше не «Read-only» — проверить, что обещание «No keys»
 по-прежнему верно (верно).
+
+## Этап 2 — схема релейера (владелец + stack-advisor, 2026-11-12)
+
+Предложение владельца: маленький сервис рядом с бэкендом, который уже собирает calldata; ключ EOA генерируется
+на сервере при первом старте и никуда не передаётся; адрес и баланс нативной монеты по сетям с запасом «на N
+созданий» публикуются в подвале рядом с Treasury и отдаются агенту в котировке. stack-advisor: хорошо как есть,
+с пятью поправками (отмечены ★).
+
+* **Контейнер `lp_relayer_prod`** — образ insight, третий entrypoint (`node relayer.mjs`), как lp-monitor. Без
+  Traefik и портов. ★ Сеть — отдельная `relayer_internal` (`internal: true`: relayer, lp-insight, lp-monitor) +
+  egress-bridge для RPC/facilitator; **не** общая `hostenv_oracle`. `read_only`, `cap_drop: [ALL]`,
+  `no-new-privileges`, non-root, `core: 0`, без debug/heap-эндпоинтов.
+* **Ключ** — самогенерация (`generatePrivateKey`, CSPRNG) в `relayer_keys:/keys/relayer.key`, 0600, tmp+fsync+
+  rename O_EXCL; в лог только адрес; никогда не в env/образ/CI. Без шифрования (пароль на том же хосте ничего не
+  даёт) и без бэкапа. Один ключ на Base/Arbitrum/Unichain; для mainnet в будущем — отдельный (или CDP Server
+  Wallet). ★ Потеря volume = потеря баланса **и смена опубликованного адреса** → предупреждение в compose и
+  DEPLOY.md против `down -v` / `volume prune`. Ротация — только CLI через `docker exec` (новый ключ + перевод
+  остатка на него), не HTTP.
+* **Поток.** insight `quote_create_manager` → `POST relayer/quote` (релейер хранит котировку, пересобирает
+  `initData` через `buildInitData`, считает цену и запас N) → `create_manager(quoteId, _meta payment)` или REST
+  `payUrl` → insight проксирует payload → ★ **settle делает релейер** (как lp-monitor у Сторожа; оплата и есть
+  аутентификация вызова): re-sim → проверка запаса → проверка авторизации EIP-3009 (task_247) → settle →
+  `signCreate` → отправка → адрес менеджера из события. `GET /op/{quoteId}` — статус; повтор по `quoteId`
+  идемпотентен. API релейера: `GET /status`, `POST /quote`, `POST /create/{quoteId}`, `GET /op/{quoteId}`.
+* **Подпись только разрешённого** — одна функция `signCreate`: `to == factory[chainId]`, селектор
+  `createManagerNondeterministic`, **`value == 0`** (функция payable и пересылает value менеджеру), impl из
+  allowlist и `isImplementation` на цепочке, `initData` декодируется (owner, oracle/descriptor деплоя, пулов
+  ≤ 32), потолки gasLimit и maxFeePerGas. Сырые to/data/value API не принимает.
+* **Nonce** — один последовательный воркер на сеть, in-flight (nonce, hash, raw) в `/data`, после рестарта
+  сначала досмотреть его; замена той же nonce с большей комиссией. Не дефолтный nonceManager viem.
+* **Лимиты** — созданий в час на сеть, дневной газовый бюджет, на owner и payer в сутки, circuit breaker (3 revert
+  подряд или gasUsed выше потолка → пауза сети и алерт).
+* **Запас и цена.** `N = floor((balance − reserve) / cost)`, `cost = gasUsed_typ × 1.2 × maxFeePerGas + L1fee`
+  (Base/Unichain — `estimateTotalFee` viem op-stack, учитывает operator fee; Arbitrum — L1 уже в estimateGas).
+  ★ Котировка **отказывает** при N < 1 + резерв, и запас перепроверяется перед settle — исчерпание баланса даёт
+  «временно недоступно», а не деньги без исполнения. Мощность под котировку не резервируется (иначе спам
+  котировками её блокирует); газ кэшируется по (chain, product, число пулов).
+* **`payTo` ≠ адрес релейера** — USDC не копится на горячем ключе; пополнение газа — вручную через devops.
+* ★ **Алерт** «N < 5 на сети» шлёт lp-monitor (опрос `/status`, `alerts.ts` + гистерезис) в Envelop-WatchDog — у
+  релейера нет Telegram-токена. `/healthz` релейера — в синтетику.
+* **Публикация** — task_250: подвал из снимка релейера через insight `GET /v2/relayer` (CF-кэш 120 с), ноль RPC
+  из браузера (урок task_235).
+
+Проверить на этапе 2: замер `gasUsed` на 1/4/32 пулах по сетям; `estimateTotalFee` против реальных receipts;
+что серверный fetch в подвале корневого layout не делает все страницы динамическими.
