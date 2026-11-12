@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Address, Hex } from "viem";
 import type { WatchMode } from "@/lib/watch";
@@ -31,7 +31,8 @@ export type Watch = {
   telegram?: { chat: number; linkedAt: number };
   /** Set once the "ends in 3 days" note went out for the current `until`. */
   warnedFor?: number;
-  payments: { at: number; amount: string; ref: string; network: string }[];
+  /** `nonce`: `network:from:nonce` of the authorization that paid (task_247; absent on older records). */
+  payments: { at: number; amount: string; ref: string; network: string; nonce?: string }[];
   /** Pool of each position, by salt (task_234: served as a shared binding). Filled at subscribe, backfilled by the cycle. */
   pools?: Record<string, Hex>;
 };
@@ -61,14 +62,28 @@ export type WatchState = {
 export const emptyWatchState = (): WatchState => ({ version: 1, watches: {}, open: {}, tgOffset: 0, bindings: {} });
 
 export function loadWatchState(file: string): WatchState {
+  const unreadable: string[] = [];
   for (const f of [file, `${file}.prev`]) {
     try {
       const s = JSON.parse(readFileSync(f, "utf8")) as WatchState;
       if (s.version === 1 && s.watches) return { ...emptyWatchState(), ...s };
+      unreadable.push(f);
     } catch {
       // Missing or torn: try the previous copy, then start clean.
+      if (existsSync(f)) unreadable.push(f);
     }
   }
+  // Both copies exist and neither reads: keep them aside before the next save renames over them — they
+  // hold the paid subscriptions (task_247).
+  const at = Date.now();
+  for (const f of unreadable) {
+    try {
+      copyFileSync(f, `${file}.corrupt-${at}${f.endsWith(".prev") ? "-prev" : ""}`);
+    } catch {
+      // nothing more to do
+    }
+  }
+  if (unreadable.length) console.error(`[watch] state ${file} unreadable (${unreadable.join(", ")}): starting empty, copies kept as ${file}.corrupt-${at}*`);
   return emptyWatchState();
 }
 
