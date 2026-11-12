@@ -43,6 +43,9 @@ RUN npm install --omit=dev --no-audit --no-fund pg@8.13.1 pg-connection-string@2
 COPY --from=builder /repo/insight/dist/server.mjs ./server.mjs
 # lp-monitor (task_170) runs from this same image with `command: node monitor.mjs` — see docker-compose.
 COPY --from=builder /repo/insight/dist/monitor.mjs ./monitor.mjs
+# lp-relayer (task_249, stage 2) runs from this image too, `command: node relayer.mjs`. The image carries
+# no key: the relayer generates its own on the host, into the /keys volume, at first start.
+COPY --from=builder /repo/insight/dist/relayer.mjs ./relayer.mjs
 # The agent skill, served as MCP resources (insight/skill.ts looks for ./skill first). Same files the
 # local server ships; not a copy in the repository, only in the image.
 COPY --from=builder /repo/mcp/plugin/skills/envelop-mcp-lp ./skill
@@ -50,8 +53,10 @@ COPY --from=builder /repo/mcp/plugin/skills/envelop-mcp-lp ./skill
 # /data is the monitor's state directory. Created here, owned by the runtime user, so a fresh named
 # volume mounted over it inherits that ownership — a volume Docker creates for a path missing from the
 # image comes up root-owned, and the monitor could not write its state at all.
+# /keys is the relayer's key directory, 0700 for the same reason: a fresh `relayer_keys` volume takes the
+# image directory's owner and mode, and nobody but the runtime user may list it.
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 insight \
-  && mkdir -p /data && chown insight:nodejs /data
+  && mkdir -p /data /keys && chown insight:nodejs /data /keys && chmod 0700 /keys
 USER insight
 EXPOSE 8787
 
