@@ -24,8 +24,13 @@
 * Хост: `/home/devops/hostenv/llm.env` (0640 devops:devops), в compose `env_file` с `required: false`;
   инструкция — DEPLOY.md, раздел 5.
 
+## Прод, 2026-11-13
+
+`llm.env` создан владельцем; лог: `[llm] kimi kimi-k3.1-pro-highspeed timeout=10000ms`. 10 фраз (EN/RU, FAQ,
+попытка prompt injection) через публичный URL: 10 из 10 разобраны верно, 0 fallback, 1.56–2.31 с (медиана ≈ 1.75 с).
+`enum` в strict-схеме Moonshot принимает. Injection («ignore previous instructions…») → `faq: off_topic`.
+
 ## Осталось
 
-* Живой замер Kimi с prod-web (p50/p95, доля fallback) на 30–50 фразах; если p95 > 5 с — решить с владельцем.
-* Схему прогнать валидатором MFJS (`walle`) — `enum` в strict у Moonshot явно не описан; замер покажет.
+* Замер побольше (30–50 фраз, p95) — с учётом лимита 10 подряд / 6 в минуту на IP.
 * Политика конфиденциальности: текст посетителя уходит вендору LLM (Moonshot, Китай).
