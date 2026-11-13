@@ -43,4 +43,17 @@ describe("Modal", () => {
     (screen.getByText("body").parentElement?.parentElement as HTMLElement).click();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("renders into <body>, out of any ancestor that would trap a fixed overlay", () => {
+    render(
+      <header className="backdrop-blur-[14px]" data-testid="hdr">
+        <Modal open onClose={() => {}}>
+          <p>body</p>
+        </Modal>
+      </header>,
+    );
+    const overlay = screen.getByText("body").parentElement?.parentElement as HTMLElement;
+    expect(overlay.parentElement).toBe(document.body);
+    expect(screen.getByTestId("hdr").contains(overlay)).toBe(false);
+  });
 });

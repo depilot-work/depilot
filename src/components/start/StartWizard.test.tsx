@@ -22,7 +22,7 @@ describe("StartWizard — answering in a browser whose scrollIntoView returns a 
   });
 
   it("goes through all four questions to the results", () => {
-    const { container } = render(<StartWizard items={[]} inline />);
+    const { baseElement: container } = render(<StartWizard items={[]} inline />); // the wizard is a Modal, portalled to <body>
     for (const v of ["self", "balanced", "cash_flow", "ETH"]) {
       const btn = container.querySelector(`[data-option="${v}"]`);
       expect(btn, v).not.toBeNull();

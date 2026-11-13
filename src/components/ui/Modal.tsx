@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 // Centered overlay modal: backdrop blur, click-outside + Esc close, rise animation.
 //
@@ -12,6 +13,10 @@ import { useEffect, type ReactNode } from "react";
 // `!m-0` on the overlay: callers render a modal inline, as a sibling inside `space-y-*` stacks, and
 // `.space-y-6 > * ~ *` hands it a margin-top. On a fixed `inset-0` box that margin shifts the top
 // edge down — the overlay began 24px below the viewport top and ended 24px short of a full height.
+//
+// Portalled to <body>: a `fixed` box is positioned against the nearest ancestor with a backdrop-filter,
+// filter or transform, not the viewport. The sticky header is `backdrop-blur`, so the address menu's
+// EIP-7702 dialog (task_253) got an "inset-0" the size of the header, and the page below covered it.
 export function Modal({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
     if (!open) return;
@@ -20,8 +25,8 @@ export function Modal({ open, onClose, children }: { open: boolean; onClose: () 
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
-  return (
+  if (!open || typeof document === "undefined") return null;
+  return createPortal(
     <div
       className="fixed inset-0 z-[80] !m-0 flex items-start justify-center overflow-y-auto bg-[rgba(5,7,10,.7)] p-4 backdrop-blur-[6px] sm:items-center"
       onClick={onClose}
@@ -33,6 +38,7 @@ export function Modal({ open, onClose, children }: { open: boolean; onClose: () 
       >
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
