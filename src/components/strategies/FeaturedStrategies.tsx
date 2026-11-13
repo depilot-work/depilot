@@ -3,9 +3,10 @@ import { getShelf, pickFeatured } from "@/lib/data/thinkTank";
 import { strategySlug } from "@/lib/strategyTemplate";
 import { StrategyTile } from "./StrategyTile";
 
-// The landing row above the Hero (task_223): two to four strategies from the Envelop Think Tank shelf.
-// Renders NOTHING when the feed is missing, unreadable, over a day old, or has fewer than two
-// strategies worth showing — the landing then looks exactly as it did before this row existed.
+// The landing row above the Hero (task_223): up to four strategies from the Envelop Think Tank shelf,
+// one per network first (task_251, `pickFeatured`). Renders NOTHING when the feed is missing,
+// unreadable, over a day old, or has no strategy worth showing — the landing then looks as it did
+// before this row existed.
 export async function FeaturedStrategies() {
   const shelf = await getShelf();
   if (shelf.fresh === "hidden") return null;

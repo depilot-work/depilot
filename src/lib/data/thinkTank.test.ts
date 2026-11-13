@@ -6,6 +6,7 @@ import {
   compareStrategies,
   getShelf,
   isEarly,
+  isFeaturable,
   paperFeeApr,
   parseCatalog,
   parseFeed,
@@ -165,13 +166,13 @@ describe("parseCatalog — what the factory publishes", () => {
     expect(paperFeeApr(null, 4)).toBeNull();
   });
 
-  it("falls back to early runs while every run is still early, highest paper Fee APR first", () => {
-    expect(live().strategies.every(isEarly)).toBe(true);
-    expect(pickFeatured(live().strategies, 3).map((s) => `${s.chain_id}:${Math.round(s.paper!.fee_apr_pct!)}`)).toEqual([
-      "8453:156",
-      "1:90",
-      "1:66",
-    ]);
+  it("puts every network on the row while every run is still early, highest paper Fee APR first", () => {
+    const all = live().strategies;
+    expect(all.every(isEarly)).toBe(true);
+    const row = pickFeatured(all, 4);
+    expect(new Set(row.map((s) => s.chain_id))).toEqual(new Set(all.filter(isFeaturable).map((s) => s.chain_id)));
+    expect(row).toHaveLength(Math.min(4, all.filter(isFeaturable).length));
+    expect([...row].sort(compareStrategies)).toEqual(row);
   });
 
   it("keeps each pool's token addresses for the real logos", () => {
@@ -204,11 +205,26 @@ describe("freshness", () => {
 });
 
 describe("pickFeatured", () => {
-  it("shows only runs past day 7 once there are two, never padded with early ones", () => {
-    const [a, b] = parsed().strategies.filter((s) => s.chain_id !== 42161);
-    const grown = { ...aged([a])[0], id: "grown" };
-    const arb = parsed().strategies.find((s) => s.chain_id === 42161)!;
-    expect(pickFeatured([a, b, grown, arb]).map((s) => s.id)).toEqual([arb, grown].sort(compareStrategies).map((s) => s.id));
+  it("gives every network a slot, then fills the row with runs past day 7 before early ones (task_251)", () => {
+    const st = (days: number) => ({ name: "paper", days }) as ShelfStrategy["stage"];
+    const pp = (apr: number) => ({ ...parsed().strategies[0].paper!, verdict: "continue", fee_apr_pct: apr });
+    const base1 = strategy({ id: "base-mature-1", chain_id: 8453, stage: st(12), paper: pp(30) });
+    const base2 = strategy({ id: "base-mature-2", chain_id: 8453, stage: st(9), paper: pp(20) });
+    const baseEarly = strategy({ id: "base-early", chain_id: 8453, stage: st(2), paper: pp(150) });
+    const uni = strategy({ id: "uni-mature", chain_id: 130, stage: st(13), paper: pp(10) });
+    const ethEarly = strategy({ id: "eth-early", chain_id: 1, stage: st(3), paper: pp(90) });
+    const ethEarly2 = strategy({ id: "eth-early-2", chain_id: 1, stage: st(1), paper: pp(60) });
+    const ids = pickFeatured([ethEarly2, baseEarly, uni, base2, ethEarly, base1]).map((s) => s.id);
+    // Ethereum has only early runs and still gets its slot; the free one goes to Base's second mature run,
+    // not to the early runs with the bigger APR.
+    expect(ids).toEqual(["base-mature-1", "base-mature-2", "uni-mature", "eth-early"]);
+  });
+
+  it("keeps the best network leads when there are more networks than slots", () => {
+    const st = { name: "paper", days: 10 } as ShelfStrategy["stage"];
+    const pp = (apr: number) => ({ ...parsed().strategies[0].paper!, verdict: "continue", fee_apr_pct: apr });
+    const xs = [1, 10, 130, 8453, 42161].map((c, i) => strategy({ id: `c${c}`, chain_id: c, stage: st, paper: pp(10 * (i + 1)) }));
+    expect(pickFeatured(xs, 3).map((s) => s.id)).toEqual(["c42161", "c8453", "c130"]);
   });
 
   it("falls back to early runs while fewer than two are past day 7, mature first", () => {
@@ -246,10 +262,12 @@ describe("pickFeatured", () => {
     expect([a, b].sort(compareStrategies).map((s) => s.id)).toEqual(["b", "a"]);
   });
 
-  it("returns nothing when fewer than two qualify", () => {
-    const [one] = aged(parsed().strategies);
-    expect(pickFeatured([one])).toEqual([]);
-    expect(pickFeatured([one, strategy({ id: "s", paper: { ...one.paper!, verdict: "stop" } })])).toEqual([]);
+  it("shows even a single strategy, and nothing only when none qualifies", () => {
+    const [one] = aged(parsed().strategies.filter((s) => s.paper?.verdict !== "stop"));
+    const stopped = strategy({ id: "s", paper: { ...one.paper!, verdict: "stop" } });
+    expect(pickFeatured([one]).map((s) => s.id)).toEqual([one.id]);
+    expect(pickFeatured([one, stopped]).map((s) => s.id)).toEqual([one.id]);
+    expect(pickFeatured([stopped])).toEqual([]);
     expect(pickFeatured([])).toEqual([]);
   });
 
@@ -342,14 +360,11 @@ describe("the published shelf.json", () => {
     expect(btc.backtest?.worst_drawdown_pct).toBeCloseTo(1.7986);
   });
 
-  it("fills the row of four with early runs today, and with the same ones once a week has passed", () => {
-    expect(pickFeatured(shelf().strategies).every(isEarly)).toBe(true);
-    expect(pickFeatured(shelf().strategies)).toHaveLength(4);
-    expect(pickFeatured(aged(shelf().strategies)).map((s) => `${s.chain_id}:${Math.round(s.paper!.fee_apr_pct!)}`)).toEqual([
-      "8453:152",
-      "1:93",
-      "1:64",
-      "8453:47",
-    ]);
+  it("fills the row of four with every network on it, today and once a week has passed", () => {
+    for (const xs of [shelf().strategies, aged(shelf().strategies)]) {
+      const row = pickFeatured(xs);
+      expect(row).toHaveLength(4);
+      expect(new Set(row.map((s) => s.chain_id))).toEqual(new Set(xs.filter(isFeaturable).map((s) => s.chain_id)));
+    }
   });
 });

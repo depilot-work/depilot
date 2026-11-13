@@ -85,7 +85,7 @@ export function StrategyMetrics({ s, playbook = true }: { s: ShelfStrategy; play
 
 export function StrategyDetails({ s, href }: { s: ShelfStrategy; href?: string }) {
   return (
-    <details className="group mt-3.5 border-t border-line pt-3">
+    <details className="group relative z-10 mt-3.5 border-t border-line pt-3">
       <summary className="cursor-pointer list-none text-[12px] font-semibold text-tx2 marker:hidden hover:text-tx">
         <span className="group-open:hidden">Playbook and metrics ▾</span>
         <span className="hidden group-open:inline">Hide ▴</span>

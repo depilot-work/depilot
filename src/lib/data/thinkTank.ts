@@ -461,16 +461,25 @@ export function compareStrategies(a: ShelfStrategy, b: ShelfStrategy): number {
 }
 
 /**
- * Up to `n` strategies for the landing row; fewer than two that qualify → none (a row of one is not a
- * shelf). Early runs only as a fallback: a Fee APR annualised from a day or two of paper is a big
- * number that means little, and above the Hero it reads as a promise. So once two runs are past day 7
- * the row is those alone, never padded with early ones; until then it is the early ones, marked early.
+ * Up to `n` strategies for the landing row (task_251: the owner wants every network on it and the row
+ * never thin):
+ *  1. one strategy per network — that network's best by `compareStrategies`, so a run past day 7 wins
+ *     over an early one on the same network; when there are more networks than slots, the networks
+ *     whose best ranks highest;
+ *  2. the free slots filled from the rest — runs past day 7 first, early runs only after them (a Fee
+ *     APR annualised from a day or two of paper is a big number that means little; the tile marks it);
+ *  3. shown in `compareStrategies` order.
+ * Never a stopped paper run or an unknown stage (`isFeaturable`). Empty only when nothing qualifies.
  */
 export function pickFeatured(strategies: ShelfStrategy[], n = 4): ShelfStrategy[] {
+  if (n <= 0) return [];
   const eligible = strategies.filter(isFeaturable).sort(compareStrategies);
-  const mature = eligible.filter((s) => !isEarly(s));
-  const row = mature.length >= 2 ? mature : eligible;
-  return row.length < 2 ? [] : row.slice(0, n);
+  const leads = new Map<number, ShelfStrategy>();
+  for (const s of eligible) if (!leads.has(s.chain_id)) leads.set(s.chain_id, s);
+  const row = [...leads.values()].slice(0, n);
+  const rest = eligible.filter((s) => !row.includes(s));
+  const fill = [...rest.filter((s) => !isEarly(s)), ...rest.filter(isEarly)];
+  return [...row, ...fill.slice(0, n - row.length)].sort(compareStrategies);
 }
 
 // ---------------------------------------------------------------- fetching
