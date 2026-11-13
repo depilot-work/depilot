@@ -1,9 +1,8 @@
-import Anthropic from "@anthropic-ai/sdk";
-import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import * as z from "zod/v4";
 import { ENTRY_ASSETS, OBJECTIVES, RISKS } from "@/lib/start/vocab";
 import { cleanAnswers, ORDER, QUESTIONS, WHOS, type Answers, type QuestionKey } from "@/lib/start/model";
 import { FAQ, FAQ_IDS, type FaqId } from "@/lib/start/faq";
+import { siteLlm, type Llm } from "./llm";
 import { RpcLimiter } from "./rpcLimit";
 
 // The newcomer wizard's free-text answer (task_243, stage 2): words → the four answers, a request to
@@ -11,10 +10,10 @@ import { RpcLimiter } from "./rpcLimit";
 // the official SDK, JSON outputs with a zod schema, no sampling parameters (5.x rejects them), thinking off,
 // effort low, no retries, 1.5 s timeout. Every field of the answer is an enum — the person's text can never
 // come back as text on the page. Any failure is `{fallback: true}`: the wizard goes on with its chips.
+// task_252: the vendor and model are configuration (`./llm`, LLM_PROVIDER/LLM_MODEL/LLM_API_KEY) — Claude
+// Haiku by default, Kimi or any OpenAI-compatible API by the host's llm.env.
 
-export const MODEL = "claude-haiku-5-5";
 export const MAX_TEXT = 500;
-const TIMEOUT_MS = 1500;
 const DAILY_CAP = Number(process.env.START_INTERPRET_DAILY_CAP ?? 3000);
 
 const none = <T extends string>(xs: readonly T[]) => z.enum(["none", ...xs] as [string, ...string[]]);
@@ -59,7 +58,7 @@ ${faq}
 const pick = <T extends string>(all: readonly T[], v: unknown): T | null => all.find((x) => x.toLowerCase() === String(v).toLowerCase()) ?? null;
 
 /** What the API answered → what the page gets; every value re-checked against the wizard's own lists. */
-export function toInterpreted(r: Reply): Interpreted {
+export function toInterpreted(r: Partial<Record<keyof Reply, unknown>>): Interpreted {
   const answers = cleanAnswers({ who: pick(WHOS, r.who), risk: pick(RISKS, r.risk), goal: pick(OBJECTIVES, r.goal), asset: pick(ENTRY_ASSETS, r.asset) });
   return { answers, clarify: pick(ORDER, r.clarify), faq: pick(FAQ_IDS, r.faq) };
 }
@@ -69,37 +68,17 @@ export function cleanText(s: string): string {
   return s.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
 }
 
-type Client = Pick<Anthropic, "messages">;
-
-export async function interpret(text: string, current: Answers, client: Client | null = defaultClient()): Promise<Interpreted> {
+export async function interpret(text: string, current: Answers, llm: Pick<Llm, "json"> | null = siteLlm()): Promise<Interpreted> {
   const t = cleanText(text);
-  if (!client || !t) return { fallback: true };
-  try {
-    const known = ORDER.filter((k) => current[k]).map((k) => `${k}=${current[k]}`).join(", ") || "nothing yet";
-    const msg = await client.messages.parse(
-      {
-        model: MODEL,
-        max_tokens: 200,
-        thinking: { type: "disabled" },
-        output_config: { effort: "low", format: zodOutputFormat(ReplySchema) },
-        system: [{ type: "text", text: system(), cache_control: { type: "ephemeral" } }],
-        messages: [{ role: "user", content: `Already answered: ${known}.\n<user_answer>\n${t}\n</user_answer>` }],
-      },
-      { timeout: TIMEOUT_MS, maxRetries: 0 },
-    );
-    if (msg.stop_reason !== "end_turn" || !msg.parsed_output) return { fallback: true };
-    return toInterpreted(msg.parsed_output);
-  } catch {
-    return { fallback: true };
-  }
-}
-
-function defaultClient(): Client | null {
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) return null;
-  const g = globalThis as Record<symbol, unknown>;
-  const k = Symbol.for("unisafe.startInterpret.client");
-  return (g[k] ??= new Anthropic({ apiKey: key, timeout: TIMEOUT_MS, maxRetries: 0 })) as Client;
+  if (!llm || !t) return { fallback: true };
+  const known = ORDER.filter((k) => current[k]).map((k) => `${k}=${current[k]}`).join(", ") || "nothing yet";
+  const r = await llm.json({
+    system: system(),
+    user: `Already answered: ${known}.\n<user_answer>\n${t}\n</user_answer>`,
+    schema: ReplySchema,
+    name: "wizard_answers",
+  });
+  return r ? toInterpreted(r) : { fallback: true };
 }
 
 // ---------------------------------------------------------------- limits

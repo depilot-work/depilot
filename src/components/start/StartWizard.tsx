@@ -102,7 +102,9 @@ export function StartWizard({ items, inline }: { items: StartItem[]; inline: boo
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ text: t, answers }),
-        signal: AbortSignal.timeout(6000),
+        // The server gives up first (LLM_TIMEOUT_MS, at most 15 s — a reasoning model such as Kimi K3 thinks for
+        // seconds; task_252) and answers `{fallback: true}`; this only covers a lost connection.
+        signal: AbortSignal.timeout(17_000),
       });
       const r = (await res.json()) as { fallback?: boolean; answers?: Answers; clarify?: QuestionKey | null; faq?: FaqId | null };
       if (r.fallback) {

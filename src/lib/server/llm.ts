@@ -1,0 +1,189 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
+import * as z from "zod/v4";
+
+// The site's one server-side LLM call, any vendor (task_252). Decision by stack-advisor 2026-11-13: a thin
+// adapter over two protocols and no new dependency — the Anthropic SDK for `anthropic`, one plain
+// `fetch` of `/chat/completions` for every OpenAI-compatible API (Kimi, DeepSeek, OpenAI, OpenRouter…).
+// The caller gives a zod schema, sent as the vendor's structured-output format. What comes back is a
+// plain JSON object, not yet trusted: the caller re-checks every field against its own lists (an API may
+// change an enum value's case, and a vendor's "strict" is its promise, not ours). No retries, a hard timeout, and any failure is `null` — the caller has a fallback.
+//
+// Configuration, all from the environment (the host's llm.env, see DEPLOY.md):
+//   LLM_PROVIDER     anthropic | kimi | openai-compatible           (default: anthropic)
+//   LLM_MODEL        default per provider (claude-haiku-5-5, kimi-k3.1-pro-highspeed)
+//   LLM_API_KEY      the vendor's key; for anthropic, ANTHROPIC_API_KEY still works (task_243)
+//   LLM_BASE_URL     default per provider; required for openai-compatible
+//   LLM_TIMEOUT_MS   default 1500 (anthropic) / 10000 (kimi, openai-compatible); at most MAX_TIMEOUT_MS
+//   LLM_MAX_OUTPUT_TOKENS  default 200 / 3000 — a reasoning model spends its thinking out of this budget
+//   LLM_EFFORT       low | medium | high                            (default: low)
+// ANTHROPIC_API_KEY is never sent to another vendor.
+
+export const PROVIDERS = ["anthropic", "kimi", "openai-compatible"] as const;
+export type Provider = (typeof PROVIDERS)[number];
+export const MAX_TIMEOUT_MS = 15_000;
+
+type Preset = { model?: string; baseUrl?: string; timeoutMs: number; maxOutputTokens: number };
+const PRESETS: Record<Provider, Preset> = {
+  anthropic: { model: "claude-haiku-5-5", timeoutMs: 1500, maxOutputTokens: 200 },
+  // K3.x always thinks (it cannot be turned off) and fixes its own sampling: send no temperature/top_p,
+  // keep reasoning_effort low (its default is max), and leave room for the reasoning in the output budget.
+  kimi: { model: "kimi-k3.1-pro-highspeed", baseUrl: "https://api.moonshot.ai/v1", timeoutMs: 10_000, maxOutputTokens: 3000 },
+  "openai-compatible": { timeoutMs: 10_000, maxOutputTokens: 3000 },
+};
+
+export type LlmConfig = {
+  provider: Provider;
+  model: string;
+  apiKey: string;
+  baseUrl?: string;
+  timeoutMs: number;
+  maxOutputTokens: number;
+  effort: "low" | "medium" | "high";
+};
+
+const int = (v: string | undefined) => (v && /^\d+$/.test(v.trim()) ? Number(v.trim()) : undefined);
+const blank = (v: string | undefined) => (v && v.trim() ? v.trim() : undefined);
+
+/**
+ * The environment → a config, or null when the LLM is off (no key) or misconfigured. Never throws:
+ * a bad config costs the site its free-text answers, not a page. `problem` says why, without values.
+ */
+export function readLlmConfig(env: Record<string, string | undefined> = process.env): { config: LlmConfig | null; problem?: string } {
+  const provider = (blank(env.LLM_PROVIDER)?.toLowerCase() ?? "anthropic") as Provider;
+  if (!PROVIDERS.includes(provider)) return { config: null, problem: `unknown LLM_PROVIDER "${env.LLM_PROVIDER}" (${PROVIDERS.join(", ")})` };
+  const p = PRESETS[provider];
+  const apiKey = blank(env.LLM_API_KEY) ?? (provider === "anthropic" ? blank(env.ANTHROPIC_API_KEY) : undefined);
+  if (!apiKey) return { config: null };
+  const model = blank(env.LLM_MODEL) ?? p.model;
+  if (!model) return { config: null, problem: `LLM_MODEL is required for ${provider}` };
+  const baseUrl = blank(env.LLM_BASE_URL)?.replace(/\/+$/, "") ?? p.baseUrl;
+  if (provider === "openai-compatible" && !baseUrl) return { config: null, problem: "LLM_BASE_URL is required for openai-compatible" };
+  if (baseUrl && !/^https:\/\//.test(baseUrl)) return { config: null, problem: "LLM_BASE_URL must be https" };
+  const effortRaw = blank(env.LLM_EFFORT)?.toLowerCase() ?? "low";
+  if (!["low", "medium", "high"].includes(effortRaw)) return { config: null, problem: `unknown LLM_EFFORT "${env.LLM_EFFORT}"` };
+  return {
+    config: {
+      provider,
+      model,
+      apiKey,
+      baseUrl,
+      timeoutMs: Math.min(int(env.LLM_TIMEOUT_MS) ?? p.timeoutMs, MAX_TIMEOUT_MS),
+      maxOutputTokens: int(env.LLM_MAX_OUTPUT_TOKENS) ?? p.maxOutputTokens,
+      effort: effortRaw as LlmConfig["effort"],
+    },
+  };
+}
+
+export type JsonAsk = {
+  system: string;
+  user: string;
+  schema: z.ZodType;
+  /** A name for the schema (OpenAI's json_schema.name): letters, digits, _ and -. */
+  name: string;
+};
+
+export type JsonObject = Record<string, unknown>;
+const isObj = (v: unknown): v is JsonObject => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** One structured answer as an untrusted JSON object, or null on any failure (timeout, HTTP error, refusal, cut-off, not JSON). */
+export type Llm = { config: LlmConfig; json(ask: JsonAsk): Promise<JsonObject | null> };
+
+export function createLlm(config: LlmConfig, deps: { fetch?: typeof fetch; anthropic?: Pick<Anthropic, "messages"> } = {}): Llm {
+  return config.provider === "anthropic" ? anthropicLlm(config, deps.anthropic) : openAiCompatibleLlm(config, deps.fetch ?? fetch);
+}
+
+function anthropicLlm(config: LlmConfig, injected?: Pick<Anthropic, "messages">): Llm {
+  const client = injected ?? new Anthropic({ apiKey: config.apiKey, baseURL: config.baseUrl, timeout: config.timeoutMs, maxRetries: 0 });
+  // Claude 5.x rejects sampling parameters; determinism comes from thinking off, low effort and enum answers.
+  const claude = config.model.startsWith("claude-");
+  return {
+    config,
+    async json({ system, user, schema }: JsonAsk) {
+      try {
+        const msg = await client.messages.parse(
+          {
+            model: config.model,
+            max_tokens: config.maxOutputTokens,
+            ...(claude ? { thinking: { type: "disabled" as const } } : {}),
+            output_config: { effort: config.effort, format: zodOutputFormat(schema) },
+            system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+            messages: [{ role: "user", content: user }],
+          },
+          { timeout: config.timeoutMs, maxRetries: 0 },
+        );
+        if (msg.stop_reason !== "end_turn") return null;
+        return isObj(msg.parsed_output) ? msg.parsed_output : null;
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+/** zod → a JSON Schema strict mode accepts: no `$schema`, every object closed. */
+export function strictJsonSchema(schema: z.ZodType): Record<string, unknown> {
+  const { $schema: _drop, ...rest } = z.toJSONSchema(schema) as Record<string, unknown>;
+  void _drop;
+  return rest;
+}
+
+function openAiCompatibleLlm(config: LlmConfig, doFetch: typeof fetch): Llm {
+  const url = `${config.baseUrl}/chat/completions`;
+  return {
+    config,
+    async json({ system, user, schema, name }: JsonAsk) {
+      try {
+        const res = await doFetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${config.apiKey}` },
+          body: JSON.stringify({
+            model: config.model,
+            messages: [
+              { role: "system", content: system },
+              { role: "user", content: user },
+            ],
+            response_format: { type: "json_schema", json_schema: { name, strict: true, schema: strictJsonSchema(schema) } },
+            max_completion_tokens: config.maxOutputTokens,
+            reasoning_effort: config.effort,
+          }),
+          signal: AbortSignal.timeout(config.timeoutMs),
+        });
+        if (!res.ok) return null;
+        const body = (await res.json()) as { choices?: { finish_reason?: string; message?: { content?: unknown; refusal?: unknown } }[] };
+        const c = body.choices?.[0];
+        // Only `content`: a reasoning model's thinking (`reasoning_content`) is not the answer.
+        if (!c || c.finish_reason !== "stop" || c.message?.refusal || typeof c.message?.content !== "string") return null;
+        const out: unknown = JSON.parse(c.message.content);
+        return isObj(out) ? out : null;
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+// ---------------------------------------------------------------- the process's one LLM
+
+const KEY = Symbol.for("unisafe.llm");
+type Holder = { llm: Llm | null; logged?: boolean };
+
+/** The configured LLM, built once per process (globalThis: Next compiles routes into separate chunks). */
+export function siteLlm(): Llm | null {
+  const g = globalThis as Record<symbol, unknown>;
+  let h = g[KEY] as Holder | undefined;
+  if (!h) {
+    const { config, problem } = readLlmConfig();
+    h = { llm: config ? createLlm(config) : null };
+    g[KEY] = h;
+    // One line per process, names only — never the key or the base URL's credentials.
+    if (problem) console.error(`[llm] off: ${problem}`);
+    else if (config) console.log(`[llm] ${config.provider} ${config.model} timeout=${config.timeoutMs}ms`);
+  }
+  return h.llm;
+}
+
+/** Test hook. */
+export function resetSiteLlm(): void {
+  delete (globalThis as Record<symbol, unknown>)[KEY];
+}

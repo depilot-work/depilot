@@ -32,7 +32,7 @@ Project → **Settings → CI/CD → Variables** (mark **Masked**; **Protected**
 | `MAINNET_RPC_URL` | runtime | `/api/rpc/1` |
 | `ARBITRUM_RPC_URL` | runtime | `/api/rpc/42161` |
 | `ARBITRUM_RPC_URL_FALLBACK` | runtime | optional (task_176): a second Arbitrum upstream (another provider or key) that `/api/rpc/42161` and the `rpc:42161` probe switch to only when the primary answers HTTP 429. Blank = no fallback. Any chain takes `<VAR>_FALLBACK` the same way; only this one is written into `.env` by the deploy job |
-| `ANTHROPIC_API_KEY` | runtime | optional (task_243): the landing wizard's free-text answers (`POST /api/start/interpret`, Claude Haiku 5.5). Blank = the wizard works on its option chips only. Masked + Protected; set a spend limit on the key in the Anthropic Console |
+| `ANTHROPIC_API_KEY` | runtime | optional (task_243): the landing wizard's free-text answers with Claude Haiku 5.5. Since task_252 the LLM is chosen in the host's `llm.env` (section 5), which wins over this. Blank + no `llm.env` = the wizard works on its option chips only. Masked + Protected; set a spend limit on the key in the Anthropic Console |
 | `BASE_RPC_URL` | runtime | `/api/rpc/8453` |
 | `UNICHAIN_SEPOLIA_RPC_URL` | runtime | `/api/rpc/1301` |
 
@@ -122,6 +122,41 @@ devops; USDC с `RELAYER_PAY_TO` в ETH менять тоже вручную.
 
 **Синтетика:** `https://unisafe.envelop.is/healthz/relayer` (lp-monitor пересылает `/healthz` релейера —
 200, пока снимок статуса свежее трёх интервалов).
+
+### 5. LLM мастера «Подобрать стратегию» — `/home/devops/hostenv/llm.env` (task_252)
+
+Свободный ответ в мастере на главной (`POST /api/start/interpret`) понимает языковая модель любого вендора.
+Вендор, модель и ключ лежат в файле на хосте, вне CI-переменных (как `insight.env`). Compose подключает его
+с `required: false`: нет файла или ключа — мастер работает на кнопках. Файл читается после `.env` и важнее его.
+
+```bash
+# на prod-web, от devops
+umask 027
+cat > /home/devops/hostenv/llm.env <<'EOF'
+LLM_PROVIDER=kimi
+LLM_API_KEY=<ключ из platform.kimi.ai → API Keys>
+# необязательно (значения по умолчанию для kimi):
+# LLM_MODEL=kimi-k3.1-pro-highspeed
+# LLM_BASE_URL=https://api.moonshot.ai/v1
+# LLM_TIMEOUT_MS=10000          # не больше 15000
+# LLM_MAX_OUTPUT_TOKENS=3000    # K3 думает всегда, мысли расходуют этот бюджет
+# LLM_EFFORT=low                # low | medium | high
+EOF
+chmod 0640 /home/devops/hostenv/llm.env      # devops:devops — gitlab-runner в группе devops
+cd /home/devops/unisafe && docker compose up -d --no-build   # или следующий деплой
+docker logs unisafe_prod 2>&1 | grep '\[llm\]'             # «[llm] kimi kimi-k3.1-pro-highspeed timeout=10000ms»
+```
+
+| `LLM_PROVIDER` | По умолчанию | Ключ |
+|---|---|---|
+| `anthropic` (по умолчанию) | `claude-haiku-5-5`, 1.5 с | `LLM_API_KEY`, иначе `ANTHROPIC_API_KEY` из CI |
+| `kimi` | `kimi-k3.1-pro-highspeed`, `https://api.moonshot.ai/v1`, 10 с | только `LLM_API_KEY` |
+| `openai-compatible` | `LLM_MODEL` и `LLM_BASE_URL` обязательны (DeepSeek, OpenAI, OpenRouter…), 10 с | только `LLM_API_KEY` |
+
+Ключ Anthropic другому вендору не уходит никогда. При неверном конфиге в логе появляется одна строка
+`[llm] off: <причина>` (без значений), и мастер работает на кнопках. Расход ограничивают лимит в консоли
+вендора и `START_INTERPRET_DAILY_CAP` (по умолчанию 3000 вызовов в сутки на весь сайт). Откат: `rm llm.env`
+и `docker compose up -d --no-build`.
 
 ## Deploy
 
