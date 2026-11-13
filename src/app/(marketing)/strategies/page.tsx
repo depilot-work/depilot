@@ -107,6 +107,7 @@ export default async function StrategiesPage() {
                       s={s}
                       variant="advanced"
                       heading
+                      href={`/strategies/${strategySlug(s.id)}`}
                       staleHours={staleHours}
                       className="hidden min-w-0 flex-1 group-data-[mode=advanced]/mode:flex"
                     >

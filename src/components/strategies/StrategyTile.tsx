@@ -1,4 +1,5 @@
 import Image from "next/image";
+import Link from "next/link";
 import type { ReactNode } from "react";
 import type { Address } from "viem";
 import { chainLogo } from "@config/chainMeta";
@@ -88,6 +89,7 @@ export function StrategyTile({
   staleHours,
   className = "",
   children,
+  href,
 }: {
   s: ShelfStrategy;
   variant?: TileVariant;
@@ -98,6 +100,12 @@ export function StrategyTile({
   className?: string;
   /** Rendered under the tile body, inside the card (Advanced: the playbook and metrics). */
   children?: ReactNode;
+  /**
+   * Advanced only: the whole card opens this page (task_251). The name becomes the link and its ::after
+   * stretches over the card — a card-sized <a> could not hold the <details> and links of `children`,
+   * which sit above it (`relative z-10` in StrategyDetails) and stay clickable.
+   */
+  href?: string;
 }) {
   const p = s.paper;
   const Title = heading ? "h3" : "div";
@@ -121,7 +129,7 @@ export function StrategyTile({
   }
 
   return (
-    <div className={`${card} px-4 py-4`}>
+    <div className={`${card} px-4 py-4 ${href ? "relative transition hover:border-accent-line" : ""}`}>
       <PoolLine s={s} size={26} />
 
       {/* Its own line, not beside the pair: in a phone-width tile it pushed the pair into "ETH/US…". */}
@@ -129,7 +137,15 @@ export function StrategyTile({
         {stageLabel(s)}
       </span>
 
-      <Title className="mt-2 line-clamp-2 text-[14px] font-semibold leading-snug">{s.title}</Title>
+      <Title className="mt-2 line-clamp-2 text-[14px] font-semibold leading-snug">
+        {href ? (
+          <Link href={href} className="after:absolute after:inset-0 after:rounded-[16px] after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent">
+            {s.title}
+          </Link>
+        ) : (
+          s.title
+        )}
+      </Title>
       {s.summary && <p className="mt-1 line-clamp-2 text-[12px] leading-relaxed text-tx2">{s.summary}</p>}
 
       <div className="mt-3.5 flex items-end justify-between gap-3">
