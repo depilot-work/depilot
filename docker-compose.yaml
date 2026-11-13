@@ -28,6 +28,11 @@ services:
     # /api/rpc/<chainId>, and THEGRAPH_API_KEY, which the subgraph routes read at request time.
     env_file:
       - .env
+      # The wizard's LLM (task_252): LLM_PROVIDER / LLM_MODEL / LLM_API_KEY. Kept on the host, outside CI
+      # variables, like insight.env; 0640 devops:devops (gitlab-runner reads it as a member of `devops`).
+      # Optional: without it the wizard answers with its chips only. Read after .env, so it wins.
+      - path: /home/devops/hostenv/llm.env
+        required: false
     # Client/server error reports (task_058), NOT container logs. They are deliberately kept out of
     # stdout: `logging` below is a 200k × 10 ring shared with everything the app prints, so a noisy
     # route would evict the evidence within minutes. The deploy job creates this directory and makes
