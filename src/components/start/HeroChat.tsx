@@ -182,42 +182,59 @@ export function HeroChat({ wizard }: { wizard: boolean }) {
   return (
     <div data-testid="hero-chat" className="mt-6 w-full max-w-[680px]">
       {(msgs.length > 0 || busy) && (
-        <div
-          ref={thread}
-          data-testid="chat-thread"
-          aria-live="polite"
-          className="mb-3 max-h-[min(60vh,520px)] space-y-2.5 overflow-y-auto overscroll-contain rounded-[16px] border border-line bg-bg/60 p-3 sm:p-4"
-        >
-          {msgs.map((m, i) =>
-            m.role === "user" ? (
-              <div key={i} className="flex justify-end">
-                <div className="max-w-[85%] whitespace-pre-wrap rounded-[14px] rounded-tr-[4px] bg-accent-soft px-3.5 py-2 text-[14px] text-accent">{m.text}</div>
-              </div>
-            ) : (
-              <Answer key={i} reply={m.reply} wizard={wizard} />
-            ),
-          )}
-          {busy &&
-            (live ? (
-              <div className="max-w-[92%] space-y-2 rounded-[14px] rounded-tl-[4px] bg-s2 px-3.5 py-2.5 text-[13.5px] leading-relaxed text-tx2" data-testid="chat-live">
-                <RichText text={live} />
-              </div>
-            ) : (
-              <div
-                className="inline-flex max-w-[85%] items-center gap-2 rounded-[14px] rounded-tl-[4px] bg-s2 px-3.5 py-2.5 text-[13.5px] text-tx3"
-                data-testid="chat-busy"
-                role="status"
-              >
-                {/* Three dots that rise in turn; still under prefers-reduced-motion (task_258). */}
-                <span className="inline-flex items-end gap-[3px]" aria-hidden>
-                  {[0, 150, 300].map((d) => (
-                    <span key={d} className="h-1.5 w-1.5 rounded-full bg-accent motion-safe:animate-bounce" style={{ animationDelay: `${d}ms` }} />
-                  ))}
-                </span>
-                <span className="motion-safe:animate-pulse">Reading the docs…</span>
-              </div>
-            ))}
-          <div ref={end} />
+        <div className="mb-3 overflow-hidden rounded-[16px] border border-line bg-bg/60">
+          {/* The thread's own bar: clearing it is one obvious click, not a link in the small print (task_259). */}
+          <div className="flex items-center justify-between border-b border-line px-3 py-1.5 sm:px-4">
+            <span className="text-[11.5px] font-semibold uppercase tracking-[.08em] text-tx3">Chat</span>
+            <button
+              type="button"
+              onClick={reset}
+              disabled={busy}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line2 px-2.5 py-0.5 text-[12px] text-tx2 transition hover:border-accent-line hover:text-tx disabled:opacity-50"
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
+              </svg>
+              Clear chat
+            </button>
+          </div>
+          <div
+            ref={thread}
+            data-testid="chat-thread"
+            aria-live="polite"
+            className="max-h-[min(60vh,520px)] space-y-2.5 overflow-y-auto overscroll-contain p-3 sm:p-4"
+          >
+            {msgs.map((m, i) =>
+              m.role === "user" ? (
+                <div key={i} className="flex justify-end">
+                  <div className="max-w-[85%] whitespace-pre-wrap rounded-[14px] rounded-tr-[4px] bg-accent-soft px-3.5 py-2 text-[14px] text-accent">{m.text}</div>
+                </div>
+              ) : (
+                <Answer key={i} reply={m.reply} wizard={wizard} />
+              ),
+            )}
+            {busy &&
+              (live ? (
+                <div className="max-w-[92%] space-y-2 rounded-[14px] rounded-tl-[4px] bg-s2 px-3.5 py-2.5 text-[13.5px] leading-relaxed text-tx2" data-testid="chat-live">
+                  <RichText text={live} />
+                </div>
+              ) : (
+                <div
+                  className="inline-flex max-w-[85%] items-center gap-2 rounded-[14px] rounded-tl-[4px] bg-s2 px-3.5 py-2.5 text-[13.5px] text-tx3"
+                  data-testid="chat-busy"
+                  role="status"
+                >
+                  {/* Three dots that rise in turn; still under prefers-reduced-motion (task_258). */}
+                  <span className="inline-flex items-end gap-[3px]" aria-hidden>
+                    {[0, 150, 300].map((d) => (
+                      <span key={d} className="h-1.5 w-1.5 rounded-full bg-accent motion-safe:animate-bounce" style={{ animationDelay: `${d}ms` }} />
+                    ))}
+                  </span>
+                  <span className="motion-safe:animate-pulse">Reading the docs…</span>
+                </div>
+              ))}
+            <div ref={end} />
+          </div>
         </div>
       )}
 
@@ -270,14 +287,6 @@ export function HeroChat({ wizard }: { wizard: boolean }) {
 
       <p className="mt-2.5 text-[11.5px] leading-relaxed text-tx3">
         Answers come from the unisafe docs and can be wrong · not financial advice · unisafe never asks for a seed phrase or a private key.
-        {msgs.length > 0 && (
-          <>
-            {" "}
-            <button type="button" onClick={reset} className="underline underline-offset-2 hover:text-tx2">
-              Clear chat
-            </button>
-          </>
-        )}
       </p>
     </div>
   );

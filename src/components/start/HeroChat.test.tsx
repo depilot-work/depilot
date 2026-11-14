@@ -104,4 +104,15 @@ describe("HeroChat", () => {
     expect(screen.queryByTestId("chat-live")).toBeNull();
     expect(screen.queryByText("Non-custodial.")).toBeNull();
   });
+
+  it("clears the thread and its stored copy from the thread's own bar (task_259)", async () => {
+    reply({ intent: "answer", answer: "Kept.", sources: [{ id: "faq_1", title: "t", url: "/#faq" }], answers: {} });
+    render(<HeroChat wizard />);
+    fireEvent.click(screen.getByRole("button", { name: "Is it safe?" }));
+    await screen.findByText("Kept.");
+    expect(sessionStorage.getItem("unisafe.chat.v1")).toContain("Kept.");
+    fireEvent.click(screen.getByRole("button", { name: "Clear chat" }));
+    expect(screen.queryByTestId("chat-thread")).toBeNull();
+    expect(JSON.parse(sessionStorage.getItem("unisafe.chat.v1") ?? "[]")).toEqual([]);
+  });
 });
