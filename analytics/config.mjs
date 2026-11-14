@@ -33,6 +33,9 @@ export const EVENTS = [
   { name: "start_answer", params: ["question", "answer", "via"] },
   { name: "start_result", params: ["strategies", "exact", "who"] },
   { name: "start_next", params: ["strategy", "who"] },
+  // task_265: the Hero chat — the kind of answer (never the text) and its time; a picker question shown.
+  { name: "chat_ask", params: ["intent", "ms", "via"] },
+  { name: "chat_question", params: ["question"] },
 ];
 
 // Distinct dataLayer param names across all events → GTM Data Layer Variables + GA4 event params.
@@ -48,10 +51,18 @@ export const CUSTOM_DIMENSIONS = [
   { parameterName: "token", displayName: "Token", scope: "EVENT" },
   // Letters, digits, underscore and space only: the GA4 Admin API rejects a comma in a display name.
   { parameterName: "fee_bps", displayName: "Swap fee bps", scope: "EVENT" },
+  // task_265: the newcomer funnel (wizard and chat) was sent but not reportable without these.
+  { parameterName: "via", displayName: "Start via", scope: "EVENT" },
+  { parameterName: "question", displayName: "Start question", scope: "EVENT" },
+  { parameterName: "answer", displayName: "Start answer", scope: "EVENT" },
+  { parameterName: "who", displayName: "Start who runs it", scope: "EVENT" },
+  { parameterName: "strategy", displayName: "Strategy", scope: "EVENT" },
+  { parameterName: "intent", displayName: "Chat answer intent", scope: "EVENT" },
 ];
 
 // Events promoted to GA4 key events (conversions).
-export const KEY_EVENTS = ["create_manager", "deposit", "allocate", "withdraw"];
+// start_next = "Create a vault for it" on a matched strategy (wizard or chat): the newcomer funnel's goal (task_265).
+export const KEY_EVENTS = ["create_manager", "deposit", "allocate", "withdraw", "start_next"];
 
 // GTM naming (used for idempotent upsert-by-name).
 export const gtmNames = {

@@ -220,10 +220,11 @@ export function HeroChat({ items }: { items: StartItem[] }) {
     if (t && end.current) t.scrollTop = t.scrollHeight;
   }, [msgs, busy, live]);
 
-  const send = async (text: string) => {
+  const send = async (text: string, via: "chip" | "text" = "text") => {
     const q = text.trim().slice(0, 500);
     if (!q || busy) return;
     track("start_open", { via: "chat" });
+    const t0 = performance.now();
     const before = msgs;
     const withQ: Msg[] = [...before, { role: "user", text: q }];
     setMsgs(withQ);
@@ -244,6 +245,7 @@ export function HeroChat({ items }: { items: StartItem[] }) {
       reply = { fallback: true };
     }
     setLive("");
+    track("chat_ask", { intent: reply.fallback ? "fallback" : (reply.intent ?? "unknown"), ms: Math.round(performance.now() - t0), via });
     // What the visitor said about their money fills the picker's answers; the chat then asks only what is left.
     const got = reply.fallback ? {} : cleanAnswers((reply.answers ?? {}) as Record<string, unknown>);
     commit(withAnswers([...withQ, { role: "assistant", reply }], got, "text"));
@@ -253,9 +255,14 @@ export function HeroChat({ items }: { items: StartItem[] }) {
   const reset = () => commit(EMPTY);
 
   const open = missing(answers);
+  const shownKey = wizard && !busy && open !== null && (msgs.length > 0 || started) ? `${open}:${JSON.stringify(answers)}` : null;
+  // The picker's next question in the chat, counted once per question per set of answers (task_265).
+  useEffect(() => {
+    if (shownKey) track("chat_question", { question: shownKey.split(":")[0] });
+  }, [shownKey]);
   // The next of the four questions sits under the last reply, as the chat's own next line (task_261): the chat's
   // job is to bring a newcomer to a strategy and a Manager, so after each answer it asks the next thing it needs.
-  const asking = wizard && !busy && open !== null && (msgs.length > 0 || started);
+  const asking = shownKey !== null;
 
   return (
     <div data-testid="hero-chat" className="mt-6 w-full max-w-[680px]">
@@ -299,7 +306,7 @@ export function HeroChat({ items }: { items: StartItem[] }) {
                 <Answer key={i} reply={m.reply} />
               ),
             )}
-            {asking && <Ask question={open} first={!Object.keys(answers).length} afterReply={msgs.length > 0} onPick={pick} />}
+            {asking && open && <Ask question={open} first={!Object.keys(answers).length} afterReply={msgs.length > 0} onPick={pick} />}
             {busy &&
               (live ? (
                 <div className="max-w-[92%] space-y-2 rounded-[14px] rounded-tl-[4px] bg-s2 px-3.5 py-2.5 text-[13.5px] leading-relaxed text-tx2" data-testid="chat-live">
@@ -360,7 +367,7 @@ export function HeroChat({ items }: { items: StartItem[] }) {
             type="button"
             disabled={busy}
             onClick={() => {
-              if (!("wizard" in s)) return void send(s.ask);
+              if (!("wizard" in s)) return void send(s.ask, "chip");
               if (!wizard) return void send("Which strategy fits me?");
               track("start_open", { via: "quick" });
               // Once all four are answered the chip starts over: a new set of answers, new strategies.
