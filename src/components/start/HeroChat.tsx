@@ -3,7 +3,18 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { track } from "@/lib/analytics";
-import { startHash, type Answers } from "@/lib/start/model";
+import {
+  cleanAnswers,
+  labelOf,
+  matchStrategies,
+  ORDER,
+  QUESTIONS,
+  type Answers,
+  type Option,
+  type QuestionKey,
+  type StartItem,
+} from "@/lib/start/model";
+import { Results } from "./StartWizard";
 
 // The Hero chat (task_255): ask anything about unisafe, answered from the site's docs and the Envelop skill
 // (POST /api/start/ask). Decision by stack-advisor 2026-11-14: the chat sits IN the Hero, under the H1, as a
@@ -15,9 +26,17 @@ import { startHash, type Answers } from "@/lib/start/model";
 
 type Source = { id: string; title: string; url: string };
 type Reply = { fallback?: boolean; intent?: "answer" | "wizard" | "unknown" | "off_topic"; answer?: string; sources?: Source[]; answers?: Answers };
-type Msg = { role: "user"; text: string } | { role: "assistant"; reply: Reply };
+// The thread: the visitor's words, the model's replies, and the strategy picker's questions asked in the chat
+// itself (task_261): `q` is a question the visitor answered (their answer follows as a user turn), `results`
+// the strategies that fit once all four are known.
+type Msg = { role: "user"; text: string } | { role: "assistant"; reply: Reply } | { role: "q"; key: QuestionKey } | { role: "results"; answers: Answers };
 
-const STORE = "unisafe.chat.v1";
+const STORE = "unisafe.chat.v2";
+
+// The order the chat asks in (task_261): what you hold and how much risk you take come first — that is what a
+// newcomer can answer — then the goal, then who runs it. The dialog behind #start keeps its own order.
+export const CHAT_ORDER: readonly QuestionKey[] = ["asset", "risk", "goal", "who"];
+const missing = (a: Answers) => CHAT_ORDER.find((k) => a[k] === undefined) ?? null;
 // The server sends only these; the thread is also restored from sessionStorage, which is not the server.
 const SAFE_URL = /^(\/(?!\/)|https:\/\/gitlab\.com\/envelop\/)/;
 const MAX_KEPT = 12;
@@ -71,27 +90,49 @@ export function RichText({ text }: { text: string }) {
   );
 }
 
-function load(): Msg[] {
+type Saved = { msgs: Msg[]; answers: Answers; started: boolean };
+const EMPTY: Saved = { msgs: [], answers: {}, started: false };
+
+function load(): Saved {
   try {
-    const v = JSON.parse(sessionStorage.getItem(STORE) ?? "[]");
-    return Array.isArray(v) ? (v as Msg[]).slice(-MAX_KEPT) : [];
+    const v = JSON.parse(sessionStorage.getItem(STORE) ?? "null") as Partial<Saved> | null;
+    if (!v || !Array.isArray(v.msgs)) return EMPTY;
+    // Restored from storage, which is not the server: keep only well-formed turns and known answers.
+    const msgs = v.msgs.slice(-MAX_KEPT).flatMap((m): Msg[] => {
+      if (m?.role === "user" && typeof m.text === "string") return [m];
+      if (m?.role === "assistant" && m.reply && typeof m.reply === "object") return [m];
+      if (m?.role === "q" && ORDER.includes(m.key)) return [m];
+      if (m?.role === "results" && m.answers) return [{ role: "results", answers: cleanAnswers(m.answers as Record<string, unknown>) }];
+      return [];
+    });
+    return { msgs, answers: cleanAnswers((v.answers ?? {}) as Record<string, unknown>), started: v.started === true };
   } catch {
-    return [];
+    return EMPTY;
   }
 }
 
-function save(msgs: Msg[]) {
+function save(s: Saved) {
   try {
-    sessionStorage.setItem(STORE, JSON.stringify(msgs.slice(-MAX_KEPT)));
+    sessionStorage.setItem(STORE, JSON.stringify({ ...s, msgs: s.msgs.slice(-MAX_KEPT) }));
   } catch {
     // private mode, blocked storage: the chat works, it just forgets on reload
   }
 }
 
 /** The last three turns as the server reads them; a reply without text is not a turn. */
-function historyOf(msgs: Msg[]) {
+type Turn = { role: "user" | "assistant"; content: string };
+
+function historyOf(msgs: Msg[]): Turn[] {
   return msgs
-    .map((m) => (m.role === "user" ? { role: "user" as const, content: m.text } : { role: "assistant" as const, content: m.reply.answer ?? "" }))
+    .flatMap((m): Turn[] =>
+      m.role === "user"
+        ? [{ role: "user" as const, content: m.text }]
+        : m.role === "assistant"
+          ? [{ role: "assistant" as const, content: m.reply.answer ?? "" }]
+          : m.role === "q"
+            ? [{ role: "assistant" as const, content: QUESTIONS[m.key].ask }]
+            : [],
+    )
     .filter((t) => t.content)
     .slice(-6);
 }
@@ -118,12 +159,15 @@ async function readEvents(body: ReadableStream<Uint8Array>, onText: (t: string) 
   return { fallback: true };
 }
 
-const openPicker = (a: Answers = {}) => {
-  window.location.hash = startHash(a);
-};
+const complete = (a: Answers) => missing(a) === null;
 
-export function HeroChat({ wizard }: { wizard: boolean }) {
+export function HeroChat({ items }: { items: StartItem[] }) {
+  // The picker is offered once the Think Tank shelf carries strategy profiles (task_243).
+  const wizard = items.length > 0;
   const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [answers, setAnswers] = useState<Answers>({});
+  // The visitor asked to be guided before asking anything ("Pick a strategy for me").
+  const [started, setStarted] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   // The answer as it streams in (task_256): checked sentences from the server, replaced by the final reply.
@@ -133,10 +177,42 @@ export function HeroChat({ wizard }: { wizard: boolean }) {
 
   // Restore after hydration, not during render: the server renders an empty thread.
   useEffect(() => {
-    const m = load();
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot restore from sessionStorage after hydration
-    if (m.length) setMsgs(m);
+    const v = load();
+    /* eslint-disable react-hooks/set-state-in-effect -- one-shot restore from sessionStorage after hydration */
+    setMsgs(v.msgs);
+    setAnswers(v.answers);
+    setStarted(v.started);
+    /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
+
+  const commit = (next: Saved) => {
+    setMsgs(next.msgs);
+    setAnswers(next.answers);
+    setStarted(next.started);
+    save(next);
+  };
+
+  /** New answers in: the merged set, and the strategies that fit once all four are known. */
+  const withAnswers = (thread: Msg[], got: Answers, via: "chip" | "text"): Saved => {
+    const merged = { ...answers, ...got };
+    for (const k of ORDER) if (got[k] !== undefined && got[k] !== answers[k]) track("start_answer", { question: k, answer: String(got[k]), via });
+    if (!wizard || !complete(merged) || complete(answers)) return { msgs: thread, answers: merged, started };
+    const m = matchStrategies(items, merged);
+    track("start_result", { strategies: m.length, exact: m.some((x) => x.exact) ? 1 : 0, who: merged.who ?? "" });
+    return { msgs: [...thread, { role: "results", answers: merged }], answers: merged, started };
+  };
+
+  const pick = (key: QuestionKey, value: string) => {
+    const got = { [key]: value } as Answers;
+    commit(withAnswers([...msgs, { role: "q", key }, { role: "user", text: labelOf(key, value as never) }], got, "chip"));
+  };
+
+  /** Ask a question of the four again: its answer goes, the chat asks it next. */
+  const change = (key: QuestionKey) => {
+    const next = { ...answers };
+    delete next[key];
+    commit({ msgs, answers: next, started: true });
+  };
 
   // Scroll the thread, not the page: the Hero must not jump under the reader.
   useEffect(() => {
@@ -168,20 +244,22 @@ export function HeroChat({ wizard }: { wizard: boolean }) {
       reply = { fallback: true };
     }
     setLive("");
-    const next: Msg[] = [...withQ, { role: "assistant", reply }];
-    setMsgs(next);
-    save(next);
+    // What the visitor said about their money fills the picker's answers; the chat then asks only what is left.
+    const got = reply.fallback ? {} : cleanAnswers((reply.answers ?? {}) as Record<string, unknown>);
+    commit(withAnswers([...withQ, { role: "assistant", reply }], got, "text"));
     setBusy(false);
   };
 
-  const reset = () => {
-    setMsgs([]);
-    save([]);
-  };
+  const reset = () => commit(EMPTY);
+
+  const open = missing(answers);
+  // The next of the four questions sits under the last reply, as the chat's own next line (task_261): the chat's
+  // job is to bring a newcomer to a strategy and a Manager, so after each answer it asks the next thing it needs.
+  const asking = wizard && !busy && open !== null && (msgs.length > 0 || started);
 
   return (
     <div data-testid="hero-chat" className="mt-6 w-full max-w-[680px]">
-      {(msgs.length > 0 || busy) && (
+      {(msgs.length > 0 || busy || asking) && (
         <div className="mb-3 overflow-hidden rounded-[16px] border border-line bg-bg/60">
           {/* The thread's own bar: clearing it is one obvious click, not a link in the small print (task_259). */}
           <div className="flex items-center justify-between border-b border-line px-3 py-1.5 sm:px-4">
@@ -209,10 +287,19 @@ export function HeroChat({ wizard }: { wizard: boolean }) {
                 <div key={i} className="flex justify-end">
                   <div className="max-w-[85%] whitespace-pre-wrap rounded-[14px] rounded-tr-[4px] bg-accent-soft px-3.5 py-2 text-[14px] text-accent">{m.text}</div>
                 </div>
+              ) : m.role === "q" ? (
+                <div key={i} className={BUBBLE}>
+                  {QUESTIONS[m.key].ask}
+                </div>
+              ) : m.role === "results" ? (
+                <div key={i} data-testid="chat-results" className="-mx-1 overflow-hidden rounded-[14px] border border-line bg-s1/40 [&>[data-testid=start-results]]:border-t-0">
+                  <Results matches={matchStrategies(items, m.answers)} answers={m.answers} onChange={change} />
+                </div>
               ) : (
-                <Answer key={i} reply={m.reply} wizard={wizard} />
+                <Answer key={i} reply={m.reply} />
               ),
             )}
+            {asking && <Ask question={open} first={!Object.keys(answers).length} afterReply={msgs.length > 0} onPick={pick} />}
             {busy &&
               (live ? (
                 <div className="max-w-[92%] space-y-2 rounded-[14px] rounded-tl-[4px] bg-s2 px-3.5 py-2.5 text-[13.5px] leading-relaxed text-tx2" data-testid="chat-live">
@@ -276,7 +363,8 @@ export function HeroChat({ wizard }: { wizard: boolean }) {
               if (!("wizard" in s)) return void send(s.ask);
               if (!wizard) return void send("Which strategy fits me?");
               track("start_open", { via: "quick" });
-              openPicker();
+              // Once all four are answered the chip starts over: a new set of answers, new strategies.
+              commit({ msgs, answers: complete(answers) ? {} : answers, started: true });
             }}
             className="rounded-full border border-line2 bg-s1/70 px-3 py-1 text-[12.5px] text-tx2 transition hover:border-accent-line hover:text-tx disabled:opacity-50"
           >
@@ -292,8 +380,41 @@ export function HeroChat({ wizard }: { wizard: boolean }) {
   );
 }
 
-function Answer({ reply, wizard }: { reply: Reply; wizard: boolean }) {
-  const bubble = "max-w-[92%] space-y-2 rounded-[14px] rounded-tl-[4px] bg-s2 px-3.5 py-2.5 text-[13.5px] leading-relaxed text-tx2";
+const BUBBLE = "max-w-[92%] space-y-2 rounded-[14px] rounded-tl-[4px] bg-s2 px-3.5 py-2.5 text-[13.5px] leading-relaxed text-tx2";
+
+/** One of the picker's four questions, asked in the chat with its options as buttons; words work too. */
+function Ask({ question, first, afterReply, onPick }: { question: QuestionKey; first: boolean; afterReply: boolean; onPick: (k: QuestionKey, v: string) => void }) {
+  const q = QUESTIONS[question];
+  return (
+    <div data-testid="chat-ask" data-question={question} className={BUBBLE}>
+      {first && (
+        <p className="text-tx">
+          {afterReply ? "Want me to find a tested strategy for you? " : "Let's find a tested strategy for you. "}
+          Four quick questions, then a Manager set up for it.
+        </p>
+      )}
+      <p className="font-semibold text-tx">{q.ask}</p>
+      <div className="grid gap-1.5 sm:grid-cols-3">
+        {(q.options as Option<string>[]).map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            data-option={o.value}
+            onClick={() => onPick(question, o.value)}
+            className="rounded-[12px] border border-line2 bg-s1 px-3 py-2 text-left transition hover:border-accent-line"
+          >
+            <div className="text-[13px] font-semibold text-tx">{o.label}</div>
+            <div className="mt-0.5 text-[11.5px] leading-snug text-tx3">{o.hint}</div>
+          </button>
+        ))}
+      </div>
+      <p className="text-[11.5px] text-tx3">Or answer in your own words below — or just ask anything.</p>
+    </div>
+  );
+}
+
+function Answer({ reply }: { reply: Reply }) {
+  const bubble = BUBBLE;
   const link = "text-accent underline underline-offset-2";
   if (reply.fallback)
     return (
@@ -302,15 +423,6 @@ function Answer({ reply, wizard }: { reply: Reply; wizard: boolean }) {
           <Link href="/#faq" className={link}>
             FAQ
           </Link>
-          {wizard && (
-            <>
-              , and the{" "}
-              <button type="button" className={link} onClick={() => openPicker()}>
-                strategy picker
-              </button>{" "}
-              works without me
-            </>
-          )}
           .
         </p>
       </div>
@@ -331,11 +443,6 @@ function Answer({ reply, wizard }: { reply: Reply; wizard: boolean }) {
           </Link>
           .
         </p>
-      )}
-      {reply.intent === "wizard" && wizard && (
-        <button type="button" onClick={() => openPicker(reply.answers)} className="btn-accent px-3 py-1.5 text-[12.5px]">
-          Find a strategy · 4 questions
-        </button>
       )}
       {!!reply.sources?.length && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line pt-2 text-[11.5px] text-tx3">
