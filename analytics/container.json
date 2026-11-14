@@ -1,9 +1,9 @@
 {
-  "path": "accounts/6353143308/containers/257424083/versions/2",
+  "path": "accounts/6353143308/containers/257424083/versions/4",
   "accountId": "6353143308",
   "containerId": "257424083",
-  "containerVersionId": "2",
-  "name": "analytics 2026-07-05T12:59",
+  "containerVersionId": "4",
+  "name": "analytics 2026-11-14T09:36",
   "container": {
     "path": "accounts/6353143308/containers/257424083",
     "accountId": "6353143308",
@@ -509,6 +509,455 @@
       "consentSettings": {
         "consentStatus": "notSet"
       }
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "tagId": "27",
+      "name": "GA4 Event - swap_idle",
+      "type": "gaawe",
+      "parameter": [
+        {
+          "type": "list",
+          "key": "eventSettingsTable",
+          "list": [
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "chain_id"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - chain_id}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "fee_bps"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - fee_bps}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "template",
+          "key": "eventName",
+          "value": "swap_idle"
+        },
+        {
+          "type": "template",
+          "key": "measurementIdOverride",
+          "value": "G-Y07SJBJXYF"
+        }
+      ],
+      "fingerprint": "1789589642892",
+      "firingTriggerId": [
+        "26"
+      ],
+      "consentSettings": {
+        "consentStatus": "notSet"
+      }
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "tagId": "43",
+      "name": "GA4 Event - start_open",
+      "type": "gaawe",
+      "parameter": [
+        {
+          "type": "list",
+          "key": "eventSettingsTable",
+          "list": [
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "via"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - via}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "template",
+          "key": "eventName",
+          "value": "start_open"
+        },
+        {
+          "type": "template",
+          "key": "measurementIdOverride",
+          "value": "G-Y07SJBJXYF"
+        }
+      ],
+      "fingerprint": "1794648968019",
+      "firingTriggerId": [
+        "37"
+      ],
+      "consentSettings": {
+        "consentStatus": "notSet"
+      }
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "tagId": "44",
+      "name": "GA4 Event - start_answer",
+      "type": "gaawe",
+      "parameter": [
+        {
+          "type": "list",
+          "key": "eventSettingsTable",
+          "list": [
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "question"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - question}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "answer"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - answer}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "via"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - via}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "template",
+          "key": "eventName",
+          "value": "start_answer"
+        },
+        {
+          "type": "template",
+          "key": "measurementIdOverride",
+          "value": "G-Y07SJBJXYF"
+        }
+      ],
+      "fingerprint": "1794648969732",
+      "firingTriggerId": [
+        "38"
+      ],
+      "consentSettings": {
+        "consentStatus": "notSet"
+      }
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "tagId": "45",
+      "name": "GA4 Event - start_result",
+      "type": "gaawe",
+      "parameter": [
+        {
+          "type": "list",
+          "key": "eventSettingsTable",
+          "list": [
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "strategies"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - strategies}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "exact"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - exact}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "who"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - who}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "template",
+          "key": "eventName",
+          "value": "start_result"
+        },
+        {
+          "type": "template",
+          "key": "measurementIdOverride",
+          "value": "G-Y07SJBJXYF"
+        }
+      ],
+      "fingerprint": "1794648970906",
+      "firingTriggerId": [
+        "39"
+      ],
+      "consentSettings": {
+        "consentStatus": "notSet"
+      }
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "tagId": "46",
+      "name": "GA4 Event - start_next",
+      "type": "gaawe",
+      "parameter": [
+        {
+          "type": "list",
+          "key": "eventSettingsTable",
+          "list": [
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "strategy"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - strategy}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "who"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - who}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "template",
+          "key": "eventName",
+          "value": "start_next"
+        },
+        {
+          "type": "template",
+          "key": "measurementIdOverride",
+          "value": "G-Y07SJBJXYF"
+        }
+      ],
+      "fingerprint": "1794648972029",
+      "firingTriggerId": [
+        "40"
+      ],
+      "consentSettings": {
+        "consentStatus": "notSet"
+      }
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "tagId": "47",
+      "name": "GA4 Event - chat_ask",
+      "type": "gaawe",
+      "parameter": [
+        {
+          "type": "list",
+          "key": "eventSettingsTable",
+          "list": [
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "intent"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - intent}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "ms"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - ms}}"
+                }
+              ]
+            },
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "via"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - via}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "template",
+          "key": "eventName",
+          "value": "chat_ask"
+        },
+        {
+          "type": "template",
+          "key": "measurementIdOverride",
+          "value": "G-Y07SJBJXYF"
+        }
+      ],
+      "fingerprint": "1794648973157",
+      "firingTriggerId": [
+        "41"
+      ],
+      "consentSettings": {
+        "consentStatus": "notSet"
+      }
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "tagId": "48",
+      "name": "GA4 Event - chat_question",
+      "type": "gaawe",
+      "parameter": [
+        {
+          "type": "list",
+          "key": "eventSettingsTable",
+          "list": [
+            {
+              "type": "map",
+              "map": [
+                {
+                  "type": "template",
+                  "key": "parameter",
+                  "value": "question"
+                },
+                {
+                  "type": "template",
+                  "key": "parameterValue",
+                  "value": "{{DLV - question}}"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "template",
+          "key": "eventName",
+          "value": "chat_question"
+        },
+        {
+          "type": "template",
+          "key": "measurementIdOverride",
+          "value": "G-Y07SJBJXYF"
+        }
+      ],
+      "fingerprint": "1794648974841",
+      "firingTriggerId": [
+        "42"
+      ],
+      "consentSettings": {
+        "consentStatus": "notSet"
+      }
     }
   ],
   "trigger": [
@@ -661,6 +1110,181 @@
         }
       ],
       "fingerprint": "1783256364583"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "triggerId": "26",
+      "name": "CE - swap_idle",
+      "type": "customEvent",
+      "customEventFilter": [
+        {
+          "type": "equals",
+          "parameter": [
+            {
+              "type": "template",
+              "key": "arg0",
+              "value": "{{_event}}"
+            },
+            {
+              "type": "template",
+              "key": "arg1",
+              "value": "swap_idle"
+            }
+          ]
+        }
+      ],
+      "fingerprint": "1789589631490"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "triggerId": "37",
+      "name": "CE - start_open",
+      "type": "customEvent",
+      "customEventFilter": [
+        {
+          "type": "equals",
+          "parameter": [
+            {
+              "type": "template",
+              "key": "arg0",
+              "value": "{{_event}}"
+            },
+            {
+              "type": "template",
+              "key": "arg1",
+              "value": "start_open"
+            }
+          ]
+        }
+      ],
+      "fingerprint": "1794648951042"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "triggerId": "38",
+      "name": "CE - start_answer",
+      "type": "customEvent",
+      "customEventFilter": [
+        {
+          "type": "equals",
+          "parameter": [
+            {
+              "type": "template",
+              "key": "arg0",
+              "value": "{{_event}}"
+            },
+            {
+              "type": "template",
+              "key": "arg1",
+              "value": "start_answer"
+            }
+          ]
+        }
+      ],
+      "fingerprint": "1794648952030"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "triggerId": "39",
+      "name": "CE - start_result",
+      "type": "customEvent",
+      "customEventFilter": [
+        {
+          "type": "equals",
+          "parameter": [
+            {
+              "type": "template",
+              "key": "arg0",
+              "value": "{{_event}}"
+            },
+            {
+              "type": "template",
+              "key": "arg1",
+              "value": "start_result"
+            }
+          ]
+        }
+      ],
+      "fingerprint": "1794648952953"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "triggerId": "40",
+      "name": "CE - start_next",
+      "type": "customEvent",
+      "customEventFilter": [
+        {
+          "type": "equals",
+          "parameter": [
+            {
+              "type": "template",
+              "key": "arg0",
+              "value": "{{_event}}"
+            },
+            {
+              "type": "template",
+              "key": "arg1",
+              "value": "start_next"
+            }
+          ]
+        }
+      ],
+      "fingerprint": "1794648953929"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "triggerId": "41",
+      "name": "CE - chat_ask",
+      "type": "customEvent",
+      "customEventFilter": [
+        {
+          "type": "equals",
+          "parameter": [
+            {
+              "type": "template",
+              "key": "arg0",
+              "value": "{{_event}}"
+            },
+            {
+              "type": "template",
+              "key": "arg1",
+              "value": "chat_ask"
+            }
+          ]
+        }
+      ],
+      "fingerprint": "1794648954903"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "triggerId": "42",
+      "name": "CE - chat_question",
+      "type": "customEvent",
+      "customEventFilter": [
+        {
+          "type": "equals",
+          "parameter": [
+            {
+              "type": "template",
+              "key": "arg0",
+              "value": "{{_event}}"
+            },
+            {
+              "type": "template",
+              "key": "arg1",
+              "value": "chat_question"
+            }
+          ]
+        }
+      ],
+      "fingerprint": "1794648955852"
     }
   ],
   "variable": [
@@ -888,6 +1512,256 @@
         }
       ],
       "fingerprint": "1783256354294"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "25",
+      "name": "DLV - fee_bps",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "fee_bps"
+        }
+      ],
+      "fingerprint": "1789589622380"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "28",
+      "name": "DLV - via",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "via"
+        }
+      ],
+      "fingerprint": "1794648929868"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "29",
+      "name": "DLV - question",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "question"
+        }
+      ],
+      "fingerprint": "1794648930790"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "30",
+      "name": "DLV - answer",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "answer"
+        }
+      ],
+      "fingerprint": "1794648932301"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "31",
+      "name": "DLV - strategies",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "strategies"
+        }
+      ],
+      "fingerprint": "1794648933259"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "32",
+      "name": "DLV - exact",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "exact"
+        }
+      ],
+      "fingerprint": "1794648934689"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "33",
+      "name": "DLV - who",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "who"
+        }
+      ],
+      "fingerprint": "1794648935747"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "34",
+      "name": "DLV - strategy",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "strategy"
+        }
+      ],
+      "fingerprint": "1794648937308"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "35",
+      "name": "DLV - intent",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "intent"
+        }
+      ],
+      "fingerprint": "1794648938675"
+    },
+    {
+      "accountId": "6353143308",
+      "containerId": "257424083",
+      "variableId": "36",
+      "name": "DLV - ms",
+      "type": "v",
+      "parameter": [
+        {
+          "type": "integer",
+          "key": "dataLayerVersion",
+          "value": "2"
+        },
+        {
+          "type": "boolean",
+          "key": "setDefaultValue",
+          "value": "false"
+        },
+        {
+          "type": "template",
+          "key": "name",
+          "value": "ms"
+        }
+      ],
+      "fingerprint": "1794648940149"
     }
   ],
   "builtInVariable": [
@@ -922,6 +1796,6 @@
       "name": "Event"
     }
   ],
-  "fingerprint": "1783256377218",
-  "tagManagerUrl": "https://tagmanager.google.com/#/versions/accounts/6353143308/containers/257424083/versions/2?apiLink=version"
+  "fingerprint": "1794648976523",
+  "tagManagerUrl": "https://tagmanager.google.com/#/versions/accounts/6353143308/containers/257424083/versions/4?apiLink=version"
 }
