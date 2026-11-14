@@ -159,8 +159,9 @@ export function HeroChat({ wizard }: { wizard: boolean }) {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ question: q, history: historyOf(before), stream: true }),
-        // The server gives up first (at most 15 s) and answers {fallback: true}; this covers a lost connection.
-        signal: AbortSignal.timeout(17_000),
+        // The server gives up first (Claude at most 8 s, then Kimi at most 15 s) and answers {fallback: true};
+        // this covers a lost connection.
+        signal: AbortSignal.timeout(26_000),
       });
       reply = res.headers.get("content-type")?.includes("ndjson") && res.body ? await readEvents(res.body, setLive) : ((await res.json()) as Reply);
     } catch {
@@ -202,8 +203,18 @@ export function HeroChat({ wizard }: { wizard: boolean }) {
                 <RichText text={live} />
               </div>
             ) : (
-              <div className="max-w-[85%] rounded-[14px] rounded-tl-[4px] bg-s2 px-3.5 py-2.5 text-[13.5px] text-tx3" data-testid="chat-busy">
-                Reading the docs…
+              <div
+                className="inline-flex max-w-[85%] items-center gap-2 rounded-[14px] rounded-tl-[4px] bg-s2 px-3.5 py-2.5 text-[13.5px] text-tx3"
+                data-testid="chat-busy"
+                role="status"
+              >
+                {/* Three dots that rise in turn; still under prefers-reduced-motion (task_258). */}
+                <span className="inline-flex items-end gap-[3px]" aria-hidden>
+                  {[0, 150, 300].map((d) => (
+                    <span key={d} className="h-1.5 w-1.5 rounded-full bg-accent motion-safe:animate-bounce" style={{ animationDelay: `${d}ms` }} />
+                  ))}
+                </span>
+                <span className="motion-safe:animate-pulse">Reading the docs…</span>
               </div>
             ))}
           <div ref={end} />

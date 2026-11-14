@@ -141,4 +141,16 @@ describe("streaming", () => {
     expect(r).toMatchObject({ intent: "answer", answer: "One. Two." });
     expect(json.mock.calls[0][0].signal).toBe(ctl.signal);
   });
+
+  it("starts the count over when the next model of the chain starts over (task_258)", async () => {
+    const texts: string[] = [];
+    const json = vi.fn(async (a: { onContent?: (s: string) => void }) => {
+      for (const s of ['{"intent":"answer","answer":"Claude says. More', '{"intent":"answer","answer":"Kimi. Again', '{"intent":"answer","answer":"Kimi. Again. Done"'])
+        a.onContent?.(s);
+      return reply({ answer: "Kimi. Again. Done", sources: ["faq_1"] });
+    });
+    const llm = { config: { timeoutMs: 10_000, maxOutputTokens: 3000 }, json } as unknown as Llm;
+    await ask("q", [], llm, { onText: (t) => texts.push(t) });
+    expect(texts).toEqual(["Claude says.", "Kimi.", "Kimi. Again."]);
+  });
 });

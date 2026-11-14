@@ -116,23 +116,37 @@ function anthropicLlm(config: LlmConfig, injected?: Pick<Anthropic, "messages">)
   const claude = config.model.startsWith("claude-");
   return {
     config,
-    async json({ system, history = [], user, schema, timeoutMs, maxOutputTokens }: JsonAsk) {
+    async json({ system, history = [], user, schema, name, timeoutMs, maxOutputTokens, onContent, signal }: JsonAsk) {
       const timeout = Math.min(timeoutMs ?? config.timeoutMs, MAX_TIMEOUT_MS);
+      const t0 = Date.now();
+      const log = (outcome: string) => console.log(`[llm] ${config.model} ${name} ${outcome} ${Date.now() - t0}ms`);
+      const params = {
+        model: config.model,
+        max_tokens: maxOutputTokens ?? config.maxOutputTokens,
+        ...(claude ? { thinking: { type: "disabled" as const } } : {}),
+        output_config: { effort: config.effort, format: zodOutputFormat(schema) },
+        system: [{ type: "text" as const, text: system, cache_control: { type: "ephemeral" as const } }],
+        messages: [...history, { role: "user" as const, content: user }],
+      };
+      const opts = { timeout, maxRetries: 0, signal };
       try {
-        const msg = await client.messages.parse(
-          {
-            model: config.model,
-            max_tokens: maxOutputTokens ?? config.maxOutputTokens,
-            ...(claude ? { thinking: { type: "disabled" as const } } : {}),
-            output_config: { effort: config.effort, format: zodOutputFormat(schema) },
-            system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-            messages: [...history, { role: "user", content: user }],
-          },
-          { timeout, maxRetries: 0 },
-        );
-        if (msg.stop_reason !== "end_turn") return null;
+        let msg: { stop_reason: string | null; parsed_output?: unknown };
+        if (onContent) {
+          // task_258: the Hero chat reads Claude's JSON as it is written, like Kimi's.
+          const stream = client.messages.stream(params, opts);
+          stream.on("text", (_delta, snapshot) => onContent(snapshot));
+          msg = await stream.finalMessage();
+        } else msg = await client.messages.parse(params, opts);
+        if (msg.stop_reason !== "end_turn") {
+          log(`stop_${msg.stop_reason}`);
+          return null;
+        }
+        log(isObj(msg.parsed_output) ? "ok" : "not_object");
         return isObj(msg.parsed_output) ? msg.parsed_output : null;
-      } catch {
+      } catch (e) {
+        const st = (e as { status?: number })?.status;
+        const n = (e as { name?: string })?.name ?? "";
+        log(st ? `http_${st}` : /Timeout/.test(n) ? "timeout" : /Abort/.test(n) ? "aborted" : "error");
         return null;
       }
     },
@@ -234,6 +248,49 @@ async function readStream(res: Response, onContent: (soFar: string) => void): Pr
   return { finish_reason: finish, message: { content, refusal: refusal || undefined } };
 }
 
+// ---------------------------------------------------------------- a chain: the first that answers (task_258)
+
+/** While a later model waits behind it, the first may not take the whole budget. */
+export const FIRST_LINK_TIMEOUT_MS = 8000;
+
+/**
+ * Several LLMs as one: each in turn until one returns an object. A visitor who left (aborted signal) stops the
+ * chain. Each link gets the call's budget raised to its own (a thinking model needs more room than Claude).
+ */
+export function chainLlm(links: Llm[]): Llm {
+  if (links.length === 1) return links[0];
+  return {
+    config: links[0].config,
+    async json(ask: JsonAsk) {
+      for (const [i, l] of links.entries()) {
+        if (ask.signal?.aborted) return null;
+        const last = i === links.length - 1;
+        const timeoutMs = Math.min(ask.timeoutMs ?? l.config.timeoutMs, last ? MAX_TIMEOUT_MS : FIRST_LINK_TIMEOUT_MS);
+        const maxOutputTokens = Math.max(ask.maxOutputTokens ?? 0, l.config.maxOutputTokens);
+        const r = await l.json({ ...ask, timeoutMs, maxOutputTokens });
+        if (r) return r;
+      }
+      return null;
+    },
+  };
+}
+
+/**
+ * The configured chain. `LLM_PRIMARY=anthropic` (set in CI's .env, task_258) puts Claude with ANTHROPIC_API_KEY
+ * in front of the provider llm.env configures, which then answers only when Claude does not. Without it, or when
+ * llm.env already says anthropic, the chain is that one provider.
+ */
+export function readLlmChain(env: Record<string, string | undefined> = process.env): { configs: LlmConfig[]; problem?: string } {
+  const { config, problem } = readLlmConfig(env);
+  const configs = config ? [config] : [];
+  if (blank(env.LLM_PRIMARY)?.toLowerCase() === "anthropic" && config?.provider !== "anthropic") {
+    // Only ANTHROPIC_API_KEY: LLM_API_KEY belongs to the other vendor and never goes to Anthropic.
+    const claude = readLlmConfig({ ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY, LLM_EFFORT: env.LLM_EFFORT }).config;
+    if (claude) configs.unshift(claude);
+  }
+  return { configs, problem: configs.length ? undefined : problem };
+}
+
 // ---------------------------------------------------------------- the process's one LLM
 
 const KEY = Symbol.for("unisafe.llm");
@@ -244,12 +301,12 @@ export function siteLlm(): Llm | null {
   const g = globalThis as Record<symbol, unknown>;
   let h = g[KEY] as Holder | undefined;
   if (!h) {
-    const { config, problem } = readLlmConfig();
-    h = { llm: config ? createLlm(config) : null };
+    const { configs, problem } = readLlmChain();
+    h = { llm: configs.length ? chainLlm(configs.map((c) => createLlm(c))) : null };
     g[KEY] = h;
     // One line per process, names only — never the key or the base URL's credentials.
     if (problem) console.error(`[llm] off: ${problem}`);
-    else if (config) console.log(`[llm] ${config.provider} ${config.model} timeout=${config.timeoutMs}ms`);
+    else if (configs.length) console.log(`[llm] ${configs.map((c) => `${c.provider} ${c.model} timeout=${c.timeoutMs}ms`).join(" → ")}`);
   }
   return h.llm;
 }
