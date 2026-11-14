@@ -75,9 +75,16 @@ export function readLlmConfig(env: Record<string, string | undefined> = process.
   };
 }
 
+export type Turn = { role: "user" | "assistant"; content: string };
+
 export type JsonAsk = {
   system: string;
+  /** Earlier turns, oldest first, sent after the system prompt (task_255: the Hero chat). */
+  history?: Turn[];
   user: string;
+  /** Per-call overrides: a free-text answer needs more time and room than an enum pick. */
+  timeoutMs?: number;
+  maxOutputTokens?: number;
   schema: z.ZodType;
   /** A name for the schema (OpenAI's json_schema.name): letters, digits, _ and -. */
   name: string;
@@ -99,18 +106,19 @@ function anthropicLlm(config: LlmConfig, injected?: Pick<Anthropic, "messages">)
   const claude = config.model.startsWith("claude-");
   return {
     config,
-    async json({ system, user, schema }: JsonAsk) {
+    async json({ system, history = [], user, schema, timeoutMs, maxOutputTokens }: JsonAsk) {
+      const timeout = Math.min(timeoutMs ?? config.timeoutMs, MAX_TIMEOUT_MS);
       try {
         const msg = await client.messages.parse(
           {
             model: config.model,
-            max_tokens: config.maxOutputTokens,
+            max_tokens: maxOutputTokens ?? config.maxOutputTokens,
             ...(claude ? { thinking: { type: "disabled" as const } } : {}),
             output_config: { effort: config.effort, format: zodOutputFormat(schema) },
             system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-            messages: [{ role: "user", content: user }],
+            messages: [...history, { role: "user", content: user }],
           },
-          { timeout: config.timeoutMs, maxRetries: 0 },
+          { timeout, maxRetries: 0 },
         );
         if (msg.stop_reason !== "end_turn") return null;
         return isObj(msg.parsed_output) ? msg.parsed_output : null;
@@ -132,7 +140,7 @@ function openAiCompatibleLlm(config: LlmConfig, doFetch: typeof fetch): Llm {
   const url = `${config.baseUrl}/chat/completions`;
   return {
     config,
-    async json({ system, user, schema, name }: JsonAsk) {
+    async json({ system, history = [], user, schema, name, timeoutMs, maxOutputTokens }: JsonAsk) {
       try {
         const res = await doFetch(url, {
           method: "POST",
@@ -141,13 +149,14 @@ function openAiCompatibleLlm(config: LlmConfig, doFetch: typeof fetch): Llm {
             model: config.model,
             messages: [
               { role: "system", content: system },
+              ...history,
               { role: "user", content: user },
             ],
             response_format: { type: "json_schema", json_schema: { name, strict: true, schema: strictJsonSchema(schema) } },
-            max_completion_tokens: config.maxOutputTokens,
+            max_completion_tokens: maxOutputTokens ?? config.maxOutputTokens,
             reasoning_effort: config.effort,
           }),
-          signal: AbortSignal.timeout(config.timeoutMs),
+          signal: AbortSignal.timeout(Math.min(timeoutMs ?? config.timeoutMs, MAX_TIMEOUT_MS)),
         });
         if (!res.ok) return null;
         const body = (await res.json()) as { choices?: { finish_reason?: string; message?: { content?: unknown; refusal?: unknown } }[] };

@@ -43,83 +43,77 @@ const HOSTED_INSTALL = `claude mcp add --transport http envelop-lp-insight ${MCP
 export default function HomePage() {
   return (
     <div className="space-y-16">
-      {/* Think Tank strategies (task_223): renders nothing without a fresh feed, so the page then starts
-          at the Hero exactly as before. */}
-      <FeaturedStrategies />
-
-      {/* Hero */}
-      <section className="relative overflow-hidden rounded-[22px] border border-line bg-gradient-to-b from-s1 to-[#0C0F14] px-7 py-12 sm:px-10 sm:py-16">
+      {/* Hero (task_255): the H1, one line, the chat, one action. Decision by stack-advisor 2026-11-14 — the
+          chat is the centre of the Hero, not a block above it: the H1 stays the first text on the page (it is
+          what the site ranks on and what an LLM quotes), and a visitor who does not want to type still gets
+          the product in one line. Everything the old Hero carried below its CTAs moved into the next section,
+          on the same page, in the same server-rendered HTML. */}
+      <section className="relative overflow-hidden rounded-[22px] border border-line bg-gradient-to-b from-s1 to-[#0C0F14] px-5 py-10 sm:px-10 sm:py-14">
         <div className="pointer-events-none absolute -top-40 left-[8%] h-72 w-[560px] rounded-full bg-accent-soft blur-[10px]" />
         <div className="relative max-w-[760px]">
           <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-accent-line bg-accent-soft px-3 py-1 text-[11.5px] font-semibold text-accent">
             Stable &amp; Volatile · Uniswap v4 · non-custodial
           </div>
           {/* The H1 is the phrase the site is indexed and ranked on — it does not change (see
-              docs/seo-post-deploy.md and tasks/task_053_landing_volatile_copy.md). Volatile reaches the
-              first screen through the badge, the H2 below and the two product plates instead, which
-              ADD "any pair" semantics rather than trading the stablecoin ones away. */}
+              docs/seo-post-deploy.md and tasks/task_053_landing_volatile_copy.md). */}
           <h1 className="font-display text-[34px] font-semibold leading-[1.08] tracking-[-.02em] sm:text-[46px]">
             Keep your stablecoins safe and earn on Uniswap&nbsp;v4
           </h1>
           <h2 className="mt-3 font-display text-[17px] font-semibold leading-snug text-tx2 sm:text-[19px]">
             Any Uniswap v4 pair, not just stablecoins.
           </h2>
-          <p className="mt-4 max-w-[620px] text-[15px] leading-relaxed text-tx2 sm:text-[16px]">
-            unisafe is an NFT-owned vault for your liquidity. Deposit USDC, USDT or DAI and earn auto-compounding fees
-            in Uniswap v4 stable pools — or run any other v4 pair, ETH/USDC included, on ranges you choose. One
-            transaction to deploy, across Ethereum, Unichain, Arbitrum and Base. Withdraw to any address, anytime.
-          </p>
-          <div className="mt-7 flex flex-wrap items-center gap-3">
+
+          {/* task_255: ask anything, answered from the docs and the Envelop skill; the strategy picker is one
+              of its paths. */}
+          <GuidedStart />
+
+          <div className="mt-6 flex flex-wrap items-center gap-3">
             <Link href="/app" prefetch={false} className="btn-accent">
               Open the app
             </Link>
             <Link href="#how-it-works" className="btn-secondary">
               How it works
             </Link>
-            <Link href="#managers" className="text-[13.5px] text-tx2 underline underline-offset-4 hover:text-tx">
-              Stable or Volatile?
-            </Link>
-            <Link href="/agents" className="text-[13.5px] text-tx2 underline underline-offset-4 hover:text-tx">
-              Or start from your AI agent
-            </Link>
-          </div>
-
-          {/* task_243: the newcomer entry — a composer and quick-start chips that open a 4-question
-              conversation. Below the CTAs, so "Open the app" stays the first action for those who know. */}
-          <GuidedStart />
-
-          {/* The agent entry point, in the first screen, as TEXT. It is not a link on purpose: the
-              endpoint speaks JSON-RPC over POST and only redirects a browser GET to /agents, so a click
-              would take a person away from here. Printed literally it is also the form an agent quotes back,
-              which is the audience this line is for. Nothing above it moves — the H1, the H2 and the
-              two product plates are what the site ranks on. */}
-          <p className="mt-5 max-w-[620px] text-[13.5px] leading-relaxed text-tx2">
-            <strong className="text-tx">Already using an AI agent?</strong> Give it{" "}
-            <code className="num rounded-[7px] border border-line2 bg-s1 px-1.5 py-0.5 text-[12.5px] text-tx">
-              {MCP_HTTP_URL}
-            </code>{" "}
-            — no install, no keys — and it can read your positions, the fees they have actually earned, and
-            which of your pools pays best.{" "}
-            <Link href="/agents" className="text-accent underline underline-offset-2">
-              Agent setup →
-            </Link>
-          </p>
-
-          {/* Below the CTAs, not above them: the primary action stays the highest thing on a phone. */}
-          <div className="mt-7 grid gap-2.5 sm:grid-cols-2">
-            {HERO_PRODUCTS.map((p) => (
-              <Link
-                key={p.title}
-                href="#managers"
-                className="rounded-[13px] border border-line bg-s1/70 px-4 py-3.5 transition hover:border-accent-line"
-              >
-                <div className="text-[13.5px] font-semibold text-accent">{p.title}</div>
-                <div className="mt-1 text-[12.5px] leading-relaxed text-tx2">{p.line}</div>
-                <div className="mt-1.5 text-[11.5px] text-tx3">{p.pairs}</div>
-              </Link>
-            ))}
           </div>
         </div>
+      </section>
+
+      {/* Think Tank strategies (task_223): renders nothing without a fresh feed. Below the Hero since task_255. */}
+      <FeaturedStrategies />
+
+      {/* What the old Hero said below its CTAs (task_053, task_243): the product in a paragraph, the two
+          products, and the agent entry point printed as text. Moved here whole, not dropped — this is
+          crawlable copy the site ranks on. */}
+      <section className="space-y-5">
+        <p className="max-w-[760px] text-[15px] leading-relaxed text-tx2 sm:text-[16px]">
+          unisafe is an NFT-owned vault for your liquidity. Deposit USDC, USDT or DAI and earn auto-compounding fees in
+          Uniswap v4 stable pools — or run any other v4 pair, ETH/USDC included, on ranges you choose. One transaction to
+          deploy, across Ethereum, Unichain, Arbitrum and Base. Withdraw to any address, anytime.
+        </p>
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          {HERO_PRODUCTS.map((p) => (
+            <Link
+              key={p.title}
+              href="#managers"
+              className="rounded-[13px] border border-line bg-s1/70 px-4 py-3.5 transition hover:border-accent-line"
+            >
+              <div className="text-[13.5px] font-semibold text-accent">{p.title}</div>
+              <div className="mt-1 text-[12.5px] leading-relaxed text-tx2">{p.line}</div>
+              <div className="mt-1.5 text-[11.5px] text-tx3">{p.pairs}</div>
+            </Link>
+          ))}
+        </div>
+        {/* The agent entry point as TEXT, not a link: the endpoint speaks JSON-RPC over POST and only
+            redirects a browser GET to /agents. Printed literally it is the form an agent quotes back. */}
+        <p className="max-w-[760px] text-[13.5px] leading-relaxed text-tx2">
+          <strong className="text-tx">Already using an AI agent?</strong> Give it{" "}
+          <code className="num rounded-[7px] border border-line2 bg-s1 px-1.5 py-0.5 text-[12.5px] text-tx">{MCP_HTTP_URL}</code>{" "}
+          — no install, no keys — and it can read your positions, the fees they have actually earned, and which of your
+          pools pays best.{" "}
+          <Link href="/agents" className="text-accent underline underline-offset-2">
+            Agent setup →
+          </Link>
+        </p>
       </section>
 
       <ManagerTypes />
