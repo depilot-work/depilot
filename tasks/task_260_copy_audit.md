@@ -100,3 +100,14 @@
 2. **Скилл** (B2–B22) + **релиз mcp-lp 1.8.1** с синхронизацией скилла (B1).
 3. **Описания инструментов** (C1–C14) в `mcp/server.ts`, `insight/` — это код: тесты `skill.check`, выкат insight.
 4. **Документы** (C16–C17).
+
+## Выполнено
+
+- **Пакет 1 — сайт и FAQ (task_262, 14.11).** A1–A14, A16–A18: убрано «auto-compounding» (FAQ, лендинг,
+  ManagerTypes, OG-картинки, мета страницы менеджера, llms*.txt); набор пулов фиксируется при создании;
+  move в FAQ/ManagerTypes/AgentTrustBoundary; права оператора с разделением Stable/Volatile, «одна операция
+  на транзакцию», отзыв при передаче NFT, честная строка о проскальзывании; 10% при любой реализации;
+  стейблкоины по сетям; NFT-карточка v2.2 вместо APR; «≥» только у менеджеров до v2.1; облачный MCP с
+  prepare_*/релейером/Watcher/Think Tank на лендинге, /agents и в llms*.txt; неверный тезис «no outbound call
+  except to the chain» заменён; Substreams убран; Claude Desktop — через Connectors. Новые вопросы FAQ:
+  move, Think Tank, Watcher. A15 («audited») — временно «review reports are published», ждёт решения владельца.

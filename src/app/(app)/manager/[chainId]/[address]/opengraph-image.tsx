@@ -99,7 +99,7 @@ export default async function Image(props: { params: Promise<{ chainId: string; 
           </div>
         ) : (
           <div style={{ fontSize: 24, color: "#9AA7B0" }}>
-            NFT-owned vault earning auto-compounding fees on Uniswap v4.
+            NFT-owned vault earning trading fees on Uniswap v4.
           </div>
         )}
       </div>

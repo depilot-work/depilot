@@ -136,7 +136,7 @@ export function HowItWorks() {
       <div className="mt-3 flex items-center gap-3 rounded-[13px] border border-line bg-s1 px-4 py-3.5">
         <div className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-[8px] border border-accent-line bg-accent-soft text-[14px] text-accent">⛁</div>
         <div className="text-[12.5px] leading-relaxed text-tx2">
-          <span className="font-semibold text-tx">Protocol fee.</span> On every fee claim, 10% is routed to the protocol{" "}
+          <span className="font-semibold text-tx">Protocol fee.</span> Whenever earned fees are realised — claim, reinvest, recenter, move or withdraw — 10% is routed to the protocol{" "}
           <a href="#treasury" className="text-accent underline underline-offset-2">
             Treasury
           </a>{" "}

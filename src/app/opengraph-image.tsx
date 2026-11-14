@@ -45,7 +45,7 @@ export default function Image() {
           Keep stablecoins safe and earn on Uniswap v4
         </div>
         <div style={{ marginTop: 28, fontSize: 30, color: "#9AA7B0", maxWidth: 920 }}>
-          An NFT-owned vault for auto-compounding stablecoin yield — or any Uniswap v4 pair with a Volatile manager. Ethereum, Unichain, Arbitrum, Base.
+          An NFT-owned vault for stablecoin fees you compound in one transaction — or any Uniswap v4 pair with a Volatile manager. Ethereum, Unichain, Arbitrum, Base.
         </div>
       </div>
     ),

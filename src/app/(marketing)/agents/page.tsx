@@ -51,6 +51,11 @@ const TOOLS = [
   ["rank_pools", "The manager's own pools, scored by fee APR over the last 24 hours."],
   ["suggest_move", "Whether moving a position to one of those pools is worth it, as numbers — never as calldata."],
   ["get_prices", "Token USD prices and what a recenter, move or reinvest costs in gas right now."],
+  ["list_managers", "Every Manager a wallet owns, on every network."],
+  ["list_strategies · get_strategy", "The Envelop Think Tank's tested strategies and the playbook for each."],
+  ["watch_*", "The Envelop Watcher: its terms, a subscription for a Manager, its signals and audits."],
+  ["prepare_*", "Unsigned owner transactions — create, deposit, withdraw, authorise an operator — for your wallet to sign."],
+  ["quote_create_manager · create_manager", "A Manager created for you by Envelop's relayer, paid ~$0.10 in USDC through x402 (Base, Arbitrum, Unichain)."],
 ];
 
 export default function AgentsPage() {
@@ -73,12 +78,15 @@ export default function AgentsPage() {
 
       {/* 1 — the URL */}
       <section className="rounded-[16px] border border-accent-line bg-accent-soft/30 px-5 py-5">
-        <h2 className="font-display text-[19px] font-semibold">Give your agent a URL — it reads, it cannot sign</h2>
+        <h2 className="font-display text-[19px] font-semibold">Give your agent a URL — it holds no key, it cannot sign</h2>
         <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
           A hosted MCP server over HTTP. No install, no keys, no wallet. Your agent gets position history and
           the fees those positions actually earned, who may operate a manager, which of that manager&apos;s
-          pools pays best today, and whether moving a position is worth it. The server holds no key and cannot
-          sign a transaction, so nothing it says can move money.
+          pools pays best today, and whether moving a position is worth it — plus the Think Tank strategies,
+          the Envelop Watcher, unsigned owner transactions for your wallet to sign, and a Manager created for
+          you by Envelop&apos;s relayer. The server holds no key and cannot sign a transaction: anything that
+          moves money or pays — a transaction, a relayer fee, a Watcher subscription — needs your wallet&apos;s
+          signature.
         </p>
         <div className="mt-4 rounded-[13px] border border-line bg-s1 px-4 py-3.5">
           <div className="mb-1.5 flex items-start justify-between gap-3">
@@ -93,7 +101,7 @@ export default function AgentsPage() {
         </div>
 
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
-          <CommandCard label="Claude Code, Claude Desktop and other MCP clients" value={CLAUDE_HTTP} />
+          <CommandCard label="Claude Code (Claude Desktop: Settings → Connectors → add this URL)" value={CLAUDE_HTTP} />
           <CommandCard label="Codex — config.toml" value={CODEX_TOML} />
           <CommandCard label="Cursor — ~/.cursor/mcp.json, or Settings → MCP → Add, type URL" value={CURSOR_JSON} />
           <div className="rounded-[13px] border border-line bg-s1 px-4 py-3.5 text-[12.5px] leading-relaxed text-tx2">
@@ -126,8 +134,8 @@ export default function AgentsPage() {
         </div>
 
         <p className="mt-3 max-w-[720px] text-[12.5px] leading-relaxed text-tx3">
-          Every answer says which source served it and how current that source is: an index built from the
-          chain with Substreams, the Envelop history service behind it, and a log scan last. An empty answer
+          Every answer says which source served it and how current that source is: the Envelop history
+          service, with a scan of the chain&apos;s logs behind it. An empty answer
           is an answer; a source that cannot answer says so instead of returning nothing.
         </p>
         <p className="mt-2 max-w-[720px] text-[12.5px] leading-relaxed text-tx3">
@@ -144,10 +152,10 @@ export default function AgentsPage() {
         <h2 className="font-display text-[19px] font-semibold">Give your agent the manual — the skill</h2>
         <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
           A folder of documentation connected to nothing: what a Manager NFT is, how a Stable manager differs
-          from a Volatile one, what the fees are, and which steps only you can do in the browser — with the
+          from a Volatile one, what the fees are, and which steps need your signature as the owner — with the
           link for each. No keys, no configuration, and it is the whole story on a client that cannot run a
           local process. The hosted server above serves the same skill as MCP resources, so an agent given
-          only the URL still gets the manual rather than four tool descriptions.
+          only the URL still gets the manual rather than bare tool descriptions.
         </p>
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <CommandCard label="Codex, Cursor and other agents" value={SKILL_INSTALL} />
@@ -179,8 +187,10 @@ export default function AgentsPage() {
         </p>
         <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
           Reading moved out of it: history, operators and pool ranking come from the hosted server. The half
-          that holds the key makes no outbound call except to the chain, so a remote service cannot hand it a
-          transaction to sign — a property of the architecture rather than a promise in a README.
+          that holds the key builds, simulates and checks every transaction itself, against the chain: its
+          operator tools call nothing but the RPC. Its autopilot tools also read prices and history from the
+          hosted server — numbers that steer which step it proposes, never a transaction to sign — and the
+          contract and the oracle still decide whether that step goes through.
         </p>
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           <CommandCard label="Claude Code — the skill and this server in one plugin" value={PLUGIN_INSTALL} />
@@ -210,7 +220,10 @@ export default function AgentsPage() {
         <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
           Withdraw your funds to any address, change the price oracle, or authorise another operator. Those
           are the NFT holder&apos;s alone, enforced by the manager&apos;s own code. An operator moves liquidity
-          around inside the manager and nothing else — and one transaction from you takes even that away.
+          around inside the manager, one operation per transaction, and nothing else — and one transaction from
+          you, or a transfer of the NFT, takes even that away. Within the oracle&apos;s tolerance an operation
+          can still cost a little slippage, and an operator can leave funds idle: authorise agents you trust to
+          do the work.
         </p>
         <p className="mt-3 text-[13.5px] text-tx2">
           New to unisafe?{" "}

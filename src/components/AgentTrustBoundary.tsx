@@ -30,20 +30,20 @@ const NODES: { icon: ReactNode; title: string; desc: string }[] = [
   {
     icon: <ShieldPlusIcon />,
     title: "Your Manager",
-    desc: "Every swap the operator triggers has to be vouched for by the price oracle, and is rejected if it cannot be.",
+    desc: "Every swap and liquidity add the operator triggers has to be vouched for by the price oracle, and is rejected if it cannot be.",
   },
 ];
 
-// Exactly the operator surface of the contract: allocate / allocateFrom / reinvest / claimFees /
-// recenter, and nothing else. Reinvest is Stable-only — a Volatile manager compounds by claiming and
-// allocating again — so it says so rather than promising a button that isn't there.
+// Exactly the operator surface of the contract: allocate / allocateFrom / claimFees on both, reinvest on
+// Stable, recenter / moveLiquidity on Volatile — one per transaction — and nothing else (task_260).
 const CAN = [
   "Allocate idle balance into your pools",
-  "Recenter a position onto a new range",
+  "Recenter a Volatile position onto a new range",
+  "Move a Volatile position into another of your pools",
   "Claim the earned fees to the Manager",
   "Reinvest fees back into a Stable position",
 ];
-const CANNOT = ["Withdraw funds, to any address", "Change the price oracle", "Authorize another operator"];
+const CANNOT = ["Withdraw funds, to any address", "Change the price oracle", "Authorize another operator", "Survive a transfer of the NFT — it revokes every operator"];
 
 export function AgentTrustBoundary() {
   return (
@@ -94,10 +94,10 @@ export function AgentTrustBoundary() {
             />
           ))}
           {/* Edge labels, centred in each gap and sitting above the arc. The two forward edges are the
-              whole grant: authorize once, and then only these four calls. */}
+              whole grant: authorize once, and then only these five calls. */}
           {[
             { x: 16.667, label: "setOperator(agent, true)" },
-            { x: 50, label: "allocate · recenter · claim · reinvest" },
+            { x: 50, label: "allocate · recenter · move · claim · reinvest" },
           ].map(({ x, label }) => (
             <div
               key={x}

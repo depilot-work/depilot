@@ -1,6 +1,6 @@
 # unisafe
 
-> unisafe is an NFT-owned vault ("Manager") that keeps your tokens safe and earns trading fees by providing liquidity on Uniswap v4. A Stable manager holds stablecoins and earns auto-compounding fees in stablecoin pools; a Volatile manager runs any other Uniswap v4 pair, such as ETH/USDC. Each Manager is your own separate smart-contract wallet that is itself a singleton ERC-721 NFT — whoever holds that one NFT controls the wallet and its funds. It is built by Envelop.
+> unisafe is an NFT-owned vault ("Manager") that keeps your tokens safe and earns trading fees by providing liquidity on Uniswap v4. A Stable manager holds stablecoins and earns fees in stablecoin pools that reinvest compounds in one transaction; a Volatile manager runs any other Uniswap v4 pair, such as ETH/USDC. Each Manager is your own separate smart-contract wallet that is itself a singleton ERC-721 NFT — whoever holds that one NFT controls the wallet and its funds. It is built by Envelop.
 
 unisafe lets you deposit tokens, deploy them to hookless Uniswap v4 pools in a single transaction, reinvest or claim the trading fees you earn, and withdraw to any address at any time. Stable managers take major stablecoins (USDC, USDT, DAI) in stable/stable pools on a price range set once at creation; Volatile managers take any other v4 pair on ranges you pick each time you allocate, and reposition with recenter. Supported chains: Ethereum, Unichain, Arbitrum and Base. There is no deposit or withdrawal fee; a 10% protocol fee applies only to earned trading fees.
 
@@ -13,21 +13,21 @@ unisafe lets you deposit tokens, deploy them to hookless Uniswap v4 pools in a s
 
 ## Key facts
 - Non-custodial: only the Manager NFT holder can move funds; principal is never taken into custody.
-- Two products: Stable (pegged pairs, one frozen range per pool, reinvest compounds) and Volatile (any other v4 pair, a range per allocation, several per pool, recenter repositions, no reinvest).
+- Two products: Stable (pegged pairs, one frozen range per pool, reinvest compounds in one transaction) and Volatile (any other v4 pair, a range per allocation, several per pool, recenter repositions, no reinvest).
 - Fees: no deposit/withdrawal fee; 10% protocol fee on earned trading fees only (90% stays in your Manager).
 - Pools: hookless Uniswap v4 pools only, on both products — pools with hooks are rejected.
 - Delegation: the owner can authorize operators to allocate, recenter, move liquidity between the manager's pools, reinvest and claim, but operators cannot withdraw, change the price oracle or add another operator.
 - Chains: Ethereum, Unichain, Arbitrum, Base. Stablecoins: USDC, USDT, DAI and other majors. Volatile pairs: ETH/USDC, WBTC/USDC and any other hookless v4 pool.
-- A Manager shows a plan (pool APR — the pool's fees over the last complete day, annualized, describing the pool rather than your position; a 14d average sits beside it where the network has daily history) next to a fact ("Earned" — fees actually earned, collected plus uncollected, after the 10% protocol fee). They are not expected to match.
+- A Manager shows a plan (pool APR — the pool's fees over the last 24 hours, annualized, describing the pool rather than your position) next to a fact ("Earned" — fees actually earned, collected plus uncollected, after the 10% protocol fee). They are not expected to match.
 
 ## AI agents
 There are three ways in, and they differ by what they need from you rather than by capability. Start with the first: it needs nothing.
 
-1. **Hosted MCP server, no install and no keys** — point an agent at `https://unisafe.envelop.is/mcp` (HTTP transport). It reads: position history and realised fees, who may operate a manager, which of a manager's pools pays best right now, and whether moving a position is worth it. It holds no key and cannot sign anything, so nothing it says can move money.
-2. **Agent skill** — a folder of documentation the agent loads: what a Manager NFT is, how Stable differs from Volatile, what the fees are, and which steps only the NFT holder can do in the browser, with the link for each. No keys, no configuration.
+1. **Hosted MCP server, no install and no keys** — point an agent at `https://unisafe.envelop.is/mcp` (HTTP transport). It reads position history and realised fees, a wallet's managers, who may operate a manager, which of its pools pays best right now and whether moving a position is worth it; it serves the Think Tank strategies and the Envelop Watcher, prepares unsigned owner transactions, and can have a Manager created by Envelop's relayer for about $0.10 in USDC (x402). It holds no key and cannot sign: anything that moves money or pays needs your wallet's signature.
+2. **Agent skill** — a folder of documentation the agent loads: what a Manager NFT is, how Stable differs from Volatile, what the fees are, and which steps need the NFT holder's signature, with the link for each. No keys, no configuration.
 3. **Local MCP server (`@envelop/mcp-lp`)** — the half that holds an operator key and signs. Once the owner authorizes its address, it can allocate, recenter, move liquidity between pools, claim and reinvest. It can never withdraw funds, change the price oracle or add another operator; its swaps and its liquidity adds are checked against a Chainlink price and fail closed. One `setOperator(addr, false)` revokes it.
 
-The split is deliberate: the half that reasons has no key, and the half that has a key makes no outbound call except to the chain, so a remote service cannot hand it a transaction to sign.
+The split is deliberate: the half that reasons has no key, and the half that has a key builds and simulates every transaction itself, so a remote service cannot hand it a transaction to sign.
 
 - Any MCP client, hosted read server: `claude mcp add --transport http envelop-lp-insight https://unisafe.envelop.is/mcp`
 - Claude Code, skill and local server in one: `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop`
