@@ -301,7 +301,7 @@ const NEXT_STEP: Record<Who, string> = {
     "Create a vault for it and place the first liquidity. Then turn on the Envelop Watcher on the vault page: Envelop watches and messages you in Telegram when the strategy calls for a step — you sign it. 2 USDC per 30 days.",
 };
 
-function Results({ matches, answers, onChange }: { matches: Match[]; answers: Answers; onChange: (k: QuestionKey) => void }) {
+export function Results({ matches, answers, onChange }: { matches: Match[]; answers: Answers; onChange: (k: QuestionKey) => void }) {
   const who = answers.who ?? "self";
   if (!matches.length) {
     return (

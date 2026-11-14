@@ -11,7 +11,7 @@ export async function GuidedStart() {
   const items = shelf.fresh === "hidden" ? [] : startItems(shelf.strategies);
   return (
     <>
-      <HeroChat wizard={items.length > 0} />
+      <HeroChat items={items} />
       <StartWizard items={items} inline={false} />
     </>
   );
