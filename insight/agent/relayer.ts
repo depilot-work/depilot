@@ -150,7 +150,8 @@ export function registerRelayerTools(server: McpServer, deps: RelayerApiDeps) {
         "the relayer's address, balance and how many creations it has gas for on that chain, and payUrl. Refused, with nothing to pay, " +
         "when the creation would revert or the relayer is out of gas. Next: create_manager(quoteId).",
       inputSchema: quoteToolShape,
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      // Not read-only: a quote is recorded at the relayer (one quote = one manager).
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async (a) =>
       guarded(async () => {
@@ -171,7 +172,8 @@ export function registerRelayerTools(server: McpServer, deps: RelayerApiDeps) {
         "One quote creates one manager; calling again returns the operation. Returns the operation: status (sent/done/failed), the " +
         "manager address (from the factory's EnvelopV2Deployment event) once mined, the transaction.",
       inputSchema: { quoteId: zQuoteId },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      // Destructive: it spends the payer's USDC (an x402 signature is still needed to pay).
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     async ({ quoteId }, extra) => guarded(() => createPaid(deps, quoteId, extra._meta as Record<string, unknown> | undefined)),
   );

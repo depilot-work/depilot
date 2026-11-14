@@ -50,20 +50,29 @@ const zHex32 = z.string().regex(/^0x[0-9a-fA-F]{64}$/, "0x-prefixed 32-byte hex 
 // Raw base-unit integer as a string (avoids JS number precision loss for token amounts).
 const zBig = z.string().regex(/^\d+$/, "non-negative integer string (base units)").transform((s) => BigInt(s));
 const zChainId = z.number().int().positive().describe("Chain id the manager lives on (see list_chains)");
-const zPreSwap = z.object({ zeroForOne: z.boolean(), swapAmountIn: zBig }).optional();
+const zPreSwap = z
+  .object({ zeroForOne: z.boolean(), swapAmountIn: zBig.describe("Raw base units of the token sold") })
+  .optional()
+  .describe("Swap one side into the other before adding; an operator's swap goes through the oracle guard");
 
 const zAllocLeg = z.object({
   currency0: zAddress,
   currency1: zAddress,
-  fee: z.number().int().nonnegative(),
+  fee: z.number().int().nonnegative().describe("LP fee in pips (hundredths of a bp): 500 = 0.05%, 3000 = 0.3%"),
   tickSpacing: z.number().int().positive(),
   hooks: zAddress.optional(),
-  tickLower: z.number().int().optional(),
+  tickLower: z.number().int().optional().describe("Volatile only, in a pair with tickUpper; omit for a band around the price (an operator's is centred on the oracle reference)"),
   tickUpper: z.number().int().optional(),
-  amount0Desired: zBig,
-  amount1Desired: zBig,
-  slippageBps: z.number().int().min(1).max(5000).optional(),
-  salt: zHex32.optional(),
+  amount0Desired: zBig.describe("Raw base units of currency0, as a decimal string (1000000 = 1 USDC)"),
+  amount1Desired: zBig.describe("Raw base units of currency1, as a decimal string"),
+  slippageBps: z
+    .number()
+    .int()
+    .min(1)
+    .max(5000)
+    .optional()
+    .describe("Band of the minLiquidity floor; default policy.defaultSlippageBps. A Stable leg is capped at 5 bps — a larger value does not loosen it"),
+  salt: zHex32.optional().describe("An existing position to top up; omit to derive it from the range"),
   preSwap: zPreSwap,
 });
 
@@ -225,13 +234,13 @@ async function main() {
     "setup_write_config",
     {
       title: "Write the config file",
-      description: "Write the config drafted by setup_from_manager_url (or a full config passed in `config`) to disk with 0600 permissions, then reconnect this MCP server so it picks it up.",
+      description: "Write the config drafted by setup_from_manager_url (or a full config passed in `config`) to disk with 0600 permissions. The human must then reconnect this MCP server (/mcp in Claude Code) for it to load.",
       inputSchema: {
         config: z.record(z.string(), z.unknown()).optional().describe("Full config object; defaults to the pending draft"),
         path: z
           .string()
           .optional()
-          .describe("Where to write; must be one of the paths this server already searches (see get_status.searched)"),
+          .describe("Where to write; must be one of the paths this server already searches (get_status.configSearched while unconfigured)"),
       },
       // destructiveHint: this overwrites an existing config in place, and that config decides which
       // managers are whitelisted and whether execute is on. A client that auto-approves non-destructive
@@ -378,7 +387,7 @@ async function main() {
     "list_chains",
     {
       title: "List configured chains",
-      description: "Which chains this server is configured for: chain id, name, whether execution is enabled, the whitelisted managers, and whether an RPC endpoint resolves. Every other tool takes one of these chainIds.",
+      description: "Which chains this server is configured for: chain id, whether execution is enabled, the RPC host (never the URL, which holds the provider key) and whether it resolves, and the whitelisted managers. Every other tool takes one of these chainIds.",
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -472,7 +481,7 @@ async function main() {
     "oracle_status",
     {
       title: "Read the oracle guard status",
-      description: "Operator-swap guard status: the manager's wired price oracle and its maxDeviationBps. Operator swaps fail-closed unless an oracle is set and the price stays within deviation. Pre-check before a pre-swap allocate/recenter.",
+      description: "The oracle guard on every operator action — swaps AND liquidity adds: the wired oracle, maxDeviationBps (swap price), maxSpotDeviationBps (pool spot vs reference), maxMidOffsetBps (range midpoint vs reference), the sequencer feed and a feed per currency. Unwired, an operator can do nothing; a currency without a feed refuses every operator action in its pools. Check before any operator propose_*. The owner is not gated.",
       inputSchema: { chainId: zChainId, manager: zAddress },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -507,7 +516,7 @@ async function main() {
     "propose_recenter",
     {
       title: "Propose a recenter",
-      description: "Build + simulate a recenter (Volatile only): move an open position (by salt) to a new range in one tx (remove → optional rebalancing swap → re-add). Omit ticks to auto-center on the live price keeping current width. `autoBalance` computes the balancing pre-swap. Returns plan + intentId; call execute_recenter.",
+      description: "Build + simulate a recenter (Volatile only): move an open position (by salt) to a new range in one tx (remove → optional rebalancing swap → re-add). Omit ticks to re-centre keeping the current width — on the live pool price for the owner, on the oracle reference for an operator (the manager measures the midpoint against it). `autoBalance` computes the balancing pre-swap. Returns plan + intentId; call execute_recenter.",
       inputSchema: {
         chainId: zChainId,
         manager: zAddress,
@@ -531,7 +540,7 @@ async function main() {
     {
       title: "Propose a cross-pool move",
       description:
-        "Build + simulate a moveLiquidity (Volatile only): free a position and re-deploy it in ANOTHER of the manager's pools, in one transaction. Use this instead of withdrawTo + allocate — that pair costs two transactions, two settlement passes, two oracle checks at two prices, and leaves the capital idle in between. `toPoolId` must be one of the manager's configured pools; the set is fixed when the manager is created and cannot be added to. It must also share at least one currency with the position: a move re-deploys what the position frees and nothing else, so a destination trading neither of its tokens can only owe what the manager does not hold. Where they share only one, that side re-deploys and the other lands on the manager as an idle balance — the plan reports it as `idle`. Omit the ticks to keep the position's current width, re-centred on the destination price. `autoBalance` computes the pre-swap the destination range needs. Returns plan + intentId; call execute_move.",
+        "Build + simulate a moveLiquidity (Volatile only): free a position and re-deploy it in ANOTHER of the manager's pools, in one transaction. Use this instead of withdrawTo + allocate — that pair costs two transactions, two settlement passes, two oracle checks at two prices, and leaves the capital idle in between. `toPoolId` must be one of the manager's configured pools; the set is fixed when the manager is created and cannot be added to. A move re-deploys what the position frees: where the destination shares one currency with the position, that side re-deploys and the other lands on the manager as an idle balance (the plan reports it as `idle`). A destination sharing no currency is reachable on a manager created from v2.2: the server adds a single-hop bridge swap through another of the manager's pools and the plan shows it under `bridge`; older managers are refused `move_no_shared_currency`. Omit the ticks to keep the position's current width, re-centred on the destination price. `autoBalance` computes the pre-swap the destination range needs. Returns plan + intentId; call execute_move.",
       inputSchema: {
         chainId: zChainId,
         manager: zAddress,
@@ -572,7 +581,12 @@ async function main() {
     {
       title: "Propose a reinvest",
       description: "Build + simulate reinvest(leg) (Stable only): compound a position's accrued fees (minus protocol cut) back into the same pool. Returns plan + intentId; call execute_reinvest.",
-      inputSchema: { chainId: zChainId, manager: zAddress, salt: zHex32, slippageBps: z.number().int().min(1).max(5000).optional() },
+      inputSchema: {
+        chainId: zChainId,
+        manager: zAddress,
+        salt: zHex32,
+        slippageBps: z.number().int().min(1).max(5000).optional().describe("Band of the minLiquidity floor; capped at 5 bps on Stable — a larger value does not loosen it"),
+      },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     handle(async ({ chainId, ...a }) => {
@@ -589,7 +603,7 @@ async function main() {
       `execute_${op}`,
       {
         title: "Execute a proposed intent",
-        description: `Re-simulate the proposed ${label} intent at the current block, enforce policy limits, then broadcast it on the intent's own chain and return the tx hash + decoded events. Requires "execute": true for that chain.`,
+        description: `Re-simulate the proposed ${label} intent at the current block, enforce policy limits, then broadcast it on the intent's own chain — this spends real gas — and return the tx hash, gas used and limit, nonce, sender and decoded events. Requires "execute": true for that chain. A failure after the send still spent gas: a retry answers intent_already_broadcast.`,
         inputSchema: { intentId: zHex32 },
         annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
       },
@@ -621,14 +635,14 @@ async function main() {
       inputSchema: { chainId: zChainId.optional().describe("Limit to one chain; omit for every configured chain") },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    handle(async () => {
+    handle(async ({ chainId }) => {
       const rt = requireWallet();
       const status = await rt.status();
       return {
         address: rt.account.address,
         source: describeSource(rt.source),
         dir: walletDir(config),
-        chains: status.map((s) => ({
+        chains: status.filter((s) => chainId === undefined || s.chainId === chainId).map((s) => ({
           chainId: s.chainId,
           name: s.name,
           balance: s.balance,

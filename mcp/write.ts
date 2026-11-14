@@ -1360,7 +1360,7 @@ export class Writer {
       spendByToken,
       next: this.cfg.execute
         ? `Call execute_${op} with intentId to broadcast (re-simulated first).`
-        : `Execution is disabled; set "execute": true in mcp.config.json to broadcast.`,
+        : `Execution is disabled; set "execute": true for chain ${this.cfg.chainId} in the config (get_status.configPath) to broadcast.`,
     };
   }
 }

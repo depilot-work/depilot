@@ -111,3 +111,13 @@
   prepare_*/релейером/Watcher/Think Tank на лендинге, /agents и в llms*.txt; неверный тезис «no outbound call
   except to the chain» заменён; Substreams убран; Claude Desktop — через Connectors. Новые вопросы FAQ:
   move, Think Tank, Watcher. A15 («audited») — временно «review reports are published», ждёт решения владельца.
+- **Пакеты 2–3 — скилл и описания инструментов (task_263, 14.11), релиз mcp-lp 1.9.0 + скилл 4.10.0,
+  insight 0.8.1.** B1–B22 и C1–C14: npm-пакет снова несёт текущий скилл; «только в браузере» → подпись
+  владельца в браузере или через `insight/prepare_*`; 32 пула; оракул на каждом операторском add, фид
+  добавляет Envelop; мост v2.2 в move; NFT-карточка v2.2; учёт комиссий v2.1; 24h APR; Think Tank и Watcher
+  в product.md; формы ответов get_status/oracle_status/execute; регистр ключей maxAmountPerTx; lastPass в
+  get_budget; описания propose_move/oracle_status/propose_recenter/полей ноги/list_chains/setup_write_config/
+  execute_*; `get_wallet` фильтрует по chainId; подсказка про конфиг; insight: релейер в prepare_create_manager,
+  chainId при strategy, цена Watcher из watch_terms, аннотации платных инструментов (create_manager и
+  watch_subscribe — destructive, quote — не read-only), gatewayStale в rank_pools. mcp/README: версии, move,
+  оракул. Осталось: C17 (карта контура в qa-workspace), B22 (старые zip — оставлены намеренно, текст исправлен).

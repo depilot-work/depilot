@@ -2,7 +2,7 @@
 name: envelop-mcp-lp
 description: Use for Envelop unisafe (unisafe.envelop.is) Uniswap v4 LP managers — both explaining the product to someone meeting it for the first time (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through the two MCP servers — envelop-mcp-lp (local, holds the operator key; allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and envelop-lp-insight (hosted, no key; which managers a wallet owns, position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it, Think Tank strategies, the Watcher) — or installing and connecting either. Trigger on "unisafe", "manager NFT", "my managers", "what is a manager", "recenter", "allocate", "move liquidity", "claim fees", "reinvest", "LP position", "position history", "which pool pays best", "Think Tank strategy", "think-tank/", or any envelop-mcp-lp / envelop-lp-insight tool call.
 metadata:
-  version: 4.9.0
+  version: 4.10.0
   audience: agents operating live on-chain LP positions
   server: envelop-mcp-lp (@envelop/mcp-lp)
   package: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
@@ -27,13 +27,18 @@ what it is, or because they have a manager and no idea what an operator is. Read
 
 - A **Manager** is a smart-contract wallet that is itself a single NFT. Whoever holds that NFT controls
   the tokens and positions inside it. Non-custodial, no admin, no shared vault.
-- It provides liquidity to a fixed list of hookless Uniswap v4 pools and earns trading fees. No deposit
-  or withdrawal fee; 10% of *earned fees* goes to the protocol; creating one costs only gas.
-- **Stable** = one frozen range per pool, low-touch. **Volatile** = you pick ranges and can recenter.
-- **You are at most an operator**: you can allocate, recenter, claim and reinvest — and only after the
-  owner authorizes your address. Creating a manager, funding it, withdrawing, adding operators and
-  wiring the oracle are the owner's own actions **in the browser**. Say which of you does the next step
-  and hand over the link.
+- It provides liquidity to a fixed list (up to 32, chosen at creation) of hookless Uniswap v4 pools and
+  earns trading fees. No deposit or withdrawal fee; 10% of *earned fees* goes to the protocol; creating
+  one costs only gas (or ≈$0.10 USDC through Envelop's relayer).
+- **Stable** = one frozen range per pool, low-touch, `reinvest`. **Volatile** = you pick ranges, can
+  recenter and move a position between the manager's pools.
+- **You are at most an operator**: you can allocate, recenter, move, claim and reinvest — one operation per
+  transaction, and only after the owner authorizes your address. Creating a manager, funding it,
+  withdrawing, adding operators and changing the oracle are the **owner's** actions, signed by the owner's
+  wallet: in the browser (hand over the link) or as an unsigned transaction from the hosted server
+  (`insight/prepare_*`) that the owner signs. Say which of you does the next step. (If the key this server
+  holds is the manager owner's own, the contract treats it as the owner: the oracle checks do not apply,
+  and the server skips its own oracle pre-checks too.)
 
 **No envelop-mcp-lp tools in this session?** That's not a dead end. It usually means the local server
 isn't connected (or can't run at all — some clients cannot launch a local process; see
@@ -61,8 +66,9 @@ matches what you are about to do, don't guess from memory:
 The manager contract — not this server — is the trust boundary. As operator you may only
 `allocate` / `allocateFrom` / `recenter` / `moveLiquidity` / `claimFees` / `reinvest`. You **cannot**
 withdraw funds, change the price oracle, or add operators, and the owner can revoke you with a single
-`setOperator(addr,false)`. So the worst case of a mistake is bad positioning and wasted gas — never a
-drain. Act carefully, but don't treat a read as dangerous.
+`setOperator(addr,false)`. So the worst case of a mistake is bad positioning, wasted gas and a bounded loss
+per operation (a swap can cost up to the oracle's `maxDeviationBps`) — never a withdrawal. Act carefully,
+but don't treat a read as dangerous.
 
 There are **two servers**, and they split along the key. This one (`envelop-mcp-lp`, local) holds the
 key and does nothing else: it builds calldata, checks it against the policy, simulates it and signs.
@@ -103,7 +109,7 @@ propose_<op>(chainId, …)  →  show the human the decoded plan  →  execute_<
 - **Never** invent an `intentId`. It comes from a `propose_*` response, and it already knows its chain —
   `execute_*` takes no `chainId`.
 - A proposed intent expires after `intentTtlBlocks` blocks (default 200, a chain may override it;
-  `get_status` reports each chain's live value). On fast chains that is seconds — Arbitrum ≈ 0.25 s/block. **Call `execute_*` immediately after
+  `get_status` reports each chain's live value). On fast chains that is under a minute — 200 blocks on Arbitrum (≈0.25 s/block) is about 50 s. **Call `execute_*` immediately after
   the human approves**; don't interleave other tool calls or long reasoning, or the intent expires.
 - Intents live only in this process: a server restart, a client reconnect, or any `use_wallet` drops
   every pending one. Re-propose, never retry an old id.
@@ -142,7 +148,8 @@ propose_<op>(chainId, …)  →  show the human the decoded plan  →  execute_<
 - **claim_fees** — harvest accrued fees to idle. Cheap, no swap, no oracle needed.
 - **reinvest** (stable only) — compound accrued fees back into the same pool.
 
-Anything with a pre-swap (in `allocate`, `recenter` or `move`) passes the manager's oracle guard. Call
+Every operator action that swaps **or adds liquidity** (`allocate`, `recenter`, `move`, Stable `reinvest`)
+passes the manager's oracle guard — spot price, range midpoint, and a fresh feed for both currencies. Call
 `oracle_status` **before** proposing one; when it still fails, triage with
 [references/errors.md](references/errors.md) — never in a retry loop.
 

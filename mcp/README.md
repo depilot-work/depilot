@@ -68,9 +68,11 @@ echo '@envelop:registry=https://gitlab.com/api/v4/projects/83757781/packages/npm
 The trust boundary is the **contract**, not this server:
 
 - An operator (`setOperator(addr,true)`) can only `allocate` / `allocateFrom` / `reinvest` / `claimFees` /
-  `recenter`. It **cannot** withdraw funds, change the price oracle, or add/remove operators.
-- Operator swaps **fail-closed** behind the `ChainlinkPriceOracle` guard (`OperatorSwapGuardRequired`
-  if no oracle is wired, `PriceOutOfBounds` outside `maxDeviationBps`).
+  `recenter` / `moveLiquidity`, one operation per transaction. It **cannot** withdraw funds, change the
+  price oracle, or add/remove operators; a transfer of the NFT revokes every operator.
+- Operator swaps **and liquidity adds** fail closed behind the `ChainlinkPriceOracle` guard
+  (`OperatorSwapGuardRequired` if no oracle is wired, `PriceOutOfBounds` outside `maxDeviationBps`,
+  `SpotPriceOutOfBounds` on an add, `OperatorSwapUnverified` without a fresh feed).
 - Revoke everything with one owner transaction: `setOperator(addr,false)`.
 
 On top of that the server adds a **default-deny policy guard** (manager whitelist, per-token amount caps,
@@ -82,7 +84,8 @@ Transactions are built and simulated **locally** — no remote service decides w
 ```
 LLM agent ──stdio(MCP)──► envelop-mcp-lp ──viem──► your RPC ──► StableLPManager / VolatileLPManager
   (chat)   │              (operator key stays
-           │               in this process; no outbound HTTP except RPC)
+           │               in this process; operator tools call only RPC,
+                           autopilot tools also read prices from insight)
            └──HTTP(MCP)──► envelop-lp-insight ──► index / Envelop API / log scan
                           (hosted, unisafe.envelop.is/mcp; no key, cannot sign)
 ```
@@ -138,7 +141,7 @@ resolve against **the config's own directory**. `chmod 600` it: it can hold an R
 ```jsonc
 {
   "wallet": { "dir": "~/.foundry/keystores", "password": "" },
-  "policy": { "maxOpsPerHour": 20, "maxLegsPerCall": 8, "defaultSlippageBps": 50, "requireSimulate": true },
+  "policy": { "maxOpsPerHour": 20, "maxLegsPerCall": 8, "defaultSlippageBps": 50 },
   "intentTtlBlocks": 200,
   "frontend": { "origin": "https://unisafe.envelop.is", "enabled": false },  // advisory data only
   "chains": {
@@ -240,7 +243,7 @@ url = "https://unisafe.envelop.is/mcp"
 Its source is `insight/` in this repository; the same reads are served as REST under
 `https://unisafe.envelop.is/v2/…` for the app. It also serves this skill as MCP resources under
 `envelop-lp-insight://skill/…`, exactly as the local server does under `envelop-mcp-lp://skill/…` — so a
-client that can reach only the hosted server still gets the manual, not just four tool descriptions.
+client that can reach only the hosted server still gets the manual, not just bare tool descriptions.
 
 #### Environment variables
 
@@ -312,10 +315,10 @@ Two of them are deliberately pinned together; the other two float.
 
 | Number | Lives in | Versions | Released by | Currently |
 |---|---|---|---|---|
-| **package** | `mcp/package.json` | the server binary (`dist/server.mjs`) | git tag `mcp-v<version>` → CI publishes to the GitLab registry | `1.0.0` |
-| **plugin** | `mcp/plugin/.claude-plugin/plugin.json` + the entry in `/.claude-plugin/marketplace.json` | the Claude Code plugin as a unit (skill + both server registrations) | a commit to `master` that changes the number in the catalog | `1.0.0` |
-| **skill** | `metadata.version` in `SKILL.md` | the manual itself | a deploy of the site (it names the hosted zip) | `4.0.0` |
-| **site** | root `package.json` + `APP_VERSION` in `config/app.ts` | the web app | a deploy of the site | `0.3.0` |
+| **package** | `mcp/package.json` | the server binary (`dist/server.mjs`) | git tag `mcp-v<version>` → CI publishes to the GitLab registry | `1.9.0` |
+| **plugin** | `mcp/plugin/.claude-plugin/plugin.json` + the entry in `/.claude-plugin/marketplace.json` | the Claude Code plugin as a unit (skill + both server registrations) | a commit to `master` that changes the number in the catalog | `1.9.0` |
+| **skill** | `metadata.version` in `SKILL.md` | the manual itself | a deploy of the site (it names the hosted zip) | `4.10.0` |
+| **site** | root `package.json` + `APP_VERSION` in `config/app.ts` | the web app | a deploy of the site | `0.5.0` |
 
 **package == plugin, always.** `npm run check:skill` fails if they differ, and it also fails if the
 marketplace entry disagrees with `plugin.json`. The reason is mechanical: the plugin ships `.mcp.json`,
@@ -374,13 +377,13 @@ Every chain-specific tool takes `chainId` (see `list_chains`).
 | `get_manager_config` | read | Owner/fee/treasury, managed stables (decimals+idle), pools+prices |
 | `list_positions` | read | Compact salt-keyed list (inputs for recenter/move/claim/reinvest) |
 | `get_pool_price` | read | Live sqrtPriceX96 + tick (StateView.getSlot0) |
-| `oracle_status` | read | Wired oracle + maxDeviationBps (pre-swap pre-check) |
+| `oracle_status` | read | The oracle guard on every operator swap and add: wired oracle, swap/spot/midpoint bounds, feeds, sequencer |
 | `get_wallet` / `list_wallets` | read | Active wallet + balances per chain; keystores on disk |
 | `generate_wallet` / `import_wallet` | wallet | New or adopted keystore; returns the **address only** |
 | `use_wallet` | wallet | Hot-swap the signer on every chain |
 | `propose_allocate` | build+sim | Size legs, simulate `allocate`/`allocateFrom`, return plan + intentId |
 | `propose_recenter` | build+sim | Volatile-only; simulate `recenter` (new range, same pool) |
-| `propose_move` | build+sim | Volatile-only; simulate `moveLiquidity` — free a position and re-deploy it in another of the manager's pools, one that shares a currency with it, in one transaction |
+| `propose_move` | build+sim | Volatile-only; simulate `moveLiquidity` — free a position and re-deploy it in another of the manager's pools in one transaction (no shared currency: a v2.2 manager bridges, older ones refuse) |
 | `propose_claim_fees` | build+sim | Simulate `claimFees(salt)` |
 | `propose_reinvest` | build+sim | Stable-only; simulate `reinvest(leg)` |
 | `execute_<op>(intentId)` | policy+resim | Re-simulate at the current block, enforce limits, broadcast on the intent's own chain |

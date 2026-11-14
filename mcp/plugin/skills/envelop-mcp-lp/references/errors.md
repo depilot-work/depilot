@@ -11,6 +11,10 @@ Every tool failure comes back as `isError` with a JSON body in one of three shap
 
 `reason: "policy"` does **not** exist — if you were told it does, that guidance is stale.
 
+The **hosted** server (`insight/*`) answers differently: a bad argument comes back as `{ "error", "status" }`
+(no `reason`), a source that cannot answer as HTTP 503 or a tool error saying so, and a payment it needs as
+an error whose `structuredContent` is the x402 `PaymentRequired` (see [tools.md](tools.md)).
+
 `send_reverted` is the same revert caught one step later, in `execute_*`'s own gas estimate just before
 signing: the state moved after the re-simulation. **Nothing was sent** and the intent is dropped — treat
 it like `simulation_reverted` (read `errorName`), and re-propose only if the table below says retrying
@@ -39,7 +43,7 @@ them matches. Then:
 | `no_legs` | `legs: []` | Build at least one leg |
 | `too_many_legs` | More legs than `maxLegsPerCall` (default 8) | Report the limit. Don't split the call to dodge it |
 | `amount_exceeds_cap` | A token amount is over `policy.maxAmountPerTx` for that token | Report it. Only the owner can raise the cap, in the config |
-| `rate_limited` | `maxOpsPerHour` (default 20) reached on that chain | Wait. The window is rolling and per chain, kept on disk and shared with the `run` executor; neither a restart nor a wallet switch resets it |
+| `rate_limited` | `maxOpsPerHour` (default 20) reached on that chain | Wait. The window is rolling and per chain. With `engine.enabled: true` it is kept on disk and shared with the `run` executor, and neither a restart nor a wallet switch resets it; with the engine off it lives in memory and a restart clears it |
 | `engine_disabled` | An autopilot tool with `engine.enabled: false` in the config | The engine's state is off; turn it back on to use `get_brief` and the rest |
 | `candidate_gone` | `execute_candidate` with an id the engine does not produce now — the price, the state or the budget moved | `list_candidates` again and choose from what is there now |
 | `candidate_refused` | The candidate's proposal was refused (any reason in this table, or a simulation revert) | Read the reason; holding is the default answer |
@@ -67,8 +71,8 @@ them matches. Then:
 
 | errorName | Meaning | Who unblocks it |
 |---|---|---|
-| `OperatorSwapGuardRequired` | No oracle is wired on the manager, so operator swaps are refused outright | The owner calls `setPriceOracle(<oracle>)`. Verify with `oracle_status` |
-| `OperatorSwapUnverified` | The oracle is wired but a currency of the pair has no feed, or the feed is stale. On a bridged `move` the pool it names can be the **bridge** pool | The owner adds/refreshes feeds for **both** currencies |
+| `OperatorSwapGuardRequired` | No oracle is wired on the manager (the owner unset it — managers are created with the protocol's oracle), so operator swaps and adds are refused outright | The owner calls `setPriceOracle(<oracle>)`. Verify with `oracle_status` |
+| `OperatorSwapUnverified` | The oracle is wired but a currency of the pair has no feed, the feed is stale, or (on an L2) the sequencer is down or just restarted. On a bridged `move` the pool it names can be the **bridge** pool | A missing feed: **Envelop** adds it (the protocol oracle's owner; `setFeed` is `onlyOwner` on the oracle) — or the manager's owner acts themselves (not gated) or wires another oracle. Stale feed or sequencer: wait, it clears on its own |
 | `OperatorSwapExceedsHoldings` | (v2.2 managers) The swap sold more of the named currency than the manager holds plus what the same operation freed. An operator's swap volume is bounded by the manager's own funds | Swap less: size the pre-swap or bridge from what the manager actually holds (`get_manager_config` idle + the position's amounts). Do not split it into a loop of swaps to get around it |
 | `OperatorSwapRoundTrip` | (v2.2 managers) The operation bought back a currency it had already sold earlier in the same transaction — e.g. a bridge X→Y followed by a destination pre-swap Y→X. Refused for operators in any form, including cycles through a third currency | Re-plan so the swaps run one way only; `propose_move` never builds such a chain itself. A genuine change of direction belongs in a separate operation (separate transaction) |
 | `PriceOutOfBounds` | The pool price deviates from the oracle beyond `maxDeviationBps` | Nobody — this is the guard working. **Never retry in a loop.** Report it and stop |
@@ -103,6 +107,10 @@ Call `oracle_status` **before** proposing anything with a pre-swap; it returns t
 | `ZeroAmount`, `ZeroDelta`, `ZeroLiquidity` | The amounts round to nothing on-chain — size up |
 | `NotAuthorized`, `NotOwnerNFT` | The operator isn't authorized on that manager — owner runs `setOperator(addr, true)` on that chain |
 | `OwnableUnauthorizedAccount` | An owner-only function of the oracle or the factory. No operator can pass it — report it to the human |
+| `PoolUninitialized` | The pool has no price yet (never initialized on Uniswap v4) — nobody can add to it; report it |
+| `UnexpectedStableSpend` | `allocateFrom` (Stable) spent a stable it was not told to — re-propose; if it repeats, report it verbatim |
+| `NoLegs` | The call carried no legs — build at least one |
+| `AmountNotDelivered` | (owner `withdrawTo`) the conversion swaps delivered less than asked — withdraw less, or into the token the manager holds |
 
 Anything else (`ReentrancyGuardReentrantCall`, `NotPoolManager`, `UnknownOp`, `FailedCall`, …) is a
 protocol invariant: it means the call was malformed, not that the human did something wrong. Report the
@@ -110,7 +118,9 @@ protocol invariant: it means the call was malformed, not that the human did some
 
 ## internal_error — usually config, RPC or keystore
 
-The message is specific; read it rather than retrying. The common ones:
+The message is specific; read it rather than retrying. **From an `execute_*` it can arrive after the
+transaction was already sent** — the id is then marked broadcast; check the chain before anything else
+(see SKILL.md: a failure is not proof that nothing happened). The common ones:
 
 - `No RPC URL for chain <id>` — the config has neither `rpcUrl` nor a resolvable `rpcUrlEnv`. The URL
   carries the human's provider key, so it is never bundled: ask them for it, or for the env var name.
@@ -139,7 +149,7 @@ the oracle does not measure them.
 
 | `reason` | What happened | What to do |
 |---|---|---|
-| `operator_no_oracle_feed` | The oracle has no feed for one of the pool's currencies, so `checkOp` returns "no opinion" — which an operator's swap or add reads as a refusal. Nothing an operator does in that pool can succeed. | Report the currency by name and say the manager's **owner** must wire a feed (`setFeed` on the oracle). Until then only the owner can operate in that pool. Do not retry. |
+| `operator_no_oracle_feed` | The oracle has no feed for one of the pool's currencies, so `checkOp` returns "no opinion" — which an operator's swap or add reads as a refusal. Nothing an operator does in that pool can succeed. | Report the currency by name. The feed is added by **Envelop**, the owner of the protocol oracle (`setFeed` is `onlyOwner` on the oracle) — the manager's owner cannot add it, but can operate in that pool themselves (not gated) or wire another oracle. Do not retry. |
 | `operator_range_off_reference` | The range's midpoint sits further from the reference than the bound allows. With caller-supplied ticks, they are the cause. Without them, the pool's `tickSpacing` is: the midpoint can only land on a multiple of it, so on a wide-spacing pool no range an operator can build may be inside a 10 bps bound. | Omit `tickLower`/`tickUpper` and let the server centre it. If it still refuses, say so plainly — the owner is not measured against the bound and can do the operation. |
 | `operator_position_off_reference` | A Volatile `allocate` leg would top up an existing position (adopted by range) whose midpoint has drifted past the bound. A top-up re-adds on the position's own range, and the manager measures it like any other operator add. | `propose_recenter` that position first — it centres it on the reference — then allocate onto it. Or pass an explicit `salt` to open a separate position. |
 | `operator_oracle_stale` | A feed of the pool's pair has not updated within its heartbeat (measured on chain time). The oracle then returns "no opinion", and an operator's swap or add fails closed as `OperatorSwapUnverified` — on every operation in that pool, allocate, recenter and move alike. | Say which currency's feed is stale and retry later: a Chainlink feed writes a round at least once per heartbeat, so this clears on its own. If it persists, the feed is broken — the owner can still act (the owner is not gated). |

@@ -129,8 +129,8 @@ the skill through the site's `/.well-known/agent-skills/index.json`; a direct zi
 On claude.ai or Claude Desktop it is a manual upload: download https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip
 and add it under Skills. The
 folder inside is named `envelop-mcp-lp` because the uploader requires the directory name to match — don't
-suggest renaming it. Only the current version is hosted; the archive is the `mcp-v*` git tag and the npm
-tarball. Claude Code users should take the plugin instead (above) — with auto-update enabled for the
+suggest renaming it. `-latest.zip` is always the current version (older versions stay under `/.well-known/agent-skills/` for
+the discovery index); the npm tarball carries the skill of its own release, which can be older. Claude Code users should take the plugin instead (above) — with auto-update enabled for the
 `envelop` marketplace it is the only route that keeps the skill current without anyone re-running a command.
 
 If you have a server but no installed copy of this skill, it is also served **as MCP resources** by both
@@ -202,7 +202,7 @@ Found in this order: `$MCP_CONFIG` → `--config <path>` → `./envelop-mcp-lp.j
     "maxOpsPerHour": 20,               // per chain, rolling hour, execute only
     "maxLegsPerCall": 8,
     "defaultSlippageBps": 50,
-    "maxAmountPerTx": { "<lowercased token address>": "<base units>" }
+    "maxAmountPerTx": { "<lowercased token address>": "<base units>" }   // keys MUST be lower case: a checksummed key is silently ignored
   },
   "intentTtlBlocks": 200,              // global; ~50 s on Arbitrum, ~40 min on Ethereum
   "frontend": { "origin": "https://…", "enabled": false },   // advisory only, never calldata
@@ -244,6 +244,8 @@ Per chain, from the owner wallet in the app (manager → Operators / Oracle):
 
 1. `setOperator(<operator address>, true)` — until then every write fails closed with `NotAuthorized`.
 2. Fund the operator address with gas **on that chain**.
-3. For any pre-swap: `setPriceOracle(<oracle>)` plus a price feed for **both** currencies of the pair.
+3. The price oracle: managers are created with the protocol's oracle wired, and every operator swap **and
+   liquidity add** needs it plus a fresh feed for **both** currencies of the pair. A missing feed is
+   added by Envelop (the oracle's owner), not by the manager's owner.
 
 You can check 1 and 3 yourself with `get_status` (`authorized`) and `oracle_status`.

@@ -100,7 +100,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
       description:
         "The Watcher (Сторож) follows a manager's positions against a Think Tank strategy and says when the strategy calls for an " +
         "action (Telegram to the owner; in `agent` mode it audits the owner's agent). Price per manager per period in USDC " +
-        "(`priceUsdc` 0 = free beta), `periodDays`, how payment is taken (x402, USDC on Base/Arbitrum) and the Telegram bot.",
+        "(`priceUsdc` 0 = free beta), `periodDays`, how payment is taken (x402, in USDC) and the Telegram bot.",
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -154,12 +154,12 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
       title: "Watcher: start or update a watch (may be paid)",
       description:
         "Step 2 of a Watch: the owner-signed message from watch_prepare. Free inside the manager's paid period or during the beta; " +
-        "otherwise one period costs `priceUsdc` (watch_terms; 2 USDC / 30 days per manager), paid by x402. Without payment the " +
+        "otherwise one period costs the `priceUsdc` watch_terms returns, paid by x402. Without payment the " +
         "result is an error whose structuredContent is the x402 PaymentRequired: an x402 MCP client retries with the payment in " +
         "_meta[\"x402/payment\"]; any other client POSTs `payBody` to `payUrl` and pays its HTTP 402 with an x402 wallet. " +
         "`extend: true` buys one more period now. Returns the watch and a Telegram link for the owner.",
       inputSchema: { ...watchSignedShape, extend: z.boolean().optional().describe("Pay for one more period even inside a paid one") },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     async (a, extra) => guarded(() => watchPost("Watch", a, deps.watch, extra._meta as Record<string, unknown> | undefined)),
   );
@@ -238,8 +238,9 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
       title: "Tx: create a manager",
       description:
         OWNER_TX +
-        "LPManagerFactory.createManagerNondeterministic on Base, Arbitrum or Unichain (Ethereum mainnet works too; you pay its gas — " +
-        "there is no relayer yet). Anyone may send it; the manager NFT goes to `owner`. Either `strategy` (a Think Tank id: its " +
+        "LPManagerFactory.createManagerNondeterministic on Base, Arbitrum, Unichain or Ethereum; `from` pays its gas. To create " +
+        "without gas of your own on Base, Arbitrum or Unichain, use quote_create_manager → create_manager instead (Envelop's relayer, " +
+        "paid in USDC; mainnet has no relayer). Anyone may send it; the manager NFT goes to `owner`. Either `strategy` (a Think Tank id: its " +
         "template fixes product and pools) or `product` + `pools`. The pool set is fixed forever; the chain's price oracle is wired in. " +
         "The new address is the `proxy` of the factory's EnvelopV2Deployment event in the receipt.",
       inputSchema: createManagerShape,
