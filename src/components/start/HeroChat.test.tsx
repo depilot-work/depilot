@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { HeroChat, RichText } from "./HeroChat";
+import { track } from "@/lib/analytics";
+
+vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 import type { StartItem } from "@/lib/start/model";
 
 const ITEMS: StartItem[] = [
@@ -157,5 +160,18 @@ describe("HeroChat", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear chat" }));
     expect(screen.queryByTestId("chat-thread")).toBeNull();
     expect(JSON.parse(sessionStorage.getItem("unisafe.chat.v2") ?? "{}").msgs).toEqual([]);
+  });
+
+  it("counts each question by the kind of answer and its time, never its text (task_265)", async () => {
+    reply({ intent: "answer", answer: "A Manager is a wallet.", sources: [{ id: "faq_1", title: "t", url: "/#faq" }], answers: {} });
+    render(<HeroChat items={ITEMS} />);
+    fireEvent.click(screen.getByRole("button", { name: "What is a manager?" }));
+    await screen.findByText("A Manager is a wallet.");
+    const calls = vi.mocked(track).mock.calls;
+    const ask = calls.find(([e]) => e === "chat_ask")![1] as { intent: string; ms: number; via: string };
+    expect(ask).toMatchObject({ intent: "answer", via: "chip" });
+    expect(ask.ms).toBeGreaterThanOrEqual(0);
+    expect(JSON.stringify(calls)).not.toContain("What is a manager");
+    expect(calls.some(([e, p]) => e === "chat_question" && (p as { question: string }).question === "asset")).toBe(true);
   });
 });

@@ -30,6 +30,10 @@ export type AnalyticsEvents = {
   start_answer: { question: string; answer: string; via: "chip" | "text" | "quick" };
   start_result: { strategies: number; exact: number; who: string };
   start_next: { strategy: string; who: string };
+  // task_265: the Hero chat — never the question's text, only what kind of answer it got and how fast.
+  chat_ask: { intent: "answer" | "wizard" | "unknown" | "off_topic" | "fallback"; ms: number; via: "chip" | "text" };
+  // One of the picker's four questions shown in the chat (once per question per answer set).
+  chat_question: { question: string };
 };
 
 export type AnalyticsEvent = keyof AnalyticsEvents;
@@ -52,6 +56,8 @@ export const ANALYTICS_EVENT_PARAMS = {
   start_answer: ["question", "answer", "via"],
   start_result: ["strategies", "exact", "who"],
   start_next: ["strategy", "who"],
+  chat_ask: ["intent", "ms", "via"],
+  chat_question: ["question"],
 } as const satisfies { [E in AnalyticsEvent]: readonly (keyof AnalyticsEvents[E] & string)[] };
 
 // Emit a typed event to the dataLayer. Safe to call from any client component; no-op without a
