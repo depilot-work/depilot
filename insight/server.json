@@ -3,7 +3,7 @@
   "name": "is.envelop.unisafe/insight",
   "title": "unisafe LP insight",
   "description": "Uniswap v4 LP managers for agents: history, strategies, Watcher, owner txs, create for USDC.",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "websiteUrl": "https://unisafe.envelop.is/agents",
   "remotes": [
     {

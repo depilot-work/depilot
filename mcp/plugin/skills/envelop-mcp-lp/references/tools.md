@@ -9,12 +9,13 @@ chain (`reason: "manager_not_whitelisted"`).
 
 ## Status
 
-**`get_status`** — no params. Config path, `operator`, `walletSource`, `policy`, `intentTtlBlocks`,
-`frontend`, and `chains: [{ chainId, name, execute, managers: [{ manager, label, type, authorized }],
-balance: { wei, eth, symbol, gasPrice, estimatedOps } }]`.
+**`get_status`** — no params. `version`, config path, `operator`, `walletSource`, `walletDir`,
+`walletError?`, `policy`, `intentTtlBlocks`, `frontend`, and `chains: [{ chainId, name, execute,
+intentTtlBlocks, managers: [{ manager, label, type, authorized }], balance?: { wei, eth, symbol, gasPrice,
+estimatedOps } }]` — `chains[].intentTtlBlocks` is that chain's live intent lifetime.
 Two traps: when the server is unconfigured it returns `{ configured: false, next: [...] }` and **only
-three tools exist at all** (see [setup.md](setup.md)); when there is no wallet, `chains` degrades to a
-bare array of chain-id numbers, so don't index into it blindly.
+three tools exist at all** (see [setup.md](setup.md)); when there is no wallet, each chain has no
+`balance` and an empty `managers` (authorization cannot be read without an address).
 
 **`list_chains`** — no params → `[{ chainId, execute, rpcHost, rpcError?, managers }]`. Only the RPC
 **host** is ever returned; the URL holds the human's provider key and stays server-side.
@@ -23,10 +24,10 @@ bare array of chain-id numbers, so don't index into it blindly.
 
 | Tool | Params | Returns |
 |---|---|---|
-| `get_manager_config` | `chainId`, `manager` | `owner`, `protocolFeeBps`, `treasury`, `oracleType` (3000 = Stable, 3001 = Volatile, 3002 = Open Volatile), `priceOracle`, `name`, `managed: [{ currency, decimals, symbol, idle }]`, `pools` |
+| `get_manager_config` | `chainId`, `manager` | `owner`, `protocolFeeBps`, `treasury`, `oracleType` (3000 = Stable, 3001 = Volatile; 3002 = Open Volatile exists in the contracts but is not deployed or supported here), `priceOracle`, `name`, `managed: [{ currency, decimals, symbol, idle }]`, `pools` |
 | `list_positions` | `chainId`, `manager` | Compact salt-keyed list with amounts, **uncollected** fees, ticks and `sqrtPriceX96` — the salts are the inputs to recenter / move / claim / reinvest |
-| `get_pool_price` | `chainId`, `currency0`, `currency1`, `fee`, `tickSpacing`, `hooks?` | `{ poolId, hasSource, sqrtPriceX96, tick, lpFee }`. `hasSource: false` means the chain has no `StateView` — allocate cannot size `minLiquidity` there |
-| `oracle_status` | `chainId`, `manager` | `{ oracle, wired, maxDeviationBps }` — call this **before** any pre-swap |
+| `get_pool_price` | `chainId`, `currency0`, `currency1`, `fee` (pips: 500 = 0.05%), `tickSpacing`, `hooks?` | `{ poolId, hasSource, sqrtPriceX96, tick, lpFee, liquidity }`. `hasSource: false` means the chain has no `StateView` — allocate cannot size `minLiquidity` there |
+| `oracle_status` | `chainId`, `manager` | `{ oracle, wired, maxDeviationBps, maxSpotDeviationBps, maxMidOffsetBps, feeds: [{ currency, aggregator, heartbeat }], sequencerUptimeFeed, sequencerGracePeriod, source }` — the guard on **every** operator swap and add: swap price, pool spot, range midpoint, and a feed per currency (a currency missing from `feeds` is a future `operator_no_oracle_feed`). Call it before any operator propose |
 
 ### What is deliberately NOT here any more
 
@@ -35,9 +36,10 @@ History, realised fees, operator lists and pool ranking live on the hosted serve
 which you connect alongside this one — see [setup.md](setup.md). It holds no key and cannot sign, so it
 can be shared, cached and scaled; this server holds the key and does nothing else.
 
-That split is the point rather than tidiness. After it, this process makes **no outbound HTTP call
-except RPC** — so "a remote service cannot hand you calldata to sign" stopped being a promise in the
-documentation and became a property of the architecture. The remote service can suggest; every number
+That split is the point rather than tidiness. After it, this process's operator tools make **no outbound
+HTTP call except RPC**; only the autopilot tools (`get_brief`, `list_candidates`, `execute_candidate`) also
+read prices and history from the hosted server — numbers that steer which step is proposed, never calldata.
+So "a remote service cannot hand you calldata to sign" is a property of the architecture, not a promise. The remote service can suggest; every number
 it suggests is re-derived here against chain state, put through the policy, simulated, and only then
 signed.
 
@@ -216,7 +218,8 @@ somewhere else.
 rate limit, then broadcasts. A revert in the send's own gas estimate (the state moved after the
 re-simulation) comes back as `send_reverted`: nothing was sent and the id is dropped, so re-propose.
 
-Returns `{ chainId, op, manager, txHash, status, blockNumber, gasUsed, events }`. `status: "reverted"`
+Returns `{ chainId, op, manager, txHash, status, blockNumber, gasUsed, gasLimit, nonce, from, events }`
+(`status: "submitted"` when the receipt did not arrive in time — the transaction is out; check it). `status: "reverted"`
 means it landed and failed; `status: "pending"` means the receipt didn't arrive within 120 s — report the
 `txHash` and check the explorer rather than re-broadcasting.
 

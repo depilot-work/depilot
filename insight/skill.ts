@@ -61,7 +61,7 @@ export function instructions(serverVersion: string): string {
     `(watch_terms, watch_strategy, watch_status; watch_prepare → owner signs EIP-712 → watch_subscribe / ` +
     `watch_cancel / watch_bind) follows a manager against a strategy; a paid Watch takes x402 in ` +
     `_meta["x402/payment"] or, for clients without it, plain HTTP 402 at the payUrl the error returns.\n\n` +
-    `A manager without gas of your own, on Base, Arbitrum or Unichain: quote_create_manager (free; the price — gas + 50 %, ` +
+    `A manager without gas of your own, on Base, Arbitrum or Unichain: quote_create_manager (free; the price — the gas cost with headroom, plus 50 %, ` +
     `at least $0.10 in USDC — the owner it goes to, expiry ≈2 min) → create_manager(quoteId), paid by x402 the same two ways; ` +
     `then get_operation(quoteId). Envelop's relayer, a separate service with its own key, sends that one transaction; this ` +
     `server passes it the quote and the payment. relayer_status shows its address, balance and capacity per chain.\n\n` +

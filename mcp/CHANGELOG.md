@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.9.0 — descriptions that match the code — skill 4.10.0
+
+Release of the copy audit (task_260): the npm package carried skill 4.7.0 while the site served 4.9.0;
+this release ships the current skill with the server, so both routes agree again.
+
+- Tool descriptions: `propose_move` says a v2.2 manager bridges to a pool that shares no currency (it was
+  described as refused); `oracle_status` covers every operator swap **and** add and its full answer;
+  `propose_recenter` says an operator's range is centred on the oracle reference; leg fields describe their
+  units (`fee` in pips, amounts in raw base units, the 5 bps Stable floor); `list_chains` no longer promises
+  a `name`; `setup_write_config` says the human reconnects; `execute_*` says it spends gas.
+- `get_wallet` honours `chainId` (it was accepted and ignored).
+- A disabled-execution hint names the real config, not `mcp.config.json`. `requireSimulate` is documented
+  as ignored (simulation is mandatory).
+- Skill 4.10.0: owner steps can be signed from the hosted server's `prepare_*` (not "browser only");
+  managers take up to 32 pools (not 8); the oracle gates every operator add, not only pre-swaps, and a
+  missing feed is Envelop's to add; the v2.2 move bridge, the v2.2 NFT card, the v2.1 fee accounting,
+  24h APR; Think Tank and the Watcher in product.md; `get_status` / `oracle_status` / execute shapes;
+  `maxAmountPerTx` keys must be lower case; `lastPass` is in `get_budget`.
+
 ## Unreleased — skill 4.9.0
 
 - The skill documents creating a manager through Envelop's relayer on the hosted `envelop-lp-insight` 0.8.0

@@ -115,7 +115,7 @@ export const createManagerShape = {
   chainId: zChain,
   owner: zAddr.describe("Who receives the manager NFT. Explicit on purpose: a smart account on one chain may not exist on another"),
   from: zAddr.describe("Who sends (and pays gas for) the transaction; any address — the factory is permissionless and the NFT still goes to `owner`"),
-  strategy: z.string().min(1).max(220).optional().describe("A Think Tank strategy id (think-tank/<slug>) — its manager template supplies product, chain and pools"),
+  strategy: z.string().min(1).max(220).optional().describe("A Think Tank strategy id (think-tank/<slug>) — its manager template supplies product and pools; chainId must be the strategy's chain"),
   product: z.enum(["stable", "volatile"]).optional().describe("Without `strategy`: which manager"),
   pools: z.array(zPool).min(1).max(MAX_POOLS).optional().describe(`Without \`strategy\`: the manager's pool set, 1–${MAX_POOLS}, fixed forever at creation`),
   name: z.string().max(64).optional().describe(`Display name, up to ${MAX_NAME_BYTES} UTF-8 bytes`),

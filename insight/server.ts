@@ -73,7 +73,7 @@ const zOwner = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Wallet address 
 const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
 
 // Keep equal to insight/package.json and server.json (the registry job checks those two, not this).
-const VERSION = "0.8.0";
+const VERSION = "0.8.1";
 
 function buildMcpServer() {
   const server = new McpServer({ name: "envelop-lp-insight", version: VERSION }, { instructions: instructions(VERSION) });
@@ -152,7 +152,8 @@ function buildMcpServer() {
         "not list (`aprSource`). " +
         "Only the manager's own pools are candidates: a move can target a pool only if the owner fixed " +
         "it into the set when the manager was created. Pools that could not be scored are listed " +
-        "separately with the reason — a pool missing from the ranking is not a bad pool.",
+        "separately with the reason — a pool missing from the ranking is not a bad pool. `gatewayStale` / " +
+        "`gatewayDataAt` say when the gateway's figures are older than they should be.",
       inputSchema: { chainId: zChainId, manager: zManager },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },

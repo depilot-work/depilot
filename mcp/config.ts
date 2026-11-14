@@ -34,6 +34,7 @@ const PolicySchema = z.object({
   // cased token address). Enforced on allocate legs (amount0/1Desired + swapAmountIn). No USD feed
   // needed — caps are in the token's own base units. Absent ⇒ only rate + whitelist apply.
   maxAmountPerTx: z.record(z.string(), z.string()).default({}),
+  /** Ignored: every intent is simulated, always. Kept so old configs still parse. */
   requireSimulate: z.boolean().default(true),
 });
 

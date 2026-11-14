@@ -31,7 +31,7 @@ and the ones below it work without it:
 - **Engine state** — one directory per user (`~/.local/state/envelop-mcp-lp`, `%LOCALAPPDATA%`,
   `~/Library/Application Support`): `state.json` (budget, cooldowns, breaker), `journal.jsonl` (every
   send and every change of a decision — a condition that holds is written when it appears, once a
-  day while it lasts and as `cleared` when it is gone; when the last pass ran is `get_brief`'s
+  day while it lasts and as `cleared` when it is gone; when the last pass ran is `get_budget`'s
   `lastPass`), tick samples, `send.lock`. The server and the executor share it: one budget, one
   nonce sequence, never two sends at once.
 - **A send without a receipt** in 120 s is `unconfirmed` (⏳), not sent: the breaker is not reset and
