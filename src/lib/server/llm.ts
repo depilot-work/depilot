@@ -88,6 +88,14 @@ export type JsonAsk = {
   schema: z.ZodType;
   /** A name for the schema (OpenAI's json_schema.name): letters, digits, _ and -. */
   name: string;
+  /**
+   * Called with the answer's JSON text so far, as it arrives (task_256: the Hero chat streams its words).
+   * Untrusted and incomplete: the caller may show only what it re-checks itself. The promise still resolves
+   * to the whole object (or null), which is what counts. Ignored by the anthropic path (it answers at once).
+   */
+  onContent?: (soFar: string) => void;
+  /** Aborts the call (the visitor left); the timeout still applies. */
+  signal?: AbortSignal;
 };
 
 export type JsonObject = Record<string, unknown>;
@@ -140,7 +148,7 @@ function openAiCompatibleLlm(config: LlmConfig, doFetch: typeof fetch): Llm {
   const url = `${config.baseUrl}/chat/completions`;
   return {
     config,
-    async json({ system, history = [], user, schema, name, timeoutMs, maxOutputTokens }: JsonAsk) {
+    async json({ system, history = [], user, schema, name, timeoutMs, maxOutputTokens, onContent, signal }: JsonAsk) {
       try {
         const res = await doFetch(url, {
           method: "POST",
@@ -155,12 +163,12 @@ function openAiCompatibleLlm(config: LlmConfig, doFetch: typeof fetch): Llm {
             response_format: { type: "json_schema", json_schema: { name, strict: true, schema: strictJsonSchema(schema) } },
             max_completion_tokens: maxOutputTokens ?? config.maxOutputTokens,
             reasoning_effort: config.effort,
+            ...(onContent ? { stream: true } : {}),
           }),
-          signal: AbortSignal.timeout(Math.min(timeoutMs ?? config.timeoutMs, MAX_TIMEOUT_MS)),
+          signal: AbortSignal.any([AbortSignal.timeout(Math.min(timeoutMs ?? config.timeoutMs, MAX_TIMEOUT_MS)), ...(signal ? [signal] : [])]),
         });
         if (!res.ok) return null;
-        const body = (await res.json()) as { choices?: { finish_reason?: string; message?: { content?: unknown; refusal?: unknown } }[] };
-        const c = body.choices?.[0];
+        const c = onContent ? await readStream(res, onContent) : ((await res.json()) as Completion).choices?.[0];
         // Only `content`: a reasoning model's thinking (`reasoning_content`) is not the answer.
         if (!c || c.finish_reason !== "stop" || c.message?.refusal || typeof c.message?.content !== "string") return null;
         const out: unknown = JSON.parse(c.message.content);
@@ -170,6 +178,45 @@ function openAiCompatibleLlm(config: LlmConfig, doFetch: typeof fetch): Llm {
       }
     },
   };
+}
+
+type Choice = { finish_reason?: string | null; message?: { content?: unknown; refusal?: unknown } };
+type Completion = { choices?: Choice[] };
+type Chunk = { choices?: { finish_reason?: string | null; delta?: { content?: unknown; refusal?: unknown } }[] };
+
+/**
+ * An OpenAI-style server-sent event stream → the one choice it adds up to, the same shape as a plain reply.
+ * `data: {chunk}` lines, `data: [DONE]` at the end; the thinking (`delta.reasoning_content`) is skipped.
+ */
+async function readStream(res: Response, onContent: (soFar: string) => void): Promise<Choice | undefined> {
+  if (!res.body) return undefined;
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  let content = "";
+  let refusal = "";
+  let finish: string | null | undefined;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).trim();
+      if (data === "[DONE]") continue;
+      const ch = (JSON.parse(data) as Chunk).choices?.[0];
+      if (!ch) continue;
+      if (typeof ch.delta?.refusal === "string") refusal += ch.delta.refusal;
+      if (typeof ch.delta?.content === "string" && ch.delta.content) {
+        content += ch.delta.content;
+        onContent(content);
+      }
+      if (ch.finish_reason) finish = ch.finish_reason;
+    }
+  }
+  return { finish_reason: finish, message: { content, refusal: refusal || undefined } };
 }
 
 // ---------------------------------------------------------------- the process's one LLM

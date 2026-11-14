@@ -138,4 +138,31 @@ describe("history and per-call overrides (task_255)", () => {
     expect(body.messages.map((m: { role: string }) => m.role)).toEqual(["system", "user", "assistant", "user"]);
     expect(body.max_completion_tokens).toBe(1234);
   });
+
+});
+
+describe("streaming (task_256)", () => {
+  const config = readLlmConfig({ LLM_PROVIDER: "kimi", LLM_API_KEY: "k" }).config!;
+
+  it("streams: passes the content so far, skips the thinking, and adds up to the same object", async () => {
+    const sse = [
+      'data: {"choices":[{"delta":{"reasoning_content":"hmm"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"{\\"risk\\":"}}]}\n\ndata: {"choices":[{"delta":{"con',
+      'tent":"\\"conservative\\"}"}}]}\n\n',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+    ];
+    const body = new ReadableStream({ start(c) { for (const x of sse) c.enqueue(new TextEncoder().encode(x)); c.close(); } });
+    const f = vi.fn(async (..._a: unknown[]) => new Response(body));
+    const seen: string[] = [];
+    const out = await createLlm(config, { fetch: f as unknown as typeof fetch }).json({ ...ask, onContent: (s) => seen.push(s) });
+    expect(out).toEqual({ risk: "conservative" });
+    expect(seen).toEqual(['{"risk":', '{"risk":"conservative"}']);
+    expect(JSON.parse((f.mock.calls[0][1] as RequestInit).body as string).stream).toBe(true);
+  });
+
+  it("a stream cut off before stop is null", async () => {
+    const body = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"{}"},"finish_reason":"length"}]}\n\n')); c.close(); } });
+    const f = vi.fn(async () => new Response(body));
+    expect(await createLlm(config, { fetch: f as unknown as typeof fetch }).json({ ...ask, onContent: () => {} })).toBeNull();
+  });
 });
