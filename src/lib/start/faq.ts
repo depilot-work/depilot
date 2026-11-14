@@ -8,7 +8,7 @@ export const FAQ = {
   },
   is_it_safe: {
     q: "Is it safe?",
-    a: "The vault is non-custodial: only you can withdraw, to any address, any time. The risks are market ones — prices move, and a position can end up holding more of the token that fell. The contracts' review reports are published in their repository; no review removes all risk.",
+    a: "The vault is non-custodial: only you can withdraw, to any address, any time. The risks are market ones — prices move, and a position can end up holding more of the token that fell. The contracts went through seven AI-assisted security reviews run with Anthropic's Claude models; the reports are published in the repository. No review removes all risk.",
   },
   what_is_il: {
     q: "What is impermanent loss?",

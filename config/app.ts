@@ -52,19 +52,19 @@ export const MCP_REGISTRY_URL =
 
 // One-paragraph product description (≤ ~160 chars sweet spot) — used for <meta description>, OG, JSON-LD.
 export const APP_DESCRIPTION =
-  "unisafe is an NFT-owned vault that keeps your stablecoins safe and earns auto-compounding fees on " +
+  "unisafe is an NFT-owned vault that keeps your stablecoins safe and earns fees you can compound on " +
   "Uniswap v4 — USDC, USDT and DAI in stable pools, or any v4 pair with a Volatile manager. " +
   "Ethereum, Unichain, Arbitrum, Base. Withdraw anytime.";
 
 // Short SEO summary for cards/social previews.
 export const APP_SUMMARY =
-  "Keep stablecoins safe and earn auto-compounding fees on Uniswap v4 — or run any v4 pair with a Volatile manager.";
+  "Keep stablecoins safe and earn fees you compound in one transaction on Uniswap v4 — or run any v4 pair with a Volatile manager.";
 
 export const APP_KEYWORDS = [
   "stablecoin liquidity",
   "Uniswap v4",
   "stable LP manager",
-  "auto-compounding stablecoin yield",
+  "compounding stablecoin yield",
   "NFT vault",
   "USDC",
   "USDT",
