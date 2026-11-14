@@ -153,6 +153,12 @@ docker logs unisafe_prod 2>&1 | grep '\[llm\]'             # «[llm] kimi kimi-k
 | `kimi` | `kimi-k3.1-pro`, `https://api.moonshot.ai/v1`, 10 с | только `LLM_API_KEY` |
 | `openai-compatible` | `LLM_MODEL` и `LLM_BASE_URL` обязательны (DeepSeek, OpenAI, OpenRouter…), 10 с | только `LLM_API_KEY` |
 
+**Цепочка (task_258).** CI пишет в `.env` `LLM_PRIMARY=anthropic`: первым отвечает Claude Haiku с
+`ANTHROPIC_API_KEY` из CI (в чате не дольше 8 с), а провайдер из `llm.env` (Kimi) — только когда Claude не
+ответил (ошибка, таймаут, 429). Нет `ANTHROPIC_API_KEY` — цепочка из одного Kimi. Стартовая строка лога:
+`[llm] anthropic claude-haiku-5-5 timeout=1500ms → kimi kimi-k3.1-pro timeout=10000ms`; дальше строка на вызов.
+Отключить Claude: убрать `LLM_PRIMARY` из `.gitlab-ci.yml`.
+
 Ключ Anthropic другому вендору не уходит никогда. При неверном конфиге в логе появляется одна строка
 `[llm] off: <причина>` (без значений), и мастер работает на кнопках. Расход ограничивают лимит в консоли
 вендора и `START_INTERPRET_DAILY_CAP` (по умолчанию 3000 вызовов в сутки на весь сайт). Откат: `rm llm.env`

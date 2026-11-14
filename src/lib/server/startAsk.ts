@@ -198,7 +198,8 @@ export async function ask(
     schema: AskSchema,
     name: "site_answer",
     // A text answer needs more time and room than the wizard's enum pick: Kimi thinks out of the same budget.
-    // The ceiling (15 s), not 12: a streamed answer is read while it arrives (task_256).
+    // The ceiling (15 s), not 12: a streamed answer is read while it arrives (task_256). In a chain the first
+    // model gets at most FIRST_LINK_TIMEOUT_MS of it, the last the whole (task_258).
     timeoutMs: MAX_TIMEOUT_MS,
     maxOutputTokens: Math.max(llm.config.maxOutputTokens, 1200),
     onContent: stream.onText && streamer(stream.onText),
@@ -207,18 +208,27 @@ export async function ask(
   return r ? toReply(r) : { fallback: true };
 }
 
-/** The JSON so far → onText with each longer checked prefix; silent for good after the first failure. */
+/**
+ * The JSON so far → onText with each longer checked prefix; silent after the first failure. A shorter JSON than
+ * the last one means the next model of the chain started over (task_258): the count starts over with it.
+ */
 function streamer(onText: (text: string) => void): (soFar: string) => void {
   let shown = "";
   let stopped = false;
+  let seen = 0;
   return (soFar) => {
+    if (soFar.length < seen) {
+      shown = "";
+      stopped = false;
+    }
+    seen = soFar.length;
     if (stopped) return;
     const p = streamablePrefix(partialAnswer(soFar));
     if (p === null) {
       stopped = true;
       return;
     }
-    if (p.length > shown.length) onText((shown = p));
+    if (p.length > shown.length || (p && !p.startsWith(shown))) onText((shown = p));
   };
 }
 

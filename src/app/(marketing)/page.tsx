@@ -43,6 +43,11 @@ const HOSTED_INSTALL = `claude mcp add --transport http envelop-lp-insight ${MCP
 export default function HomePage() {
   return (
     <div className="space-y-16">
+      {/* Think Tank strategies (task_223): renders nothing without a fresh feed, so the page then starts at the
+          Hero. Back above the Hero on the owner's call (task_258, 14.11); it carries no heading elements, so the
+          H1 is still the page's first heading. */}
+      <FeaturedStrategies />
+
       {/* Hero (task_255): the H1, one line, the chat, one action. Decision by stack-advisor 2026-11-14 — the
           chat is the centre of the Hero, not a block above it: the H1 stays the first text on the page (it is
           what the site ranks on and what an LLM quotes), and a visitor who does not want to type still gets
@@ -77,9 +82,6 @@ export default function HomePage() {
           </div>
         </div>
       </section>
-
-      {/* Think Tank strategies (task_223): renders nothing without a fresh feed. Below the Hero since task_255. */}
-      <FeaturedStrategies />
 
       {/* What the old Hero said below its CTAs (task_053, task_243): the product in a paragraph, the two
           products, and the agent entry point printed as text. Moved here whole, not dropped — this is

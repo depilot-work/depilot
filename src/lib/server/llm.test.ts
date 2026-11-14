@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import * as z from "zod/v4";
-import { createLlm, MAX_TIMEOUT_MS, readLlmConfig, strictJsonSchema, type LlmConfig } from "./llm";
+import { chainLlm, createLlm, FIRST_LINK_TIMEOUT_MS, MAX_TIMEOUT_MS, readLlmChain, readLlmConfig, strictJsonSchema, type Llm, type LlmConfig } from "./llm";
 
 // task_252: the wizard's LLM is configuration — vendor, model, key — and every vendor fails the same way:
 // null, so the wizard falls back to its chips.
@@ -164,5 +164,67 @@ describe("streaming (task_256)", () => {
     const body = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"{}"},"finish_reason":"length"}]}\n\n')); c.close(); } });
     const f = vi.fn(async () => new Response(body));
     expect(await createLlm(config, { fetch: f as unknown as typeof fetch }).json({ ...ask, onContent: () => {} })).toBeNull();
+  });
+});
+
+// task_258: Claude first, Kimi when Claude does not answer.
+describe("the chain", () => {
+  it("LLM_PRIMARY=anthropic puts Claude (ANTHROPIC_API_KEY only) before the configured provider", () => {
+    const env = { LLM_PRIMARY: "anthropic", LLM_PROVIDER: "kimi", LLM_API_KEY: "kimi-key", ANTHROPIC_API_KEY: "claude-key" };
+    const { configs } = readLlmChain(env);
+    expect(configs.map((c) => [c.provider, c.model, c.apiKey])).toEqual([
+      ["anthropic", "claude-haiku-5-5", "claude-key"],
+      ["kimi", "kimi-k3.1-pro", "kimi-key"],
+    ]);
+    // Without the Anthropic key, or without the switch, the chain is Kimi alone; Kimi's key never goes to Anthropic.
+    expect(readLlmChain({ ...env, ANTHROPIC_API_KEY: "" }).configs.map((c) => c.provider)).toEqual(["kimi"]);
+    expect(readLlmChain({ ...env, LLM_PRIMARY: "" }).configs.map((c) => c.provider)).toEqual(["kimi"]);
+    expect(readLlmChain({ LLM_PRIMARY: "anthropic", ANTHROPIC_API_KEY: "a" }).configs).toHaveLength(1);
+  });
+
+  const link = (provider: string, timeoutMs: number, maxOutputTokens: number, out: Record<string, unknown> | null) => {
+    const json = vi.fn(async (..._a: unknown[]) => out);
+    return { llm: { config: { provider, timeoutMs, maxOutputTokens } as LlmConfig, json } as Llm, json };
+  };
+
+  it("asks the next model when the first does not answer, each with its own budget", async () => {
+    const a = link("anthropic", 1500, 200, null);
+    const b = link("kimi", 10_000, 3000, { risk: "none" });
+    expect(await chainLlm([a.llm, b.llm]).json({ ...ask, timeoutMs: MAX_TIMEOUT_MS, maxOutputTokens: 1200 })).toEqual({ risk: "none" });
+    expect(a.json.mock.calls[0][0]).toMatchObject({ timeoutMs: FIRST_LINK_TIMEOUT_MS, maxOutputTokens: 1200 });
+    expect(b.json.mock.calls[0][0]).toMatchObject({ timeoutMs: MAX_TIMEOUT_MS, maxOutputTokens: 3000 });
+  });
+
+  it("stops at the first answer, and asks nobody once the visitor left", async () => {
+    const a = link("anthropic", 1500, 200, { risk: "aggressive" });
+    const b = link("kimi", 10_000, 3000, { risk: "none" });
+    expect(await chainLlm([a.llm, b.llm]).json(ask)).toEqual({ risk: "aggressive" });
+    expect(a.json.mock.calls[0][0]).toMatchObject({ timeoutMs: 1500 });
+    expect(b.json).not.toHaveBeenCalled();
+    const ctl = new AbortController();
+    ctl.abort();
+    const c = link("anthropic", 1500, 200, null);
+    expect(await chainLlm([c.llm, b.llm]).json({ ...ask, signal: ctl.signal })).toBeNull();
+    expect(c.json).not.toHaveBeenCalled();
+  });
+
+  it("streams Claude's JSON as it is written", async () => {
+    const config = readLlmConfig({ ANTHROPIC_API_KEY: "a" }).config!;
+    const handlers: Record<string, (d: string, s: string) => void> = {};
+    const stream = vi.fn(() => {
+      const s = {
+        on: (ev: string, fn: (d: string, s: string) => void) => ((handlers[ev] = fn), s),
+        finalMessage: async () => {
+          handlers.text?.('{"risk"', '{"risk"');
+          handlers.text?.(':"none"}', '{"risk":"none"}');
+          return { stop_reason: "end_turn", parsed_output: { risk: "none" } };
+        },
+      };
+      return s;
+    });
+    const seen: string[] = [];
+    const out = await createLlm(config, { anthropic: { messages: { stream } } as never }).json({ ...ask, onContent: (x) => seen.push(x) });
+    expect(out).toEqual({ risk: "none" });
+    expect(seen).toEqual(['{"risk"', '{"risk":"none"}']);
   });
 });
