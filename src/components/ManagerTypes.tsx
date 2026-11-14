@@ -19,8 +19,8 @@ const CARDS: {
     pairs: "USDC/USDT · USDC/DAI · PYUSD/USDC",
     points: [
       "One price range per pool, set when you create the Manager and frozen after that — nothing to tune later.",
-      "One position per pool. Reinvest puts the earned fees straight back into it, so the position compounds on its own.",
-      "Lower-touch by design: if the price leaves that range, the pool simply waits — it can’t be allocated to until the price comes back.",
+      "One position per pool. Reinvest puts the earned fees back into it in one transaction — run by you, or by an agent you authorise.",
+      "Lower-touch by design: if the price leaves that range, the pool simply waits — the app takes no new two-sided deposits into it until the price comes back.",
     ],
     cta: { label: "Create a Stable manager →", href: "/app?create=stable" },
   },
@@ -29,7 +29,7 @@ const CARDS: {
     pairs: "ETH/USDC · WBTC/USDC · any hookless v4 pool",
     points: [
       "Pick the price range every time you allocate, not once at creation — and hold several ranges in the same pool at the same time.",
-      "Recenter rebuilds a position at a new range in a single transaction: remove, optional balancing swap, re-add.",
+      "Recenter rebuilds a position at a new range in a single transaction: remove, optional balancing swap, re-add. Move shifts it into another of the Manager's pools the same way.",
       "No reinvest here — you compound by claiming the fees and allocating them wherever you want them next.",
     ],
     // Said out loud on the card, not buried in the FAQ: a volatile pair is the one place where doing

@@ -28,7 +28,7 @@ const site: Section[] = [
     id: "site_watcher",
     title: "The Envelop Watcher",
     url: "/strategies",
-    text: `${FAQ.costs.a} The Watcher follows a vault's strategy and messages you in Telegram when it calls for a step; you sign every step yourself.`,
+    text: `${FAQ.costs.a} The Watcher follows a vault's strategy and messages you in Telegram when it calls for a step; you sign each step yourself, or your own agent does and the Watcher checks it.`,
   },
   {
     id: "site_agents",

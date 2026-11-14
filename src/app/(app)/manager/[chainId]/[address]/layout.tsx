@@ -35,7 +35,7 @@ export function managerMetadata(m: { name?: string | null; chainName?: string | 
   const name = m.name || "Manager";
   const title = `${name} · ${shortAddr(m.address)}`;
   const where = m.chainName ? ` on ${m.chainName}` : "";
-  const description = `${name} — an NFT-owned Uniswap v4 LP manager${where}, earning auto-compounding fees via unisafe.`;
+  const description = `${name} — an NFT-owned Uniswap v4 LP manager${where}, earning Uniswap v4 trading fees via unisafe.`;
   return {
     title,
     description,

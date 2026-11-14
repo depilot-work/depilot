@@ -88,8 +88,8 @@ export default function HomePage() {
           crawlable copy the site ranks on. */}
       <section className="space-y-5">
         <p className="max-w-[760px] text-[15px] leading-relaxed text-tx2 sm:text-[16px]">
-          unisafe is an NFT-owned vault for your liquidity. Deposit USDC, USDT or DAI and earn auto-compounding fees in
-          Uniswap v4 stable pools — or run any other v4 pair, ETH/USDC included, on ranges you choose. One transaction to
+          unisafe gives you a Manager — your own smart-contract wallet, itself an NFT — for your liquidity. Deposit USDC,
+          USDT or DAI and earn trading fees in Uniswap v4 stable pools, reinvested in one transaction — or run any other v4 pair, ETH/USDC included, on ranges you choose. One transaction to
           deploy, across Ethereum, Unichain, Arbitrum and Base. Withdraw to any address, anytime.
         </p>
         <div className="grid gap-2.5 sm:grid-cols-2">
@@ -110,8 +110,8 @@ export default function HomePage() {
         <p className="max-w-[760px] text-[13.5px] leading-relaxed text-tx2">
           <strong className="text-tx">Already using an AI agent?</strong> Give it{" "}
           <code className="num rounded-[7px] border border-line2 bg-s1 px-1.5 py-0.5 text-[12.5px] text-tx">{MCP_HTTP_URL}</code>{" "}
-          — no install, no keys — and it can read your positions, the fees they have actually earned, and which of your
-          pools pays best.{" "}
+          — no install, no keys — and it can read your positions, the fees they have actually earned and which of your
+          pools pays best, pick a Think Tank strategy with you, and prepare the transactions your wallet signs.{" "}
           <Link href="/agents" className="text-accent underline underline-offset-2">
             Agent setup →
           </Link>
@@ -139,15 +139,16 @@ export default function HomePage() {
             <div className="text-[14px] font-semibold">Give it a URL — it reads, it cannot sign</div>
             <div className="mt-1.5 text-[12.5px] leading-relaxed text-tx2">
               Hosted, over HTTP: position history and the fees they earned, who may operate a manager, which
-              of its pools pays best today, and whether a move is worth it. No install, no keys, no wallet —
-              and it holds no key, so nothing it says can move money.
+              of its pools pays best today and whether a move is worth it, the Think Tank strategies and the
+              Watcher. It prepares unsigned transactions for your wallet and can have a Manager created for you
+              for about $0.10 in USDC. It holds no key: nothing moves without your wallet&apos;s signature.
             </div>
           </div>
           <div className="rounded-[13px] border border-line bg-s1 px-4 py-4">
             <div className="text-[14px] font-semibold">Give it the manual — the skill</div>
             <div className="mt-1.5 text-[12.5px] leading-relaxed text-tx2">
               One folder and your agent knows the product: what a Manager NFT is, how Stable differs from
-              Volatile, what the fees are, and which steps only you can do in the browser — with the link to
+              Volatile, what the fees are, and which steps need your signature as the owner — with the link to
               each. Nothing is connected and nothing can move.
             </div>
           </div>
@@ -155,8 +156,8 @@ export default function HomePage() {
             <div className="text-[14px] font-semibold">Give it an operator key — the local server</div>
             <div className="mt-1.5 text-[12.5px] leading-relaxed text-tx2">
               Runs on your machine and signs: allocate, recenter, move liquidity between your pools, claim and
-              reinvest. It can never withdraw, change the price oracle or add another operator, its swaps are
-              oracle-guarded and fail closed, and one transaction revokes it.
+              reinvest. It can never withdraw, change the price oracle or add another operator; its swaps and
+              liquidity adds are checked against the oracle and fail closed, and one transaction revokes it.
             </div>
           </div>
         </div>
@@ -233,7 +234,8 @@ export default function HomePage() {
           ))}
         </div>
         <p className="mt-4 text-[13.5px] leading-relaxed text-tx2">
-          Stable managers work with the major USD stablecoins — {STABLES.join(", ")} — in stable/stable pools.
+          Stable managers work with the major USD stablecoins — {STABLES.join(", ")}, which ones depending on the
+          network — in stable/stable pools.
           Volatile managers run on the same networks and take any other Uniswap v4 pair, ETH/USDC and WBTC/USDC
           included. Either way, liquidity only ever goes into hookless Uniswap v4 pools: pools with hooks are
           rejected, on both products.
@@ -246,8 +248,8 @@ export default function HomePage() {
         <h2 className="mb-5 font-display text-[20px] font-semibold">Non-custodial, with fees only on what you earn</h2>
         <div className="grid gap-3 sm:grid-cols-3">
           {[
-            { t: "No deposit or withdrawal fee", d: "You keep 100% of your principal. unisafe never charges to move tokens in or out." },
-            { t: "10% protocol fee on earned fees", d: "A 10% fee applies only to the trading fees you earn — the remaining 90% stays in your Manager." },
+            { t: "No deposit or withdrawal fee", d: "unisafe never charges to move tokens in or out; a swap you make on the way out pays only the Uniswap pool's own fee." },
+            { t: "10% protocol fee on earned fees", d: "A 10% fee applies only to the trading fees you earn, when they are realised — the remaining 90% stays in your Manager." },
             { t: "You hold the keys", d: "Each Manager is your own contract-wallet — a singleton ERC-721 NFT. Only the NFT holder can move funds; operators can manage but never withdraw." },
           ].map((f) => (
             <div key={f.t} className="rounded-[13px] border border-line bg-s1 px-4 py-4">
