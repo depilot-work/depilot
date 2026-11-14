@@ -136,7 +136,7 @@ cat > /home/devops/hostenv/llm.env <<'EOF'
 LLM_PROVIDER=kimi
 LLM_API_KEY=<ключ из platform.kimi.ai → API Keys>
 # необязательно (значения по умолчанию для kimi):
-# LLM_MODEL=kimi-k3.1-pro-highspeed
+# LLM_MODEL=kimi-k3.1-pro
 # LLM_BASE_URL=https://api.moonshot.ai/v1
 # LLM_TIMEOUT_MS=10000          # не больше 15000
 # LLM_MAX_OUTPUT_TOKENS=3000    # K3 думает всегда, мысли расходуют этот бюджет
@@ -144,13 +144,13 @@ LLM_API_KEY=<ключ из platform.kimi.ai → API Keys>
 EOF
 chmod 0640 /home/devops/hostenv/llm.env      # devops:devops — gitlab-runner в группе devops
 cd /home/devops/unisafe && docker compose up -d --no-build   # или следующий деплой
-docker logs unisafe_prod 2>&1 | grep '\[llm\]'             # «[llm] kimi kimi-k3.1-pro-highspeed timeout=10000ms»
+docker logs unisafe_prod 2>&1 | grep '\[llm\]'             # «[llm] kimi kimi-k3.1-pro timeout=10000ms», затем строка на вызов: модель, ok/timeout/http_429, мс
 ```
 
 | `LLM_PROVIDER` | По умолчанию | Ключ |
 |---|---|---|
 | `anthropic` (по умолчанию) | `claude-haiku-5-5`, 1.5 с | `LLM_API_KEY`, иначе `ANTHROPIC_API_KEY` из CI |
-| `kimi` | `kimi-k3.1-pro-highspeed`, `https://api.moonshot.ai/v1`, 10 с | только `LLM_API_KEY` |
+| `kimi` | `kimi-k3.1-pro`, `https://api.moonshot.ai/v1`, 10 с | только `LLM_API_KEY` |
 | `openai-compatible` | `LLM_MODEL` и `LLM_BASE_URL` обязательны (DeepSeek, OpenAI, OpenRouter…), 10 с | только `LLM_API_KEY` |
 
 Ключ Anthropic другому вендору не уходит никогда. При неверном конфиге в логе появляется одна строка
