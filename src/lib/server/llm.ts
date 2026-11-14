@@ -11,7 +11,7 @@ import * as z from "zod/v4";
 //
 // Configuration, all from the environment (the host's llm.env, see DEPLOY.md):
 //   LLM_PROVIDER     anthropic | kimi | openai-compatible           (default: anthropic)
-//   LLM_MODEL        default per provider (claude-haiku-5-5, kimi-k3.1-pro-highspeed)
+//   LLM_MODEL        default per provider (claude-haiku-5-5, kimi-k3.1-pro)
 //   LLM_API_KEY      the vendor's key; for anthropic, ANTHROPIC_API_KEY still works (task_243)
 //   LLM_BASE_URL     default per provider; required for openai-compatible
 //   LLM_TIMEOUT_MS   default 1500 (anthropic) / 10000 (kimi, openai-compatible); at most MAX_TIMEOUT_MS
@@ -28,7 +28,9 @@ const PRESETS: Record<Provider, Preset> = {
   anthropic: { model: "claude-haiku-5-5", timeoutMs: 1500, maxOutputTokens: 200 },
   // K3.x always thinks (it cannot be turned off) and fixes its own sampling: send no temperature/top_p,
   // keep reasoning_effort low (its default is max), and leave room for the reasoning in the output budget.
-  kimi: { model: "kimi-k3.1-pro-highspeed", baseUrl: "https://api.moonshot.ai/v1", timeoutMs: 10_000, maxOutputTokens: 3000 },
+  // Not "-highspeed": on 14.11 it hung 25–60 s and then answered 429 engine_overloaded while kimi-k3.1-pro
+  // answered in 2–5 s on the same key (task_257).
+  kimi: { model: "kimi-k3.1-pro", baseUrl: "https://api.moonshot.ai/v1", timeoutMs: 10_000, maxOutputTokens: 3000 },
   "openai-compatible": { timeoutMs: 10_000, maxOutputTokens: 3000 },
 };
 
@@ -149,6 +151,10 @@ function openAiCompatibleLlm(config: LlmConfig, doFetch: typeof fetch): Llm {
   return {
     config,
     async json({ system, history = [], user, schema, name, timeoutMs, maxOutputTokens, onContent, signal }: JsonAsk) {
+      const t0 = Date.now();
+      // One line a call (task_257): model, outcome, time — never the question, the answer or the key. Without it a
+      // vendor that hangs looks like nothing at all in the logs.
+      const log = (outcome: string) => console.log(`[llm] ${config.model} ${name} ${outcome} ${Date.now() - t0}ms`);
       try {
         const res = await doFetch(url, {
           method: "POST",
@@ -167,13 +173,22 @@ function openAiCompatibleLlm(config: LlmConfig, doFetch: typeof fetch): Llm {
           }),
           signal: AbortSignal.any([AbortSignal.timeout(Math.min(timeoutMs ?? config.timeoutMs, MAX_TIMEOUT_MS)), ...(signal ? [signal] : [])]),
         });
-        if (!res.ok) return null;
+        if (!res.ok) {
+          log(`http_${res.status}`);
+          return null;
+        }
         const c = onContent ? await readStream(res, onContent) : ((await res.json()) as Completion).choices?.[0];
         // Only `content`: a reasoning model's thinking (`reasoning_content`) is not the answer.
-        if (!c || c.finish_reason !== "stop" || c.message?.refusal || typeof c.message?.content !== "string") return null;
+        if (!c || c.finish_reason !== "stop" || c.message?.refusal || typeof c.message?.content !== "string") {
+          log(`finish_${c?.finish_reason ?? "none"}`);
+          return null;
+        }
         const out: unknown = JSON.parse(c.message.content);
+        log(isObj(out) ? "ok" : "not_object");
         return isObj(out) ? out : null;
-      } catch {
+      } catch (e) {
+        const n = (e as { name?: string })?.name;
+        log(n === "TimeoutError" ? "timeout" : n === "AbortError" ? "aborted" : "error");
         return null;
       }
     },

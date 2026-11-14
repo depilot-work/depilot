@@ -21,7 +21,7 @@ describe("readLlmConfig", () => {
   it("presets Kimi: base URL, a fast K3 model, a timeout and a budget that fit its thinking", () => {
     expect(readLlmConfig({ LLM_PROVIDER: "Kimi", LLM_API_KEY: "k" }).config).toEqual({
       provider: "kimi",
-      model: "kimi-k3.1-pro-highspeed",
+      model: "kimi-k3.1-pro",
       apiKey: "k",
       baseUrl: "https://api.moonshot.ai/v1",
       timeoutMs: 10_000,
@@ -65,7 +65,7 @@ describe("OpenAI-compatible (Kimi)", () => {
     expect((init.headers as Record<string, string>).authorization).toBe("Bearer k");
     const body = JSON.parse(String(init.body));
     expect(body).toMatchObject({
-      model: "kimi-k3.1-pro-highspeed",
+      model: "kimi-k3.1-pro",
       reasoning_effort: "low",
       max_completion_tokens: 3000,
       response_format: { type: "json_schema", json_schema: { name: "wizard_answers", strict: true } },
