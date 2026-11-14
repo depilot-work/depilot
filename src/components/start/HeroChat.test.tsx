@@ -29,7 +29,7 @@ describe("HeroChat", () => {
     render(<HeroChat wizard />);
     fireEvent.click(screen.getByRole("button", { name: "What is a manager?" }));
     await screen.findByText("A Manager is a wallet that is an NFT.");
-    expect(JSON.parse((f.mock.calls[0][1] as RequestInit).body as string)).toEqual({ question: "What is a manager and what is it for?", history: [] });
+    expect(JSON.parse((f.mock.calls[0][1] as RequestInit).body as string)).toEqual({ question: "What is a manager and what is it for?", history: [], stream: true });
     expect(screen.getByRole("link", { name: "What is unisafe?" }).getAttribute("href")).toBe("/#faq");
   });
 
@@ -82,5 +82,26 @@ describe("HeroChat", () => {
     fireEvent.click(screen.getByRole("button", { name: "Is it safe?" }));
     await screen.findByText(/can.t answer right now/);
     expect(screen.getByRole("link", { name: "FAQ" }).getAttribute("href")).toBe("/#faq");
+  });
+
+  it("shows the streamed sentences, then replaces them with the final reply (task_256)", async () => {
+    let push!: (s: string) => void;
+    let end!: () => void;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        push = (x) => c.enqueue(new TextEncoder().encode(x));
+        end = () => c.close();
+      },
+    });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(body, { headers: { "content-type": "application/x-ndjson" } }));
+    render(<HeroChat wizard />);
+    fireEvent.click(screen.getByRole("button", { name: "Is it safe?" }));
+    push('{"t":"start"}\n{"t":"text","text":"Non-custodial."}\n');
+    expect((await screen.findByTestId("chat-live")).textContent).toBe("Non-custodial.");
+    push('{"t":"done","reply":{"intent":"unknown","answer":"","sources":[],"answers":{}}}\n');
+    end();
+    await screen.findByText("That is not in the unisafe docs.");
+    expect(screen.queryByTestId("chat-live")).toBeNull();
+    expect(screen.queryByText("Non-custodial.")).toBeNull();
   });
 });

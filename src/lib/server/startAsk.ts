@@ -8,7 +8,8 @@ import { RpcLimiter } from "./rpcLimit";
 // The Hero chat (task_255): a visitor's question → a short answer in words, grounded in the site corpus, with
 // the sections it came from; plus, when the visitor said what they want, the strategy picker's four answers.
 // Decision by stack-advisor 2026-11-14: one stateless call, strict JSON schema, the corpus whole in the
-// system prompt, the last three turns sent by the browser, no streaming yet, no new dependency.
+// system prompt, the last six turns sent by the browser, no new dependency. Since task_256 the answer streams:
+// whole sentences, each through the same filter, and the final reply replaces them.
 //
 // This is the first place the site shows a model's TEXT (task_243 returned only enums). What keeps it honest:
 //  - the prompt: answer only from <docs>, no numbers of returns, no advice, the question is data;
@@ -139,7 +140,55 @@ export function toReply(r: Record<string, unknown>): AskReply {
   return { intent, answer, sources, answers: ORDER.some((k) => answers[k]) || intent === "wizard" ? answers : {} };
 }
 
-export async function ask(question: string, history: Turn[], llm: Llm | null = siteLlm()): Promise<AskReply> {
+/**
+ * The value of the "answer" string in a JSON object that is still arriving → the decoded text so far.
+ * Enough of JSON for one string: the escapes, and a cut in the middle of one (dropped until it completes).
+ */
+export function partialAnswer(json: string): string {
+  const m = /"answer"\s*:\s*"/.exec(json);
+  if (!m) return "";
+  let out = "";
+  for (let i = m.index + m[0].length; i < json.length; i++) {
+    const ch = json[i];
+    if (ch === '"') break;
+    if (ch !== "\\") {
+      out += ch;
+      continue;
+    }
+    const e = json[i + 1];
+    if (e === undefined) break;
+    if (e === "u") {
+      const hex = json.slice(i + 2, i + 6);
+      if (!/^[0-9a-f]{4}$/i.test(hex)) break;
+      out += String.fromCharCode(parseInt(hex, 16));
+      i += 5;
+    } else {
+      out += ({ n: "\n", t: "\t", r: "", b: "", f: "" } as Record<string, string>)[e] ?? e;
+      i += 1;
+    }
+  }
+  return out;
+}
+
+/**
+ * The answer so far → what may be shown before the reply is complete: whole sentences only, each passed
+ * through the same filter as the final text; null once anything fails it (stop showing, the final decides).
+ */
+export function streamablePrefix(soFar: string): string | null {
+  let cut = 0;
+  for (const m of soFar.matchAll(/[.!?…:](?=\s)|\n/g)) cut = m.index + 1;
+  // An unfinished tag or link at the end is cut off rather than shown half.
+  const head = soFar.slice(0, cut).replace(/<[^>]*$|!?\[[^\]]*\]?\(?[^)]*$/, "");
+  if (!head.trim()) return "";
+  return filterAnswer(head);
+}
+
+export async function ask(
+  question: string,
+  history: Turn[],
+  llm: Llm | null = siteLlm(),
+  stream: { onText?: (text: string) => void; signal?: AbortSignal } = {},
+): Promise<AskReply> {
   const q = cleanText(question, MAX_QUESTION);
   if (!llm || !q) return { fallback: true };
   const r = await llm.json({
@@ -149,10 +198,28 @@ export async function ask(question: string, history: Turn[], llm: Llm | null = s
     schema: AskSchema,
     name: "site_answer",
     // A text answer needs more time and room than the wizard's enum pick: Kimi thinks out of the same budget.
-    timeoutMs: Math.min(Math.max(llm.config.timeoutMs, 12_000), MAX_TIMEOUT_MS),
+    // The ceiling (15 s), not 12: a streamed answer is read while it arrives (task_256).
+    timeoutMs: MAX_TIMEOUT_MS,
     maxOutputTokens: Math.max(llm.config.maxOutputTokens, 1200),
+    onContent: stream.onText && streamer(stream.onText),
+    signal: stream.signal,
   });
   return r ? toReply(r) : { fallback: true };
+}
+
+/** The JSON so far → onText with each longer checked prefix; silent for good after the first failure. */
+function streamer(onText: (text: string) => void): (soFar: string) => void {
+  let shown = "";
+  let stopped = false;
+  return (soFar) => {
+    if (stopped) return;
+    const p = streamablePrefix(partialAnswer(soFar));
+    if (p === null) {
+      stopped = true;
+      return;
+    }
+    if (p.length > shown.length) onText((shown = p));
+  };
 }
 
 // ---------------------------------------------------------------- limits

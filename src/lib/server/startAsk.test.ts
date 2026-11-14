@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { AskSchema, ask, cleanHistory, filterAnswer, toReply } from "./startAsk";
+import { AskSchema, ask, cleanHistory, filterAnswer, partialAnswer, streamablePrefix, toReply } from "./startAsk";
 import { strictJsonSchema, type Llm } from "./llm";
 
 // task_255: the Hero chat shows a model's words for the first time, so the filter is the contract.
@@ -105,5 +105,40 @@ describe("ask", () => {
     const s = strictJsonSchema(AskSchema) as { properties: { sources: { items: { enum: string[] } } }; additionalProperties: boolean };
     expect(s.additionalProperties).toBe(false);
     expect(s.properties.sources.items.enum).toContain("faq_1");
+  });
+});
+
+// task_256: the answer streams — whole sentences, each through the filter, never past a failure.
+describe("streaming", () => {
+  it("decodes the answer string of a JSON object that is still arriving, wherever the key sits", () => {
+    expect(partialAnswer('{"intent":"answer","answer":"A **Man')).toBe("A **Man");
+    expect(partialAnswer('{"sources":[],"answer":"one\\ntwo \\"q\\" \\u00e9","intent"')).toBe('one\ntwo "q" é');
+    expect(partialAnswer('{"answer":"cut \\')).toBe("cut ");
+    expect(partialAnswer('{"answer":"cut \\u00')).toBe("cut ");
+    expect(partialAnswer('{"intent":"ans')).toBe("");
+  });
+
+  it("shows whole sentences only, and nothing once a sentence fails the filter", () => {
+    expect(streamablePrefix("A Manager is a wallet. It is an N")).toBe("A Manager is a wallet.");
+    expect(streamablePrefix("A Manager is a wal")).toBe("");
+    expect(streamablePrefix("- one\n- tw")).toBe("- one");
+    expect(streamablePrefix("Earn 42% a year. Then")).toBeNull();
+    expect(streamablePrefix("See [the docs](https://x.test/a.b) now. And")).toBe("See the docs now.");
+  });
+
+  it("passes checked prefixes to the page and stops at the first failure", async () => {
+    const texts: string[] = [];
+    const json = vi.fn(async (a: { onContent?: (s: string) => void; signal?: AbortSignal }) => {
+      for (const s of ['{"intent":"answer","answer":"One. Tw', '{"intent":"answer","answer":"One. Two. Pays 42%. Thr', '{"intent":"answer","answer":"One. Two. Pays 42%. Three. Four."'])
+        a.onContent?.(s);
+      return reply({ answer: "One. Two.", sources: ["faq_1"] });
+    });
+    const llm = { config: { timeoutMs: 10_000, maxOutputTokens: 3000 }, json } as unknown as Llm;
+    const ctl = new AbortController();
+    const r = await ask("q", [], llm, { onText: (t) => texts.push(t), signal: ctl.signal });
+    // "Two." arrived in the same chunk as the failing sentence: it is never shown, the final reply decides.
+    expect(texts).toEqual(["One."]);
+    expect(r).toMatchObject({ intent: "answer", answer: "One. Two." });
+    expect(json.mock.calls[0][0].signal).toBe(ctl.signal);
   });
 });

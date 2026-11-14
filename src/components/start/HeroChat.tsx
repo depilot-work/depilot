@@ -96,6 +96,28 @@ function historyOf(msgs: Msg[]) {
     .slice(-6);
 }
 
+/** The NDJSON reply (see app/api/start/ask): text events to `onText`, the final reply returned. */
+async function readEvents(body: ReadableStream<Uint8Array>, onText: (t: string) => void): Promise<Reply> {
+  const reader = body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let nl: number;
+    while ((nl = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      const ev = JSON.parse(line) as { t?: string; text?: unknown; reply?: Reply };
+      if (ev.t === "text" && typeof ev.text === "string") onText(ev.text);
+      if (ev.t === "done" && ev.reply) return ev.reply;
+    }
+  }
+  return { fallback: true };
+}
+
 const openPicker = (a: Answers = {}) => {
   window.location.hash = startHash(a);
 };
@@ -104,6 +126,8 @@ export function HeroChat({ wizard }: { wizard: boolean }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  // The answer as it streams in (task_256): checked sentences from the server, replaced by the final reply.
+  const [live, setLive] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const thread = useRef<HTMLDivElement>(null);
 
@@ -118,7 +142,7 @@ export function HeroChat({ wizard }: { wizard: boolean }) {
   useEffect(() => {
     const t = thread.current;
     if (t && end.current) t.scrollTop = t.scrollHeight;
-  }, [msgs, busy]);
+  }, [msgs, busy, live]);
 
   const send = async (text: string) => {
     const q = text.trim().slice(0, 500);
@@ -134,14 +158,15 @@ export function HeroChat({ wizard }: { wizard: boolean }) {
       const res = await fetch("/api/start/ask", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question: q, history: historyOf(before) }),
+        body: JSON.stringify({ question: q, history: historyOf(before), stream: true }),
         // The server gives up first (at most 15 s) and answers {fallback: true}; this covers a lost connection.
         signal: AbortSignal.timeout(17_000),
       });
-      reply = (await res.json()) as Reply;
+      reply = res.headers.get("content-type")?.includes("ndjson") && res.body ? await readEvents(res.body, setLive) : ((await res.json()) as Reply);
     } catch {
       reply = { fallback: true };
     }
+    setLive("");
     const next: Msg[] = [...withQ, { role: "assistant", reply }];
     setMsgs(next);
     save(next);
@@ -171,11 +196,16 @@ export function HeroChat({ wizard }: { wizard: boolean }) {
               <Answer key={i} reply={m.reply} wizard={wizard} />
             ),
           )}
-          {busy && (
-            <div className="max-w-[85%] rounded-[14px] rounded-tl-[4px] bg-s2 px-3.5 py-2.5 text-[13.5px] text-tx3" data-testid="chat-busy">
-              Reading the docs…
-            </div>
-          )}
+          {busy &&
+            (live ? (
+              <div className="max-w-[92%] space-y-2 rounded-[14px] rounded-tl-[4px] bg-s2 px-3.5 py-2.5 text-[13.5px] leading-relaxed text-tx2" data-testid="chat-live">
+                <RichText text={live} />
+              </div>
+            ) : (
+              <div className="max-w-[85%] rounded-[14px] rounded-tl-[4px] bg-s2 px-3.5 py-2.5 text-[13.5px] text-tx3" data-testid="chat-busy">
+                Reading the docs…
+              </div>
+            ))}
           <div ref={end} />
         </div>
       )}
