@@ -121,3 +121,8 @@
   chainId при strategy, цена Watcher из watch_terms, аннотации платных инструментов (create_manager и
   watch_subscribe — destructive, quote — не read-only), gatewayStale в rank_pools. mcp/README: версии, move,
   оракул. Осталось: C17 (карта контура в qa-workspace), B22 (старые zip — оставлены намеренно, текст исправлен).
+- **A15 и хвост A1 (task_264, 14.11).** Владелец выбрал формулировку про аудит: «seven AI-assisted security
+  reviews run with Anthropic's Claude models; the reports are published in the repository. No review removes
+  all risk.» — без «audited by Anthropic» (Anthropic аудит не проводил; в отчётах модель названа только в
+  2026-05-17: Opus). «auto-compounding» убрано из `config/app.ts` (meta description, summary, keywords) —
+  проход аудита его пропустил.
