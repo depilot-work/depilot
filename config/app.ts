@@ -1,7 +1,7 @@
 // App branding (Envelop / unisafe). Single source of truth for name, tagline, version, and SEO copy.
 export const APP_NAME = "unisafe";
 export const APP_TAGLINE = "Keep your stable safe & earn with Uniswap";
-export const APP_VERSION = "0.4.0"; // keep in sync with package.json
+export const APP_VERSION = "0.5.0"; // keep in sync with package.json
 export const ENVELOP_URL = "https://envelop.is";
 export const GITHUB_URL = "https://github.com/dao-envelop/uni-smart-wallet";
 // The agent skill + MCP operator server live in the frontend repo (mcp/), so they can never drift from
