@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "next dev",
     "gen:agent-dist": "node scripts/gen-agent-dist.mjs",
+    "gen:site-corpus": "node scripts/gen-site-corpus.mjs",
     "prebuild": "node scripts/gen-agent-dist.mjs",
     "build": "next build",
     "start": "next start",

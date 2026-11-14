@@ -120,3 +120,22 @@ describe("strictJsonSchema", () => {
     expect(s).toMatchObject({ type: "object", additionalProperties: false, required: ["risk"] });
   });
 });
+
+describe("history and per-call overrides (task_255)", () => {
+  it("sends earlier turns between the system prompt and the question, with the call's own budget", async () => {
+    const config = readLlmConfig({ LLM_PROVIDER: "kimi", LLM_API_KEY: "k" }).config!;
+    const f = vi.fn(async (..._a: unknown[]) => new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: '{"risk":"none"}' } }] })));
+    await createLlm(config, { fetch: f as unknown as typeof fetch }).json({
+      ...ask,
+      history: [
+        { role: "user", content: "q1" },
+        { role: "assistant", content: "a1" },
+      ],
+      maxOutputTokens: 1234,
+      timeoutMs: 99_000,
+    });
+    const body = JSON.parse((f.mock.calls[0][1] as RequestInit).body as string);
+    expect(body.messages.map((m: { role: string }) => m.role)).toEqual(["system", "user", "assistant", "user"]);
+    expect(body.max_completion_tokens).toBe(1234);
+  });
+});

@@ -1,0 +1,86 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { HeroChat, RichText } from "./HeroChat";
+
+// task_255: the Hero chat renders a model's words as text and the server's links only.
+
+const reply = (body: unknown) => vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(body)));
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  sessionStorage.clear();
+  window.location.hash = "";
+});
+
+describe("RichText", () => {
+  it("renders paragraphs, lists and bold as nodes, and markup as text", () => {
+    const { container } = render(<RichText text={"A **Manager** <img src=x onerror=alert(1)>\n\n- one\n- two"} />);
+    expect(container.querySelector("strong")?.textContent).toBe("Manager");
+    expect(container.querySelectorAll("li")).toHaveLength(2);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toContain("<img src=x");
+  });
+});
+
+describe("HeroChat", () => {
+  it("asks from a suggestion and shows the answer with its sources", async () => {
+    const f = reply({ intent: "answer", answer: "A Manager is a wallet that is an NFT.", sources: [{ id: "faq_1", title: "What is unisafe?", url: "/#faq" }], answers: {} });
+    render(<HeroChat wizard />);
+    fireEvent.click(screen.getByRole("button", { name: "What is a manager?" }));
+    await screen.findByText("A Manager is a wallet that is an NFT.");
+    expect(JSON.parse((f.mock.calls[0][1] as RequestInit).body as string)).toEqual({ question: "What is a manager and what is it for?", history: [] });
+    expect(screen.getByRole("link", { name: "What is unisafe?" }).getAttribute("href")).toBe("/#faq");
+  });
+
+  it("sends the earlier turns as history", async () => {
+    const f = reply({ intent: "answer", answer: "First.", sources: [{ id: "faq_1", title: "t", url: "/#faq" }], answers: {} });
+    render(<HeroChat wizard />);
+    const box = screen.getByRole("textbox", { name: "Ask a question about unisafe" });
+    fireEvent.change(box, { target: { value: "one" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await screen.findByText("First.");
+    fireEvent.change(box, { target: { value: "two" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() => expect(f).toHaveBeenCalledTimes(2));
+    expect(JSON.parse((f.mock.calls[1][1] as RequestInit).body as string).history).toEqual([
+      { role: "user", content: "one" },
+      { role: "assistant", content: "First." },
+    ]);
+  });
+
+  it("drops a source link that is not the site's (a tampered sessionStorage)", async () => {
+    reply({ intent: "answer", answer: "x", sources: [{ id: "a", title: "evil", url: "javascript:alert(1)" }, { id: "b", title: "ext", url: "//evil.test" }], answers: {} });
+    render(<HeroChat wizard />);
+    fireEvent.click(screen.getByRole("button", { name: "Is it safe?" }));
+    await screen.findByText("x");
+    expect(screen.queryByText("evil")).toBeNull();
+    expect(screen.queryByText("ext")).toBeNull();
+  });
+
+  it("opens the strategy picker with what the visitor said", async () => {
+    reply({ intent: "wizard", answer: "Strategies show their backtests.", sources: [{ id: "site_strategies", title: "s", url: "/strategies" }], answers: { risk: "conservative", asset: "ETH" } });
+    render(<HeroChat wizard />);
+    const box = screen.getByRole("textbox", { name: "Ask a question about unisafe" });
+    fireEvent.change(box, { target: { value: "I have ETH and want low risk" } });
+    fireEvent.submit(box.closest("form")!);
+    fireEvent.click(await screen.findByRole("button", { name: "Find a strategy · 4 questions" }));
+    expect(window.location.hash).toBe("#start?risk=conservative&asset=ETH");
+  });
+
+  it("the picker chip opens the picker without a call", () => {
+    const f = vi.spyOn(globalThis, "fetch");
+    render(<HeroChat wizard />);
+    fireEvent.click(screen.getByRole("button", { name: "Pick a strategy for me" }));
+    expect(window.location.hash).toBe("#start");
+    expect(f).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the FAQ when the server cannot answer", async () => {
+    reply({ fallback: true });
+    render(<HeroChat wizard={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Is it safe?" }));
+    await screen.findByText(/can.t answer right now/);
+    expect(screen.getByRole("link", { name: "FAQ" }).getAttribute("href")).toBe("/#faq");
+  });
+});

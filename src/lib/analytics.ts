@@ -26,7 +26,7 @@ export type AnalyticsEvents = {
   // Idle converted inside the manager (withdrawTo with no pulls) — never leaves, so not a withdraw.
   swap_idle: { chain_id: number; fee_bps: number };
   // task_243: the newcomer wizard — answer values are the wizard's own enums, never typed text.
-  start_open: { via: "composer" | "quick" };
+  start_open: { via: "composer" | "quick" | "chat" };
   start_answer: { question: string; answer: string; via: "chip" | "text" | "quick" };
   start_result: { strategies: number; exact: number; who: string };
   start_next: { strategy: string; who: string };
