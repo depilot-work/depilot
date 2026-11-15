@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { THINK_TANK_REVALIDATE_SECONDS } from "@config/thinkTank";
 import { findBySlug, offerBlocker, parseManagerTemplate, strategySlug, type TemplateOutcome } from "@/lib/strategyTemplate";
-import { getShelf, type ShelfResult, type ShelfStrategy } from "./thinkTank";
+import { fetchArchived, getShelf, type ShelfResult, type ShelfStrategy } from "./thinkTank";
 
 // Server side of task_225: one strategy by its slug, and its manager.json read and checked. The page
 // /strategies/<slug> and /api/strategies/<slug> both come through here, so the button on the page and
@@ -51,5 +51,8 @@ export type StrategyBySlug = { shelf: ShelfResult; strategy: ShelfStrategy | und
 export async function getStrategyBySlug(slug: string): Promise<StrategyBySlug> {
   const shelf = await getShelf();
   const strategy = shelf.fresh === "hidden" ? undefined : findBySlug(shelf.strategies, slug);
-  return { shelf, strategy };
+  if (strategy) return { shelf, strategy };
+  // task_266: a strategy the factory retired is gone from the shelf, but owners bound to it and links to
+  // it are not — show it from the catalogue's archive, marked, never offered (offerBlocker).
+  return { shelf, strategy: findBySlug(await fetchArchived(), slug) };
 }

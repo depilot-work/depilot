@@ -103,7 +103,15 @@ export type ShelfStrategy = {
   links: ShelfLinks;
   /** task_243: absent until the factory publishes it; a strategy without one is not offered by the wizard. */
   profile: StrategyProfile | null;
+  /**
+   * task_266: set only on a release read from the catalogue's archive — the factory retired it (a breached
+   * drawdown limit, an expired lifetime). Never offered; shown so a link or a watch that outlived the
+   * shelf still lands somewhere.
+   */
+  archived?: ArchivedNote;
 };
+
+export type ArchivedNote = { at: string | null; reason: string | null; detail: string | null };
 
 export type Shelf = {
   schema: string;
@@ -302,11 +310,15 @@ export function paperFeeApr(feesPct: number | null, days: number | null): number
 
 type ReleaseContext = { generatedAt: number; siteBase: string };
 
-/** One `think-tank.release/1` record as a shelf strategy; null for archived, foreign-major or unusable ones. */
-export function releaseToStrategy(v: unknown, ctx: ReleaseContext): ShelfStrategy | null {
+/**
+ * One `think-tank.release/1` record as a shelf strategy; null for foreign-major or unusable ones, and for
+ * archived ones unless `archived` is asked for (task_266) — then those come back marked `archived`.
+ */
+export function releaseToStrategy(v: unknown, ctx: ReleaseContext, opts: { archived?: boolean } = {}): ShelfStrategy | null {
   if (!isObj(v)) return null;
   if (releaseMajor(v.schema) !== RELEASE_SCHEMA_MAJOR) return null;
-  if (v.status !== "active") return null;
+  const isArchived = v.status === "archived";
+  if (v.status !== "active" && !(opts.archived && isArchived)) return null;
 
   const envelop = isObj(v.envelop) ? v.envelop : {};
   const pools = Array.isArray(v.pools) ? v.pools.filter(isObj) : [];
@@ -385,8 +397,40 @@ export function releaseToStrategy(v: unknown, ctx: ReleaseContext): ShelfStrateg
       agent_strategy_sha256: envelop.sha256,
     },
   });
+  if (strategy && isArchived) {
+    const a = isObj(v.archived) ? v.archived : {};
+    strategy.archived = { at: str(a.at), reason: str(a.reason), detail: str(a.detail) };
+  }
   return strategy;
 }
+
+/**
+ * The catalogue's archived releases as strategies (task_266), one per id — the most recently released
+ * when an id was archived more than once. Never throws; a bad feed is an empty list.
+ */
+export function parseArchived(raw: unknown, feedUrl: string = THINK_TANK_CATALOG_URL): ShelfStrategy[] {
+  if (!isObj(raw) || !Array.isArray(raw.releases)) return [];
+  const parsed = typeof raw.generated_at === "string" ? Date.parse(raw.generated_at) : NaN;
+  const generatedAt = Number.isFinite(parsed) ? parsed : Date.now();
+  let siteBase: string;
+  try {
+    siteBase = new URL("./", feedUrl).href;
+  } catch {
+    siteBase = THINK_TANK_CATALOG_URL;
+  }
+  const byId = new Map<string, ShelfStrategy>();
+  for (const r of raw.releases) {
+    if (!isObj(r) || r.status !== "archived") continue;
+    const s = releaseToStrategy(r, { generatedAt, siteBase }, { archived: true });
+    if (!s) continue;
+    const had = byId.get(s.id);
+    if (!had || (s.released_at ?? "") > (had.released_at ?? "")) byId.set(s.id, s);
+  }
+  return [...byId.values()];
+}
+
+/** Where the catalogue (active and archived releases) is published. */
+export const THINK_TANK_CATALOG_FEED = new URL("catalog.json", THINK_TANK_CATALOG_URL).href;
 
 /** The catalogue as a shelf. `feedUrl` locates the dashboard the card links point into. */
 export function parseCatalog(raw: unknown, feedUrl: string = THINK_TANK_CATALOG_URL): ParseOutcome {
@@ -531,6 +575,21 @@ export async function fetchShelf(opts: GetShelfOptions = {}): Promise<ParseOutco
   } catch (e) {
     const name = (e as { name?: unknown } | null)?.name;
     return { ok: false, error: typeof name === "string" && name ? name : "fetch failed" };
+  }
+}
+
+/** The archived releases (task_266), for a link that outlived the shelf. Never throws; empty on failure. */
+export async function fetchArchived(opts: Pick<GetShelfOptions, "fetchImpl" | "timeoutMs"> = {}): Promise<ShelfStrategy[]> {
+  const { fetchImpl = fetch, timeoutMs = 5_000 } = opts;
+  if (process.env.NEXT_PUBLIC_E2E === "1") return [];
+  try {
+    const res = await fetchImpl(THINK_TANK_CATALOG_FEED, {
+      signal: AbortSignal.timeout(timeoutMs),
+      next: { revalidate: THINK_TANK_REVALIDATE_SECONDS },
+    } as RequestInit);
+    return res.ok ? parseArchived(await res.json(), THINK_TANK_CATALOG_FEED) : [];
+  } catch {
+    return [];
   }
 }
 

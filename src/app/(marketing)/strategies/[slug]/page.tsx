@@ -37,6 +37,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     title: `${s.title} — ${where}`,
     description,
     alternates: { canonical: `/strategies/${slug}` },
+    ...(s.archived ? { robots: { index: false } } : {}),
     openGraph: { type: "article", url: `${SITE_URL}/strategies/${slug}`, title: `${s.title} — unisafe`, description },
   };
 }
@@ -59,9 +60,15 @@ export default async function StrategyPage(props: Props) {
         <article className="min-w-0 space-y-6">
           <header className="rounded-[18px] border border-line bg-s1 px-5 py-5">
             <PoolLine s={s} size={30} />
-            <span className="mt-3.5 inline-block rounded-full border border-accent-line bg-accent-soft px-2 py-0.5 text-[10.5px] font-semibold text-accent">
-              {stageLabel(s)}
-            </span>
+            {s.archived ? (
+              <span className="mt-3.5 inline-block rounded-full border border-warn/40 bg-warn/[.08] px-2 py-0.5 text-[10.5px] font-semibold text-warn">
+                Archived
+              </span>
+            ) : (
+              <span className="mt-3.5 inline-block rounded-full border border-accent-line bg-accent-soft px-2 py-0.5 text-[10.5px] font-semibold text-accent">
+                {stageLabel(s)}
+              </span>
+            )}
             <h1 className="mt-2 font-display text-[24px] font-semibold leading-tight tracking-[-.01em] sm:text-[28px]">{s.title}</h1>
             {s.summary && <p className="mt-2 text-[13.5px] leading-relaxed text-tx2">{s.summary}</p>}
             <div className="mt-4 flex flex-wrap items-end justify-between gap-4">
@@ -78,6 +85,7 @@ export default async function StrategyPage(props: Props) {
               </div>
             </div>
             <StrategyRangeBar paper={p} />
+            {s.archived && <ArchivedNotice note={s.archived} />}
             {p?.verdict === "stop" && (
               <div className="mt-3 text-[12px] font-semibold text-danger">The factory has stopped this paper run</div>
             )}
@@ -127,6 +135,17 @@ export default async function StrategyPage(props: Props) {
           </div>
         </aside>
       </div>
+    </div>
+  );
+}
+
+function ArchivedNotice({ note }: { note: NonNullable<ShelfStrategy["archived"]> }) {
+  const when = note.at ? new Date(note.at).toISOString().slice(0, 10) : null;
+  return (
+    <div className="mt-3 rounded-[11px] border border-warn/30 bg-warn/[.06] px-3 py-2.5 text-[12.5px] leading-relaxed text-tx2" data-testid="strategy-archived">
+      <strong className="text-warn">Archived by Envelop Think Tank{when ? ` on ${when}` : ""}.</strong>{" "}
+      {note.detail ?? "The factory retired this strategy."} It is no longer offered for new managers. A manager already
+      following it keeps its positions; decide yourself whether to keep the playbook or change it.
     </div>
   );
 }

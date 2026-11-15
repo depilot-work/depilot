@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { WatchStrategyAction } from "@/lib/watch";
 import { THINK_TANK_SHELF_URL_DEFAULT } from "@config/thinkTank";
-import { parseFeed } from "@/lib/data/thinkTank";
+import { parseArchived, parseFeed, THINK_TANK_CATALOG_FEED, type ArchivedNote, type ShelfStrategy } from "@/lib/data/thinkTank";
 import { offerBlocker, parseManagerTemplate, strategySlug } from "@/lib/strategyTemplate";
 
 /**
@@ -32,6 +32,8 @@ export type WatchStrategy = {
   dwellSec: number;
   /** Back inside by this share of the width before "out of range" is over (0 ⇒ the first tick inside). */
   hysteresisFrac: number;
+  /** task_266: the factory archived it; a watch already paid for keeps following the archived rules. */
+  archived?: ArchivedNote;
 };
 
 export class WatchStrategyError extends Error {}
@@ -64,14 +66,31 @@ function param(strategy: Record<string, unknown>, name: string): number | undefi
   return num(sig?.params?.[name]?.default);
 }
 
-export async function loadWatchStrategy(id: string, opts: { fetchFn?: Fetch; shelfUrl?: string; now?: number } = {}): Promise<WatchStrategy> {
+export type LoadOptions = {
+  fetchFn?: Fetch;
+  shelfUrl?: string;
+  catalogUrl?: string;
+  now?: number;
+  /**
+   * task_266: an id gone from the shelf is looked up in the catalogue's archive. For watches already
+   * running only — a new subscription or a renewal never starts on an archived strategy.
+   */
+  allowArchived?: boolean;
+};
+
+export async function loadWatchStrategy(id: string, opts: LoadOptions = {}): Promise<WatchStrategy> {
   const fetchFn = opts.fetchFn ?? fetch;
   const now = opts.now ?? Date.now();
   const feed = parseFeed(await (await get(fetchFn, opts.shelfUrl ?? process.env.THINK_TANK_SHELF_URL ?? THINK_TANK_SHELF_URL_DEFAULT, "The Think Tank shelf")).json());
   if (!feed.ok) throw new WatchStrategyError(`The Think Tank shelf is unreadable: ${feed.error}`);
-  const s = feed.shelf.strategies.find((x) => x.id === id);
+  let s: ShelfStrategy | undefined = feed.shelf.strategies.find((x) => x.id === id);
+  if (!s && opts.allowArchived) {
+    const url = opts.catalogUrl ?? THINK_TANK_CATALOG_FEED;
+    s = parseArchived(await (await get(fetchFn, url, "The Think Tank catalogue")).json(), url).find((x) => x.id === id);
+  }
   if (!s) throw new WatchStrategyError(`${id} is not on the Think Tank shelf`);
-  const blocked = offerBlocker(s, now);
+  // An archived strategy is never offered (offerBlocker says so), but a running watch follows its rules.
+  const blocked = s.archived ? (s.links.manager_template ? null : "the factory has not published a manager template for it") : offerBlocker(s, now);
   if (blocked) throw new WatchStrategyError(`${id}: ${blocked}`);
   const url = s.links.agent_strategy;
   const want = s.links.agent_strategy_sha256?.toLowerCase();
@@ -110,26 +129,29 @@ export async function loadWatchStrategy(id: string, opts: { fetchFn?: Fetch; she
     action,
     dwellSec: Math.round(dwellMin * 60),
     hysteresisFrac: Math.max(0, Math.min(0.5, param(doc, "hysteresisFrac") ?? 0)),
+    ...(s.archived ? { archived: s.archived } : {}),
   };
 }
 
 /**
  * The strategies of every live watch, refreshed at most once an `ttlMs`. A strategy that stops loading
- * (the factory archived it, the network failed) keeps its last good copy: a watch the owner paid for
- * does not go silent because GitLab Pages had a bad minute.
+ * (the network failed) keeps its last good copy: a watch the owner paid for does not go silent because
+ * GitLab Pages had a bad minute. One the factory archived is read from the catalogue's archive
+ * (task_266) — the in-memory copy alone did not survive a restart, and a paid watch went silent.
  */
 export class StrategyCache {
   private entries = new Map<string, { s: WatchStrategy; at: number }>();
   constructor(
-    private load: (id: string) => Promise<WatchStrategy> = (id) => loadWatchStrategy(id),
+    private load: (id: string, opts?: { allowArchived?: boolean }) => Promise<WatchStrategy> = (id, opts) => loadWatchStrategy(id, opts),
     private ttlMs = 3_600_000,
   ) {}
 
+  /** For running watches: the shelf, else the archive; undefined only when neither has it. */
   async get(id: string, now = Date.now()): Promise<WatchStrategy | undefined> {
     const e = this.entries.get(id);
     if (e && now - e.at < this.ttlMs) return e.s;
     try {
-      const s = await this.load(id);
+      const s = await this.load(id, { allowArchived: true });
       this.entries.set(id, { s, at: now });
       return s;
     } catch (err) {
@@ -138,6 +160,7 @@ export class StrategyCache {
         console.warn(`[watch] ${id}: keeping the last copy (${(err as Error).message})`);
         return e.s;
       }
+      console.warn(`[watch] ${id}: not loaded, its watches are not evaluated (${(err as Error).message})`);
       return undefined;
     }
   }
@@ -148,13 +171,15 @@ export class StrategyCache {
    */
   async check(id: string, now = Date.now()): Promise<{ ok: true; s: WatchStrategy } | { ok: false; reason: string }> {
     const e = this.entries.get(id);
+    // A copy the running watches read from the archive is not something to sign up for (task_266).
+    if (e?.s.archived) return { ok: false, reason: `${id}: the factory has archived this strategy and no longer offers it` };
     if (e && now - e.at < this.ttlMs) return { ok: true, s: e.s };
     const f = this.failures.get(id);
     if (f && now - f.at < this.failTtlMs) return { ok: false, reason: f.reason };
     try {
       return { ok: true, s: await this.fresh(id, now) };
     } catch (err) {
-      if (e) return { ok: true, s: e.s };
+      if (e && !e.s.archived) return { ok: true, s: e.s };
       const reason = err instanceof WatchStrategyError ? err.message : "The strategy could not be loaded";
       this.failures.set(id, { reason, at: now });
       return { ok: false, reason };

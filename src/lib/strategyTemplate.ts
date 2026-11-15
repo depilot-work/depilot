@@ -73,6 +73,7 @@ export function templateMajor(schema: unknown): number | null {
  * when it may be offered. `now` in ms.
  */
 export function offerBlocker(s: ShelfStrategy, now: number): string | null {
+  if (s.archived) return "The factory has archived this strategy and no longer offers it.";
   if (s.paper?.verdict === "stop") return "The factory has stopped this strategy's paper run.";
   const exp = s.expires_at ? Date.parse(s.expires_at) : NaN;
   if (Number.isFinite(exp) && exp <= now) return "This release has expired; the factory has not renewed it.";

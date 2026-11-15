@@ -167,6 +167,9 @@ describe("offerBlocker", () => {
     expect(offerBlocker({ ...s, expires_at: "2026-11-01T00:00:00Z" }, NOW)).toMatch(/expired/);
     expect(offerBlocker({ ...s, links: { ...s.links, manager_template: null } }, NOW)).toMatch(/not published a manager template/);
   });
+  it("never offers an archived release (task_266)", () => {
+    expect(offerBlocker({ ...s, archived: { at: null, reason: "breached", detail: null } }, NOW)).toMatch(/archived/);
+  });
 });
 
 describe("the wizard's side", () => {
