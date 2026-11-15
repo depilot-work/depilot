@@ -33,6 +33,8 @@ export type Watch = {
   warnedFor?: number;
   /** `nonce`: `network:from:nonce` of the authorization that paid (task_247; absent on older records). */
   payments: { at: number; amount: string; ref: string; network: string; nonce?: string }[];
+  /** task_266: set once the owner was told the factory archived the strategy. */
+  archivedNoticeAt?: number;
   /** Pool of each position, by salt (task_234: served as a shared binding). Filled at subscribe, backfilled by the cycle. */
   pools?: Record<string, Hex>;
 };

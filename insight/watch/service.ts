@@ -3,7 +3,7 @@ import type { Address } from "viem";
 import { CHAIN_BY_ID } from "@config/chains";
 import type { Hex } from "viem";
 import { watchId, type ManagerWatchView, type SharedBinding, type WatchStrategyInfo, type WatchTerms, type WatchView } from "@/lib/watch";
-import { step, type Open, type Step } from "../monitor/alerts.js";
+import { esc, step, type Open, type Step } from "../monitor/alerts.js";
 import type { ChainRead, MonitorClient } from "../monitor/collect.js";
 import { readChain } from "../monitor/collect.js";
 import type { Condition, ManagerSnap } from "../monitor/checks.js";
@@ -510,6 +510,16 @@ export class Watcher {
       }
       const s = await this.strategies.get(w.strategy);
       if (!s) continue;
+      if (s.archived && !w.archivedNoticeAt) {
+        w.archivedNoticeAt = now;
+        const when = s.archived.at ? ` on ${s.archived.at.slice(0, 10)}` : "";
+        await this.notify(
+          w,
+          `Watcher: Envelop Think Tank archived “${esc(s.title)}”${when}${s.archived.detail ? ` (${esc(s.archived.detail)})` : ""}. ` +
+            `It is no longer offered, but your watch of ${short(w.manager)} keeps following its rules until ${new Date(w.until * 1000).toISOString().slice(0, 10)}. ` +
+            `You decide whether to keep the playbook.`,
+        );
+      }
       observed.add(w.id);
       conditions.push(...watchConditions(w, s, snap, reads.get(w.chainId)!.tokens, this.agentGraceSec));
     }

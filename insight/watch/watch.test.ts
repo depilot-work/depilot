@@ -286,6 +286,34 @@ describe("Watcher", () => {
     expect(sent.at(-1)!.text).toMatch(/recentered/);
   });
 
+  it("keeps a paid watch running on a strategy the factory archived, after a restart (task_266)", async () => {
+    const w = make();
+    await w.subscribe(await sign(), {}, NOW);
+    // Restart: a fresh cache whose loader finds the id only in the archive, and only when asked to.
+    const archived = { at: "2026-11-12T13:23:47Z", reason: "breached", detail: "NAV drawdown 10.233% exceeded the 10.0% limit" };
+    const asked: (boolean | undefined)[] = [];
+    const restarted = make({
+      strategies: new StrategyCache(async (_id, opts) => {
+        asked.push(opts?.allowArchived);
+        if (!opts?.allowArchived) throw new WatchStrategyError(`${STRATEGY} is not on the Think Tank shelf`);
+        return { ...strategy, archived };
+      }),
+    });
+    restarted.state.watches[watchId(CHAIN, MANAGER, STRATEGY)].telegram = { chat: 42, linkedAt: NOW };
+    const out = snapOf([pos({ sqrtPriceX96: getSqrtRatioAtTick(150) })]);
+    await restarted.cycle(readsOf(out), NOW + 60);
+    expect(asked).toEqual([true]);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toMatch(/archived “ETH\/USDC wide, recenter after 24h” on 2026-11-12 \(NAV drawdown 10\.233% exceeded the 10\.0% limit\)/);
+    expect(sent[0].text).toMatch(/keeps following its rules/);
+
+    await restarted.cycle(readsOf(out), NOW + 60 + 24 * 3600);
+    expect(sent).toHaveLength(2); // the notice once, then the recenter call as before
+    expect(sent[1].text).toMatch(/The strategy says recenter/);
+    // A renewal or a new subscription never starts on an archived strategy.
+    expect((await restarted.strategyInfo(STRATEGY)).body).toMatchObject({ ok: false });
+  });
+
   it("ends the watch when the manager changes hands, and on expiry", async () => {
     const w = make();
     await w.subscribe(await sign(), {}, NOW);

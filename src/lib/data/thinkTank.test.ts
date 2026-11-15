@@ -8,6 +8,7 @@ import {
   isEarly,
   isFeaturable,
   paperFeeApr,
+  parseArchived,
   parseCatalog,
   parseFeed,
   parseShelf,
@@ -144,6 +145,21 @@ describe("parseCatalog — what the factory publishes", () => {
     expect(r.ok && r.shelf.strategies.map((s) => s.id)).toEqual([a.envelop.id]);
     expect(releaseMajor("think-tank.release/1.4")).toBe(1);
     expect(releaseMajor("think-tank.shelf/1")).toBeNull();
+  });
+
+  it("reads archived releases on request, marked, the latest per id (task_266)", () => {
+    const [a, b] = catalog.releases;
+    const note = { at: "2026-11-12T13:23:47Z", reason: "breached", detail: "NAV drawdown 10.233% exceeded the 10.0% limit" };
+    const older = { ...b, status: "archived", released_at: "2026-10-01T00:00:00Z", archived: note };
+    const newer = { ...b, status: "archived", released_at: "2026-10-28T07:59:17Z", version: "1.0.1", archived: note };
+    const got = parseArchived({ ...catalog, releases: [a, older, newer, { ...a, status: "draft" }, null] }, `${SITE}catalog.json`);
+    expect(got.map((s) => s.id)).toEqual([b.envelop.id]);
+    expect(got[0]).toMatchObject({ version: "1.0.1", archived: note });
+    expect(got[0].links.manager_template).toMatch(/\/manager\.json$/);
+    expect(parseArchived("x")).toEqual([]);
+    // Never on the shelf itself.
+    const shelf = parseCatalog({ ...catalog, releases: [newer] });
+    expect(shelf.ok && shelf.shelf.strategies).toEqual([]);
   });
 
   it("counts days from the stage start when paper has no metrics yet", () => {
