@@ -24,8 +24,7 @@ describe("appendLine", () => {
     appendLine(f, "первая");
     await settle();
     appendLine(f, "вторая");
-    await settle();
-    expect(readFileSync(f, "utf8")).toBe("первая\nвторая\n");
+    await vi.waitFor(() => expect(readFileSync(f, "utf8")).toBe("первая\nвторая\n"), { timeout: 2000, interval: 10 });
   });
 
   it("не бросает и не отклоняет промис, когда записать нельзя", async () => {
@@ -46,9 +45,13 @@ describe("appendRecord", () => {
   it("кладёт одну JSON-строку на запись: формат стока задан здесь, а не у вызывающих", async () => {
     const f = join(dir(), "c.ndjson");
     appendRecord(f, { evt: "health.probe.failed", name: "rpc:1", ms: 12 });
-    await settle();
-    const lines = readFileSync(f, "utf8").trim().split("\n");
-    expect(lines).toHaveLength(1);
-    expect(JSON.parse(lines[0])).toEqual({ evt: "health.probe.failed", name: "rpc:1", ms: 12 });
+    await vi.waitFor(
+      () => {
+        const lines = readFileSync(f, "utf8").trim().split("\n");
+        expect(lines).toHaveLength(1);
+        expect(JSON.parse(lines[0])).toEqual({ evt: "health.probe.failed", name: "rpc:1", ms: 12 });
+      },
+      { timeout: 2000, interval: 10 },
+    );
   });
 });

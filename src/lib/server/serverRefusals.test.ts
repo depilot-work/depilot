@@ -29,9 +29,10 @@ describe("recordServerRefusal", () => {
     recordServerRefusal(input, 1_000);
     for (let i = 1; i <= 44; i++) recordServerRefusal(input, 1_000 + i);
     recordServerRefusal({ ...input, message: 'no server actions exist; next-action "yy"' }, 1_500);
-    await settle();
+    const read = async () => (await readFile(process.env.CLIENT_ERROR_LOG!, "utf8").catch(() => "")).trim().split("\n");
+    await vi.waitFor(async () => expect(await read()).toHaveLength(2), { timeout: 2000, interval: 10 });
 
-    const lines = (await readFile(process.env.CLIENT_ERROR_LOG!, "utf8")).trim().split("\n").map((l) => JSON.parse(l));
+    const lines = (await read()).map((l) => JSON.parse(l));
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatchObject({ kind: "server", type: "ServerActionRefused", route: "/", client: "203.0.1", t: 1_000 });
     expect(lines[0].dropped).toBeUndefined();

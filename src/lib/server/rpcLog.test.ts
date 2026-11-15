@@ -76,10 +76,17 @@ describe("logRpcLine", () => {
 
     const { logRpcLine } = await import("@/lib/server/rpcLog");
     logRpcLine('{"evt":"rpc.rejected","reason":"denied:eth_sendRawTransaction"}', 0);
-    await settle();
-    expect(JSON.parse(readFileSync(f, "utf8").trim())).toMatchObject({
-      evt: "rpc.rejected",
-      reason: "denied:eth_sendRawTransaction",
-    });
+    // Запись fire-and-forget и идёт на пуле потоков libuv: под нагрузкой CI фиксированной паузы не
+    // хватало (task_267), поэтому ждём, пока строка появится. До создания файла readFileSync бросит
+    // ENOENT, и waitFor повторит.
+    await vi.waitFor(
+      () => {
+        expect(JSON.parse(readFileSync(f, "utf8").trim())).toMatchObject({
+          evt: "rpc.rejected",
+          reason: "denied:eth_sendRawTransaction",
+        });
+      },
+      { timeout: 2000, interval: 10 },
+    );
   });
 });

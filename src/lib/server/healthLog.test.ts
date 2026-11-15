@@ -25,10 +25,9 @@ describe("logHealthLine", () => {
 
     const line = JSON.stringify({ evt: "health.probe.failed", name: "subgraph:130" });
     logHealthLine(line);
-    await settle();
 
     expect(warn).toHaveBeenCalledWith(line);
-    expect(readFileSync(f, "utf8")).toBe(line + "\n");
+    await vi.waitFor(() => expect(readFileSync(f, "utf8")).toBe(line + "\n"), { timeout: 2000, interval: 10 });
   });
 
   it("без переменной окружения остаётся ровно прежнее поведение — stdout и ничего больше", async () => {
@@ -50,8 +49,12 @@ describe("logHealthLine", () => {
     const { logHealthLine } = await import("@/lib/server/healthLog");
 
     logHealthLine('{"evt":"health.probe.failed","detail":"строка с \\"кавычками\\""}');
-    await settle();
-    const rec = JSON.parse(readFileSync(f, "utf8").trim());
-    expect(rec.detail).toBe('строка с "кавычками"');
+    await vi.waitFor(
+      () => {
+        const rec = JSON.parse(readFileSync(f, "utf8").trim());
+        expect(rec.detail).toBe('строка с "кавычками"');
+      },
+      { timeout: 2000, interval: 10 },
+    );
   });
 });
