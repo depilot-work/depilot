@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { admitAsk, ask, cleanHistory, MAX_QUESTION } from "@/lib/server/startAsk";
+import { admitRate, ask, cleanHistory, MAX_QUESTION, spendBudget } from "@/lib/server/startAsk";
 
 // POST /api/start/ask — the Hero chat (task_255). Body `{question, history, stream?}`; reply
 // `{intent, answer, sources, answers}` or `{fallback: true}` (no LLM, over a limit, or any failure — the page
@@ -17,7 +17,8 @@ const NO_STORE = { "cache-control": "no-store" };
 const FALLBACK = () => NextResponse.json({ fallback: true }, { headers: NO_STORE });
 
 export async function POST(req: NextRequest) {
-  if (!admitAsk(req.headers.get("cf-connecting-ip") ?? "unknown")) return FALLBACK();
+  const client = req.headers.get("cf-connecting-ip") ?? "unknown";
+  if (!admitRate(client)) return FALLBACK();
   let body: { question?: unknown; history?: unknown; stream?: unknown };
   try {
     body = await req.json();
@@ -25,6 +26,8 @@ export async function POST(req: NextRequest) {
     return FALLBACK();
   }
   if (typeof body.question !== "string" || !body.question.trim() || body.question.length > MAX_QUESTION * 4) return FALLBACK();
+  // The daily budget only for a question that reaches the model (task_271).
+  if (!spendBudget(client)) return FALLBACK();
   const question = body.question;
   const history = cleanHistory(body.history);
   if (body.stream !== true) return NextResponse.json(await ask(question, history), { headers: NO_STORE });

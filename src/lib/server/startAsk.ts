@@ -235,20 +235,41 @@ function streamer(onText: (text: string) => void): (soFar: string) => void {
 
 // ---------------------------------------------------------------- limits
 
-type Limits = { perClient: RpcLimiter; day: string; count: number };
+type Limits = { perClient: RpcLimiter; day: string; count: number; byClient: Map<string, number> };
 const LIMITS_KEY = Symbol.for("unisafe.startAsk.limits");
+const CLIENT_DAILY_CAP = Number(process.env.START_ASK_CLIENT_DAILY_CAP ?? 50);
 
-/** Per client: 6 a minute after a burst of 10; and its own daily ceiling for the site (START_ASK_DAILY_CAP, 1000). */
-export function admitAsk(client: string, now: number = Date.now()): boolean {
+// On globalThis so the counters survive Next's module reloads. `byClient` came with task_271: an object left
+// there by the older module gets it on first use.
+function limits(): Limits {
   const g = globalThis as Record<symbol, unknown>;
-  const l = (g[LIMITS_KEY] ??= { perClient: new RpcLimiter({ rate: 0.1, burst: 10 }), day: "", count: 0 }) as Limits;
+  const l = (g[LIMITS_KEY] ??= { perClient: new RpcLimiter({ rate: 0.1, burst: 10 }), day: "", count: 0, byClient: new Map() }) as Limits;
+  l.byClient ??= new Map();
+  return l;
+}
+
+/** Per client: 6 a minute after a burst of 10. First thing in the route, before the body; spends no daily budget. */
+export function admitRate(client: string, now: number = Date.now()): boolean {
+  return limits().perClient.take(client, now).allowed;
+}
+
+/**
+ * The daily budget, spent only on a valid question right before the model is called (task_271: junk requests
+ * used to spend it for everyone). The site's ceiling START_ASK_DAILY_CAP (1000) and each client's
+ * START_ASK_CLIENT_DAILY_CAP (50); both reset at the UTC day boundary.
+ */
+export function spendBudget(client: string, now: number = Date.now()): boolean {
+  const l = limits();
   const day = new Date(now).toISOString().slice(0, 10);
   if (l.day !== day) {
     l.day = day;
     l.count = 0;
+    l.byClient.clear();
   }
   if (l.count >= DAILY_CAP) return false;
-  if (!l.perClient.take(client, now).allowed) return false;
+  const mine = l.byClient.get(client) ?? 0;
+  if (mine >= CLIENT_DAILY_CAP) return false;
   l.count++;
+  l.byClient.set(client, mine + 1);
   return true;
 }
