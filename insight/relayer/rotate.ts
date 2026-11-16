@@ -2,7 +2,7 @@ import { closeSync, constants, existsSync, openSync, unlinkSync } from "node:fs"
 import { formatEther, type Address, type Hex } from "viem";
 import type { PrivateKeyAccount } from "viem/accounts";
 import { nextKey, promoteNextKey, readKey } from "./key.js";
-import type { RelayerClient } from "./price.js";
+import { errText, GAS_HEADROOM_DEN, GAS_HEADROOM_NUM, type RelayerClient } from "./price.js";
 import { loadState } from "./store.js";
 
 /**
@@ -14,7 +14,9 @@ import { loadState } from "./store.js";
  * 2. waits out a grace period (a create past the lock check may still be settling), then until nothing is
  *    in flight and no paid operation is unsent;
  * 3. makes the next key (relayer.next.key, same exclusive write as the first one);
- * 4. on every chain, sends the whole balance minus the transfer's own fee from the old key to the new one;
+ * 4. on every chain, prepares (signs, does not send) the whole balance minus the transfer's own estimated fee
+ *    from the old key to the new one; if any chain cannot be prepared, stops with nothing moved. Then sends
+ *    them one chain at a time, waiting for each receipt;
  * 5. renames the old key to retired-<time>-<address>.key and the next one into its place, drops the lock.
  * The service notices the new address on its next status tick and exits; `restart: always` brings it back
  * on the new key. A rotation stopped half way is re-run: step 3 reuses the same next key.
@@ -35,19 +37,36 @@ export type RotateDeps = {
   graceSec?: number;
 };
 
-export async function sweep(old: PrivateKeyAccount, to: Address, chainId: number, client: RotateDeps["clients"] extends Map<number, infer C> ? C : never): Promise<Hex | undefined> {
+type SweepClient = RotateDeps["clients"] extends Map<number, infer C> ? C : never;
+export type PreparedSweep = { raw: Hex; value: bigint; gas: bigint };
+
+/**
+ * Signs (does not send) the sweep on one chain. The gas limit is the node's estimate for a plain transfer
+ * × 1.2 — Arbitrum's estimate carries its L1 part, so it is above 21 000 there; the OP-stack L1 fee is
+ * reserved on top. undefined when the balance does not cover the fee; throws when the chain cannot be read.
+ */
+export async function prepareSweep(old: PrivateKeyAccount, to: Address, chainId: number, client: SweepClient): Promise<PreparedSweep | undefined> {
   const [balance, fees, nonce] = await Promise.all([
     client.getBalance({ address: old.address }),
     client.estimateFeesPerGas(),
     client.getTransactionCount({ address: old.address, blockTag: "pending" }),
   ]);
+  if (balance <= 0n) return undefined;
+  // value 0: a plain transfer to an EOA costs the same gas whatever the value, and the node then checks nothing against the balance
+  const est = await client.estimateGas({ account: old.address, to, data: "0x", value: 0n });
+  const gas = (est * GAS_HEADROOM_NUM) / GAS_HEADROOM_DEN;
   const l1 = (await client.estimateTransferL1Fee?.({ account: old.address, to }).catch(() => 0n)) ?? 0n;
   const maxFee = fees.maxFeePerGas * 2n;
-  const fee = 21_000n * maxFee + l1 * 2n;
+  const fee = gas * maxFee + l1 * 2n;
   const value = balance - fee;
   if (value <= 0n) return undefined;
-  const raw = await old.signTransaction({ type: "eip1559", chainId, to, value, gas: 21_000n, maxFeePerGas: maxFee, maxPriorityFeePerGas: fees.maxPriorityFeePerGas > maxFee ? maxFee : fees.maxPriorityFeePerGas, nonce });
-  return client.sendRawTransaction({ serializedTransaction: raw });
+  const raw = await old.signTransaction({ type: "eip1559", chainId, to, value, gas, maxFeePerGas: maxFee, maxPriorityFeePerGas: fees.maxPriorityFeePerGas > maxFee ? maxFee : fees.maxPriorityFeePerGas, nonce });
+  return { raw, value, gas };
+}
+
+export async function sweep(old: PrivateKeyAccount, to: Address, chainId: number, client: SweepClient): Promise<Hex | undefined> {
+  const p = await prepareSweep(old, to, chainId, client);
+  return p ? client.sendRawTransaction({ serializedTransaction: p.raw }) : undefined;
 }
 
 export async function rotate(d: RotateDeps): Promise<{ from: Address; to: Address; retired: string; txs: Record<number, Hex | null> }> {
@@ -76,14 +95,25 @@ export async function rotate(d: RotateDeps): Promise<{ from: Address; to: Addres
     const old = readKey(d.keyFile);
     const next = nextKey(d.keyFile);
     log(`rotating ${old.address} → ${next.address}`);
+    // every chain signed before the first send: one that cannot be prepared leaves all balances where they are
+    const prepared = new Map<number, PreparedSweep | undefined>();
+    for (const [chainId, client] of d.clients) {
+      try {
+        prepared.set(chainId, await prepareSweep(old, next.address, chainId, client));
+      } catch (e) {
+        throw new Error(`chain ${chainId}: sweep cannot be prepared (${errText(e)}); rotation aborted, nothing moved, old key kept`);
+      }
+    }
     const txs: Record<number, Hex | null> = {};
     for (const [chainId, client] of d.clients) {
-      const hash = await sweep(old, next.address, chainId, client);
-      txs[chainId] = hash ?? null;
-      if (!hash) {
+      const p = prepared.get(chainId);
+      if (!p) {
+        txs[chainId] = null;
         log(`chain ${chainId}: nothing to move`);
         continue;
       }
+      const hash = await client.sendRawTransaction({ serializedTransaction: p.raw });
+      txs[chainId] = hash;
       log(`chain ${chainId}: sweep ${hash}`);
       for (let i = 0; i < 120; i++) {
         const r = await client.getTransactionReceipt({ hash }).catch(() => null);
