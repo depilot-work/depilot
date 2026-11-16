@@ -238,3 +238,53 @@ describe("relayer status (task_249)", () => {
     void s;
   });
 });
+
+describe("relayer create while the chain is busy (task_269)", () => {
+  const busy = { status: 503, body: { error: expect.stringMatching(/still finishing an earlier creation.*nothing was charged/) } };
+
+  it("a transaction still in flight on the chain → 503 before any charge, no 402 either", async () => {
+    const s = setup();
+    const q = await quoted(s);
+    s.state.inflight["42161"] = { quoteId: "earlier", nonce: 7, to: account.address, gas: "1", data: "0x", txs: [] };
+    expect(await s.r.create(q.quoteId, paymentHeader(PAYER, nonce(1)))).toMatchObject(busy);
+    expect(await s.r.create(q.quoteId)).toMatchObject(busy);
+    expect(s.gate.charges).toHaveLength(0);
+    expect(s.gate.demands).toHaveLength(0);
+    expect(s.state.ops[q.quoteId]).toBeUndefined();
+  });
+
+  it("two creations on one chain at once with a slow settle → one charge, the other 503 with nothing charged", async () => {
+    const s = setup();
+    const a = await quoted(s);
+    const b = await quoted(s);
+    const charge = s.gate.charge.bind(s.gate);
+    s.gate.charge = async (headers: Record<string, string | string[] | undefined>, resource: string, opts?: Parameters<typeof charge>[2]) => {
+      await new Promise((r) => setTimeout(r, 30));
+      return charge(headers, resource, opts);
+    };
+    const [ra, rb] = await Promise.all([s.r.create(a.quoteId, paymentHeader(PAYER, nonce(1))), s.r.create(b.quoteId, paymentHeader(PAYER, nonce(2)))]);
+    expect(s.gate.charges).toHaveLength(1);
+    expect([ra.status, rb.status].sort()).toEqual([201, 503]);
+    expect([ra, rb].find((x) => x.status === 503)).toMatchObject(busy);
+    expect(s.chain.sent).toHaveLength(1);
+    // the chain is free again once the first creation is done
+    const loser = ra.status === 503 ? a : b;
+    expect((await s.r.create(loser.quoteId, paymentHeader(PAYER, nonce(3)))).status).toBe(201);
+  });
+
+  it("a settle that fails or throws frees the chain for the next creation", async () => {
+    const s = setup();
+    const a = await quoted(s);
+    const b = await quoted(s);
+    const settle = s.gate.settle;
+    s.gate.settle = () => ({ ok: false, status: 402, body: { error: "payment not settled: insufficient_funds" } });
+    expect((await s.r.create(a.quoteId, paymentHeader(PAYER, nonce(1)))).status).toBe(402);
+    s.gate.settle = () => {
+      throw new Error("facilitator down");
+    };
+    await expect(s.r.create(a.quoteId, paymentHeader(PAYER, nonce(1)))).rejects.toThrow(/facilitator down/);
+    s.gate.settle = settle;
+    expect((await s.r.create(b.quoteId, paymentHeader(PAYER, nonce(2)))).status).toBe(201);
+    expect(s.chain.sent).toHaveLength(1);
+  });
+});

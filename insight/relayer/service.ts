@@ -157,6 +157,8 @@ export class Relayer {
   readonly limits: Limits;
   readonly workers = new Map<number, NonceWorker>();
   private readonly locks = new Set<string>();
+  /** Chain → the quote being charged or handed to the worker there (task_269): nobody else is charged meanwhile. */
+  private readonly sending = new Map<number, string>();
   private snapshot?: StatusSnapshot;
 
   constructor(private readonly d: RelayerDeps) {
@@ -441,6 +443,7 @@ export class Relayer {
     const balance = await client.getBalance({ address: this.address }).catch(() => undefined);
     if (balance === undefined) return { status: 503, body: { error: "the relayer cannot read its balance right now (nothing was charged)" } };
     if (this.capacity(balance, est.costWei) < 1) return { status: 503, body: { error: `the relayer is out of gas on ${CHAIN_BY_ID[chainId].name} for now (nothing was charged)` } };
+    if (this.chainBusy(chainId, worker)) return this.busyAnswer(chainId);
 
     if (!paymentHeader) return asAnswer(await this.d.gate.demand(this.resourceOf(q), { amount: q.amount, description: this.descriptionOf(q) }));
     const pre = peekAuthorization(paymentHeader);
@@ -448,9 +451,22 @@ export class Relayer {
     const limit = this.limitProblem(chainId, q.owner, est.costWei, pre?.from);
     if (limit) return { status: 429, body: { error: `${limit} (nothing was charged)` } };
 
-    const paid = await this.d.gate.charge({ "payment-signature": paymentHeader }, this.resourceOf(q), { amount: q.amount, description: this.descriptionOf(q) });
-    if (!paid.ok) return { status: paid.status, body: paid.body, headers: paid.headers };
+    // Check and reserve with no await in between: two creations on one chain cannot both reach the charge.
+    if (this.chainBusy(chainId, worker)) return this.busyAnswer(chainId);
+    this.sending.set(chainId, q.id);
+    let paid;
+    try {
+      paid = await this.d.gate.charge({ "payment-signature": paymentHeader }, this.resourceOf(q), { amount: q.amount, description: this.descriptionOf(q) });
+    } catch (e) {
+      this.release(chainId, q.id);
+      throw e;
+    }
+    if (!paid.ok) {
+      this.release(chainId, q.id);
+      return { status: paid.status, body: paid.body, headers: paid.headers };
+    }
     if (paid.nonce && this.state.used[paid.nonce] && this.state.used[paid.nonce] !== q.id) {
+      this.release(chainId, q.id);
       this.log(`[relayer] REFUSED ${q.id}: authorization ${paid.nonce} already bought ${this.state.used[paid.nonce]}`);
       return { status: 409, body: { error: "this payment authorization was already used; sign a new one" } };
     }
@@ -470,11 +486,27 @@ export class Relayer {
     this.log(`[relayer] paid ${q.id}: ${usdOf(paid.amount)} USDC on ${paid.network} (${paid.ref}) — creating ${q.product} on ${chainId} for ${q.owner}`);
 
     const job = worker.send({ quoteId: q.id, to: q.factory, data: q.data, gas: est.gasLimit, maxFeePerGas: est.maxFeePerGas, maxPriorityFeePerGas: est.maxPriorityFeePerGas });
+    // Released when the worker is done with this job; a transaction still pending then stays in `inflight` (worker.busy).
+    void job.then(
+      () => this.release(chainId, q.id),
+      () => this.release(chainId, q.id),
+    );
     const waitMs = this.d.waitMs ?? 45_000;
     await Promise.race([job.catch(() => undefined), new Promise((r) => setTimeout(r, waitMs).unref?.())]);
     const cur = this.state.ops[q.id];
     const status = cur.status === "done" ? 201 : cur.status === "failed" ? 502 : 202;
     return { status, body: this.opView(cur), headers: paid.headers };
+  }
+
+  /** The worker still owns the chain (a transaction in flight) or another creation there is charged/queued. */
+  private chainBusy(chainId: number, worker: NonceWorker): boolean {
+    return worker.busy || this.sending.has(chainId);
+  }
+  private busyAnswer(chainId: number): Answer {
+    return { status: 503, body: { error: `the relayer is still finishing an earlier creation on ${CHAIN_BY_ID[chainId].name}; try again in a few minutes (nothing was charged)` } };
+  }
+  private release(chainId: number, quoteId: string) {
+    if (this.sending.get(chainId) === quoteId) this.sending.delete(chainId);
   }
 
   private onSent(quoteId: string, nonce: number, hash: Hex) {
