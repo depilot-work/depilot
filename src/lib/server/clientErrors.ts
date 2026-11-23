@@ -35,6 +35,10 @@ export type ClientErrorInput = {
   route?: unknown;
   chainId?: unknown;
   kind?: unknown;
+  /** Whether the page was machine-translated at the moment of the error (task_272). */
+  translated?: unknown;
+  /** navigator.language, validated against a BCP 47-ish shape before it is kept. */
+  lang?: unknown;
 };
 
 export type StackFrame = { fn: string; at: string };
@@ -47,6 +51,12 @@ export type ClientErrorRecord = {
   frames: StackFrame[];
   route: string;
   chainId?: number;
+  /**
+   * The browser translator rewrites text nodes under React (task_272): removeChild / #418 crashes
+   * are only triageable if we know the page was translated. Not part of the fingerprint.
+   */
+  translated?: boolean;
+  lang?: string;
   version: string;
   /** Stable across occurrences: this is the field a human (or the duty run) groups on. */
   fingerprint: string;
@@ -131,6 +141,8 @@ export function fingerprint(type: string, frames: StackFrame[]): string {
   return createHash("sha256").update(basis).digest("hex").slice(0, 12);
 }
 
+const LANG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$/;
+
 const str = (v: unknown, max: number): string => (typeof v === "string" ? v.slice(0, max) : "");
 
 /**
@@ -155,6 +167,8 @@ export function toRecord(
 
   const kind = KINDS.has(String(input.kind)) ? (input.kind as ClientErrorRecord["kind"]) : "error";
   const chainId = typeof input.chainId === "number" && Number.isInteger(input.chainId) ? input.chainId : undefined;
+  const translated = typeof input.translated === "boolean" ? input.translated : undefined;
+  const lang = typeof input.lang === "string" && LANG.test(input.lang) ? input.lang : undefined;
 
   return {
     t: now(),
@@ -164,6 +178,8 @@ export function toRecord(
     frames,
     route: routePattern(str(input.route, 200) || "/"),
     ...(chainId !== undefined ? { chainId } : {}),
+    ...(translated !== undefined ? { translated } : {}),
+    ...(lang !== undefined ? { lang } : {}),
     version,
     fingerprint: fingerprint(type, frames),
   };

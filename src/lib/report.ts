@@ -32,11 +32,37 @@ function send(payload: Record<string, unknown>): void {
 }
 
 /**
+ * Was the page machine-translated when it broke? Chrome's translator marks <html> with
+ * translated-ltr/-rtl and wraps text in <font style="vertical-align: inherit">, which React then
+ * fails to remove (removeChild / #418, task_272). Never throws.
+ */
+export function pageTranslated(): boolean | undefined {
+  try {
+    if (typeof document === "undefined") return undefined;
+    const cl = document.documentElement.classList;
+    if (cl.contains("translated-ltr") || cl.contains("translated-rtl")) return true;
+    return !!document.body?.querySelector('font[style*="vertical-align"]');
+  } catch {
+    return undefined;
+  }
+}
+
+function browserLang(): string | undefined {
+  try {
+    return typeof navigator !== "undefined" && typeof navigator.language === "string" ? navigator.language : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Report one error. `route` is sent as the current path and normalized server-side into a pattern —
  * the raw path contains wallet addresses, so nothing here should be treated as safe to keep.
  */
 export function report(error: unknown, kind: ErrorKind = "error", chainId?: number): void {
   const e = error instanceof Error ? error : undefined;
+  const translated = pageTranslated();
+  const lang = browserLang();
   send({
     kind,
     name: e?.name ?? (typeof error === "string" ? "Error" : typeof error),
@@ -44,6 +70,8 @@ export function report(error: unknown, kind: ErrorKind = "error", chainId?: numb
     stack: e?.stack ?? "",
     route: typeof location !== "undefined" ? location.pathname : "/",
     ...(chainId !== undefined ? { chainId } : {}),
+    ...(translated !== undefined ? { translated } : {}),
+    ...(lang !== undefined ? { lang } : {}),
   });
 }
 

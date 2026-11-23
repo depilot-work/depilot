@@ -172,3 +172,27 @@ describe("allow", () => {
     expect(accepted.length).toBeLessThanOrEqual(120);
   });
 });
+
+describe("toRecord: translation signal (task_272)", () => {
+  const base = { name: "NotFoundError", message: "Failed to execute 'removeChild' on 'Node'", stack: STACK, route: "/" };
+
+  it("keeps translated and lang when well-formed", () => {
+    const r = toRecord({ ...base, translated: true, lang: "ru-RU" });
+    expect(r?.translated).toBe(true);
+    expect(r?.lang).toBe("ru-RU");
+    expect(toRecord({ ...base, translated: false, lang: "en" })?.translated).toBe(false);
+  });
+
+  it("drops malformed values instead of sanitizing them", () => {
+    for (const extra of [{ translated: "yes" }, { lang: "<script>" }, { lang: "x".repeat(50) }, { lang: 7 }]) {
+      const r = toRecord({ ...base, ...extra });
+      expect(r).not.toBeNull();
+      expect(r).not.toHaveProperty("translated");
+      expect(r).not.toHaveProperty("lang");
+    }
+  });
+
+  it("does not change the fingerprint", () => {
+    expect(toRecord({ ...base, translated: true, lang: "ru-RU" })?.fingerprint).toBe(toRecord(base)?.fingerprint);
+  });
+});
