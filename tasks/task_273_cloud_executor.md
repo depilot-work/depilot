@@ -176,3 +176,22 @@ Env релейера (host `relayer.env`, через devops): `EXECUTOR_ENABLED=
   раз в сутки. Плагин 1.10.1 / скил 4.11.1.
 
 Осталось: живой прогон (нужен USDC на кошельке-владельце тестового менеджера), подача плагина в каталог.
+
+## Live run (25.11, Arbitrum, as an LLM agent over the hosted REST twins)
+
+Owner wallet 0xD522…05d2; the relayer created Stable manager 0x9f71338A68B632f09C0e0e6F3F042E0822AB8804
+(USDC/USDT0, fee 8) for $0.10 x402 → set_operator → deposit 6 USDC → mandate → top-up $3 → Telegram linked.
+Three bugs found and fixed on the way:
+
+1. `executor_subscribe` always refused the owner's signature: the relayer's RPC client had no `verifyTypedData`
+   (an `as never` cast hid it) — 66e1cee.
+2. A fresh Stable manager never got its first position: `idle_above` only topped up open positions — the
+   observer now offers the empty configured pools at their fixed range (salt = poolId) — 47ddcdf.
+3. A pass on a Think Tank strategy failed "not installed": runPass read the CLI's strategies dir, not the
+   executor's — PassDeps.strategies — a57b900.
+
+Mechanics were checked with a private strategy `think-tank/mechanics-test` (economics off), installed only in
+the prod relayer's volume (`/data/executor/strategies/think-tank/mechanics-test`, not on the shelf). Result:
+judge (Claude) approved firstOpOnChain → allocate tx 0xfd8f4df4…7280 (status 1, from the relayer) →
+reserve 0.090266 → settled next pass to 0.028025 USDC (gas $0.0187 × 1.5), ledger `charge`, notes in
+Telegram. Mandate on the test strategy expires 27.11.
