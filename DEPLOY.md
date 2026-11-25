@@ -98,6 +98,14 @@ lp-insight и lp-monitor) + `relayer_egress` (выход к RPC и фасили�
 | `RELAYER_DAILY_GAS_ETH` | нет | газовый бюджет сети на скользящие сутки, 0.01 ETH |
 | `RELAYER_BREAKER_REVERTS` / `RELAYER_PAUSE_SEC` | нет | 3 revert подряд → пауза сети на 6 ч |
 | `RELAYER_MAX_FEE_GWEI_<chainId>` | нет | потолок maxFeePerGas, по умолчанию 2 gwei |
+| `EXECUTOR_ENABLED` | нет | `1` — включить облачного Исполнителя (task_273); иначе он выключен |
+| `MAINNET_RPC_URL` | для Исполнителя | RPC Ethereum (1): Исполнитель работает и там (создания — нет) |
+| `EXECUTOR_LLM_API_KEY` | нет | ключ **Anthropic** для судьи (Haiku); без него — только правила стратегии. Ключи других вендоров сюда не класть |
+| `EXECUTOR_LLM_MODEL` / `EXECUTOR_LLM_CALLS_PER_DAY` | нет | `claude-haiku-5-5` / 24 вызова в сутки на менеджер |
+| `EXECUTOR_INTERVAL_MIN` | нет | интервал прохода, 10 мин (не меньше 2) |
+| `EXECUTOR_MARKUP` | нет | наценка на газ операции, 1.5 |
+| `EXECUTOR_MIN_TOPUP_USDC` / `EXECUTOR_MAX_TOPUP_USDC` | нет | 2 / 200 |
+| `EXECUTOR_MAX_FEE_GWEI_<chainId>` | нет | потолок maxFeePerGas операций: 60 gwei на Ethereum, 2 на L2 |
 
 Без `RELAYER_PAY_TO` или CDP-ключа релейер отдаёт `/status` и котировки, но создания отклоняет (503,
 ничего не списано). Telegram-токена у релейера нет: алерты (запас < 5 созданий, пауза, недоступна сеть,
@@ -107,7 +115,13 @@ lp-insight и lp-monitor) + `relayer_egress` (выход к RPC и фасили�
 https://unisafe.envelop.is/v2/relayer`. Пополнять ETH на Base/Arbitrum/Unichain вручную через очередь
 devops; USDC с `RELAYER_PAY_TO` в ETH менять тоже вручную.
 
-**Ротация ключа** (только CLI): `docker exec lp_relayer_prod node relayer.mjs rotate` — блокирует новые
+**Облачный Исполнитель** (task_273): состояние — `/data/executor-state.json` (мандаты, кредит пользователей) и
+`/data/executor/` (журнал движка, стратегии) в volume `relayer_data` — его тоже никогда не удалять. Газ операций
+на Ethereum платит тот же адрес: пополнять и сеть 1.
+
+**Ротация ключа** (только CLI): ключ релейера — оператор всех менеджеров Исполнителя, поэтому `rotate` при активных
+мандатах отказывает (каждому владельцу пришлось бы разрешать новый адрес); `rotate --force` — только осознанно.
+`docker exec lp_relayer_prod node relayer.mjs rotate` — блокирует новые
 создания, ждёт пустой in-flight, делает новый ключ, переводит остаток ETH на всех сетях, старый файл
 переименовывает в `retired-<время>-<адрес>.key` (не удаляет); сервис сам перезапускается на новом ключе.
 Остановленную на полпути ротацию запускать повторно — новый ключ тот же. После ротации адрес в подвале
