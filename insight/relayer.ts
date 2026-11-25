@@ -199,6 +199,7 @@ const executor = EXECUTOR_ON
       publicBase: PUBLIC_BASE,
       dataDir: join(DATA_DIR, "executor"),
       insightOrigin: INSIGHT_URL,
+      monitorUrl: (env.WATCH_API_URL?.trim() || "http://lp_monitor_prod:8788").replace(/\/$/, ""),
       packageVersion: mcpPackage.version,
       // Rules decide; what they hand a judge goes to the model chain (task_273: rules + LLM judge).
       makeJudge: (notify) => executorJudge({ env, maxCallsPerDay: judgeCalls, notify })?.brain ?? null,

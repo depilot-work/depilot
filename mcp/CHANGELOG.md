@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.1 — skill 4.11.1
+
+- Skill 4.11.1: `executor_subscribe` returns a Telegram link for the owner — the cloud executor's notes
+  (acted, held a decision, stopped) arrive through the Watcher bot. 1.10.0 was never tagged; this is the
+  release that carries the cloud executor in the plugin.
+
 ## 1.10.0 — the cloud executor in the skill; the plugin for the directory — skill 4.11.0
 
 No change to this server's tools. The plugin and the skill catch up with the hosted server 0.9.0 (task_273):

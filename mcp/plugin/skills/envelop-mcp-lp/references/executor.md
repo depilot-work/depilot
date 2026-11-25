@@ -17,7 +17,7 @@ on the **hosted** server (`envelop-lp-insight`), written `insight/<name>` in thi
 | 1. A manager | existing, or `insight/quote_create_manager` → `insight/create_manager` | the relayer creates it; x402 payment |
 | 2. Allow the operator | `insight/prepare_set_operator` with `operator` = the executor's address | the **owner** signs and sends the transaction |
 | 3. Sign the mandate | `insight/executor_prepare` → typed data | the **owner** signs EIP-712 within 10 min (no gas) |
-| 4. Turn it on | `insight/executor_subscribe(chainId, message, signature)` | — |
+| 4. Turn it on | `insight/executor_subscribe(chainId, message, signature)` | — returns `telegram`: a t.me link for the owner to get notes (acted, held, stopped); hand it to the human, it is shown only once |
 | 5. Add credit | `insight/executor_topup(chainId, manager, amountUsdc)` | x402: `_meta["x402/payment"]`, or POST the `payUrl` and pay its 402 |
 | 6. Follow it | `insight/executor_status(chainId, manager)` | — free |
 | Stop | `insight/executor_cancel` (no signature → Revoke typed data; with it → stopped) | the **owner** signs |

@@ -10,6 +10,7 @@ import type { Condition, ManagerSnap } from "../monitor/checks.js";
 import { short } from "../monitor/checks.js";
 import { AuthError, checkFresh, ownerOf, parseBindMessage, parseUnwatchMessage, parseWatchMessage, verifyOwner, type AuthClient } from "./auth.js";
 import { handleUpdate, type TgUpdate } from "./bot.js";
+import type { ExecutorLink } from "./executorLink.js";
 import { adviceOf, byWatch, parseWatchKey, renderWatch, resolution, waitOf, watchConditions } from "./rules.js";
 import { loadWatchState, saveWatchState, type Watch, type WatchState } from "./store.js";
 import { StrategyCache, WatchStrategyError, type WatchStrategy } from "./strategies.js";
@@ -61,6 +62,8 @@ export type WatcherDeps = {
   clearSec?: number;
   payment?: PaymentGate;
   bot?: { token: string; username: string };
+  /** The cloud executor's chat links (task_273): `/start x_<token>` and `/stop` reach it through the same bot. */
+  executor?: ExecutorLink;
   log?: (s: string) => void;
   /** One manager's snapshot at subscribe time (default: the monitor's own `readChain`). */
   readManager?: (client: WatchClient, chainId: number, manager: Address) => Promise<{ snap?: ManagerSnap; error?: string }>;
@@ -559,7 +562,24 @@ export class Watcher {
     let changed = false;
     for (const u of updates) {
       this.state.tgOffset = Math.max(this.state.tgOffset, u.update_id + 1);
+      const chat = u.message?.chat?.id;
+      const [cmd, arg] = (u.message?.text ?? "").trim().split(/\s+/, 2);
+      // The executor's link token is "x_…": not a watch, so it never reaches handleUpdate's "expired" answer.
+      if (chat !== undefined && cmd === "/start" && arg?.startsWith("x_") && this.deps.executor) {
+        const b = await this.deps.executor.bind(arg.slice(2), chat).catch(() => null);
+        await this.deps.send(
+          chat,
+          b
+            ? `🤖 Cloud executor connected.\nManager ${b.manager.slice(0, 10)}… on chain ${b.chainId}, strategy <b>${b.strategy.replace(/[<>&]/g, "")}</b>.\nI will write here when it acts, holds a decision for you, or stops. /stop ends it.`
+            : "This link has expired. Turn the cloud executor on again in the app (Operators) to get a new one.",
+        );
+        continue;
+      }
       const r = handleUpdate(this.state, u, now, (id) => this.strategyTitle(id));
+      if (chat !== undefined && cmd === "/stop" && this.deps.executor) {
+        const n = await this.deps.executor.unbind(chat).catch(() => 0);
+        if (n && r.replies[0]?.text.startsWith("Nothing is sent here")) r.replies[0].text = "I will not write here any more.";
+      }
       changed ||= r.changed;
       for (const x of r.replies) await this.deps.send(x.chat, x.text);
     }

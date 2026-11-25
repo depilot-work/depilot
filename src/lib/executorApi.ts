@@ -50,6 +50,7 @@ export type ExecutorStatus = {
     revokedAt?: number;
     stopped?: { at: number; reason: string };
   };
+  telegramConnected?: boolean;
   creditUsdc: number;
   today: { operations: number; chargedUsdc: number };
   ledger: { t: number; kind: "topup" | "charge" | "release"; usdc: number; tx?: Hex; note?: string }[];
@@ -84,8 +85,9 @@ export function revokeData(chainId: number, manager: Address) {
   return post<TypedData>("revoke-data", { chainId, manager });
 }
 
+/** The new mandate's status, plus the Telegram link for this owner (null when the bot is not configured). */
 export function subscribeMandate(chainId: number, message: Record<string, string>, signature: Hex) {
-  return post<ExecutorStatus>("subscribe", { chainId, message, signature });
+  return post<ExecutorStatus & { telegram?: string | null }>("subscribe", { chainId, message, signature });
 }
 
 export function cancelMandate(chainId: number, message: Record<string, string>, signature: Hex) {
