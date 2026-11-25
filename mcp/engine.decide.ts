@@ -117,6 +117,12 @@ export type ManagerObs = {
   idle: IdleObs[];
   /** USD cost of each operation at the current gas price. */
   opsUsd?: Partial<Record<"recenter" | "allocate" | "reinvest" | "claim" | "move", number>>;
+  /**
+   * Stable: the manager's configured pools that hold no position yet, each as a would-be position at the
+   * pool's fixed range (salt = poolId, nothing in it). Only `idle_above` uses them — to open the first
+   * position of a fresh manager, which otherwise sat idle forever (task_273 live run).
+   */
+  openable?: PositionObs[];
   /** Stable: the fixed range of each pool, by poolId. */
   stableRanges?: Record<string, { tickLower: number; tickUpper: number }>;
   rec: ManagerRec & { judgedAt?: number };
@@ -334,7 +340,7 @@ export function decide(m: ManagerObs, s: ResolvedStrategy): Decision {
     if (idleUsd > min) {
       fire("idle_above", `${usd(idleUsd)} idle`);
       const has = (c: Address) => m.idle.find((i) => i.currency.toLowerCase() === c.toLowerCase() && i.amount > 0n);
-      const fits = m.positions
+      const fits = [...m.positions, ...(m.type === "stable" ? (m.openable ?? []) : [])]
         .filter((p) => !p.ref?.blocked && !recenterSoon.has(p.salt.toLowerCase()))
         .filter((p) => inRange(p.tick, p.tickLower, p.tickUpper))
         .filter((p) => m.type === "stable" || (p.ref !== undefined && rangeOffReference(p.tickLower, p.tickUpper, p.ref) === undefined))
@@ -347,7 +353,7 @@ export function decide(m: ManagerObs, s: ResolvedStrategy): Decision {
         .sort((a, b) => (b.perDollar ?? 0) * b.usdIn - (a.perDollar ?? 0) * a.usdIn);
       const best = fits[0];
       const recent = m.rec && best && best.p.rec.allocatedAt !== undefined && now - best.p.rec.allocatedAt < e.cooldownHours * HOUR;
-      if (!best) hold("idle_above", "no position in range and on the reference trades the idle tokens");
+      if (!best) hold("idle_above", m.type === "stable" ? "no pool in range and on the reference trades the idle tokens" : "no position in range and on the reference trades the idle tokens");
       else if (recent) hold("idle_above", `allocated ${((now - best.p.rec.allocatedAt!) / HOUR).toFixed(1)} h ago`, best.p.salt);
       else {
         const cost = (m.opsUsd?.allocate ?? NaN) + best.usdIn * 0.5 * (best.p.key.fee / 1e6);
@@ -369,7 +375,7 @@ export function decide(m: ManagerObs, s: ResolvedStrategy): Decision {
               amount1: (has(best.p.key.currency1)?.amount ?? 0n).toString(),
             },
             signal: "idle_above",
-            reason: `${usd(best.usdIn)} idle into ${best.p.salt.slice(0, 10)}; ${pay.why}`,
+            reason: `${usd(best.usdIn)} idle into ${best.p.valueUsd === 0 ? "a first position in " : ""}${best.p.salt.slice(0, 10)}; ${pay.why}`,
             costUsd: cost,
             gainUsdPerDay: gain,
             paybackDays: pay.paybackDays,
