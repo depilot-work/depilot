@@ -9,9 +9,9 @@ import { MANDATE_MAX_OPS_PER_DAY, MANDATE_TYPES, REVOKE_TYPES, executorDomain } 
 import type { McpConfig } from "../../mcp/config.js";
 import { Runtime } from "../../mcp/runtime.js";
 import { EngineStore } from "../../mcp/engine.store.js";
-import { AutopilotSchema, type BrainConfig } from "../../mcp/engine.config.js";
+import { AutopilotSchema } from "../../mcp/engine.config.js";
+
 import { runPass, rulesBrain, type Brain } from "../../mcp/engine.run.js";
-import { apiBrain } from "../../mcp/engine.brain.js";
 import { InsightClient } from "../../mcp/engine.observe.js";
 import { loadStrategy, StrategyError } from "../../mcp/strategy.js";
 import { addThinkTankStrategy } from "../../mcp/thinkTank.js";
@@ -77,7 +77,11 @@ export type ExecutorDeps = {
   dataDir: string;
   insightOrigin: string;
   packageVersion: string;
-  brain: BrainConfig;
+  /**
+   * The judge for what the strategy's rules leave to judgement, built per manager with that manager's note
+   * sink; absent or returning null = rules only (judged cases hold).
+   */
+  makeJudge?: (notify: (t: string) => Promise<void>) => Brain | null;
   /** Bundled strategies (envelop/*); null in tests without them. */
   bundledStrategiesDir?: string | null;
   ethUsdFallback?: (chainId: number) => Promise<number | undefined>;
@@ -429,9 +433,15 @@ export class Executor {
     this.notes.set(key, list);
   }
 
+  /** One brain per manager, kept across passes so its daily call cap holds. */
+  private readonly brains = new Map<string, Brain>();
   private brain(key: string): Brain {
-    if (this.d.brain.kind !== "api") return rulesBrain;
-    return apiBrain(this.d.brain, { notify: async (t) => this.note(key, t), fetchFn: this.d.fetchFn });
+    let b = this.brains.get(key);
+    if (!b) {
+      b = this.d.makeJudge?.(async (t) => this.note(key, t)) ?? rulesBrain;
+      this.brains.set(key, b);
+    }
+    return b;
   }
 
   /** A SendGuard over a per-manager store: the journal stays the manager's, the nonce and the queue are the chain's. */
@@ -518,7 +528,7 @@ export class Executor {
     const settings = AutopilotSchema.parse({
       mode: live ? "live" : "propose",
       insight: { origin: this.d.insightOrigin },
-      brain: this.d.brain,
+      brain: this.brain(key).kind === "api" ? { kind: "api" } : { kind: "rules" },
       limits: { opsPerDay: m.maxOpsPerDay },
       managers: [{ chainId: m.chainId, address: m.manager, strategy: m.strategy, sha256: m.strategySha256.slice(2), label: `${m.manager.slice(0, 10)} (${m.chainId})` }],
     });

@@ -440,6 +440,9 @@ deploy:
     # $APP_DIR must start the image that is live, not fall back to a stale local `unisafe:latest`.
     # rsync's `--exclude='.env'` matches at every level, so `insight/.env` survives the next sync.
     - printf 'LP_INSIGHT_IMAGE=%s\n' "${LP_INSIGHT_IMAGE_REPO}:${CI_COMMIT_SHORT_SHA}" > insight/.env
+    # The cloud executor's judge (task_273) uses the site's Claude key: interpolated into lp-relayer's env only.
+    - printf 'ANTHROPIC_API_KEY=%s\n' "${ANTHROPIC_API_KEY}" >> insight/.env
+    - chmod 600 insight/.env
     # 3. Pull the image `build` pushed and (re)start the container on the shared Traefik network.
     # `--no-build` is the point of task_194: if the pull did not land, this fails instead of quietly
     # compiling Next on the production host again.

@@ -14,6 +14,7 @@ import { handleRelayer } from "./relayer/api.js";
 import { EXECUTOR_CHAINS, EXEC_MAX_FEE_CEILING_WEI } from "./executor/guard.js";
 import { Executor, DEFAULT_EXECUTOR_LIMITS } from "./executor/service.js";
 import { loadExecutorState, saveExecutorState } from "./executor/store.js";
+import { executorJudge } from "./executor/judge.js";
 import mcpPackage from "../mcp/package.json" with { type: "json" };
 
 /**
@@ -181,7 +182,9 @@ const EXECUTOR_ON = env.EXECUTOR_ENABLED === "1";
 const EXEC_STATE_FILE = join(DATA_DIR, "executor-state.json");
 const execState = loadExecutorState(EXEC_STATE_FILE);
 const execInterval = Math.max(2, num("EXECUTOR_INTERVAL_MIN", DEFAULT_EXECUTOR_LIMITS.intervalMin));
-const brainModel = env.EXECUTOR_LLM_MODEL?.trim() || "claude-haiku-5-5";
+// The judge: the site's chain — Claude (ANTHROPIC_API_KEY, LLM_PRIMARY=anthropic) first, llm.env's provider (Kimi) after.
+const judgeCalls = num("EXECUTOR_LLM_CALLS_PER_DAY", 24);
+const judgeName = executorJudge({ env, maxCallsPerDay: judgeCalls })?.name ?? "rules";
 const executor = EXECUTOR_ON
   ? new Executor({
       account: key.account,
@@ -197,10 +200,8 @@ const executor = EXECUTOR_ON
       dataDir: join(DATA_DIR, "executor"),
       insightOrigin: INSIGHT_URL,
       packageVersion: mcpPackage.version,
-      // Rules decide; what they hand a judge goes to the model when a key is set (task_273: rules + LLM judge).
-      brain: env.EXECUTOR_LLM_API_KEY
-        ? { kind: "api", provider: "anthropic", model: brainModel, apiKeyEnv: "EXECUTOR_LLM_API_KEY", maxCallsPerDay: num("EXECUTOR_LLM_CALLS_PER_DAY", 24), baseUrl: "https://api.anthropic.com" }
-        : { kind: "rules" },
+      // Rules decide; what they hand a judge goes to the model chain (task_273: rules + LLM judge).
+      makeJudge: (notify) => executorJudge({ env, maxCallsPerDay: judgeCalls, notify })?.brain ?? null,
       bundledStrategiesDir: env.EXECUTOR_BUNDLED_STRATEGIES ?? join(dirname(new URL(import.meta.url).pathname), "strategies"),
       ethUsdFallback: async (chainId) => {
         const r = await fetch(`${INSIGHT_URL}/v2/prices/${chainId}?tokens=0x0000000000000000000000000000000000000000`, { signal: AbortSignal.timeout(10_000) });
@@ -222,7 +223,7 @@ const executor = EXECUTOR_ON
     })
   : undefined;
 console.log(
-  `[relayer] cloud executor ${executor ? `ON: chains ${EXECUTOR_CHAINS.map((c) => `${c}:${rpcUrls.has(c) ? "rpc" : "NO RPC"}`).join(" ")}, every ${execInterval} min, brain ${env.EXECUTOR_LLM_API_KEY ? brainModel : "rules"}, ${Object.keys(execState.mandates).length} mandate(s)` : "OFF (EXECUTOR_ENABLED=1 to run it)"}`,
+  `[relayer] cloud executor ${executor ? `ON: chains ${EXECUTOR_CHAINS.map((c) => `${c}:${rpcUrls.has(c) ? "rpc" : "NO RPC"}`).join(" ")}, every ${execInterval} min, judge ${judgeName}, ${Object.keys(execState.mandates).length} mandate(s)` : "OFF (EXECUTOR_ENABLED=1 to run it)"}`,
 );
 if (executor) {
   const execTick = async () => {

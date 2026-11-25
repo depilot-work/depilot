@@ -100,8 +100,7 @@ lp-insight и lp-monitor) + `relayer_egress` (выход к RPC и фасили�
 | `RELAYER_MAX_FEE_GWEI_<chainId>` | нет | потолок maxFeePerGas, по умолчанию 2 gwei |
 | `EXECUTOR_ENABLED` | нет | `1` — включить облачного Исполнителя (task_273); иначе он выключен |
 | `MAINNET_RPC_URL` | для Исполнителя | RPC Ethereum (1): Исполнитель работает и там (создания — нет) |
-| `EXECUTOR_LLM_API_KEY` | нет | ключ **Anthropic** для судьи (Haiku); без него — только правила стратегии. Ключи других вендоров сюда не класть |
-| `EXECUTOR_LLM_MODEL` / `EXECUTOR_LLM_CALLS_PER_DAY` | нет | `claude-haiku-5-5` / 24 вызова в сутки на менеджер |
+| `EXECUTOR_LLM_CALLS_PER_DAY` | нет | судья: 24 вызова модели в сутки на менеджер |
 | `EXECUTOR_INTERVAL_MIN` | нет | интервал прохода, 10 мин (не меньше 2) |
 | `EXECUTOR_MARKUP` | нет | наценка на газ операции, 1.5 |
 | `EXECUTOR_MIN_TOPUP_USDC` / `EXECUTOR_MAX_TOPUP_USDC` | нет | 2 / 200 |
@@ -114,6 +113,11 @@ lp-insight и lp-monitor) + `relayer_egress` (выход к RPC и фасили�
 **Адрес и пополнение:** `docker exec lp_relayer_prod node relayer.mjs address`, либо `GET
 https://unisafe.envelop.is/v2/relayer`. Пополнять ETH на Base/Arbitrum/Unichain вручную через очередь
 devops; USDC с `RELAYER_PAY_TO` в ETH менять тоже вручную.
+
+**Судья Исполнителя** — та же цепочка, что у чата сайта: Claude Haiku по `ANTHROPIC_API_KEY` (CI-джоба deploy
+дописывает его в `insight/.env`, 0600, compose отдаёт только lp-relayer; `LLM_PRIMARY=anthropic`), затем провайдер
+из `llm.env` (Kimi) — compose подключает `llm.env` к lp-relayer как второй `env_file`. Ни одного ключа нет —
+только правила стратегии. В логе: `cloud executor ON: … judge claude-haiku-5-5 …`.
 
 **Облачный Исполнитель** (task_273): состояние — `/data/executor-state.json` (мандаты, кредит пользователей) и
 `/data/executor/` (журнал движка, стратегии) в volume `relayer_data` — его тоже никогда не удалять. Газ операций

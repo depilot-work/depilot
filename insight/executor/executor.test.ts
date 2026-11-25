@@ -192,7 +192,6 @@ describe("Executor", () => {
       dataDir: dir,
       insightOrigin: "http://insight",
       packageVersion: "1.9.0",
-      brain: { kind: "rules" },
       bundledStrategiesDir: BUNDLED,
       now: () => now,
       log: () => {},
@@ -322,5 +321,47 @@ describe("Executor", () => {
     expect(t.operator).toBe(relayerKey.address);
     expect(t.chains).toEqual([CHAIN]);
     expect(t.conditions.join(" ")).toMatch(/not refunded/);
+  });
+});
+
+// ─────────────────────────── the judge (Claude first, llm.env's provider after) ───────────────────────────
+
+describe("executor judge", () => {
+  const input = {
+    manager: { chainId: CHAIN, manager: MANAGER, type: "volatile", positions: [], idle: [], now: NOW * 1000 },
+    strategy: { id: "envelop/follow-price", version: "1", objective: { text: "x" }, guidance: "g" },
+    candidates: [{ id: "cand-1", spec: { action: "claim", salt: "0x00" }, reason: "r" }],
+    asked: ["churn"],
+  } as never;
+
+  it("is off without keys, Claude alone, Kimi alone, or Claude then Kimi", async () => {
+    const { executorJudge } = await import("./judge.js");
+    expect(executorJudge({ env: {}, maxCallsPerDay: 2 })).toBeNull();
+    expect(executorJudge({ env: { ANTHROPIC_API_KEY: "a" }, maxCallsPerDay: 2 })?.name).toBe("claude-haiku-5-5");
+    expect(executorJudge({ env: { LLM_PROVIDER: "kimi", LLM_API_KEY: "k" }, maxCallsPerDay: 2 })?.name).toBe("kimi kimi-k3.1-pro");
+    expect(executorJudge({ env: { ANTHROPIC_API_KEY: "a", LLM_PROVIDER: "kimi", LLM_API_KEY: "k" }, maxCallsPerDay: 2 })?.name).toBe("claude-haiku-5-5 → kimi kimi-k3.1-pro");
+  });
+
+  it("falls back to Kimi when Claude does not answer, and never sends the Anthropic key there", async () => {
+    const { executorJudge } = await import("./judge.js");
+    const seen: { url: string; headers: Record<string, string> }[] = [];
+    const fetchFn = (async (url: string, init: RequestInit) => {
+      seen.push({ url, headers: init.headers as Record<string, string> });
+      if (url.includes("anthropic")) return new Response("overloaded", { status: 529 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ decision: "c1", reason: "pays" }) } }] }), { status: 200 });
+    }) as typeof fetch;
+    const j = executorJudge({ env: { ANTHROPIC_API_KEY: "sk-ant", LLM_PROVIDER: "kimi", LLM_API_KEY: "sk-kimi" }, fetchFn, maxCallsPerDay: 2 })!;
+    expect(await j.brain.decide(input)).toEqual({ choice: "cand-1", why: "pays" });
+    expect(seen.map((x) => new URL(x.url).host)).toEqual(["api.anthropic.com", "api.moonshot.ai"]);
+    expect(JSON.stringify(seen[1].headers)).not.toContain("sk-ant");
+    expect(seen[1].headers.authorization).toBe("Bearer sk-kimi");
+  });
+
+  it("holds on a label it was not offered, and caps its calls", async () => {
+    const { executorJudge } = await import("./judge.js");
+    const fetchFn = (async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ decision: "c9", reason: "?" }) } }] }), { status: 200 })) as typeof fetch;
+    const j = executorJudge({ env: { LLM_PROVIDER: "kimi", LLM_API_KEY: "k" }, fetchFn, maxCallsPerDay: 1 })!;
+    expect((await j.brain.decide(input))?.choice).toBe("hold");
+    expect((await j.brain.decide(input))?.why).toMatch(/daily cap/);
   });
 });
