@@ -8,7 +8,8 @@ import { strategySlug } from "@/lib/strategyTemplate";
 // date in the same commit that changes the page.
 const CONTENT_UPDATED = {
   landing: "2026-11-04",
-  agents: "2026-10-14",
+  agents: "2026-11-25",
+  privacy: "2026-11-25",
   llms: "2026-10-14",
   strategies: "2026-11-06",
 } as const;
@@ -35,6 +36,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     // The agent page carries its own canonical, without which the root layout's would point every
     // route at "/" and this one would never be indexed at all.
     { url: AGENTS_URL, lastModified: CONTENT_UPDATED.agents, changeFrequency: "monthly", priority: 0.8 },
+    { url: `${SITE_URL}/privacy`, lastModified: CONTENT_UPDATED.privacy, changeFrequency: "yearly", priority: 0.3 },
     // The Think Tank shelf (task_223). Its tiles change every few minutes; the page — what it is and
     // which fields it shows — is what lastmod dates.
     { url: `${SITE_URL}/strategies`, lastModified: CONTENT_UPDATED.strategies, changeFrequency: "daily", priority: 0.7 },

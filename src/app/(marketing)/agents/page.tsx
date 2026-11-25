@@ -56,6 +56,7 @@ const TOOLS = [
   ["watch_*", "The Envelop Watcher: its terms, a subscription for a Manager, its signals and audits."],
   ["prepare_*", "Unsigned owner transactions — create, deposit, withdraw, authorise an operator — for your wallet to sign."],
   ["quote_create_manager · create_manager", "A Manager created for you by Envelop's relayer, paid ~$0.10 in USDC through x402 (Base, Arbitrum, Unichain)."],
+  ["executor_*", "Envelop's cloud executor: your Manager run on a strategy by our relayer as its operator, paid per operation from prepaid USDC credit."],
 ];
 
 export default function AgentsPage() {
@@ -72,7 +73,8 @@ export default function AgentsPage() {
           unisafe gives an agent three levels of access, and they differ by what they need from you rather
           than by how clever they are. The first needs nothing at all: a URL. The second is documentation.
           Only the third holds a key — and even then the contract, not the agent&apos;s restraint, decides
-          what it may do.
+          what it may do. Where nothing of yours can hold a key, Envelop&apos;s cloud executor holds one for you, as
+          an operator and nothing more.
         </p>
       </section>
 
@@ -213,6 +215,27 @@ export default function AgentsPage() {
             </a>
           </div>
         </div>
+      </section>
+
+      {/* 4 — no key on your side at all (task_273) */}
+      <section>
+        <h2 className="font-display text-[19px] font-semibold">No machine for a key? The cloud executor</h2>
+        <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
+          In claude.ai, on a phone, or in any agent that only has the URL above, nothing can run the local
+          server. Envelop&apos;s cloud executor does its job instead: you allow our relayer&apos;s address as
+          your Manager&apos;s operator, sign a mandate — the strategy, how many operations and how many dollars a
+          day, until when — and add USDC credit through x402. The executor then runs the strategy&apos;s rules
+          every ten minutes; what the rules leave to judgement goes to a model, and anything it is unsure of
+          is held, not sent. Each operation it sends is charged its gas × 1.5 from the credit, with a small
+          minimum per network.
+        </p>
+        <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
+          It is an operator like any other, so the same boundary holds: it can never withdraw. One transaction
+          from you — revoking the operator — or a signed stop ends it at once. From an agent:{" "}
+          <span className="num">executor_terms</span> → <span className="num">prepare_set_operator</span> →{" "}
+          <span className="num">executor_prepare</span> → your signature → <span className="num">executor_subscribe</span> →{" "}
+          <span className="num">executor_topup</span>. In the app: your Manager → Operators → Cloud executor.
+        </p>
       </section>
 
       <section className="rounded-[16px] border border-line bg-s1 px-5 py-5">
