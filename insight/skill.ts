@@ -65,10 +65,12 @@ export function instructions(serverVersion: string): string {
     `at least $0.10 in USDC — the owner it goes to, expiry ≈2 min) → create_manager(quoteId), paid by x402 the same two ways; ` +
     `then get_operation(quoteId). Envelop's relayer, a separate service with its own key, sends that one transaction; this ` +
     `server passes it the quote and the payment. relayer_status shows its address, balance and capacity per chain.\n\n` +
-    `Not here: allocate, recenter, move, claim, reinvest — operator actions. Those are the local ` +
-    `\`envelop-mcp-lp\` server's (it holds the operator key and re-derives every number you pass it before ` +
-    `signing) or the owner's own, in the app at https://unisafe.envelop.is. A suggestion from here is numbers, ` +
-    `never operator calldata.\n\n` +
+    `Operator actions (allocate, recenter, move, claim, reinvest) are never called from here. Two ways to have them done: ` +
+    `the local \`envelop-mcp-lp\` server (it holds the user's own operator key), or Envelop's CLOUD EXECUTOR — for anyone who ` +
+    `cannot run a local server: the relayer runs the manager on a strategy as its operator, paid from prepaid credit. ` +
+    `executor_terms → prepare_set_operator(relayer address, owner signs) → executor_prepare → the owner signs the Mandate → ` +
+    `executor_subscribe → executor_topup (x402, same two ways) → executor_status; executor_cancel stops it. It can never withdraw. The owner can always act in the app at https://unisafe.envelop.is. ` +
+    `A suggestion from here is numbers, never operator calldata.\n\n` +
     `Every history answer carries \`source\` and \`indexed_to_block\` — an answer from the index that is behind the ` +
     `block you care about is not an answer about that block.\n\n` +
     `The product explanation, the two fee numbers, the roles and the deep links live in the ` +

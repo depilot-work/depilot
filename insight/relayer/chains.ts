@@ -53,7 +53,9 @@ export const MAX_FEE_CEILING_WEI: Record<RelayerChainId, bigint> = {
  * the feeds the managers' own oracle is wired with. `maxAgeSec` is the published heartbeat plus a margin
  * (the same `heartbeat` the oracle uses): an answer older than that is stale and not used.
  */
-export const ETH_USD_FEED: Record<RelayerChainId, { address: Address; maxAgeSec: number }> = {
+export const ETH_USD_FEED: Record<number, { address: Address; maxAgeSec: number }> = {
+  // Ethereum mainnet: only the cloud executor (task_273) spends gas there, creations stay off.
+  1: { address: "0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419", maxAgeSec: 4200 },
   8453: { address: "0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70", maxAgeSec: 2100 },
   42161: { address: "0x639Fe6ab55C921f74e7fac1ee960C0B6293ba612", maxAgeSec: 2655 },
   130: { address: "0xBcE70e194940a157f3A80566505a7E96f5238CCa", maxAgeSec: 87300 },

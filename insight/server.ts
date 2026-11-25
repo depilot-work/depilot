@@ -19,6 +19,7 @@ import { handleAgentRest, registerAgentTools, type AgentDeps } from "./agent/too
 import { AgentInputError } from "./agent/errors.js";
 import type { SimClient } from "./agent/prepare.js";
 import { handleRelayerRest, registerRelayerTools, type RelayerApiDeps } from "./agent/relayer.js";
+import { handleExecutorRest, registerExecutorTools } from "./agent/executor.js";
 
 /**
  * One process, two surfaces over the same reads: MCP over HTTP for an agent, plain REST for the
@@ -73,7 +74,7 @@ const zOwner = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Wallet address 
 const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
 
 // Keep equal to insight/package.json and server.json (the registry job checks those two, not this).
-const VERSION = "0.8.2";
+const VERSION = "0.9.0";
 
 function buildMcpServer() {
   const server = new McpServer({ name: "envelop-lp-insight", version: VERSION }, { instructions: instructions(VERSION) });
@@ -213,6 +214,7 @@ function buildMcpServer() {
 
   registerAgentTools(server, agent);
   registerRelayerTools(server, relayerApi);
+  registerExecutorTools(server, relayerApi);
 
   return server;
 }
@@ -320,6 +322,20 @@ async function handleRest(req: IncomingMessage, url: URL, res: ServerResponse) {
   if (a) {
     if (a.headers) for (const [k, v] of Object.entries(a.headers)) res.setHeader(k, v);
     return send(res, a.status, a.body);
+  }
+  // The cloud executor (task_273): a proxy to the relayer's /executor/*.
+  const ex = await handleExecutorRest(req, url, relayerApi, async () => {
+    const raw = await readBody(req, 64 * 1024);
+    if (raw === undefined) throw new AgentInputError("request too large", 413);
+    try {
+      return JSON.parse(raw || "{}");
+    } catch {
+      throw new AgentInputError("body: not JSON");
+    }
+  });
+  if (ex) {
+    if (ex.headers) for (const [k, v] of Object.entries(ex.headers)) res.setHeader(k, v);
+    return send(res, ex.status, ex.body);
   }
   // Creating a manager through the relayer, and its public snapshot (task_249, stage 2).
   const rel = await handleRelayerRest(req, url, relayerApi, async () => {

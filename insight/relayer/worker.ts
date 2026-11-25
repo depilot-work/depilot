@@ -90,6 +90,23 @@ export class NonceWorker {
     });
   }
 
+  /**
+   * Run `fn` in this chain's queue, after whatever is in flight has resolved (task_273): the cloud
+   * executor signs with the same key through mcp's Writer, and its nonce must not race a creation's.
+   * Refuses while an earlier transaction is still pending rather than guessing a nonce around it.
+   */
+  exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      const prior = this.d.state().inflight[this.key];
+      if (prior) {
+        const o = await this.watch(prior);
+        if (o.kind === "pending") throw new Error("an earlier relayer transaction is still pending on this chain; the executor waits for the next pass");
+        this.finish(o);
+      }
+      return fn();
+    });
+  }
+
   /** Watch whatever is in flight on this chain to its end (or to the watch deadline). */
   recover(): Promise<SendOutcome | undefined> {
     return this.enqueue(async () => {

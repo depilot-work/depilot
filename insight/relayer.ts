@@ -11,6 +11,10 @@ import { rotate } from "./relayer/rotate.js";
 import { Relayer, type Limits } from "./relayer/service.js";
 import { loadState, saveState } from "./relayer/store.js";
 import { handleRelayer } from "./relayer/api.js";
+import { EXECUTOR_CHAINS, EXEC_MAX_FEE_CEILING_WEI } from "./executor/guard.js";
+import { Executor, DEFAULT_EXECUTOR_LIMITS } from "./executor/service.js";
+import { loadExecutorState, saveExecutorState } from "./executor/store.js";
+import mcpPackage from "../mcp/package.json" with { type: "json" };
 
 /**
  * lp-relayer (task_249, stage 2) — the one process in this image that holds a key. Third entry point of
@@ -41,11 +45,15 @@ const maxFeeCeiling = (chainId: RelayerChainId): bigint => {
   return g && Number(g) > 0 ? BigInt(Math.round(Number(g) * 1e9)) : MAX_FEE_CEILING_WEI[chainId];
 };
 
+// Creations run on RELAYER_CHAINS; the cloud executor (task_273) also on Ethereum mainnet (RELAYER_RPC_URL_1).
+const rpcUrls = new Map<number, string>();
 function makeRelayerClients(): Map<number, FullRelayerClient> {
   const out = new Map<number, FullRelayerClient>();
-  for (const chainId of RELAYER_CHAINS) {
+  for (const chainId of new Set<number>([...RELAYER_CHAINS, ...EXECUTOR_CHAINS])) {
     const rpc = rpcUrlFor(chainId, env, "RELAYER_RPC_URL_");
-    if (rpc) out.set(chainId, makeRelayerClient(chainId, rpc.url));
+    if (!rpc) continue;
+    rpcUrls.set(chainId, rpc.url);
+    out.set(chainId, makeRelayerClient(chainId, rpc.url));
   }
   return out;
 }
@@ -54,6 +62,13 @@ const clients = makeRelayerClients();
 const cmd = process.argv[2];
 
 if (cmd === "rotate") {
+  // The cloud executor's mandates name this key as the managers' operator: a new key stops every one of them
+  // until each owner allows the new address. Refuse unless asked for explicitly (task_273).
+  const active = Object.values(loadExecutorState(join(DATA_DIR, "executor-state.json")).mandates).filter((m) => !m.revokedAt && !m.stopped && m.expiresAt > Date.now() / 1000).length;
+  if (active && process.argv[3] !== "--force") {
+    console.error(`rotation refused: ${active} active executor mandate(s) name this key as operator; each owner would have to allow the new key. Re-run with --force to rotate anyway.`);
+    process.exit(2);
+  }
   try {
     const r = await rotate({ keyFile: KEY_FILE, stateFile: STATE_FILE, lockFile: LOCK_FILE, clients });
     console.log(JSON.stringify(r));
@@ -161,8 +176,69 @@ console.log(
     `min ${limits.minUsdc} USDC, markup ×${limits.markup}`,
 );
 
+// ─────────────────────────── the cloud executor (task_273) ───────────────────────────
+const EXECUTOR_ON = env.EXECUTOR_ENABLED === "1";
+const EXEC_STATE_FILE = join(DATA_DIR, "executor-state.json");
+const execState = loadExecutorState(EXEC_STATE_FILE);
+const execInterval = Math.max(2, num("EXECUTOR_INTERVAL_MIN", DEFAULT_EXECUTOR_LIMITS.intervalMin));
+const brainModel = env.EXECUTOR_LLM_MODEL?.trim() || "claude-haiku-5-5";
+const executor = EXECUTOR_ON
+  ? new Executor({
+      account: key.account,
+      clients: clients as never,
+      rpcUrls,
+      workers: relayer.workers,
+      state: execState,
+      save: () => saveExecutorState(EXEC_STATE_FILE, execState),
+      gate,
+      payTo,
+      paymentNetworks: networks,
+      publicBase: PUBLIC_BASE,
+      dataDir: join(DATA_DIR, "executor"),
+      insightOrigin: INSIGHT_URL,
+      packageVersion: mcpPackage.version,
+      // Rules decide; what they hand a judge goes to the model when a key is set (task_273: rules + LLM judge).
+      brain: env.EXECUTOR_LLM_API_KEY
+        ? { kind: "api", provider: "anthropic", model: brainModel, apiKeyEnv: "EXECUTOR_LLM_API_KEY", maxCallsPerDay: num("EXECUTOR_LLM_CALLS_PER_DAY", 24), baseUrl: "https://api.anthropic.com" }
+        : { kind: "rules" },
+      bundledStrategiesDir: env.EXECUTOR_BUNDLED_STRATEGIES ?? join(dirname(new URL(import.meta.url).pathname), "strategies"),
+      ethUsdFallback: async (chainId) => {
+        const r = await fetch(`${INSIGHT_URL}/v2/prices/${chainId}?tokens=0x0000000000000000000000000000000000000000`, { signal: AbortSignal.timeout(10_000) });
+        if (!r.ok) return undefined;
+        const j = (await r.json()) as { native?: { usd?: number } };
+        return j.native?.usd;
+      },
+      maxFeeCeiling: (chainId) => {
+        const g = env[`EXECUTOR_MAX_FEE_GWEI_${chainId}`];
+        return g && Number(g) > 0 ? BigInt(Math.round(Number(g) * 1e9)) : EXEC_MAX_FEE_CEILING_WEI[chainId];
+      },
+      limits: {
+        markup: num("EXECUTOR_MARKUP", 1.5),
+        minTopupUsdc: num("EXECUTOR_MIN_TOPUP_USDC", 2),
+        maxTopupUsdc: num("EXECUTOR_MAX_TOPUP_USDC", 200),
+        intervalMin: execInterval,
+      },
+      frozen: () => (existsSync(LOCK_FILE) ? "a key rotation is in progress" : undefined),
+    })
+  : undefined;
+console.log(
+  `[relayer] cloud executor ${executor ? `ON: chains ${EXECUTOR_CHAINS.map((c) => `${c}:${rpcUrls.has(c) ? "rpc" : "NO RPC"}`).join(" ")}, every ${execInterval} min, brain ${env.EXECUTOR_LLM_API_KEY ? brainModel : "rules"}, ${Object.keys(execState.mandates).length} mandate(s)` : "OFF (EXECUTOR_ENABLED=1 to run it)"}`,
+);
+if (executor) {
+  const execTick = async () => {
+    try {
+      const r = await executor.pass();
+      if (r.ran) console.log(`[executor] pass: ${r.ran} manager(s), ${r.sent} sent`);
+    } catch (e) {
+      console.error("[executor] pass failed:", e);
+    }
+  };
+  setTimeout(() => void execTick(), 30_000);
+  setInterval(() => void execTick(), execInterval * 60_000);
+}
+
 const startedAt = Math.floor(Date.now() / 1000);
-createServer((req, res) => void handleRelayer(req, res, { relayer, statusIntervalSec: STATUS_SEC, startedAt })).listen(PORT, () =>
+createServer((req, res) => void handleRelayer(req, res, { relayer, executor, statusIntervalSec: STATUS_SEC, startedAt })).listen(PORT, () =>
   console.log(`[relayer] listening on :${PORT} (internal network only)`),
 );
 
