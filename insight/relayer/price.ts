@@ -110,9 +110,10 @@ export type EthUsd = { usd: number; source: "chainlink" | "insight"; updatedAt?:
  * ETH/USD on `chainId`: the Chainlink feed when it answered within its heartbeat, else `fallback`
  * (insight's /v2/prices), else throws. A stale feed is not used even when nothing else answers.
  */
-export async function ethUsd(client: RelayerClient, chainId: RelayerChainId, nowSec: number, fallback?: () => Promise<number | undefined>): Promise<EthUsd> {
+export async function ethUsd(client: RelayerClient, chainId: number, nowSec: number, fallback?: () => Promise<number | undefined>): Promise<EthUsd> {
   const feed = ETH_USD_FEED[chainId];
   try {
+    if (!feed) throw new Error("no feed");
     const [dec, round] = await Promise.all([
       client.readContract({ address: feed.address, abi: AGGREGATOR_ABI, functionName: "decimals" }) as Promise<number>,
       client.readContract({ address: feed.address, abi: AGGREGATOR_ABI, functionName: "latestRoundData" }) as Promise<readonly [bigint, bigint, bigint, bigint, bigint]>,

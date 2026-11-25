@@ -23,6 +23,11 @@ COPY abi ./abi
 # without the files, and the runner stage takes them from here so both stages see the same tree.
 COPY mcp/skillres.ts ./mcp/skillres.ts
 COPY mcp/plugin/skills/envelop-mcp-lp ./mcp/plugin/skills/envelop-mcp-lp
+# The cloud executor (task_273) runs mcp's engine inside relayer.mjs: its sources, its version (a strategy's
+# `requires` is checked against it) and the bundled strategies (envelop/*). Only viem and zod are imported,
+# and both resolve from the root install.
+COPY mcp/*.ts mcp/package.json ./mcp/
+COPY mcp/strategies ./mcp/strategies
 COPY insight ./insight
 
 RUN cd insight && node build.mjs
@@ -46,6 +51,8 @@ COPY --from=builder /repo/insight/dist/monitor.mjs ./monitor.mjs
 # lp-relayer (task_249, stage 2) runs from this image too, `command: node relayer.mjs`. The image carries
 # no key: the relayer generates its own on the host, into the /keys volume, at first start.
 COPY --from=builder /repo/insight/dist/relayer.mjs ./relayer.mjs
+# The executor's bundled strategies, read from next to relayer.mjs (EXECUTOR_BUNDLED_STRATEGIES overrides).
+COPY --from=builder /repo/mcp/strategies ./strategies
 # The agent skill, served as MCP resources (insight/skill.ts looks for ./skill first). Same files the
 # local server ships; not a copy in the repository, only in the image.
 COPY --from=builder /repo/mcp/plugin/skills/envelop-mcp-lp ./skill
