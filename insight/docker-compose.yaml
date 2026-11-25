@@ -169,10 +169,18 @@ services:
       core:
         soft: 0
         hard: 0
+    # llm.env (task_252, the site's LLM provider — Kimi) is the cloud executor's fallback judge (task_273);
+    # Claude goes first with ANTHROPIC_API_KEY, which the CI deploy writes into insight/.env (0600) from its
+    # masked variable — the same key and the same order as the site's chat. llm.ts never sends that key to
+    # the other vendor.
     env_file:
       - path: /home/devops/hostenv/relayer.env
         required: false
+      - path: /home/devops/hostenv/llm.env
+        required: false
     environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LLM_PRIMARY: anthropic
       RELAYER_KEY_FILE: /keys/relayer.key
       RELAYER_STATE_FILE: /data/relayer-state.json
       RELAYER_PORT: "8790"

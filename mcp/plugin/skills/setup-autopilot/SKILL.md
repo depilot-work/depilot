@@ -1,5 +1,6 @@
 ---
-description: Set up the envelop-mcp-lp autopilot for your managers — strategy, mode, password storage, notifications, schedule
+name: setup-autopilot
+description: Set up the envelop-mcp-lp autopilot (the local run executor) for the user's unisafe managers — strategy, mode, password storage, notifications, schedule. Use when the user asks to set up, install or configure the autopilot, or runs /setup-autopilot. Needs the local envelop-mcp-lp server; without it, offer the cloud executor instead (envelop-mcp-lp skill, references/executor.md).
 ---
 
 Set up the LP autopilot (envelop-mcp-lp ≥ 1.6; Think Tank strategies ≥ 1.7) with the user, step by step. Read the skill's

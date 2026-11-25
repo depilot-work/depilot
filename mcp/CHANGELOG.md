@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.10.0 — the cloud executor in the skill; the plugin for the directory — skill 4.11.0
+
+No change to this server's tools. The plugin and the skill catch up with the hosted server 0.9.0 (task_273):
+
+- Skill 4.11.0: `references/executor.md` — Envelop's cloud executor, which runs a manager on a strategy as its
+  operator for prepaid USDC where no local server can run (claude.ai chat, phones): `executor_terms`,
+  `prepare_set_operator`, `executor_prepare` → the owner's EIP-712 Mandate → `executor_subscribe`,
+  `executor_topup` (x402), `executor_status`, `executor_cancel`. SKILL.md points at it where the local
+  server is missing, and gains a `compatibility` line (what works in chat and what needs this server).
+- Plugin 1.10.0: `/setup-autopilot` moves from `commands/` to `skills/setup-autopilot` (commands are
+  superseded by skills; chat loads it either way); an icon, `privacyPolicyUrl`
+  (https://unisafe.envelop.is/privacy), `network.hosts`, its own README and LICENSE — what the Claude
+  plugin directory asks for.
+
 ## 1.9.0 — descriptions that match the code — skill 4.10.0
 
 Release of the copy audit (task_260): the npm package carried skill 4.7.0 while the site served 4.9.0;

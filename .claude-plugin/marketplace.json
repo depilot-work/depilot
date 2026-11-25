@@ -1,7 +1,7 @@
 {
   "$schema": "https://code.claude.com/schemas/marketplace.json",
   "name": "envelop",
-  "description": "Envelop plugins for agents: unisafe (Uniswap v4 LP managers) — the envelop-mcp-lp skill, the hosted read server at https://unisafe.envelop.is/mcp, and the local MCP operator server that signs.",
+  "description": "Envelop plugins for agents: unisafe (Uniswap v4 LP managers) — the envelop-mcp-lp skill, the hosted server at https://unisafe.envelop.is/mcp (reads, the Watcher, the cloud executor) and the local MCP operator server that signs.",
   "owner": {
     "name": "Envelop",
     "url": "https://envelop.is"
@@ -9,8 +9,8 @@
   "plugins": [
     {
       "name": "unisafe",
-      "version": "1.9.0",
-      "description": "Operate Envelop unisafe Uniswap v4 LP managers from your agent: the envelop-mcp-lp skill, the hosted read server (history, operators, pool ranking, move suggestions — no keys) and the local MCP operator server that signs (allocate, recenter, move liquidity, claim fees, reinvest).",
+      "version": "1.10.0",
+      "description": "Operate Envelop unisafe Uniswap v4 LP managers from your agent: the envelop-mcp-lp skill, the hosted server (history, operators, pool ranking, move suggestions, Think Tank, the cloud executor that runs a manager for you — no keys on your side) and the local MCP operator server that signs (allocate, recenter, move liquidity, claim fees, reinvest).",
       "author": {
         "name": "Envelop",
         "url": "https://envelop.is"

@@ -14,6 +14,7 @@ import { useMode } from "@/mode/ModeProvider";
 import { useToast } from "@/components/ui/Toast";
 import { ManagerNav } from "@/components/ManagerNav";
 import { OracleSection } from "@/components/manager/OracleSection";
+import { ExecutorPanel } from "@/components/manager/ExecutorPanel";
 import { CopyButton } from "@/components/CopyButton";
 import { Notice } from "@/components/ui/Notice";
 import { shortAddr } from "@/lib/format";
@@ -29,7 +30,7 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
   const advanced = mode === "advanced";
   const toast = useToast();
 
-  const { info, positions } = useManagerView(manager, chainId);
+  const { info, positions, product } = useManagerView(manager, chainId);
   // task_248: everything that changes here is `onlyOwnerNFT`. The list and the oracle's figures are for
   // anyone; the controls show only to the owner, and only once that is known.
   const role = useManagerRole(chainId, manager);
@@ -166,6 +167,20 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
       )}
 
       <TxFeedback status={{ error, reverted, receiptError, hash }} what="the operator change" chainId={chainId} />
+
+      {/* task_273: Envelop's relayer as this manager's operator, run on a strategy, paid from prepaid credit. */}
+      <ExecutorPanel
+        chainId={chainId}
+        manager={manager}
+        isOwner={isOwner}
+        product={product}
+        operators={operators}
+        setOperator={(op, allowed) => {
+          setOperator(op, allowed);
+          toast(allowed ? "Adding operator…" : "Revoking operator…");
+        }}
+        operatorBusy={busy}
+      />
 
       {/* Both products, not only Volatile. Since task_053 the oracle gates operator *adds* as well as
           swaps, so a Stable manager without one has a dead operator too — and this card was the only

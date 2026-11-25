@@ -43,6 +43,9 @@ export function Footer() {
           <Link href="/app" prefetch={false} className="hover:text-tx">
             App
           </Link>
+          <Link href="/privacy" className="hover:text-tx">
+            Privacy
+          </Link>
         </nav>
         <div className="flex items-center gap-3.5">
           <a
