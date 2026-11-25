@@ -1,8 +1,9 @@
 ---
 name: envelop-mcp-lp
-description: Use for Envelop unisafe (unisafe.envelop.is) Uniswap v4 LP managers — both explaining the product to someone meeting it for the first time (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through the two MCP servers — envelop-mcp-lp (local, holds the operator key; allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and envelop-lp-insight (hosted, no key; which managers a wallet owns, position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it, Think Tank strategies, the Watcher) — or installing and connecting either. Trigger on "unisafe", "manager NFT", "my managers", "what is a manager", "recenter", "allocate", "move liquidity", "claim fees", "reinvest", "LP position", "position history", "which pool pays best", "Think Tank strategy", "think-tank/", or any envelop-mcp-lp / envelop-lp-insight tool call.
+description: Use for Envelop unisafe (unisafe.envelop.is) Uniswap v4 LP managers — both explaining the product to someone meeting it for the first time (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through the two MCP servers — envelop-mcp-lp (local, holds the operator key; allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and envelop-lp-insight (hosted, no key; which managers a wallet owns, position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it, Think Tank strategies, the Watcher, the cloud executor that operates for you) — or installing and connecting either. Trigger on "unisafe", "manager NFT", "recenter", "allocate", "claim fees", "reinvest", "position history", "which pool pays best", "Think Tank strategy", "think-tank/", "cloud executor", or any envelop-mcp-lp / envelop-lp-insight tool call.
+compatibility: "Signing needs the local envelop-mcp-lp server (Node 20+; Claude Code, Cowork desktop). Where only remote MCP works (claude.ai chat, phones), the hosted envelop-lp-insight server reads everything and its cloud executor signs as the manager's operator."
 metadata:
-  version: 4.10.0
+  version: 4.11.0
   audience: agents operating live on-chain LP positions
   server: envelop-mcp-lp (@envelop/mcp-lp)
   package: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
@@ -44,8 +45,11 @@ what it is, or because they have a manager and no idea what an operator is. Read
 isn't connected (or can't run at all — some clients cannot launch a local process; see
 [references/setup.md](references/setup.md)). The **hosted** server (`envelop-lp-insight`, plain HTTP, no
 key) may still be there, and it works from any client, a phone included: history, realised fees,
-operators, pool ranking. Without either you can still explain the product, read the app with the human,
-and walk them through the browser. Never offer to make up for it by asking for a private key.
+operators, pool ranking. And it has the **cloud executor**: Envelop's relayer, allowed by the owner as the
+manager's operator, runs it on a strategy for prepaid USDC — the way to have operations signed where no local
+server can run ([references/executor.md](references/executor.md)). Without either you can still explain the
+product, read the app with the human, and walk them through the browser. Never offer to make up for it by
+asking for a private key.
 
 ## Read before you act
 
@@ -60,6 +64,7 @@ matches what you are about to do, don't guess from memory:
 | [references/setup.md](references/setup.md) | install or connect the server, check whether it can run on their machine at all, or set up a first manager/chain |
 | [references/wallet.md](references/wallet.md) | generate, import, or switch the operator wallet |
 | [references/autopilot.md](references/autopilot.md) | run a manager on a strategy: the `run` executor, `autopilot install`, the engine tools, a session as the brain |
+| [references/executor.md](references/executor.md) | have Envelop's cloud executor run a manager for someone with no local server: operator, mandate, x402 credit, status, stop |
 
 ## What you can and cannot do
 

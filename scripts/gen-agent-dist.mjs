@@ -40,6 +40,7 @@ const FILES = [
   "SKILL.md",
   "references/autopilot.md",
   "references/errors.md",
+  "references/executor.md",
   "references/product.md",
   "references/setup.md",
   "references/tools.md",

@@ -1,6 +1,6 @@
 {
   "name": "@envelop/mcp-lp",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "type": "module",
   "description": "MCP server that lets an LLM agent operate Envelop Uniswap v4 LP managers (StableLPManager / VolatileLPManager) as an on-chain operator: read positions, propose and execute allocate / recenter / claimFees / reinvest.",
   "license": "MIT",
