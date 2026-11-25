@@ -612,6 +612,7 @@ export class Executor {
       brain: this.brain(key),
       packageVersion: this.d.packageVersion,
       now: this.now() * 1000,
+      strategies: { userDir: this.strategiesDir(), bundledDir: this.d.bundledStrategiesDir },
     });
     if (!live) {
       // Every pass while it lasts: in the status always, in Telegram once a day.

@@ -54,6 +54,12 @@ export type PassDeps = {
   log?: (...a: unknown[]) => void;
   /** Force the daily summary (`--summary`). */
   summary?: boolean;
+  /**
+   * Where strategies are read from, when not the CLI's defaults: the cloud executor installs Think Tank
+   * strategies under its own data dir, and a pass that looked in ~/.envelop-mcp-lp failed with "not
+   * installed" (task_273 live run).
+   */
+  strategies?: { userDir?: string; bundledDir?: string | null };
 };
 
 export type PassResult = {
@@ -196,6 +202,7 @@ async function runManager(
   const entry = chain ? findManager(chain, mr.address) : undefined;
   if (!entry) throw new Error(`not whitelisted in the MCP config for chain ${mr.chainId} — add it there first`);
   const strategy = loadStrategy(mr.strategy, {
+    ...d.strategies,
     packageVersion: d.packageVersion,
     managerType: entry.type,
     chainId: mr.chainId,
@@ -527,10 +534,11 @@ async function act(
   }
 }
 
-export function loadBudget(d: Pick<PassDeps, "mcp" | "settings" | "packageVersion">, mr: ManagerRun): { opsPerDay: number; gasUsd?: number } {
+export function loadBudget(d: Pick<PassDeps, "mcp" | "settings" | "packageVersion" | "strategies">, mr: ManagerRun): { opsPerDay: number; gasUsd?: number } {
   const chain = d.mcp.chains[mr.chainId];
   const entry = chain ? findManager(chain, mr.address) : undefined;
   const s = loadStrategy(mr.strategy, {
+    ...d.strategies,
     packageVersion: d.packageVersion,
     managerType: entry?.type ?? "volatile",
     set: mr.set,
