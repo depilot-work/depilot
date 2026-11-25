@@ -164,5 +164,15 @@ Env релейера (host `relayer.env`, через devops): `EXECUTOR_ENABLED=
 `EXECUTOR_MARKUP`, `EXECUTOR_MIN_TOPUP_USDC`, `EXECUTOR_MAX_TOPUP_USDC`, `EXECUTOR_MAX_FEE_GWEI_<chain>`,
 `EXECUTOR_LLM_MODEL`, `EXECUTOR_LLM_CALLS_PER_DAY`.
 
-Отложено: уведомления владельцу в Telegram (бот Сторожа живёт в lp-monitor; пока — заметки в `executor_status`);
-Kimi-фолбэк судьи (ключ Anthropic другому вендору не отдаём — нужна отдельная обвязка).
+## Сделано после (2026-11-25)
+
+* Этапы 2–4: выкат (devops, после «да» владельца), блок на странице Operators, `/agents`, `/privacy`, плагин/скил.
+* Судья: Claude Haiku (`ANTHROPIC_API_KEY` из CI → `insight/.env` 0600 → lp-relayer) → Kimi из `llm.env`; на fetch,
+  без SDK Anthropic в образе с ключом (сканер секретов insight режет его константы).
+* Telegram: бот Сторожа в lp-monitor. Релейер копит заметки для привязанных чатов (`outbox`), монитор каждые 5 мин
+  забирает `GET /executor/outbox` по relayer_internal, шлёт и подтверждает `ack`. Привязка — ссылка
+  `t.me/<bot>?start=x_<token>`, выдаётся только в ответе `executor_subscribe` (подписавшему владельцу), `/stop`
+  отвязывает. В Telegram идут: отправленные операции и их цена, решения на суд, отказы, остановки; «нет кредита» —
+  раз в сутки. Плагин 1.10.1 / скил 4.11.1.
+
+Осталось: живой прогон (нужен USDC на кошельке-владельце тестового менеджера), подача плагина в каталог.

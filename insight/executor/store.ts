@@ -26,7 +26,14 @@ export type MandateRec = {
   revokedAt?: number;
   /** Why the executor stopped running it (owner changed, operator revoked, strategy gone…); cleared by a new mandate. */
   stopped?: { at: number; reason: string };
+  /** The Watcher bot's chat the owner linked with /start x_<linkToken> (task_273): where notes go. */
+  telegram?: { chat: number; linkedAt: number };
+  /** One-time-ish token in the Telegram link handed out with a new mandate. */
+  linkToken?: string;
 };
+
+/** A note waiting for lp-monitor to deliver it through the Watcher bot. */
+export type OutboxItem = { id: string; chat: number; text: string; t: number };
 
 export type LedgerEntry = {
   t: number;
@@ -60,9 +67,10 @@ export type ExecutorState = {
   /** Last accepted `issuedAt` per manager key (Mandate and Revoke share it). */
   lastIssued: Record<string, number>;
   pending: Record<string, Pending>;
+  outbox: OutboxItem[];
 };
 
-export const emptyExecutorState = (): ExecutorState => ({ version: 1, mandates: {}, credit: {}, ledger: [], topups: {}, lastIssued: {}, pending: {} });
+export const emptyExecutorState = (): ExecutorState => ({ version: 1, mandates: {}, credit: {}, ledger: [], topups: {}, lastIssued: {}, pending: {}, outbox: [] });
 
 export const execKey = (chainId: number, manager: string) => `${chainId}:${manager.toLowerCase()}`;
 
@@ -91,10 +99,12 @@ export function saveExecutorState(file: string, s: ExecutorState) {
 
 const LEDGER_KEEP = 20_000;
 const DAY = 86_400;
+const OUTBOX_KEEP = 500;
 
 /** Keep the ledger bounded: the newest LEDGER_KEEP entries; credit balances are kept apart and never pruned. */
 export function pruneExecutor(s: ExecutorState) {
   if (s.ledger.length > LEDGER_KEEP) s.ledger.splice(0, s.ledger.length - LEDGER_KEEP);
+  if (s.outbox.length > OUTBOX_KEEP) s.outbox.splice(0, s.outbox.length - OUTBOX_KEEP);
 }
 
 export function creditOf(s: ExecutorState, key: string): bigint {

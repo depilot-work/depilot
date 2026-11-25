@@ -365,3 +365,85 @@ describe("executor judge", () => {
     expect((await j.brain.decide(input))?.why).toMatch(/daily cap/);
   });
 });
+
+// ─────────────────────────── Telegram (task_273, through lp-monitor's Watcher bot) ───────────────────────────
+
+describe("executor Telegram", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "exec-tg-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("hands the link only to the signer, binds the chat, queues notes and forgets them on /stop", async () => {
+    const state = emptyExecutorState();
+    const client = fakeClient();
+    let now = NOW;
+    const fetchFn = (async (url: string) => {
+      if (url.endsWith("/v2/watch/terms")) return new Response(JSON.stringify({ telegramBot: "unisafe_watch_bot" }));
+      return new Response("{}", { status: 404 });
+    }) as typeof fetch;
+    const ex = new Executor({
+      account: relayerKey,
+      clients: new Map([[CHAIN, client]]),
+      rpcUrls: new Map(),
+      workers: new Map(),
+      state,
+      save: () => {},
+      paymentNetworks: [],
+      publicBase: "https://unisafe.envelop.is",
+      dataDir: dir,
+      insightOrigin: "http://insight",
+      packageVersion: "1.9.0",
+      bundledStrategiesDir: BUNDLED,
+      monitorUrl: "http://monitor:8788",
+      fetchFn,
+      now: () => now,
+      log: () => {},
+    });
+    const p = await ex.prepare({ chainId: CHAIN, manager: MANAGER, strategy: "envelop/compound" });
+    const signature = await owner.signTypedData({ domain: executorDomain(CHAIN), types: MANDATE_TYPES, primaryType: "Mandate", message: parseMandate(p.typedData.message, now) });
+    const r = await ex.subscribe(CHAIN, p.typedData.message, signature);
+    const link = (r.body as { telegram: string }).telegram;
+    expect(link).toMatch(/^https:\/\/t\.me\/unisafe_watch_bot\?start=x_[A-Za-z0-9_-]+$/);
+    expect(JSON.stringify(ex.statusOf(CHAIN, MANAGER))).not.toContain(link.split("x_")[1]);
+
+    expect(ex.bindTelegram("nope-nope-nope-nope", 42)).toBeNull();
+    expect(ex.bindTelegram(link.split("x_")[1], 42)).toMatchObject({ manager: MANAGER, chainId: CHAIN });
+    expect(ex.statusOf(CHAIN, MANAGER).telegramConnected).toBe(true);
+
+    // A stop is a note that goes out; the low-credit note goes out once a day, not every pass.
+    client.operator = false;
+    await ex.pass();
+    expect(ex.outbox().map((o) => o.text).join("\n")).toMatch(/stopped: the owner revoked/);
+    const ids = ex.outbox().map((o) => o.id);
+    expect(ex.ack(ids)).toBe(ids.length);
+    expect(ex.outbox()).toEqual([]);
+
+    expect(ex.unbindTelegram(42)).toBe(1);
+    expect(ex.statusOf(CHAIN, MANAGER).telegramConnected).toBe(false);
+    now += 1;
+  });
+
+  it("the monitor delivers the queue and acks only what went out", async () => {
+    const { deliverExecutorNotes } = await import("../watch/executorLink.js");
+    const acked: string[][] = [];
+    const link = {
+      bind: async () => null,
+      unbind: async () => 0,
+      outbox: async () => [
+        { id: "a", chat: 1, text: "one" },
+        { id: "b", chat: 2, text: "two" },
+      ],
+      ack: async (ids: string[]) => void acked.push(ids),
+    };
+    const sent: [number, string][] = [];
+    const n = await deliverExecutorNotes(link, async (chat, html) => {
+      sent.push([chat, html]);
+      return chat === 1;
+    });
+    expect(n).toBe(1);
+    expect(sent[0][1]).toMatch(/^🤖 Cloud executor · one$/);
+    expect(acked).toEqual([["a"]]);
+  });
+});

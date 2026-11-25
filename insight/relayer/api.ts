@@ -129,6 +129,8 @@ export async function handleRelayer(req: IncomingMessage, res: ServerResponse, d
 //   POST /executor/cancel             {chainId, message, signature}
 //   GET  /executor/status/<chainId>/<manager>
 //   POST /executor/topup/<chainId>/<manager>?amount=<usdc>   the payment: PAYMENT-SIGNATURE header or the PaymentPayload body
+//   GET  /executor/outbox · POST /executor/outbox/ack {ids}       lp-monitor delivers notes through the Watcher bot
+//   POST /executor/telegram/bind {token, chat} · /unbind {chat}  the bot's /start x_<token> and /stop
 
 const prepareShape = z.object({
   chainId: z.number().int().positive(),
@@ -156,6 +158,8 @@ export async function handleExecutor(req: IncomingMessage, url: URL, ex: Executo
   const p = url.pathname;
   try {
     if (req.method === "GET" && p === "/executor/terms") return { status: 200, body: ex.terms() };
+    // lp-monitor's side of Telegram (internal only — insight never proxies these paths).
+    if (req.method === "GET" && p === "/executor/outbox") return { status: 200, body: { items: ex.outbox() } };
     const st = p.match(/^\/executor\/status\/(\d+)\/(0x[0-9a-fA-F]{40})$/);
     if (req.method === "GET" && st) return { status: 200, body: ex.statusOf(Number(st[1]), st[2]) };
     const tp = p.match(/^\/executor\/topup\/(\d+)\/(0x[0-9a-fA-F]{40})$/);
@@ -170,6 +174,22 @@ export async function handleExecutor(req: IncomingMessage, url: URL, ex: Executo
     if (req.method !== "POST") return { status: 404, body: { error: "not found" } };
     const j = await jsonBody(req);
     if (j.error) return j.error;
+    if (p === "/executor/outbox/ack") {
+      const a = z.object({ ids: z.array(z.string().max(64)).max(200) }).safeParse(j.body);
+      if (!a.success) return { status: 400, body: { error: z.prettifyError(a.error) } };
+      return { status: 200, body: { acked: ex.ack(a.data.ids) } };
+    }
+    if (p === "/executor/telegram/bind") {
+      const a = z.object({ token: z.string().max(80), chat: z.number().int() }).safeParse(j.body);
+      if (!a.success) return { status: 400, body: { error: z.prettifyError(a.error) } };
+      const b = ex.bindTelegram(a.data.token, a.data.chat);
+      return b ? { status: 200, body: b } : { status: 404, body: { error: "no such link" } };
+    }
+    if (p === "/executor/telegram/unbind") {
+      const a = z.object({ chat: z.number().int() }).safeParse(j.body);
+      if (!a.success) return { status: 400, body: { error: z.prettifyError(a.error) } };
+      return { status: 200, body: { unbound: ex.unbindTelegram(a.data.chat) } };
+    }
     if (p === "/executor/prepare") {
       const a = prepareShape.safeParse(j.body);
       if (!a.success) return { status: 400, body: { error: z.prettifyError(a.error) } };

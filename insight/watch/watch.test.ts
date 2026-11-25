@@ -176,6 +176,23 @@ describe("Watcher", () => {
       log: () => undefined,
       ...over,
     });
+  it("hands /start x_<token> to the cloud executor and /stop to both (task_273)", async () => {
+    const calls: string[] = [];
+    const w = make({
+      executor: {
+        bind: async (token, chat) => (calls.push(`bind ${token} ${chat}`), token === "good" ? { manager: MANAGER, chainId: CHAIN, strategy: "envelop/compound" } : null),
+        unbind: async (chat) => (calls.push(`unbind ${chat}`), 1),
+        outbox: async () => [],
+        ack: async () => undefined,
+      },
+    });
+    await w.onUpdates([{ update_id: 1, message: { chat: { id: 9 }, text: "/start x_good" } }], NOW);
+    await w.onUpdates([{ update_id: 2, message: { chat: { id: 9 }, text: "/start x_bad" } }], NOW);
+    await w.onUpdates([{ update_id: 3, message: { chat: { id: 9 }, text: "/stop" } }], NOW);
+    expect(calls).toEqual(["bind good 9", "bind bad 9", "unbind 9"]);
+    expect(sent.map((x) => x.text)).toEqual([expect.stringMatching(/Cloud executor connected/), expect.stringMatching(/expired/), "I will not write here any more."]);
+  });
+
   const sign = async (by = owner, over: Record<string, unknown> = {}) => {
     const message = { manager: MANAGER, strategy: STRATEGY, positions: [SALT], mode: "owner", issuedAt: BigInt(NOW), ...over };
     const signature = await by.signTypedData({ domain: watchDomain(CHAIN), types: WATCH_TYPES, primaryType: "Watch", message: message as never });

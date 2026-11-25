@@ -45,6 +45,8 @@ export function ExecutorPanel(props: {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [due, setDue] = useState<{ amount: number; due: PaymentDue } | null>(null);
+  // The Telegram link comes only with a new mandate, to the one who signed it (task_273).
+  const [telegram, setTelegram] = useState<string | null>(null);
 
   const options = due ? payOptions(due.due).filter((o) => CHAIN_BY_ID[o.chainId as SupportedChainId]) : [];
   const balances = useReadContracts({
@@ -95,7 +97,8 @@ export function ExecutorPanel(props: {
         ...(usdcDay ? { maxUsdcPerDay: Number(usdcDay) } : {}),
       });
       const signature = (await signTypedDataAsync(signable(p.typedData) as Parameters<typeof signTypedDataAsync>[0])) as Hex;
-      await subscribeMandate(chainId, p.typedData.message, signature);
+      const r = await subscribeMandate(chainId, p.typedData.message, signature);
+      setTelegram(r.telegram ?? null);
       await refresh();
     });
 
@@ -151,6 +154,18 @@ export function ExecutorPanel(props: {
             Credit <span className="num text-tx">${s.creditUsdc.toFixed(2)}</span> · today {s.today.operations} operation(s), ${s.today.chargedUsdc.toFixed(2)}
           </div>
           {!s.running && s.why && <div className="text-warn">{s.why}</div>}
+          {s.telegramConnected ? (
+            <div className="text-tx3">Telegram connected — /stop in the bot ends it.</div>
+          ) : (
+            telegram && (
+              <div>
+                <a href={telegram} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">
+                  Connect Telegram
+                </a>{" "}
+                to hear when it acts, holds a decision for you, or stops.
+              </div>
+            )
+          )}
           {s.notes.length > 0 && (
             <ul className="mt-1 space-y-0.5 text-[12px] text-tx3">
               {s.notes.slice(-5).map((n) => (

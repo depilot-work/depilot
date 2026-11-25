@@ -91,6 +91,8 @@ export type ExecutorDeps = {
   frozen?: () => string | undefined;
   now?: () => number;
   log?: (s: string) => void;
+  /** lp-monitor, whose Watcher bot carries the executor's notes (its /v2/watch/terms names the bot). */
+  monitorUrl?: string;
   /** Test seams. */
   fetchFn?: typeof fetch;
   runPassFn?: typeof runPass;
@@ -105,6 +107,7 @@ export class Executor {
   /** Per manager: the last notes the engine produced (shown in executor_status). */
   private readonly notes = new Map<string, { t: number; text: string }[]>();
   private running = false;
+  private readonly lowCreditToldAt = new Map<string, number>();
   /** Reserve ids signed but not yet tied to a hash, oldest first. */
   private readonly signed: string[] = [];
   private readonly guardCtx: GuardCtx;
@@ -269,11 +272,17 @@ export class Executor {
         expiresAt: Number(m.expiresAt),
         issuedAt: Number(m.issuedAt),
         createdAt: now,
+        // A chat the same owner linked before stays linked across a new mandate.
+        ...(this.state.mandates[key]?.telegram && this.state.mandates[key].owner.toLowerCase() === owner.toLowerCase() ? { telegram: this.state.mandates[key].telegram } : {}),
+        linkToken: randomBytes(18).toString("base64url"),
       };
       this.state.mandates[key] = rec;
       this.d.save();
       this.log(`mandate ${key} ${m.strategy} by ${owner}`);
-      return { status: 200, body: this.statusOf(chainId, m.manager) };
+      // The Telegram link only here, to the signer: anyone can read the status, and a link there would let
+      // anyone point the owner's notes at their own chat.
+      const bot = await this.botName();
+      return { status: 200, body: { ...this.statusOf(chainId, m.manager), telegram: bot ? `https://t.me/${bot}?start=x_${rec.linkToken}` : null } };
     } catch (e) {
       return authAnswer(e);
     }
@@ -358,6 +367,7 @@ export class Executor {
             ...(m.stopped ? { stopped: m.stopped } : {}),
           }
         : null,
+      telegramConnected: !!m?.telegram,
       creditUsdc: usdc(creditOf(this.state, key)),
       today: { operations: today.ops, chargedUsdc: usdc(today.usdc) },
       ledger: this.state.ledger
@@ -426,11 +436,71 @@ export class Executor {
     this.d.save();
   }
 
-  private note(key: string, text: string) {
+  private note(key: string, text: string, opts: { telegram?: boolean } = {}) {
     const list = this.notes.get(key) ?? [];
     list.push({ t: this.now(), text });
     if (list.length > NOTES_KEEP) list.splice(0, list.length - NOTES_KEEP);
     this.notes.set(key, list);
+    const m = this.state.mandates[key];
+    if (m?.telegram && opts.telegram !== false) {
+      this.state.outbox.push({ id: `n_${randomBytes(9).toString("hex")}`, chat: m.telegram.chat, text: `${tgEsc(`${m.manager.slice(0, 10)}… (${m.chainId})`)}\n${tgEsc(text)}`, t: this.now() });
+    }
+  }
+
+  // ─────────────────────────── Telegram (through lp-monitor's Watcher bot) ───────────────────────────
+
+  private bot?: { name: string | null; at: number };
+  /** The Watcher bot's username, from lp-monitor's terms; cached for an hour. */
+  async botName(): Promise<string | null> {
+    if (this.bot && Date.now() - this.bot.at < 3_600_000) return this.bot.name;
+    let name: string | null = null;
+    if (this.d.monitorUrl) {
+      try {
+        const r = await (this.d.fetchFn ?? fetch)(`${this.d.monitorUrl.replace(/\/$/, "")}/v2/watch/terms`, { signal: AbortSignal.timeout(5_000) });
+        const j = (await r.json()) as { telegramBot?: string | null };
+        name = typeof j.telegramBot === "string" && /^[A-Za-z0-9_]{3,64}$/.test(j.telegramBot) ? j.telegramBot : null;
+      } catch {
+        name = null;
+      }
+    }
+    this.bot = { name, at: Date.now() };
+    return name;
+  }
+
+  /** `/start x_<token>` in the bot: link that chat to the mandate the token was handed out with. */
+  bindTelegram(token: string, chat: number): { manager: string; chainId: number; strategy: string } | null {
+    if (!/^[A-Za-z0-9_-]{16,64}$/.test(token) || !Number.isSafeInteger(chat)) return null;
+    const m = Object.values(this.state.mandates).find((x) => x.linkToken === token && !x.revokedAt);
+    if (!m) return null;
+    m.telegram = { chat, linkedAt: this.now() };
+    this.d.save();
+    return { manager: m.manager, chainId: m.chainId, strategy: m.strategy };
+  }
+
+  /** `/stop` in the bot: no executor note goes to this chat any more. */
+  unbindTelegram(chat: number): number {
+    let n = 0;
+    for (const m of Object.values(this.state.mandates)) {
+      if (m.telegram?.chat === chat) {
+        delete m.telegram;
+        n++;
+      }
+    }
+    this.state.outbox = this.state.outbox.filter((o) => o.chat !== chat);
+    if (n) this.d.save();
+    return n;
+  }
+
+  outbox(limit = 50) {
+    return this.state.outbox.slice(0, limit);
+  }
+
+  ack(ids: string[]) {
+    const drop = new Set(ids);
+    const before = this.state.outbox.length;
+    this.state.outbox = this.state.outbox.filter((o) => !drop.has(o.id));
+    if (this.state.outbox.length !== before) this.d.save();
+    return before - this.state.outbox.length;
   }
 
   /** One brain per manager, kept across passes so its daily call cap holds. */
@@ -543,7 +613,13 @@ export class Executor {
       packageVersion: this.d.packageVersion,
       now: this.now() * 1000,
     });
-    if (!live) this.note(key, `ℹ️ observing only: credit ${usdc(creditOf(this.state, key))} USDC is below one operation — executor_topup`);
+    if (!live) {
+      // Every pass while it lasts: in the status always, in Telegram once a day.
+      const last = this.lowCreditToldAt.get(key) ?? 0;
+      const tell = this.now() - last >= 86_400;
+      if (tell) this.lowCreditToldAt.set(key, this.now());
+      this.note(key, `ℹ️ observing only: credit ${usdc(creditOf(this.state, key))} USDC is below one operation — top up`, { telegram: tell });
+    }
     return result.sent;
   }
 }
@@ -562,6 +638,9 @@ class GuardedStore extends EngineStore {
     return this.guard;
   }
 }
+
+/** Telegram HTML: the bot sends parse_mode HTML, so engine text is escaped. */
+const tgEsc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 function authAnswer(e: unknown): Answer {
   if (e instanceof AuthError) return { status: e.status, body: { error: e.message } };

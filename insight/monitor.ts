@@ -13,6 +13,7 @@ import { handleWatch } from "./watch/api.js";
 import { pollUpdates } from "./watch/bot.js";
 import { AUTHORIZATION_STATE_ABI, BALANCE_OF_ABI, x402Gate } from "./watch/payment.js";
 import { readRelayer, relayerConditions, relayerObserved, isRelayerKey } from "./monitor/relayer.js";
+import { deliverExecutorNotes, executorLink } from "./watch/executorLink.js";
 import { counted, firstDelayMs, formatCounter, gate, newCounter, nextDelayMs, pacedFetch, type RpcCounter } from "./monitor/pace.js";
 
 /**
@@ -161,7 +162,10 @@ const watchPayment =
       })
     : undefined;
 console.log(`[watch] ${watchPayment ? `x402 on, ${WATCH_PRICE} USDC per ${num("WATCH_PERIOD_DAYS", 30)} days` : "free beta (no payment configured)"}, bot ${env.WATCH_TG_BOT ?? "off"}`);
+// The cloud executor's notes go out through this bot (task_273): links and the queue live in the relayer.
+const execLink = RELAYER_URL ? executorLink(RELAYER_URL) : undefined;
 const watcher = new Watcher({
+  executor: execLink,
   file: env.WATCH_STATE_FILE ?? join(dirname(STATE_FILE), "watch-state.json"),
   clientFor: (chainId) => watchClients.get(chainId),
   send: (chat, html) => telegramSender({ token: watchBot?.token, chat: String(chat), sendLog: watchSendLog, html: true })(html),
@@ -244,6 +248,11 @@ async function cycle(state: State): Promise<State> {
 
   try {
     await watcher.cycle(reads, now);
+    // The cloud executor's queued notes (task_273), delivered through the Watcher bot.
+    if (execLink && watchBot) {
+      const sent = await deliverExecutorNotes(execLink, (chat, html) => telegramSender({ token: watchBot.token, chat: String(chat), sendLog: watchSendLog, html: true })(html)).catch(() => 0);
+      if (sent) console.log(`[monitor] executor notes delivered: ${sent}`);
+    }
   } catch (e) {
     console.error("[watch] cycle failed:", e);
   }
