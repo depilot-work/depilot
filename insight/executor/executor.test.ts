@@ -295,9 +295,9 @@ describe("Executor", () => {
   });
 
   it("runs the engine live with credit, observing without, and stops a mandate the chain no longer allows", async () => {
-    const calls: { mode: string; managers: unknown[] }[] = [];
-    const runPassFn = vi.fn(async (d: { settings: { mode: string; managers: unknown[] } }) => {
-      calls.push({ mode: d.settings.mode, managers: d.settings.managers });
+    const calls: { mode: string; managers: unknown[]; userDir?: string }[] = [];
+    const runPassFn = vi.fn(async (d: { settings: { mode: string; managers: unknown[] }; strategies?: { userDir?: string } }) => {
+      calls.push({ mode: d.settings.mode, managers: d.settings.managers, userDir: d.strategies?.userDir });
       return { managers: [], sent: 0 };
     });
     const ex = make({ runPassFn: runPassFn as never });
@@ -309,6 +309,8 @@ describe("Executor", () => {
     await ex.pass();
     expect(calls.at(-1)?.mode).toBe("live");
     expect(calls.at(-1)?.managers[0]).toMatchObject({ chainId: CHAIN, address: MANAGER, strategy: "envelop/compound" });
+    // The pass reads Think Tank strategies where subscribe installed them, not ~/.envelop-mcp-lp (live run).
+    expect(calls.at(-1)?.userDir).toBe(join(dir, "strategies"));
 
     client.operator = false;
     await ex.pass();
