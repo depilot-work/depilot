@@ -93,6 +93,23 @@ export function inScope(scope: Scope | undefined, poolId: string, salt: string):
   return !scope.salts || scope.salts.includes(salt.toLowerCase());
 }
 
+/** The oracle reference for one pool; `blocked` = an operator cannot act there. */
+async function refOf(rt: ChainRuntime, manager: Address, key: PositionObs["key"]): Promise<PositionObs["ref"]> {
+  try {
+    const r = await rt.reader.oracleReference(manager, key);
+    const blocked = r.missing.length
+      ? `no oracle feed for ${r.missing.join(", ")}`
+      : r.stale?.length
+        ? `oracle feed stale for ${r.stale.join(", ")}`
+        : r.tick === undefined
+          ? "no oracle reference"
+          : undefined;
+    return { tick: r.tick, tickExact: r.tickExact, maxMidOffsetBps: r.maxMidOffsetBps, blocked };
+  } catch (e) {
+    return { blocked: `oracle read failed: ${redactUrls((e as Error).message).slice(0, 120)}` }; // task_212: viem puts the RPC URL (key) in the message
+  }
+}
+
 const add = (a?: number, b?: number) => (a === undefined || b === undefined ? undefined : a + b);
 
 export async function observe(args: {
@@ -134,21 +151,7 @@ export async function observe(args: {
       continue;
     }
     const tick = tickFromSqrtPriceX96(p.sqrtPriceX96);
-    if (!refs.has(poolId)) {
-      try {
-        const r = await rt.reader.oracleReference(manager, p.key);
-        const blocked = r.missing.length
-          ? `no oracle feed for ${r.missing.join(", ")}`
-          : r.stale?.length
-            ? `oracle feed stale for ${r.stale.join(", ")}`
-            : r.tick === undefined
-              ? "no oracle reference"
-              : undefined;
-        refs.set(poolId, { tick: r.tick, tickExact: r.tickExact, maxMidOffsetBps: r.maxMidOffsetBps, blocked });
-      } catch (e) {
-        refs.set(poolId, { blocked: `oracle read failed: ${redactUrls((e as Error).message).slice(0, 120)}` }); // task_212: viem puts the RPC URL (key) in the message
-      }
-    }
+    if (!refs.has(poolId)) refs.set(poolId, await refOf(rt, manager, p.key));
     if (store && args.sample && !sampled.has(poolId)) {
       store.recordTick(chainId, poolId, tick, now);
       sampled.add(poolId);
@@ -191,6 +194,33 @@ export async function observe(args: {
     });
   }
 
+  // Stable: the configured pools with no position yet, at their fixed range — where idle_above opens a
+  // fresh manager's first position. A pool whose range cannot be read is left out, never guessed.
+  const openable: PositionObs[] = [];
+  if (entry.type === "stable") {
+    const held = new Set(portfolio.map((p) => poolIdOf(p.key).toLowerCase()));
+    for (const pool of config.pools) {
+      const poolId = poolIdOf(pool.key);
+      if (held.has(poolId.toLowerCase()) || !inScope(args.scope, poolId, poolId)) continue;
+      const range = await rt.reader.stableRange(manager, poolId).catch(() => undefined);
+      if (!range) continue;
+      if (!refs.has(poolId)) refs.set(poolId, await refOf(rt, manager, pool.key));
+      openable.push({
+        salt: poolId,
+        poolId,
+        key: pool.key,
+        tickLower: range.tickLower,
+        tickUpper: range.tickUpper,
+        tick: tickFromSqrtPriceX96(pool.sqrtPriceX96),
+        valueUsd: 0,
+        feesUsd: 0,
+        poolAprPct: apr.get(poolId.toLowerCase()),
+        ref: refs.get(poolId),
+        rec: state.positions[positionKey(chainId, manager, poolId)] ?? { recenters: [] },
+      });
+    }
+  }
+
   const idle: IdleObs[] = [];
   for (const s of [...config.managed, ...config.extra]) {
     if (s.idle === 0n) continue;
@@ -204,6 +234,7 @@ export async function observe(args: {
     type: entry.type,
     label: entry.label ?? `${manager.slice(0, 10)} (${chainId})`,
     positions,
+    openable,
     idle,
     opsUsd: priced?.gas?.opsUsd,
     rec: mRec as ManagerObs["rec"],

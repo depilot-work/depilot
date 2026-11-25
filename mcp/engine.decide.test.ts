@@ -154,6 +154,27 @@ describe("compound (Stable)", () => {
   });
 });
 
+describe("compound (Stable): a fresh manager's first position", () => {
+  const POOL = `0x${"cc".repeat(32)}` as Hex;
+  const sKey = { currency0: USDC, currency1: WETH, fee: 8, tickSpacing: 1, hooks: key.hooks };
+  const open = (over: Partial<PositionObs> = {}): PositionObs =>
+    pos({ salt: POOL, poolId: POOL, key: sKey, tickLower: -50, tickUpper: 50, tick: 11, valueUsd: 0, feesUsd: 0, feeUsdPerDay: undefined, poolAprPct: 4, ref: { tick: 11, tickExact: 11, maxMidOffsetBps: 10 }, rec: { recenters: [] }, ...over });
+  const usdc = (usd: number) => [{ currency: USDC, amount: BigInt(usd * 1e6), decimals: 6, usd }];
+  it("opens the first position in an empty pool at its fixed range once it pays", () => {
+    const d = decide(mgr([], { type: "stable", openable: [open()], idle: usdc(200) }), CP);
+    const c = d.candidates.find((x) => x.spec.action === "allocate_idle");
+    expect(c?.spec).toMatchObject({ salt: POOL, tickLower: -50, tickUpper: 50, amount0: "200000000", amount1: "0" });
+    expect(c?.reason).toMatch(/first position/);
+  });
+  it("holds on the economics for a few dollars, and where the oracle cannot answer", () => {
+    expect(decide(mgr([], { type: "stable", openable: [open()], idle: usdc(6) }), CP).holds.find((h) => h.signal === "idle_above")?.reason).toMatch(/over 3 d/);
+    expect(decide(mgr([], { type: "stable", openable: [open({ ref: { blocked: "no feed" } })], idle: usdc(200) }), CP).holds.find((h) => h.signal === "idle_above")?.reason).toMatch(/no pool/);
+  });
+  it("a Volatile manager never opens from `openable` (its range is the operator's choice)", () => {
+    expect(decide(mgr([], { openable: [open()], idle: usdc(200) }), FP).candidates).toHaveLength(0);
+  });
+});
+
 describe("heartbeat and ids", () => {
   it("fires a heartbeat once a day", () => {
     expect(decide(mgr([], { rec: { ops: [], failures: 0, judgedAt: NOW - 25 * H } }), FP).fired[0]).toMatchObject({ signal: "heartbeat", mode: "judge" });

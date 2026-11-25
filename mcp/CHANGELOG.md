@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Engine: a Stable manager with idle stablecoins and **no position yet** gets its first position. `idle_above`
+  only topped up open positions, so a fresh manager (create → deposit → autopilot or the cloud executor) sat
+  idle forever. Now the configured pools with no position, at their fixed range (salt = poolId), are
+  candidates too; the same economics, oracle and in-range checks apply. Volatile is unchanged — its range is
+  the operator's choice.
+
 ## 1.10.1 — skill 4.11.1
 
 - Skill 4.11.1: `executor_subscribe` returns a Telegram link for the owner — the cloud executor's notes
