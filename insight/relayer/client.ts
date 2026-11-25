@@ -5,7 +5,12 @@ import { GAS_PRICE_ORACLE, OP_STACK } from "./chains.js";
 import type { RelayerClient } from "./price.js";
 
 type Viem = ReturnType<typeof createPublicClient>;
-export type FullRelayerClient = RelayerClient & { estimateTransferL1Fee(a: { account: Address; to: Address }): Promise<bigint>; raw: Viem };
+export type FullRelayerClient = RelayerClient & {
+  estimateTransferL1Fee(a: { account: Address; to: Address }): Promise<bigint>;
+  /** EIP-712 check incl. ERC-1271/6492 — the cloud executor verifies owners' mandates with it (task_273). */
+  verifyTypedData(args: unknown): Promise<boolean>;
+  raw: Viem;
+};
 
 /** A viem public client narrowed to what the relayer uses, with the OP-stack L1 + operator fee where it applies. */
 export function makeRelayerClient(chainId: number, url: string, chain: Chain = CHAIN_BY_ID[chainId]): FullRelayerClient {
@@ -27,6 +32,7 @@ export function makeRelayerClient(chainId: number, url: string, chain: Chain = C
     l1Fee: (a) => l1(a),
     estimateTransferL1Fee: (a) => l1(a),
     getBalance: (a) => c.getBalance(a),
+    verifyTypedData: (a) => c.verifyTypedData(a as never),
     getCode: (a) => c.getCode(a),
     readContract: (a) => c.readContract(a as never),
     getTransactionCount: (a) => c.getTransactionCount(a),

@@ -447,3 +447,11 @@ describe("executor Telegram", () => {
     expect(acked).toEqual([["a"]]);
   });
 });
+
+describe("the relayer's RPC client", () => {
+  it("can verify an owner's typed-data signature (the mandate check depends on it)", async () => {
+    const { makeRelayerClient } = await import("../relayer/client.js");
+    const c = makeRelayerClient(42161, "http://127.0.0.1:1");
+    expect(typeof c.verifyTypedData).toBe("function");
+  });
+});

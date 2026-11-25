@@ -188,7 +188,7 @@ const judgeName = executorJudge({ env, maxCallsPerDay: judgeCalls })?.name ?? "r
 const executor = EXECUTOR_ON
   ? new Executor({
       account: key.account,
-      clients: clients as never,
+      clients,
       rpcUrls,
       workers: relayer.workers,
       state: execState,

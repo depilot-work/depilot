@@ -589,7 +589,7 @@ export class Relayer {
       updatedAt: op.updatedAt,
       next:
         op.status === "done"
-          ? ["prepare_deposit to fund it", "prepare_set_operator to allow an operator agent", "watch_prepare to have the Watcher follow a strategy"]
+          ? ["prepare_deposit to fund it", "prepare_set_operator to allow an operator agent — your own, or Envelop's cloud executor (executor_terms → executor_prepare) when nothing local can sign", "watch_prepare to have the Watcher follow a strategy"]
           : op.status === "failed"
             ? []
             : ["get_operation(quoteId) until status is done"],
