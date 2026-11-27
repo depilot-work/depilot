@@ -1,4 +1,4 @@
-import { createPublicClient, http, type Address } from "viem";
+import { createPublicClient, fallback, http, type Address } from "viem";
 import { CHAIN_BY_ID, RPC_ENV_BY_CHAIN_ID } from "@config/chains";
 import { factoryFromBlock } from "@/lib/contracts";
 import type { HistoryClient } from "@/lib/data/positionHistory";
@@ -105,13 +105,30 @@ export type ClientOptions = {
   fetchFor?: (chainId: number) => typeof fetch | undefined;
 };
 
-/** Which variable a chain's RPC URL came from, and the URL — or nothing. Exported for the tests. */
-export function rpcUrlFor(chainId: number, env: NodeJS.ProcessEnv, overridePrefix?: string): { url: string; from: string } | undefined {
+/**
+ * Which variable a chain's RPC URL came from, and the URL — or nothing — plus the reserve endpoint
+ * (task_275): `<shared>_FALLBACK`, e.g. `ARBITRUM_RPC_URL_FALLBACK`, the same variable the site's proxy
+ * reads. It backs up whichever URL won, the per-process override included. Exported for the tests.
+ */
+export function rpcUrlFor(
+  chainId: number,
+  env: NodeJS.ProcessEnv,
+  overridePrefix?: string,
+): { url: string; from: string; fallback?: string } | undefined {
   const own = overridePrefix ? `${overridePrefix}${chainId}` : undefined;
-  if (own && env[own]) return { url: env[own] as string, from: own };
   const shared = RPC_ENV_BY_CHAIN_ID[chainId];
-  if (shared && env[shared]) return { url: env[shared] as string, from: shared };
-  return undefined;
+  const reserve = shared ? env[`${shared}_FALLBACK`] || undefined : undefined;
+  const pick = own && env[own] ? { url: env[own] as string, from: own } : shared && env[shared] ? { url: env[shared] as string, from: shared } : undefined;
+  if (!pick) return undefined;
+  return reserve && reserve !== pick.url ? { ...pick, fallback: reserve } : pick;
+}
+
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "upstream";
+  }
 }
 
 export function makeClients(env: NodeJS.ProcessEnv = process.env, opts: ClientOptions = {}): Map<number, ReadClient> {
@@ -121,10 +138,20 @@ export function makeClients(env: NodeJS.ProcessEnv = process.env, opts: ClientOp
     const rpc = rpcUrlFor(chainId, env, opts.overridePrefix);
     if (!rpc) continue;
     const fetchFn = opts.fetchFor?.(chainId);
-    const transport = http(rpc.url, {
+    const httpOpts = (retryCount?: number) => ({
       ...(opts.retryDelayMs !== undefined ? { retryDelay: opts.retryDelayMs } : {}),
+      ...(retryCount !== undefined ? { retryCount } : {}),
       ...(fetchFn ? { fetchFn } : {}),
     });
+    // With a reserve, the primary gets one retry instead of viem's three: a key that is out of requests
+    // stays out for minutes, and three backoffs on it are seconds of every read spent before the reserve
+    // is even asked. viem's `fallback` keeps the order (no ranking) and moves on for anything but a
+    // deterministic error — a revert is not retried on another provider.
+    const transport = rpc.fallback
+      ? fallback([http(rpc.url, httpOpts(1)), http(rpc.fallback, httpOpts())], { rank: false })
+      : http(rpc.url, httpOpts());
+    // Host only: the path carries the key.
+    if (rpc.fallback) console.log(`[rpc] ${chainId} ${rpc.from} → fallback via ${hostOf(rpc.fallback)}`);
     clients.set(chainId, createPublicClient({ chain, transport }) as unknown as ReadClient);
   }
   return clients;

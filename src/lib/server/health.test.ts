@@ -285,6 +285,18 @@ describe("probeChain", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(3);
   });
 
+  it("asks the fallback when the primary's quota is spent (HTTP 402), without retrying the primary (task_275)", async () => {
+    const fetchImpl = vi.fn(async (url: string) =>
+      url.startsWith("https://rpc.example") ? jsonResponse({}, 402) : jsonResponse([{ id: 1, result: headBlock() }, { id: 2, result: "0x6080" }]),
+    );
+    const out = await probeChain(130, {
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      env: { ...env, UNICHAIN_RPC_URL_FALLBACK: "https://spare.example/key" },
+    });
+    expect(out).toMatchObject({ ok: true, detail: "block 16; via fallback spare.example, primary: upstream HTTP 402" });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it("does not use the fallback for a failure a second provider would not change", async () => {
     const fetchImpl = vi.fn(async () => jsonResponse({}, 403));
     const out = await probeChain(130, {

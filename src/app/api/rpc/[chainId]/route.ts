@@ -4,7 +4,7 @@ import { methodsOf, recordRpc, rpcMetricsEnabled } from "@/lib/server/rpcMetrics
 import { checkRpcBody, jsonRpcError } from "@/lib/server/rpcPolicy";
 import { clientKey, rpcLimiter } from "@/lib/server/rpcLimit";
 import { logRpcLine } from "@/lib/server/rpcLog";
-import { notePrimaryThrottled, primaryCoolingDown, upstreamsFor } from "@/lib/server/rpcUpstream";
+import { isLimitReply, notePrimaryThrottled, primaryCoolingDown, upstreamsFor } from "@/lib/server/rpcUpstream";
 
 // Same-origin JSON-RPC proxy. The browser POSTs to /api/rpc/<chainId>; we forward to the
 // secret upstream RPC (QuickNode/Chainstack) named by RPC_ENV_BY_CHAIN_ID. Secrets stay
@@ -112,34 +112,46 @@ export async function POST(req: NextRequest, props: { params: Promise<{ chainId:
       body,
       signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
     });
+  const isTimeout = (e: unknown) => e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+  const exchange = async (url: string) => {
+    const r = await forward(url);
+    return { res: r, text: await r.text() };
+  };
   let res: Response;
+  let text: string;
   try {
-    // task_176: the primary key is shared with three other services and once answered 429 for 35
-    // minutes. With `<VAR>_FALLBACK` set, a 429 sends this request to the fallback and keeps the primary
-    // aside for a short cooldown (lib/server/rpcUpstream.ts). Without it, behaviour is unchanged.
+    // task_176/275: the primary key is shared with three other services and runs out of requests — a
+    // 429 for 35 minutes on 2026-10-18, a spent quota in November. With `<VAR>_FALLBACK` set, a limit
+    // reply (429, 402, or a JSON-RPC limit error in a 200 — rpcUpstream.isLimitReply) or a connection
+    // that fails outright sends this request to the fallback and keeps the primary aside for a short
+    // cooldown. A timeout is not retried there: the user already waited the full budget once. Without
+    // a fallback, behaviour is unchanged.
     if (fallback && primaryCoolingDown(envVar)) {
-      res = await forward(fallback);
+      ({ res, text } = await exchange(fallback));
     } else {
-      res = await forward(upstream);
-      if (res.status === 429 && fallback) {
-        await res.body?.cancel();
+      const first = await exchange(upstream).catch((e: unknown) => {
+        if (!fallback || isTimeout(e)) throw e;
+        return undefined;
+      });
+      if (first && !(fallback && isLimitReply(first.res.status, first.text))) {
+        ({ res, text } = first);
+      } else {
+        const why = !first ? "error" : first.res.status === 200 ? "rpc-limit" : String(first.res.status);
         notePrimaryThrottled(envVar);
-        logReject("upstream-429:fallback", chainId, key);
-        res = await forward(fallback);
+        logReject(`upstream-${why}:fallback`, chainId, key);
+        ({ res, text } = await exchange(fallback as string));
       }
     }
   } catch (e) {
     // A hung provider used to pin a connection in the single container until something else gave up.
     // The error keeps the JSON-RPC shape so viem reports an RPC failure rather than a parse error.
-    const timedOut = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError");
+    const timedOut = isTimeout(e);
     logReject(timedOut ? "upstream-timeout" : "upstream-error", chainId, key);
     return rpcError(504, -32603, timedOut ? "Upstream timeout" : "Upstream error");
   }
   // Passed through as-is, but no longer silently: on 2026-10-18 users on Arbitrum most likely got 429s
   // for 35 minutes, and nothing on the box could say so afterwards (task_176).
-  if (res.status === 429) logReject("upstream-429", chainId, key);
-
-  const text = await res.text();
+  if (res.status === 429 || res.status === 402) logReject(`upstream-${res.status}`, chainId, key);
 
   // Traffic recorder for task_046 (allowlist + rate-limit sizing). Inert unless RPC_METRICS_LOG is
   // set, which it never is in production. Records method names, sizes and timings — never bodies.
