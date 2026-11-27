@@ -24,6 +24,8 @@
 #   NEXT_PUBLIC_GTM_ID             optional; Google Tag Manager container id (build-time, baked in)
 #   MAINNET_RPC_URL, ARBITRUM_RPC_URL, BASE_RPC_URL,
 #   UNICHAIN_RPC_URL, UNICHAIN_SEPOLIA_RPC_URL   server-side RPC endpoints (runtime)
+#   <MAINNET|ARBITRUM|BASE|UNICHAIN>_RPC_URL_FALLBACK   optional reserve per chain: the proxy and the health
+#                                                probe move to it when the primary is out of requests (task_176/275)
 
 # Порядок стадий — про то, что блокирует выкатку, а не про то, что важнее.
 #
@@ -414,10 +416,13 @@ deploy:
       NEXT_PUBLIC_DEFAULT_CHAIN_ID=${NEXT_PUBLIC_DEFAULT_CHAIN_ID:-130}
       NEXT_PUBLIC_GTM_ID=${NEXT_PUBLIC_GTM_ID}
       MAINNET_RPC_URL=${MAINNET_RPC_URL}
+      MAINNET_RPC_URL_FALLBACK=${MAINNET_RPC_URL_FALLBACK}
       ARBITRUM_RPC_URL=${ARBITRUM_RPC_URL}
       ARBITRUM_RPC_URL_FALLBACK=${ARBITRUM_RPC_URL_FALLBACK}
       BASE_RPC_URL=${BASE_RPC_URL}
+      BASE_RPC_URL_FALLBACK=${BASE_RPC_URL_FALLBACK}
       UNICHAIN_RPC_URL=${UNICHAIN_RPC_URL}
+      UNICHAIN_RPC_URL_FALLBACK=${UNICHAIN_RPC_URL_FALLBACK}
       UNICHAIN_SEPOLIA_RPC_URL=${UNICHAIN_SEPOLIA_RPC_URL}
       INSIGHT_URL=http://lp_insight_prod:8787
       ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}

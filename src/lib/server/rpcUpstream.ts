@@ -6,8 +6,12 @@
  * upstream: one `process.env[envVar]`. `<VAR>_FALLBACK` (e.g. `ARBITRUM_RPC_URL_FALLBACK`) names one.
  * Unset, everything behaves exactly as before.
  *
- * Only a 429 switches. A 403 is a key problem a fallback would hide, and a 5xx or a timeout is a separate
- * decision with its own trade-offs (a slow fallback doubles a user's wait); neither is made here.
+ * What switches is "the key is out of requests", in any of the shapes providers say it (task_275): HTTP
+ * 429, HTTP 402 (a monthly quota spent — the reason reserve keys were handed out on 2026-11-27), or an
+ * HTTP 200 whose JSON-RPC error is a limit (`isLimitReply`). A connection that fails outright switches
+ * too: it fails fast, so the second try costs the user almost nothing. A 403 is a key problem a fallback
+ * would hide, and a 5xx or a timeout is a separate decision with its own trade-offs (a slow fallback
+ * doubles a user's wait); neither is made here.
  *
  * After a 429 the primary is skipped for `FALLBACK_COOLDOWN_MS`: a provider that is throttling a key
  * gains nothing from being asked again by every request in the same second, and each refused attempt
@@ -22,6 +26,36 @@ export function upstreamsFor(envVar: string, env: Record<string, string | undefi
   const primary = env[envVar] || undefined;
   const fallback = env[fallbackVarOf(envVar)] || undefined;
   return { primary, fallback: fallback && fallback !== primary ? fallback : undefined };
+}
+
+type RpcErrorish = { code?: number; message?: string } | null | undefined;
+
+/**
+ * A JSON-RPC error that says "not now" rather than "no": the provider's limit inside an HTTP 200.
+ * QuickNode answers -32007 ("request limit reached"), others -32005/-32029 or a plain 429 in the code;
+ * the message is the more stable signal across providers.
+ */
+export function isLimitError(error: RpcErrorish): boolean {
+  if (!error) return false;
+  if ([-32005, -32007, -32029, 429].includes(error.code ?? 0)) return true;
+  return /rate.?limit|request limit|too many|capacity|quota|throttl|credit limit|out of credits|upgrade your plan/i.test(error.message ?? "");
+}
+
+/**
+ * The upstream's reply means its key is out of requests: 429, 402, or a JSON-RPC body whose single
+ * reply — or every row of a batch — is a limit error. One limited row among answered ones is a blink the
+ * client's own retry handles; the whole reply refused is the key, and that is what the fallback is for.
+ */
+export function isLimitReply(status: number, text: string): boolean {
+  if (status === 429 || status === 402) return true;
+  if (status !== 200 || !text.includes("error")) return false;
+  try {
+    const body = JSON.parse(text) as unknown;
+    const rows = (Array.isArray(body) ? body : [body]) as { error?: RpcErrorish }[];
+    return rows.length > 0 && rows.every((r) => isLimitError(r?.error));
+  } catch {
+    return false;
+  }
 }
 
 /** Per-variable "primary throttled until" — module state, one per process, which is what a key's limit is. */

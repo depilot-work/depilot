@@ -3,6 +3,8 @@ import {
   FALLBACK_COOLDOWN_MS,
   fallbackVarOf,
   hostOf,
+  isLimitError,
+  isLimitReply,
   notePrimaryThrottled,
   primaryCoolingDown,
   resetFallbackState,
@@ -52,5 +54,30 @@ describe("hostOf", () => {
   it("names the host, never the path that carries the key", () => {
     expect(hostOf("https://x.quiknode.pro/secret/")).toBe("x.quiknode.pro");
     expect(hostOf("not a url")).toBe("upstream");
+  });
+});
+
+describe("isLimitReply (task_275)", () => {
+  const rpc = (error: object) => JSON.stringify({ jsonrpc: "2.0", id: 1, error });
+  it("switches on 429, 402 and a JSON-RPC limit error inside a 200", () => {
+    expect(isLimitReply(429, "")).toBe(true);
+    expect(isLimitReply(402, "payment required")).toBe(true);
+    expect(isLimitReply(200, rpc({ code: -32007, message: "request limit reached" }))).toBe(true);
+    expect(isLimitReply(200, rpc({ code: -32000, message: "Monthly capacity limit exceeded" }))).toBe(true);
+    expect(isLimitReply(200, JSON.stringify([{ id: 1, error: { code: -32005 } }, { id: 2, error: { code: 429 } }]))).toBe(true);
+  });
+  it("does not switch on real answers, real errors, a partly limited batch, or a 403/5xx", () => {
+    expect(isLimitReply(200, JSON.stringify({ jsonrpc: "2.0", id: 1, result: "0x1" }))).toBe(false);
+    expect(isLimitReply(200, rpc({ code: 3, message: "execution reverted" }))).toBe(false);
+    expect(isLimitReply(200, rpc({ code: -32602, message: "Log response size exceeded" }))).toBe(false);
+    expect(isLimitReply(200, JSON.stringify([{ id: 1, result: "0x1" }, { id: 2, error: { code: -32005 } }]))).toBe(false);
+    expect(isLimitReply(200, "not json with error")).toBe(false);
+    expect(isLimitReply(403, "")).toBe(false);
+    expect(isLimitReply(503, "")).toBe(false);
+  });
+  it("reads the message when the code is a provider's own", () => {
+    expect(isLimitError({ code: -32000, message: "You have exceeded your credit limit" })).toBe(true);
+    expect(isLimitError({ code: -32000, message: "header not found" })).toBe(false);
+    expect(isLimitError(undefined)).toBe(false);
   });
 });

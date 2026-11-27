@@ -4,7 +4,7 @@ import { v4SubgraphUrl, V4_SUBGRAPH_IDS } from "@config/subgraphs";
 import { GATEWAY_CHAINS, POOLS_REVALIDATE_SECONDS } from "@config/discovery";
 import { recentPoolFetchError } from "@/lib/data/poolCache";
 import { GATEWAY_STALE_MS, gatewayStale } from "@/lib/data/gatewayPrices";
-import { hostOf, throttleDelayMs, upstreamsFor } from "@/lib/server/rpcUpstream";
+import { hostOf, isLimitError, throttleDelayMs, upstreamsFor } from "@/lib/server/rpcUpstream";
 import { fetchShelf, shelfFreshness } from "@/lib/data/thinkTank";
 
 // The probes behind GET /api/health. They answer the question the landing page cannot: not "did
@@ -160,16 +160,8 @@ function rowAnswered(r: RpcResponse): boolean {
   return headOf(r) !== undefined;
 }
 
-/**
- * A JSON-RPC row that says "not now" rather than "no": the provider's per-second limit inside an
- * HTTP 200. QuickNode answers -32007 ("request limit reached"), others -32005/-32029 or a plain
- * 429 in the code; the message is the more stable signal across providers. Retried like HTTP 429.
- */
-function isThrottleError(error: RpcResponse["error"] | undefined): boolean {
-  if (!error) return false;
-  if ([-32005, -32007, -32029, 429].includes(error.code ?? 0)) return true;
-  return /rate.?limit|request limit|too many|capacity|quota|throttl/i.test(error.message ?? "");
-}
+/** A JSON-RPC row that says "not now" rather than "no" — shared with the proxy (lib/server/rpcUpstream.ts). */
+const isThrottleError = (error: RpcResponse["error"] | undefined): boolean => isLimitError(error);
 
 /**
  * One batched JSON-RPC round-trip per chain: `eth_getBlockByNumber("latest")` proves the upstream
@@ -294,7 +286,8 @@ async function attemptRpc(fetchImpl: typeof fetch, url: string, calls: unknown[]
 
 /** The attempt ended refused for rate, not for anything a second provider would answer differently. */
 function isThrottled(a: RpcAttempt, expected: number): boolean {
-  return a.res.status === 429 || (a.res.ok && throttledRow(a.rows, expected) !== undefined);
+  // 402: the key's quota is spent, which the proxy also sends to the fallback (task_275).
+  return a.res.status === 429 || a.res.status === 402 || (a.res.ok && throttledRow(a.rows, expected) !== undefined);
 }
 
 const RPC_RETRY_DELAY_MS = 300;
