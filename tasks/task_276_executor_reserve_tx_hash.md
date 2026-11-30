@@ -81,3 +81,19 @@
 * `grep -n "signed" insight/executor/service.ts` — массива `signed` нет.
 * После выката: `lp_relayer_prod` стартовал без ошибок, `/v2/agent/executor/<chain>/<manager>` отвечает 200 (снимает
   дежурный).
+
+## Done (2026-11-30, by hand after the healer gave up twice)
+
+- `guard.ts guardedAccount`: right after signing, `pending[id].hash = keccak256(raw)` and `save()`, before the raw
+  transaction can leave the process. `onReserved` is optional now.
+- `service.ts`: the `signed` array and the "first hashless reserve" matching in `sent` are gone. `sent` only logs a
+  hash that no reserve carries and changes nothing.
+- `settle`: a hashed reserve with no receipt is returned as `dropped` only when the node answers
+  `TransactionNotFoundError` (or `null`) and `releaseAfterSec` has passed. While the tx is in the mempool, or on any
+  RPC error, the reserve stays. The owner gets a note `↩️ … reserve … returned`. `ExecClient.getTransaction` is
+  optional: without it the reserve is never dropped.
+- `spentToday` is unchanged, as the task asked.
+- Four tests in `executor.test.ts`: hash at signing (and before `save`), a lost answer → not released after
+  900 s → charged by the receipt, not-found → `dropped` + credit back + `ops` down, RPC error / mempool → reserve
+  stays. Existing tests unchanged; the `fakeClient` helper gained `getTransaction`.
+- lint, typecheck, coverage (2700), build, mcp, insight are green.
