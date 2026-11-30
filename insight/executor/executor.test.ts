@@ -12,7 +12,7 @@ import { fakeGate, paymentHeader } from "../relayer/fixtures.js";
 import { chargeOf, guardedAccount, MIN_OP_USDC, OPERATOR_SELECTORS, reserveFor, type GuardCtx } from "./guard.js";
 import { parseMandate } from "./mandate.js";
 import { Executor, type ExecClient, type ExecutorDeps } from "./service.js";
-import { creditOf, emptyExecutorState, execKey, type ExecutorState, type MandateRec } from "./store.js";
+import { creditOf, emptyExecutorState, execKey, spentToday, type ExecutorState, type MandateRec } from "./store.js";
 
 const CHAIN = 42161;
 const MANAGER = getAddress("0x3d536d021f75a96f46f2f07a5ef6f59014d6dbde");
@@ -121,11 +121,24 @@ describe("guard: what the relayer key signs for the executor", () => {
     await expect(acc.signMessage({ message: "hi" })).rejects.toBeInstanceOf(SignRefused);
     await expect(acc.signTransaction(tx({ to: OTHER }))).rejects.toBeInstanceOf(SignRefused);
   });
+
+  // task_276: the reserve knows its transaction from the moment of signing, before anything is sent.
+  it("ties the reserve to keccak256(raw) at signing and saves it before the raw transaction leaves", async () => {
+    const s = emptyExecutorState();
+    s.mandates[KEY] = mandate();
+    s.credit[KEY] = "1000000";
+    const saved: (string | undefined)[] = [];
+    const acc = guardedAccount(relayerKey, ctx(s, { save: () => saved.push(Object.values(s.pending)[0]?.hash) }));
+    const raw = await acc.signTransaction(tx());
+    const [p] = Object.values(s.pending);
+    expect(p.hash).toBe(keccak256(raw));
+    expect(saved.at(-1)).toBe(keccak256(raw));
+  });
 });
 
 // ─────────────────────────── the service ───────────────────────────
 
-type Fake = ExecClient & { operator: boolean; ownerAddr: Address; receipts: Map<Hex, unknown> };
+type Fake = ExecClient & { operator: boolean; ownerAddr: Address; receipts: Map<Hex, unknown>; mempool: (hash: Hex) => Promise<unknown> };
 
 function fakeClient(): Fake {
   const impl = deploymentAddresses(CHAIN).impl!;
@@ -133,6 +146,8 @@ function fakeClient(): Fake {
     operator: true,
     ownerAddr: owner.address,
     receipts: new Map(),
+    mempool: async (hash) => ({ hash }),
+    getTransaction: ({ hash }) => c.mempool(hash),
     async getCode({ address }) {
       return address.toLowerCase() === MANAGER.toLowerCase() ? proxyCode(impl) : undefined;
     },
@@ -292,6 +307,64 @@ describe("Executor", () => {
     expect(state.pending).toEqual({});
     expect(creditOf(state, KEY)).toBe(900_000n + 100_000n - MIN_OP_USDC[CHAIN] + 50_000n);
     expect(state.ledger.find((e) => e.kind === "charge")).toMatchObject({ usdc: (-MIN_OP_USDC[CHAIN]).toString(), hash });
+  });
+
+  // task_276 ─ the reserve ↔ transaction link.
+  const notFound = () => Object.assign(new Error("Transaction not found"), { name: "TransactionNotFoundError" });
+  async function signOne() {
+    state.mandates[KEY] = mandate();
+    state.credit[KEY] = "1000000";
+    const raw = await guardedAccount(relayerKey, ctx(state)).signTransaction(tx());
+    return { raw, hash: keccak256(raw), id: Object.keys(state.pending)[0] };
+  }
+
+  it("keeps a reserve whose send answer was lost past releaseAfterSec, and charges it once the receipt comes", async () => {
+    const ex = make();
+    // Signed and handed to the node; the Writer never reported `sent` (lost answer or restart).
+    const { hash, id } = await signOne();
+    now = NOW + 901;
+    await ex.settle();
+    expect(state.pending[id]).toBeDefined();
+    expect(state.ledger.filter((e) => e.kind === "release")).toHaveLength(0);
+    client.receipts.set(hash, { status: "success", gasUsed: 400_000n, effectiveGasPrice: 10_000_000n, l1Fee: null });
+    await ex.settle();
+    expect(state.pending).toEqual({});
+    expect(state.ledger.find((e) => e.kind === "charge")).toMatchObject({ hash });
+  });
+
+  it("gives back a reserve whose transaction the node does not know after releaseAfterSec, as dropped", async () => {
+    const ex = make();
+    const { hash, id } = await signOne();
+    const reserved = BigInt(state.pending[id].reserved);
+    client.mempool = async () => {
+      throw notFound();
+    };
+    expect(spentToday(state, KEY, NOW).ops).toBe(1);
+    now = NOW + 900;
+    await ex.settle();
+    expect(state.pending[id]).toBeDefined(); // not yet: exactly releaseAfterSec is still the window
+    now = NOW + 901;
+    await ex.settle();
+    expect(state.pending[id]).toBeUndefined();
+    expect(creditOf(state, KEY)).toBe(1_000_000n);
+    expect(state.ledger.at(-1)).toMatchObject({ kind: "release", note: "dropped" });
+    expect(spentToday(state, KEY, now).ops).toBe(0);
+    expect(reserved).toBeGreaterThan(0n);
+    expect(JSON.stringify(ex.statusOf(CHAIN, MANAGER))).toContain(hash);
+  });
+
+  it("keeps a hashed reserve while the node cannot say whether it knows the transaction", async () => {
+    const ex = make();
+    const { id } = await signOne();
+    client.mempool = async () => {
+      throw new Error("HTTP 503");
+    };
+    now = NOW + 10_000;
+    await ex.settle();
+    expect(state.pending[id]).toBeDefined();
+    client.mempool = async (h) => ({ hash: h }); // in a mempool: still waiting
+    await ex.settle();
+    expect(state.pending[id]).toBeDefined();
   });
 
   it("runs the engine live with credit, observing without, and stops a mandate the chain no longer allows", async () => {

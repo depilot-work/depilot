@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import { getAddress, type Address } from "viem";
+import { getAddress, type Address, type Hex } from "viem";
 import type { PrivateKeyAccount } from "viem/accounts";
 import { StableLPManagerAbi } from "@abi/index";
 import { knownImpls } from "@/lib/contracts";
@@ -37,7 +37,11 @@ import { addCredit, creditOf, execKey, pruneExecutor, spentToday, type ExecutorS
  * never race for a nonce.
  */
 
-export type ExecClient = RelayerClient & VerifyClient;
+export type ExecClient = RelayerClient &
+  VerifyClient & {
+    /** viem's: resolves the transaction while a node knows it, throws `TransactionNotFoundError` once it does not. */
+    getTransaction?(args: { hash: Hex }): Promise<unknown>;
+  };
 
 export type ExecutorLimits = {
   markup: number;
@@ -108,8 +112,6 @@ export class Executor {
   private readonly notes = new Map<string, { t: number; text: string }[]>();
   private running = false;
   private readonly lowCreditToldAt = new Map<string, number>();
-  /** Reserve ids signed but not yet tied to a hash, oldest first. */
-  private readonly signed: string[] = [];
   private readonly guardCtx: GuardCtx;
 
   constructor(private readonly d: ExecutorDeps) {
@@ -410,7 +412,17 @@ export class Executor {
     this.d.save();
   }
 
-  /** Settle reserves whose transaction is mined; give back those never sent. */
+  /**
+   * Settle reserves whose transaction is mined; give back those never sent and those whose transaction is gone.
+   *
+   * Every reserve signed since task_276 carries its hash from the moment of signing, so "no hash" now means the
+   * signing itself never finished. A hash with no receipt is either still waiting in a mempool or dropped — never
+   * accepted by the node, or its nonce taken by another transaction (the relayer reuses the node's pending
+   * nonce). Only the node saying it does not know the transaction, for longer than `releaseAfterSec`, gives the
+   * reserve back; any other answer, an RPC error included, keeps it for the next pass. Holding credit one pass
+   * too long costs the owner nothing; returning it for a mined transaction means an unpaid operation outside
+   * `maxOpsPerDay`.
+   */
   async settle() {
     const now = this.now();
     for (const p of Object.values(this.state.pending)) {
@@ -421,7 +433,13 @@ export class Executor {
       const c = this.d.clients.get(p.chainId);
       if (!c) continue;
       const r = await c.getTransactionReceipt({ hash: p.hash }).catch(() => null);
-      if (!r) continue;
+      if (!r) {
+        if (now - p.t > this.limits.releaseAfterSec && (await this.isDropped(c, p.hash))) {
+          releasePending(this.state, p.id, "dropped", now);
+          this.note(p.key, `↩️ ${p.hash} never reached the chain; reserve ${usdc(BigInt(p.reserved))} USDC returned`);
+        }
+        continue;
+      }
       const costWei = r.gasUsed * r.effectiveGasPrice + (r.l1Fee ?? 0n);
       let eth: number;
       try {
@@ -434,6 +452,16 @@ export class Executor {
       this.note(p.key, `${r.status === "success" ? "✅" : "❌"} ${p.hash} charged ${usdc(actual)} USDC`);
     }
     this.d.save();
+  }
+
+  /** The node positively does not know the transaction. Anything else — found, an RPC error — is "not dropped". */
+  private async isDropped(c: ExecClient, hash: Hex): Promise<boolean> {
+    if (!c.getTransaction) return false;
+    try {
+      return !(await c.getTransaction({ hash }));
+    } catch (e) {
+      return (e as { name?: string })?.name === "TransactionNotFoundError";
+    }
   }
 
   private note(key: string, text: string, opts: { telegram?: boolean } = {}) {
@@ -532,13 +560,13 @@ export class Executor {
       nextNonce: (_chainId, _address, pending) => pending,
       sent: (info) => {
         inner.sent(info);
-        // Tie the reserve taken at signing to the hash: the raw tx the guard saw is the one sent.
-        const i = this.signed.findIndex((id) => this.state.pending[id]?.key === key && !this.state.pending[id].hash);
-        if (i >= 0) {
-          this.state.pending[this.signed[i]].hash = info.hash;
-          this.signed.splice(i, 1);
+        // The reserve was tied to this hash at signing (guard.ts, task_276); the Writer's report only confirms
+        // it. A hash no reserve carries is worth a line, never a change: guessing which reserve it belongs to is
+        // how one transaction's hash used to land on another's reserve.
+        const h = info.hash.toLowerCase();
+        if (!Object.values(this.state.pending).some((p) => p.key === key && p.hash?.toLowerCase() === h)) {
+          this.log(`sent ${info.hash} for ${key} matches no pending reserve`);
         }
-        this.d.save();
       },
     };
   }
@@ -593,7 +621,7 @@ export class Executor {
         },
       },
     };
-    const account = guardedAccount(this.d.account, this.guardCtx, (p) => this.signed.push(p.id));
+    const account = guardedAccount(this.d.account, this.guardCtx);
     const runtime = new Runtime(cfg, account, null, guardedStore);
     const settings = AutopilotSchema.parse({
       mode: live ? "live" : "propose",

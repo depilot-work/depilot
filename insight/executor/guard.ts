@@ -1,4 +1,4 @@
-import { getAddress, toFunctionSelector, type AbiFunction, type Hex, type TransactionSerializable } from "viem";
+import { getAddress, keccak256, toFunctionSelector, type AbiFunction, type Hex, type TransactionSerializable } from "viem";
 import { toAccount, type PrivateKeyAccount } from "viem/accounts";
 import { StableLPManagerAbi, VolatileLPManagerAbi } from "@abi/index";
 import { SignRefused } from "../relayer/sign.js";
@@ -102,10 +102,16 @@ export async function reserveFor(tx: TransactionSerializable, ctx: GuardCtx): Pr
 }
 
 /**
- * The relayer key as an account that signs only what {@link reserveFor} lets through. `onReserved` hears the
- * pending reserve of each signed transaction, so the caller can tie it to the hash the Writer reports.
+ * The relayer key as an account that signs only what {@link reserveFor} lets through.
+ *
+ * The reserve is tied to its transaction HERE, at signing (task_276): the hash of a signed transaction is
+ * `keccak256(raw)` and fixed from this moment, so it is written into the pending entry and saved before the raw
+ * transaction can leave the process. Tying it later, from the Writer's report after a successful send, left a
+ * reserve hashless whenever the node took the transaction but its answer was lost or the process restarted —
+ * and a hashless reserve is given back as "never sent" while its transaction is mined. `onReserved` still
+ * hears each reserve, for callers that keep their own record.
  */
-export function guardedAccount(base: PrivateKeyAccount, ctx: GuardCtx, onReserved: (p: Pending, raw: Hex) => void) {
+export function guardedAccount(base: PrivateKeyAccount, ctx: GuardCtx, onReserved?: (p: Pending, raw: Hex) => void) {
   return toAccount({
     address: base.address,
     async signMessage() {
@@ -116,15 +122,20 @@ export function guardedAccount(base: PrivateKeyAccount, ctx: GuardCtx, onReserve
     },
     async signTransaction(tx, opts) {
       const p = await reserveFor(tx, ctx);
+      let raw: Hex;
       try {
-        const raw = await base.signTransaction(tx, opts);
-        onReserved(p, raw);
-        return raw;
+        raw = await base.signTransaction(tx, opts);
       } catch (e) {
         releasePending(ctx.state, p.id, "signing failed", ctx.nowSec());
         ctx.save();
         throw e;
       }
+      const entry = ctx.state.pending[p.id];
+      if (entry) entry.hash = keccak256(raw);
+      p.hash = entry?.hash ?? keccak256(raw);
+      ctx.save();
+      onReserved?.(p, raw);
+      return raw;
     },
   });
 }
