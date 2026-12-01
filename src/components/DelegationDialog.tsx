@@ -88,13 +88,6 @@ export function DelegationDialog({
 }) {
   const delegated = (delegations ?? []).filter((d) => d.delegate);
   const unknown = delegated.some((d) => !knownDelegate(d.delegate!));
-  // task_279: networks whose check failed — a delegation there would not show, so never call them plain.
-  const failed = (delegations ?? []).filter((d) => d.error);
-  const unchecked = failed.length > 0 && (
-    <p className="text-[13px] text-tx2">
-      {`Could not check ${failed.map((d) => chainName(d.chainId)).join(", ")}. Check again before trusting this address — a delegation there would not show.`}
-    </p>
-  );
 
   return (
     <Modal open={open} onClose={onClose}>
@@ -155,10 +148,7 @@ export function DelegationDialog({
               </p>
             </div>
             <Steps wallet={wallet} unknown={unknown} />
-            {unchecked}
           </>
-        ) : unchecked ? (
-          unchecked
         ) : (
           delegations && <p className="text-[13px] text-tx2">This address is a plain account on every network checked. Nothing to remove.</p>
         )}
