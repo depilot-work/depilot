@@ -40,7 +40,20 @@ export function AccountMenu({
   const delegated = (delegations ?? []).filter((d) => d.delegate);
   const unknownDelegate = delegated.some((d) => !knownDelegate(d.delegate!));
   const here = delegated.find((d) => d.chainId === chainId);
-  const status = delegationsLoading && !delegations ? "Checking…" : delegated.length ? `Active · ${delegated.length} ${delegated.length === 1 ? "network" : "networks"}` : delegations ? "None" : "—";
+  // task_279: a network whose check failed is unknown, not "None" — a delegation there would not show.
+  const failed = (delegations ?? []).filter((d) => d.error);
+  const status =
+    delegationsLoading && !delegations
+      ? "Checking…"
+      : delegated.length
+        ? `Active · ${delegated.length} ${delegated.length === 1 ? "network" : "networks"}`
+        : !delegations
+          ? "—"
+          : failed.length && failed.length === delegations.length
+            ? "Could not check"
+            : failed.length
+              ? `None found · ${failed.length} not checked`
+              : "None";
   // The wallet's chain, not the app's: an unsupported chain has no explorer we can name, so no link.
   const explorer = chainId !== undefined ? CHAIN_BY_ID[chainId]?.blockExplorers?.default : undefined;
   const href = explorerAddrUrl(explorer?.url, address);
