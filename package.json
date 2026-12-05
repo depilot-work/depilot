@@ -69,7 +69,13 @@
     "node": ">=24"
   },
   "overrides": {
-    "viem": "$viem",
-    "abitype": "^1.2.3"
+    "viem": {
+      ".": "$viem",
+      "ws": "8.23.1"
+    },
+    "abitype": "^1.2.3",
+    "engine.io-client": {
+      "ws": "8.23.1"
+    }
   }
 }
