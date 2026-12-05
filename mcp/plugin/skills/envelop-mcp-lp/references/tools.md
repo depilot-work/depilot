@@ -105,9 +105,13 @@ re-derives every one of them against chain state and puts them through the polic
 `fees0`/`fees1` from `list_positions` are **uncollected** fees: what the position holds right now,
 claimable. Every `claim_fees`, `reinvest`, `recenter` and `move` resets them to zero.
 
-`lifetimeFees0`/`lifetimeFees1` from `insight/get_position_history` are what the position has **earned
-since it opened**, across every collection. For a salt that was closed and reopened they cover every
-opening; the current opening's own figures are the last entry of `lives[]` with `closed: false`.
+`lifetimeFees0`/`lifetimeFees1` from `insight/get_position_history` are what the position has
+**collected since it opened**: the sum of every `fees` event (each claim, reinvest, recenter and move).
+They do **not** include what is uncollected right now. So lifetime can be smaller than the current
+`fees0`/`fees1`, for example after a long stretch without a collection, and that is not a data error.
+Everything the position has earned is **lifetime + uncollected**. For a salt that was closed and reopened
+the lifetime figures cover every opening; the current opening's own figures are the last entry of `lives[]`
+with `closed: false`.
 
 So "how much has this position made?" is `insight/get_position_history`, always. Answering from
 `fees0` is wrong by everything ever collected — on a manager that compounds weekly that is almost the

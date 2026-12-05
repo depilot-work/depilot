@@ -99,8 +99,8 @@ function buildMcpServer() {
     {
       title: "Position history",
       description:
-        "Every position of a manager, or one position by salt: when it opened, its pool, its lifetime " +
-        "fees and its events. Answered from the index, falling back to the Envelop history API and then " +
+        "Every position of a manager, or one position by salt: when it opened, its pool, the fees " +
+        "collected since it opened (current uncollected fees are not included: add them for the total) and its events. Answered from the index, falling back to the Envelop history API and then " +
         "to a log scan; the answer says which one served it and how current that source is.",
       inputSchema: { chainId: zChainId, manager: zManager, salt: zSalt.optional() },
       annotations: { readOnlyHint: true, openWorldHint: true },

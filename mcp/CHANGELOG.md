@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Skill 4.11.2: `lifetimeFees0/1` from `insight/get_position_history` are fees **collected** since opening and do
+  not include the current uncollected `fees0/1`. The skill used to call them "earned since opening", which
+  led agents to report lifetime < uncollected as a data error (issue #1, task_280).
 - Engine: a Stable manager with idle stablecoins and **no position yet** gets its first position. `idle_above`
   only topped up open positions, so a fresh manager (create → deposit → autopilot or the cloud executor) sat
   idle forever. Now the configured pools with no position, at their fixed range (salt = poolId), are
