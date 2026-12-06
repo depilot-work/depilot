@@ -47,3 +47,11 @@ snapshots for the new footer (#250)».
 * `npm run test:visual:ci` локально — `70 passed`, дважды подряд.
 * Первый пайплайн master после мержа: `visual` success.
 * `git show --stat HEAD` — только `*-mobile-linux.png`.
+
+## Сделано (2026-12-06)
+
+* `npm run test:visual:ci` локально в CI-образе: 35 mobile failed, 35 desktop passed, как в CI. Все mobile на 26–27 px выше.
+* Выше футера проверены пиксели: сдвига вёрстки нет. Есть только сглаживание шрифта (шапка, стрелки) и метка цены в
+  полосе диапазона на `strategies`/`strategy`/`landing`, сдвинутая на 1–2 px. Снимки сравнены рядом, регрессии нет.
+* `npm run test:visual:ci:update`: изменились ровно 35 `*-mobile-linux.png`, desktop не тронут. Повторный
+  `npm run test:visual:ci`: **70 passed**. Причина — `735468a` (ссылка Privacy в футере, task_273).
