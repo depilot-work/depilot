@@ -1,4 +1,4 @@
-import { createPublicClient, createWalletClient, http, defineChain, type Account, type Chain } from "viem";
+import { createPublicClient, createWalletClient, fallback, http, defineChain, type Account, type Chain, type HttpTransportConfig, type Transport } from "viem";
 import { CHAIN_BY_ID } from "@config/chains";
 
 // Build viem clients bound to a REAL RPC URL. We reuse the frontend's chain objects for id/name/explorer
@@ -6,7 +6,18 @@ import { CHAIN_BY_ID } from "@config/chains";
 // process cannot use. A chain not in CHAIN_BY_ID falls back to a minimal EVM chain definition.
 // `account` null: no operator wallet yet. Reads need only the public client, so they work on a fresh
 // install; `walletClient` stays null until a wallet is activated (Runtime.switchTo fills it in).
-export function makeClients(chainId: number, rpcUrl: string, account: Account | null, nativeSymbol?: string) {
+/**
+ * One provider, or the primary with a reserve behind it. With a reserve the primary gets one retry instead
+ * of viem's three: a key that is out of requests stays out for minutes, and three backoffs on it are seconds
+ * spent before the reserve is asked. `fallback` keeps the order (no ranking) and does not retry a
+ * deterministic error (a revert) on the reserve. Same rule as insight's read clients (task_275, task_282).
+ */
+export function rpcTransport(url: string, reserve?: string, opts: HttpTransportConfig = {}): Transport {
+  if (!reserve || reserve === url) return http(url, opts);
+  return fallback([http(url, { ...opts, retryCount: Math.min(opts.retryCount ?? 1, 1) }), http(reserve, opts)], { rank: false });
+}
+
+export function makeClients(chainId: number, rpcUrl: string, account: Account | null, nativeSymbol?: string, rpcFallback?: string) {
   const known = CHAIN_BY_ID[chainId];
   const chain: Chain = known
     ? {
@@ -22,8 +33,8 @@ export function makeClients(chainId: number, rpcUrl: string, account: Account | 
         rpcUrls: { default: { http: [rpcUrl] } },
       });
 
-  const publicClient = createPublicClient({ chain, transport: http(rpcUrl, metricsHooks(chainId)) });
-  const walletClient: ReturnType<typeof makeWalletClient> | null = account ? makeWalletClient(chain, rpcUrl, account) : null;
+  const publicClient = createPublicClient({ chain, transport: rpcTransport(rpcUrl, rpcFallback, metricsHooks(chainId)) });
+  const walletClient: ReturnType<typeof makeWalletClient> | null = account ? makeWalletClient(chain, rpcUrl, account, rpcFallback) : null;
   return { publicClient, walletClient, chain };
 }
 
@@ -83,8 +94,8 @@ function metricsHooks(chainId: number) {
 // `clients.walletClient.account`, so replacing the client in place is all a hot swap needs.
 // nonceManager on the account serializes nonces across back-to-back writes (the server executes intents
 // one at a time, but this keeps retries/parallel reads from colliding).
-export function makeWalletClient(chain: Chain, rpcUrl: string, account: Account) {
-  return createWalletClient({ chain, account, transport: http(rpcUrl) });
+export function makeWalletClient(chain: Chain, rpcUrl: string, account: Account, rpcFallback?: string) {
+  return createWalletClient({ chain, account, transport: rpcTransport(rpcUrl, rpcFallback) });
 }
 
 export type Clients = ReturnType<typeof makeClients>;

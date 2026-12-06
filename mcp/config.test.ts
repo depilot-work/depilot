@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChainConfig } from "./config.js";
-import { findConfigPath, findManager, loadConfig, resolveRpcUrl, validateConfigDraft } from "./config.js";
+import { findConfigPath, findManager, loadConfig, resolveRpcFallback, resolveRpcUrl, validateConfigDraft } from "./config.js";
 
 // The config is the trust boundary made concrete: it names the managers this server will touch, whether
 // it may broadcast at all, and where the operator key lives. A config that loads when it should not is
@@ -156,6 +156,17 @@ describe("resolveRpcUrl", () => {
   it("throws an actionable message naming the env var when nothing resolves", () => {
     delete process.env.ARBITRUM_RPC_URL;
     expect(() => resolveRpcUrl(chain({}))).toThrow(/ARBITRUM_RPC_URL/);
+  });
+  it("finds the reserve the same way, from <VAR>_FALLBACK last, and never returns the primary itself", () => {
+    process.env.CUSTOM_RESERVE = "https://named-reserve.example.com";
+    process.env.ARBITRUM_RPC_URL_FALLBACK = "https://conventional-reserve.example.com";
+    expect(resolveRpcFallback(chain({ rpcFallbackUrl: "https://explicit-reserve.example.com" }))).toBe("https://explicit-reserve.example.com");
+    expect(resolveRpcFallback(chain({ rpcFallbackUrlEnv: "CUSTOM_RESERVE" }))).toBe("https://named-reserve.example.com");
+    expect(resolveRpcFallback(chain({}))).toBe("https://conventional-reserve.example.com");
+    expect(resolveRpcFallback(chain({}), "https://conventional-reserve.example.com")).toBeUndefined();
+    delete process.env.ARBITRUM_RPC_URL_FALLBACK;
+    delete process.env.CUSTOM_RESERVE;
+    expect(resolveRpcFallback(chain({}))).toBeUndefined();
   });
 });
 

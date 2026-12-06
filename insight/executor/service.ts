@@ -69,7 +69,8 @@ export const DEFAULT_EXECUTOR_LIMITS: ExecutorLimits = {
 export type ExecutorDeps = {
   account: PrivateKeyAccount;
   clients: Map<number, ExecClient>;
-  rpcUrls: Map<number, string>;
+  /** Primary RPC per chain and its reserve (`<VAR>_FALLBACK`, task_282). */
+  rpcUrls: Map<number, { url: string; fallback?: string }>;
   workers: Map<number, NonceWorker>;
   state: ExecutorState;
   save: () => void;
@@ -600,7 +601,7 @@ export class Executor {
     }
   }
 
-  private async runOne(key: string, m: MandateRec, rpcUrl: string): Promise<number> {
+  private async runOne(key: string, m: MandateRec, rpc: { url: string; fallback?: string }): Promise<number> {
     const live = creditOf(this.state, key) >= (MIN_OP_USDC[m.chainId] ?? 20_000n);
     const dir = join(this.d.dataDir, "engine", key.replace(":", "-"));
     const wrap = (inner: GuardedStore) => this.sendGuard(inner, key);
@@ -613,7 +614,8 @@ export class Executor {
       chains: {
         [m.chainId]: {
           chainId: m.chainId,
-          rpcUrl,
+          rpcUrl: rpc.url,
+          ...(rpc.fallback ? { rpcFallbackUrl: rpc.fallback } : {}),
           execute: true,
           managers: [{ address: m.manager, type: m.type }],
           policy: { maxOpsPerHour: 6, maxLegsPerCall: 8, defaultSlippageBps: 50, maxAmountPerTx: {}, requireSimulate: true } as McpConfig["policy"],

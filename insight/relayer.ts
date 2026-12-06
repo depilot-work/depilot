@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { verifyTypedData, type Address } from "viem";
-import { rpcUrlFor } from "./config.js";
+import { hostOf, rpcUrlFor } from "./config.js";
 import { AUTHORIZATION_STATE_ABI, BALANCE_OF_ABI, x402Gate } from "./watch/payment.js";
 import { MAX_FEE_CEILING_WEI, RELAYER_CHAINS, type RelayerChainId } from "./relayer/chains.js";
 import { makeRelayerClient, type FullRelayerClient } from "./relayer/client.js";
@@ -47,14 +47,16 @@ const maxFeeCeiling = (chainId: RelayerChainId): bigint => {
 };
 
 // Creations run on RELAYER_CHAINS; the cloud executor (task_273) also on Ethereum mainnet (RELAYER_RPC_URL_1).
-const rpcUrls = new Map<number, string>();
+const rpcUrls = new Map<number, { url: string; fallback?: string }>();
 function makeRelayerClients(): Map<number, FullRelayerClient> {
   const out = new Map<number, FullRelayerClient>();
   for (const chainId of new Set<number>([...RELAYER_CHAINS, ...EXECUTOR_CHAINS])) {
     const rpc = rpcUrlFor(chainId, env, "RELAYER_RPC_URL_");
     if (!rpc) continue;
-    rpcUrls.set(chainId, rpc.url);
-    out.set(chainId, makeRelayerClient(chainId, rpc.url));
+    rpcUrls.set(chainId, { url: rpc.url, fallback: rpc.fallback });
+    out.set(chainId, makeRelayerClient(chainId, rpc.url, undefined, rpc.fallback));
+    // Host only: the path carries the key.
+    if (rpc.fallback) console.log(`[rpc] relayer ${chainId} ${rpc.from} → fallback via ${hostOf(rpc.fallback)}`);
   }
   return out;
 }

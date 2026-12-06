@@ -1,6 +1,7 @@
-import { createPublicClient, http, type Address, type Chain, type Hex } from "viem";
+import { createPublicClient, type Address, type Chain, type Hex } from "viem";
 import { estimateL1Fee, estimateOperatorFee } from "viem/op-stack";
 import { CHAIN_BY_ID } from "@config/chains";
+import { rpcTransport } from "../../mcp/chain.js";
 import { GAS_PRICE_ORACLE, OP_STACK } from "./chains.js";
 import type { RelayerClient } from "./price.js";
 
@@ -13,8 +14,8 @@ export type FullRelayerClient = RelayerClient & {
 };
 
 /** A viem public client narrowed to what the relayer uses, with the OP-stack L1 + operator fee where it applies. */
-export function makeRelayerClient(chainId: number, url: string, chain: Chain = CHAIN_BY_ID[chainId]): FullRelayerClient {
-  const c = createPublicClient({ chain, transport: http(url, { retryCount: 2 }) }) as Viem;
+export function makeRelayerClient(chainId: number, url: string, chain: Chain = CHAIN_BY_ID[chainId], reserve?: string): FullRelayerClient {
+  const c = createPublicClient({ chain, transport: rpcTransport(url, reserve, { retryCount: 2 }) }) as Viem;
   const op = OP_STACK.has(chainId);
   const l1 = async (a: { account: Address; to: Address; data?: Hex }) => {
     if (!op) return 0n;
