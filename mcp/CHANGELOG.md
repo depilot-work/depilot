@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- RPC reserve: each chain may name a reserve endpoint (`rpcFallbackUrl`, `rpcFallbackUrlEnv`, or the
+  conventional `<VAR>_FALLBACK`, e.g. `ARBITRUM_RPC_URL_FALLBACK`). Reads and sends move to it when the primary
+  is out of requests or unreachable, and stay on the primary otherwise. The cloud executor and the relayer
+  use the same reserve as the site (task_282).
 - Skill 4.11.2: `lifetimeFees0/1` from `insight/get_position_history` are fees **collected** since opening and do
   not include the current uncollected `fees0/1`. The skill used to call them "earned since opening", which
   led agents to report lifetime < uncollected as a data error (issue #1, task_280).

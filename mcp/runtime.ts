@@ -1,7 +1,7 @@
 import type { Account, Address } from "viem";
 import { makeClients, makeWalletClient, type Clients } from "./chain.js";
 import { resolveAddresses, type ChainAddresses } from "./addresses.js";
-import { requireChainConfig, resolveRpcUrl, type ChainConfig, type McpConfig } from "./config.js";
+import { requireChainConfig, resolveRpcFallback, resolveRpcUrl, type ChainConfig, type McpConfig } from "./config.js";
 import { IntentStore } from "./intents.js";
 import { redactUrls } from "./json.js";
 import { PolicyGuard } from "./policy.js";
@@ -66,7 +66,8 @@ export class Runtime {
 
     const chain = requireChainConfig(this.cfg, chainId);
     const addrs = resolveAddresses(chain);
-    const clients = makeClients(chainId, resolveRpcUrl(chain), this.account, chain.nativeSymbol);
+    const rpcUrl = resolveRpcUrl(chain);
+    const clients = makeClients(chainId, rpcUrl, this.account, chain.nativeSymbol, resolveRpcFallback(chain, rpcUrl));
     const reader = new Reader(clients.publicClient, chainId, addrs);
     const policy = new PolicyGuard(chain, this.engine?.opWindow(chainId));
     const writer = new Writer(clients, reader, chain, this.store, policy, this.engine?.sendGuard());
@@ -101,11 +102,8 @@ export class Runtime {
     this.source = nextSource;
 
     for (const runtime of this.chains.values()) {
-      runtime.clients.walletClient = makeWalletClient(
-        runtime.clients.chain,
-        resolveRpcUrl(runtime.chain),
-        next,
-      );
+      const rpcUrl = resolveRpcUrl(runtime.chain);
+      runtime.clients.walletClient = makeWalletClient(runtime.clients.chain, rpcUrl, next, resolveRpcFallback(runtime.chain, rpcUrl));
     }
     const intentsCleared = this.store.clear();
     for (const runtime of this.chains.values()) {

@@ -69,6 +69,10 @@ const ChainSchema = z.object({
   // MCP client's env instead of this file; as a last resort the chain's conventional env var is used.
   rpcUrl: z.url().optional(),
   rpcUrlEnv: z.string().optional(),
+  // Reserve endpoint, tried when the primary is out of requests or unreachable. Same lookup order as the
+  // primary: explicit URL → named env var → the conventional `<VAR>_FALLBACK` (e.g. ARBITRUM_RPC_URL_FALLBACK).
+  rpcFallbackUrl: z.url().optional(),
+  rpcFallbackUrlEnv: z.string().optional(),
   execute: z.boolean().default(false),
   managers: z.array(ManagerEntrySchema).default([]),
   addresses: AddressOverrideSchema.optional(),
@@ -116,6 +120,8 @@ export type ChainConfig = {
   chainId: number;
   rpcUrl?: string;
   rpcUrlEnv?: string;
+  rpcFallbackUrl?: string;
+  rpcFallbackUrlEnv?: string;
   execute: boolean;
   managers: ManagerEntry[];
   addresses?: AddressOverride;
@@ -282,6 +288,20 @@ export function resolveRpcUrl(chain: ChainConfig): string {
       (conventional ? `, or export ${conventional}.` : ".") +
       " The URL usually contains a provider key, so it is never bundled with the server.",
   );
+}
+
+/**
+ * The reserve endpoint for a chain, or undefined: explicit URL → the env var the user named → the chain's
+ * conventional `<VAR>_FALLBACK`. Never the primary itself — a "reserve" equal to it adds nothing.
+ */
+export function resolveRpcFallback(chain: ChainConfig, primary?: string): string | undefined {
+  const conventional = RPC_ENV_BY_CHAIN_ID[chain.chainId];
+  const url =
+    chain.rpcFallbackUrl ||
+    (chain.rpcFallbackUrlEnv ? process.env[chain.rpcFallbackUrlEnv] : undefined) ||
+    (conventional ? process.env[`${conventional}_FALLBACK`] : undefined) ||
+    undefined;
+  return url && url !== primary ? url : undefined;
 }
 
 /** Find a whitelisted manager on a chain (case-insensitive). Undefined ⇒ not whitelisted. */

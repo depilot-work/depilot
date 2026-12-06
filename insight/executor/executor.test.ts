@@ -196,7 +196,7 @@ describe("Executor", () => {
     new Executor({
       account: relayerKey,
       clients: new Map([[CHAIN, client]]),
-      rpcUrls: new Map([[CHAIN, "http://127.0.0.1:1"]]),
+      rpcUrls: new Map([[CHAIN, { url: "http://127.0.0.1:1" }]]),
       workers: new Map(),
       state,
       save: () => {},
