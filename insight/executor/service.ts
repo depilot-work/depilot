@@ -40,7 +40,7 @@ import { addCredit, creditOf, execKey, pruneExecutor, spentToday, type ExecutorS
 export type ExecClient = RelayerClient &
   VerifyClient & {
     /** viem's: resolves the transaction while a node knows it, throws `TransactionNotFoundError` once it does not. */
-    getTransaction?(args: { hash: Hex }): Promise<unknown>;
+    getTransaction(args: { hash: Hex }): Promise<unknown>;
   };
 
 export type ExecutorLimits = {
@@ -457,7 +457,6 @@ export class Executor {
 
   /** The node positively does not know the transaction. Anything else — found, an RPC error — is "not dropped". */
   private async isDropped(c: ExecClient, hash: Hex): Promise<boolean> {
-    if (!c.getTransaction) return false;
     try {
       return !(await c.getTransaction({ hash }));
     } catch (e) {

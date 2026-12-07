@@ -10,6 +10,8 @@ export type FullRelayerClient = RelayerClient & {
   estimateTransferL1Fee(a: { account: Address; to: Address }): Promise<bigint>;
   /** EIP-712 check incl. ERC-1271/6492 — the cloud executor verifies owners' mandates with it (task_273). */
   verifyTypedData(args: unknown): Promise<boolean>;
+  /** viem's: throws `TransactionNotFoundError` once the node does not know the hash — the executor's dropped-reserve check (task_283). */
+  getTransaction(args: { hash: Hex }): Promise<unknown>;
   raw: Viem;
 };
 
@@ -37,6 +39,8 @@ export function makeRelayerClient(chainId: number, url: string, chain: Chain = C
     getCode: (a) => c.getCode(a),
     readContract: (a) => c.readContract(a as never),
     getTransactionCount: (a) => c.getTransactionCount(a),
+    // Errors pass through: the executor tells TransactionNotFoundError (dropped) from any other RPC error (keep).
+    getTransaction: (a) => c.getTransaction(a),
     sendRawTransaction: (a) => c.sendRawTransaction(a),
     getTransactionReceipt: async (a) => {
       try {
