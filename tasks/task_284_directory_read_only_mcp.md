@@ -67,3 +67,12 @@ heal: no
 
 Осталось владельцу: CI-переменная `OPENAI_APPS_CHALLENGE` (токен из портала OpenAI), шаг 5 — публичный
 GitHub-репозиторий плагина.
+
+## Шаг 5 — сделано (2026-12-08)
+
+Репо `github.com/dao-envelop/unisafe-plugin` создал владелец, deploy key с записью (`~/.ssh/unisafe_plugin_deploy` на
+workspace-хосте). `scripts/plugin-github-sync.sh` публикует **каталожную** копию `mcp/plugin`: hosted-сервер на
+`/mcp/directory`, `@envelop/mcp-lp` закреплён версией из `mcp/package.json`. `claude plugin validate` на копии —
+«These checks found nothing to report». Первый пуш — `fc81d08` (вручную, тем же скриптом). Дальше — CI-джоба
+`plugin-github` на master при изменении `mcp/plugin/**`, `mcp/package.json` или скрипта; ключ — CI-переменная
+`PLUGIN_GITHUB_DEPLOY_KEY` (ставит `envelop-devops`).
