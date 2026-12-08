@@ -51,6 +51,13 @@ export function TokenIcon({
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
+      // A server-rendered <img> starts loading before hydration. When the CDN fails first, the
+      // `error` event fires before React attaches onError and is lost: the page kept a broken image
+      // instead of the badge, and the visual suite flipped between the two (task_268). On attach,
+      // a finished load with no pixels is the same failure.
+      ref={(el) => {
+        if (el && el.complete && el.naturalWidth === 0) setBroken(true);
+      }}
       src={iconUrl(chainId, address)}
       alt={symbol}
       title={symbol}
