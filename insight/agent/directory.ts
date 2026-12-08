@@ -12,14 +12,16 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 // kept tool gets a neutral description of what it does, and `next` hints that point at tools this listing
 // does not have are dropped from answers.
 
-/** The only tools /mcp/directory registers: reads, and prepare_* that return an unsigned transaction. */
+/**
+ * The only tools /mcp/directory registers: reads, and prepare_* that return an unsigned transaction. Every
+ * one answers from Envelop's own sources — the index and history API, on-chain reads through our RPC, the
+ * Think Tank shelf — so the listing can state that it calls first-party APIs only. rank_pools, suggest_move
+ * and get_prices are left out: their APRs and prices come from Uniswap's interface data service (task_285).
+ */
 export const DIRECTORY_TOOLS: ReadonlySet<string> = new Set([
   "list_managers",
   "list_operators",
   "get_position_history",
-  "rank_pools",
-  "suggest_move",
-  "get_prices",
   "list_strategies",
   "get_strategy",
   "prepare_create_manager",
@@ -60,33 +62,9 @@ export const DIRECTORY_FACES: Readonly<Record<string, Face>> = {
       "opened (uncollected fees are not included) and its events. Data comes from the Envelop index, then the Envelop " +
       "history API, then a log scan; the result names the source and how current it is.",
   },
-  rank_pools: {
-    title: "Rank a manager's pools by fee APR",
-    description:
-      "Ranks the pools a manager is configured with by fee APR over the last 24 hours, highest first. The figure comes " +
-      "from Uniswap's interface data service, or from the Uniswap v4 subgraph's last complete day for a pool that service " +
-      "does not list (`aprSource`). Only the manager's own pools are ranked: a manager's pool set is fixed when it is " +
-      "created. Pools without a score are listed separately with the reason. `gatewayStale` and `gatewayDataAt` show when " +
-      "the figures are older than expected.",
-  },
-  suggest_move: {
-    title: "Suggest moving a position to a pool with a higher fee APR",
-    description:
-      "Compares a position's current pool with the other pools in its manager's set and, when the APR gap exceeds " +
-      "`minGainPct`, returns the figures for a move: destination pool, ticks and liquidity. For a v2.2 manager a pool that " +
-      "shares no currency with the position is included only when another pool of the manager can bridge to it; the " +
-      "result names that bridge. The result is figures only — no calldata and no transaction. The full ranking and its " +
-      "caveats are included with every result.",
-  },
-  get_prices: {
-    title: "Token USD prices and gas cost on a chain",
-    description:
-      "Returns USD token prices on a chain (from Uniswap's interface data service; the native token is priced as the " +
-      "chain's WETH), the current gas price and the typical USD gas cost of each manager operation (recenter, move, " +
-      "allocate, reinvest, claim). `tokens` narrows the list and reports tokens that could not be priced; `derived` marks " +
-      "stablecoins priced from a stablecoin they are pooled with; `stale` marks a cached copy served while a refresh " +
-      "fails; `gatewayStale` means the source data is over 3 hours old.",
-  },
+
+
+
   list_strategies: {
     title: "List Think Tank strategies",
     description:

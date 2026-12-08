@@ -36,6 +36,12 @@
 только на directory; страница /agents перечисляет ровно эти инструменты; плагин — только http.
 `claude plugin validate mcp/plugin-directory` — чисто.
 
+## Дополнение 2026-12-08: 9 инструментов
+По решению владельца (вариант А) из `/mcp/directory` убраны rank_pools, suggest_move, get_prices: их APR и цены
+берутся из `entry-gateway.backend-prod.api.uniswap.org/data.v2` (и сабграфа Uniswap v4), а не из наших
+источников. Остальные 9 отвечают только из нашего индекса/history API, on-chain через наши RPC и Think Tank —
+в портале можно честно отвечать «We own the API». Полный `/mcp` не меняется (29 инструментов).
+
 ## Открыто
 Источник APR/цен — `entry-gateway.backend-prod.api.uniswap.org/data.v2` (внутренний бэкенд интерфейса Uniswap
 Labs, разрешения нет). В портале — отвечать «third-party APIs»; перевод `/mcp/directory` на свой индекс и

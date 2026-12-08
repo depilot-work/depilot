@@ -66,9 +66,6 @@ const DIRECTORY_TOOL_LINES = [
   ["list_managers", "The LP managers a wallet owns, on every chain the Envelop index covers."],
   ["list_operators", "The addresses allowed to rebalance a manager; they can never withdraw."],
   ["get_position_history", "A manager's positions: when each opened, its pool, its collected fees and its events."],
-  ["rank_pools", "A manager's own pools, ranked by fee APR over the last 24 hours."],
-  ["suggest_move", "Figures for moving a position to a pool with a higher fee APR — no calldata."],
-  ["get_prices", "Token USD prices, the gas price and the typical gas cost of each manager operation."],
   ["list_strategies", "The Envelop Think Tank's released strategies."],
   ["get_strategy", "One Think Tank strategy in full: playbook, verified rules and manager template."],
   ["prepare_create_manager", "An unsigned transaction that creates a manager."],
@@ -176,7 +173,8 @@ export default function AgentsPage() {
           nothing, sends no transaction and takes no payment; every <span className="num">prepare_*</span> tool
           returns an unsigned transaction with a simulation, for the owner to sign in their own wallet. What it
           leaves out compared with <span className="num">/mcp</span>: the Watcher, relayed manager creation and
-          the cloud executor — the paid services. The skill files are served as MCP resources here too.
+          the cloud executor — the paid services — and pool ranking, move suggestions and prices, whose figures come
+          from Uniswap&apos;s data service rather than from Envelop&apos;s own index and the chain. The skill files are served as MCP resources here too.
         </p>
         <div className="mt-3 grid gap-2">
           <CommandCard label="Claude Code" value={`claude mcp add --transport http unisafe-insight ${DIRECTORY_URL}`} />

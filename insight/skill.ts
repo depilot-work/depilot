@@ -79,8 +79,8 @@ function directoryInstructions(serverVersion: string): string {
     `envelop-lp-insight ${serverVersion} (directory listing) — read-only data about Envelop unisafe Uniswap v4 LP ` +
     `managers: NFT-owned smart wallets that hold an owner's liquidity positions on Ethereum, Base, Arbitrum and ` +
     `Unichain.\n\n` +
-    `Reads: the managers a wallet owns, a manager's operators, position history and collected fees, pool ranking by ` +
-    `fee APR, move figures, USD prices and gas cost, and Think Tank strategies. The prepare_* tools build unsigned ` +
+    `Reads: the managers a wallet owns, a manager's operators, position history and collected fees, and Think ` +
+    `Tank strategies. The prepare_* tools build unsigned ` +
     `transactions for a manager's owner (create, deposit, withdraw idle funds, allow or revoke an operator).\n\n` +
     `Limits: this server holds no keys, signs nothing, sends no transactions and takes no payments. Every ` +
     `transaction it builds is returned unsigned, with an eth_call simulation. History results carry \`source\` and ` +
