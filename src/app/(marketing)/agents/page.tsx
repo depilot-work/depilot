@@ -60,7 +60,7 @@ const TOOLS = [
 ];
 
 // The read-only listing for the Anthropic and OpenAI directories (task_284/285): the same server and data,
-// only the reads and the unsigned prepare_* tools. Must match DIRECTORY_TOOLS in insight/agent/directory.ts.
+// data reads only. Must match DIRECTORY_TOOLS in insight/agent/directory.ts.
 const DIRECTORY_URL = `${MCP_HTTP_URL}/directory`;
 const DIRECTORY_TOOL_LINES = [
   ["list_managers", "The LP managers a wallet owns, on every chain the Envelop index covers."],
@@ -68,10 +68,6 @@ const DIRECTORY_TOOL_LINES = [
   ["get_position_history", "A manager's positions: when each opened, its pool, its collected fees and its events."],
   ["list_strategies", "The Envelop Think Tank's released strategies."],
   ["get_strategy", "One Think Tank strategy in full: playbook, verified rules and manager template."],
-  ["prepare_create_manager", "An unsigned transaction that creates a manager."],
-  ["prepare_deposit", "An unsigned deposit into a manager."],
-  ["prepare_withdraw", "An unsigned owner withdrawal of idle funds."],
-  ["prepare_set_operator", "An unsigned owner transaction that allows or revokes an operator."],
 ];
 
 export default function AgentsPage() {
@@ -168,13 +164,13 @@ export default function AgentsPage() {
       <section id="directory">
         <h2 className="font-display text-[19px] font-semibold">The read-only listing — {DIRECTORY_URL.replace("https://", "")}</h2>
         <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
-          The same hosted server, limited to reads and unsigned transactions: the version made for the Claude and
-          ChatGPT connector directories. Streamable HTTP, no authentication, no keys. It holds no key, signs
-          nothing, sends no transaction and takes no payment; every <span className="num">prepare_*</span> tool
-          returns an unsigned transaction with a simulation, for the owner to sign in their own wallet. What it
-          leaves out compared with <span className="num">/mcp</span>: the Watcher, relayed manager creation and
-          the cloud executor — the paid services — and pool ranking, move suggestions and prices, whose figures come
-          from Uniswap&apos;s data service rather than from Envelop&apos;s own index and the chain. The skill files are served as MCP resources here too.
+          The same hosted server, limited to reading data: the version made for the Claude and ChatGPT
+          connector directories. Streamable HTTP, no authentication. Read-only: it builds no transactions, holds no
+          keys and takes no payments. Changes to a manager are made by its owner in the app. What{" "}
+          <span className="num">/mcp</span> has and this does not: unsigned owner transactions, the paid services
+          (the Watcher, relayed manager creation, the cloud executor), and pool ranking, move suggestions and
+          prices, whose figures come from Uniswap&apos;s data service rather than from Envelop&apos;s own index and
+          the chain.
         </p>
         <div className="mt-3 grid gap-2">
           <CommandCard label="Claude Code" value={`claude mcp add --transport http unisafe-insight ${DIRECTORY_URL}`} />

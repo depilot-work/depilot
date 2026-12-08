@@ -13,7 +13,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 // does not have are dropped from answers.
 
 /**
- * The only tools /mcp/directory registers: reads, and prepare_* that return an unsigned transaction. Every
+ * The only tools /mcp/directory registers: reads of data, nothing that builds a transaction or a signing
+ * request (the Anthropic directory refuses unsigned transactions too: prepare_* left on 2026-12-08). Every
  * one answers from Envelop's own sources — the index and history API, on-chain reads through our RPC, the
  * Think Tank shelf — so the listing can state that it calls first-party APIs only. rank_pools, suggest_move
  * and get_prices are left out: their APRs and prices come from Uniswap's interface data service (task_285).
@@ -24,22 +25,11 @@ export const DIRECTORY_TOOLS: ReadonlySet<string> = new Set([
   "get_position_history",
   "list_strategies",
   "get_strategy",
-  "prepare_create_manager",
-  "prepare_deposit",
-  "prepare_withdraw",
-  "prepare_set_operator",
 ]);
-
-const unsigned =
-  "Returns {chainId, to, data, value} with `simulation` (an eth_call of exactly that transaction from `from`: ok, or the " +
-  "revert decoded by name), `warnings` and `next`. This server signs and sends nothing; the sender signs and sends the " +
-  "transaction from their own wallet.";
 
 type Face = { title: string; description: string; params?: Record<string, string> };
 
-const CHAIN_PREPARE = "EVM chain id: 8453 Base, 42161 Arbitrum, 130 Unichain, 1 Ethereum";
-
-/** Title and description per kept tool; `params` replaces argument descriptions that name other servers. */
+/** Title and description per kept tool; `params` would replace argument descriptions that name other servers. */
 export const DIRECTORY_FACES: Readonly<Record<string, Face>> = {
   list_managers: {
     title: "List the LP managers a wallet owns",
@@ -81,45 +71,10 @@ export const DIRECTORY_FACES: Readonly<Record<string, Face>> = {
       "otherwise `rules.ok: false` with the reason — and its manager template (the pools a manager for it is created " +
       "with).",
   },
-  prepare_create_manager: {
-    title: "Build an unsigned transaction that creates a manager",
-    description:
-      "Builds an unsigned call to LPManagerFactory.createManagerNondeterministic on Base, Arbitrum, Unichain or Ethereum. " +
-      unsigned +
-      " Whoever sends it covers the gas, and the manager NFT goes to `owner`. The configuration comes either from " +
-      "`strategy` (a Think Tank id whose template fixes product and pools) or from `product` + `pools`. The pool set is " +
-      "fixed for the manager's lifetime and the chain's price oracle is wired in. The new manager's address is the " +
-      "`proxy` field of the factory's EnvelopV2Deployment event in the receipt.",
-    params: { chainId: CHAIN_PREPARE },
-  },
-  prepare_deposit: {
-    title: "Build an unsigned deposit into a manager",
-    description:
-      "Builds an unsigned deposit of a token into a manager: a plain ERC-20 `transfer` (or a native-coin send) to the " +
-      "manager, so no approval is involved. " +
-      unsigned +
-      " Amounts are raw base units. Deposited funds arrive idle and are placed into positions afterwards by the owner or " +
-      "an operator.",
-    params: { chainId: CHAIN_PREPARE },
-  },
-  prepare_withdraw: {
-    title: "Build an unsigned withdrawal of idle funds",
-    description:
-      "Builds an unsigned owner-only transaction that moves idle balances (funds not in a position) out of a manager to " +
-      "`recipient`, one row per token, through the manager's owner function `executeEncodedTxBatch`. " +
-      unsigned +
-      " Liquidity inside positions is withdrawn on the app's Withdraw page.",
-    params: { chainId: CHAIN_PREPARE },
-  },
-  prepare_set_operator: {
-    title: "Build an unsigned transaction that allows or revokes an operator",
-    description:
-      "Builds an unsigned owner-only transaction that allows or revokes an operator on a manager. " +
-      unsigned +
-      " An operator may rebalance inside the manager's pools (allocate, recenter, move, claim, reinvest); the contract " +
-      "never lets it withdraw.",
-    params: { chainId: CHAIN_PREPARE, operator: "The operator address to allow or revoke" },
-  },
+
+
+
+
 };
 
 type ToolConfig = {
@@ -140,7 +95,7 @@ export function directoryNext(next: unknown[], allTools: ReadonlySet<string>): u
     for (const name of allTools) {
       if (!DIRECTORY_TOOLS.has(name) && new RegExp(`\\b${name}\\b`).test(text)) return true;
     }
-    return /\b(npx|x402|relayer|executor|Watcher|watch_\w+|propose_\w+|envelop-mcp-lp)\b/i.test(text);
+    return /\b(npx|x402|relayer|executor|Watcher|watch_\w+|propose_\w+|prepare_\w+|envelop-mcp-lp|unsigned|calldata|typed data|signature|sign|signs|signed|signing)\b/i.test(text);
   };
   const out: unknown[] = [];
   for (const item of next) {
@@ -148,9 +103,8 @@ export function directoryNext(next: unknown[], allTools: ReadonlySet<string>): u
       if (!outside(JSON.stringify(item))) out.push(item);
       continue;
     }
-    // Sentence by sentence: "Sign it with your own wallet. No relayer is involved yet." keeps its first half.
-    const kept = item.split(/(?<=[.;])\s+/).filter((s) => !outside(s)).join(" ");
-    if (kept.trim()) out.push(kept);
+    // Whole hints only: half a hint ("The sender pays the gas;") reads as nonsense.
+    if (!outside(item)) out.push(item);
   }
   return out;
 }

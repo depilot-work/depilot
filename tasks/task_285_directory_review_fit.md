@@ -42,6 +42,16 @@
 источников. Остальные 9 отвечают только из нашего индекса/history API, on-chain через наши RPC и Think Tank —
 в портале можно честно отвечать «We own the API». Полный `/mcp` не меняется (29 инструментов).
 
+## Дополнение 2026-12-08: 5 инструментов, без транзакций
+Каталог Anthropic автоматически отклонил коннектор: «Builds crypto transactions the user signs» — запрещены и
+неподписанные транзакции, и запросы подписи. Решение владельца: каталожная редакция только читает данные.
+С `/mcp/directory` убраны prepare_create_manager/deposit/withdraw/set_operator (остались list_managers,
+list_operators, get_position_history, list_strategies, get_strategy) и MCP-ресурсы скила (полный скил описывает
+prepare_*, операторские действия и платные сервисы; отдельной каталожной копии ресурсов не делали — меньшее
+изменение). Instructions — read-only, «builds no transactions». `next` на этом эндпоинте теряет подсказки про
+подпись, неподписанные транзакции и prepare_*. Скил, README и описание плагина unisafe-insight — без транзакций,
+изменения в менеджере — в приложении. Полный `/mcp` (29 инструментов, 8 ресурсов) не меняется.
+
 ## Открыто
 Источник APR/цен — `entry-gateway.backend-prod.api.uniswap.org/data.v2` (внутренний бэкенд интерфейса Uniswap
 Labs, разрешения нет). В портале — отвечать «third-party APIs»; перевод `/mcp/directory` на свой индекс и

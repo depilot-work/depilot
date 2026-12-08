@@ -80,11 +80,10 @@ function directoryInstructions(serverVersion: string): string {
     `managers: NFT-owned smart wallets that hold an owner's liquidity positions on Ethereum, Base, Arbitrum and ` +
     `Unichain.\n\n` +
     `Reads: the managers a wallet owns, a manager's operators, position history and collected fees, and Think ` +
-    `Tank strategies. The prepare_* tools build unsigned ` +
-    `transactions for a manager's owner (create, deposit, withdraw idle funds, allow or revoke an operator).\n\n` +
-    `Limits: this server holds no keys, signs nothing, sends no transactions and takes no payments. Every ` +
-    `transaction it builds is returned unsigned, with an eth_call simulation. History results carry \`source\` and ` +
-    `\`indexed_to_block\`. Product documentation: https://unisafe.envelop.is/agents.`
+    `Tank strategies.\n\n` +
+    `Limits: read-only. This server holds no keys, signs nothing, builds no transactions and takes no payments. ` +
+    `Changes to a manager are made by its owner in the app at https://unisafe.envelop.is. History results carry ` +
+    `\`source\` and \`indexed_to_block\`. Product documentation: https://unisafe.envelop.is/agents#directory.`
   );
 }
 

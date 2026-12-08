@@ -66,6 +66,7 @@ describe("the directory variant (task_284, task_285)", () => {
       for (const n of outside) expect(text, `${where} names ${n}`).not.toMatch(new RegExp(`\\b${n}\\b`));
       expect(text, where).not.toMatch(/x402|USDC price|\bpay\b|\bpaid\b|Free\.|subscribe/i);
       expect(text, where).not.toMatch(/\bdo not\b|\balways\b|you must|before answering|next:/i);
+      expect(text, where).not.toMatch(/prepare_|unsigned|calldata|typed ?data|simulation|signature|sign it/i);
       // Letters of any script but Latin, and invisible characters (zero-width, bidi, tag characters).
       expect(text, where).not.toMatch(/(?=\p{L})\P{Script=Latin}|[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]|[\u{e0000}-\u{e007f}]/u);
     }
@@ -85,9 +86,7 @@ describe("the directory variant (task_284, task_285)", () => {
         all,
       ),
     ).toEqual([
-      "Sign and send it with the sender's own wallet on this chain; this server never signs. The sender pays the gas;",
       "Or: list_managers(owner) once indexed.",
-      "To run it: prepare_create_manager with strategy \"think-tank/x--usdc-cbbtc-500-base\".",
     ]);
   });
 
@@ -124,6 +123,12 @@ describe("the directory variant (task_284, task_285)", () => {
     const block = page.slice(page.indexOf("DIRECTORY_TOOL_LINES = ["), page.indexOf("];", page.indexOf("DIRECTORY_TOOL_LINES = [")));
     const listed = [...block.matchAll(/\["([a-z_]+)",/g)].map((m) => m[1]);
     expect(new Set(listed)).toEqual(new Set(DIRECTORY_TOOLS));
+  });
+
+  it("the directory has exactly the five data reads", () => {
+    expect([...DIRECTORY_TOOLS].sort()).toEqual(
+      ["get_position_history", "get_strategy", "list_managers", "list_operators", "list_strategies"],
+    );
   });
 
   it("the directory plugin connects only /mcp/directory over HTTP", () => {

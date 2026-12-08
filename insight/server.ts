@@ -88,7 +88,9 @@ function buildMcpServer(directory = false) {
 
   // The skill, as resources — the same files the local server serves, under this server's scheme. For a
   // client that can only reach remote servers this is the only copy of the manual there is. See skill.ts.
-  if (skillDir) {
+  // Not on /mcp/directory: the skill is the full product's manual — operator actions, prepare_*, paid
+  // services — and the directory listing reads data only (task_285).
+  if (skillDir && !directory) {
     for (const rel of SKILL_FILES) {
       server.registerResource(
         rel === "SKILL.md" ? "skill" : rel.replace(/^references\//, "").replace(/\.md$/, ""),
