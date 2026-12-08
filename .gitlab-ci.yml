@@ -507,6 +507,30 @@ mcp-registry:
       node:24.21.0-alpine
       sh -c "apk add --no-cache curl >/dev/null && sh insight/registry-publish.sh"
 
+# The plugin, directory flavour, to github.com/dao-envelop/unisafe-plugin — the Claude plugin directory reads
+# plugins from GitHub only (task_284 step 5). The script rewrites the hosted server to /mcp/directory (no paid
+# x402 tools) and pins the npx package; nothing changed → no commit. The deploy key travels by NAME, as in
+# `mcp-registry`. Not gated on deploy: the copy is static files and the endpoint it names is already live.
+plugin-github:
+  stage: mcp
+  tags:
+    - envbuilder
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "master"'
+      changes:
+        paths:
+          - mcp/plugin/**/*
+          - mcp/package.json
+          - scripts/plugin-github-sync.sh
+  allow_failure: true
+  script:
+    - >
+      docker run --rm
+      -e PLUGIN_GITHUB_DEPLOY_KEY
+      -v "$CI_PROJECT_DIR":/app:ro -w /app
+      node:24.21.0-alpine
+      sh -c "apk add --no-cache git openssh-client >/dev/null && git config --global --add safe.directory /app && sh scripts/plugin-github-sync.sh"
+
 # The slide deck (deck/) on GitLab Pages — a separate audience and a separate deployment from the app.
 #
 # `deck/**` is deliberately NOT in `.ci_paths`: a deck-only commit ships no code, so it must not run
