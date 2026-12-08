@@ -78,6 +78,7 @@ describe("the directory variant (task_284, task_285)", () => {
         [
           "Sign and send it with the sender's own wallet on this chain; this server never signs. The sender pays the gas; no relayer is involved yet.",
           "Or: list_managers(owner) once indexed.",
+          "To run it: prepare_create_manager with strategy \"think-tank/x--usdc-cbbtc-500-base\".",
           "Then: prepare_deposit to fund it, prepare_set_operator (executor_terms → executor_prepare), watch_prepare to follow.",
           "Then: an operator allocates it (local envelop-mcp-lp propose_allocate), or the owner does in the app.",
         ],
@@ -86,6 +87,7 @@ describe("the directory variant (task_284, task_285)", () => {
     ).toEqual([
       "Sign and send it with the sender's own wallet on this chain; this server never signs. The sender pays the gas;",
       "Or: list_managers(owner) once indexed.",
+      "To run it: prepare_create_manager with strategy \"think-tank/x--usdc-cbbtc-500-base\".",
     ]);
   });
 
