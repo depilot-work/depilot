@@ -46,6 +46,9 @@ export function Footer() {
           <Link href="/privacy" className="hover:text-tx">
             Privacy
           </Link>
+          <Link href="/terms" className="hover:text-tx">
+            Terms
+          </Link>
         </nav>
         <div className="flex items-center gap-3.5">
           <a

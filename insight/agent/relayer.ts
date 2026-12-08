@@ -186,7 +186,7 @@ export function registerRelayerTools(server: McpServer, deps: RelayerApiDeps) {
         "Free. The state of quoteId: quoted / expired before payment; paid, sent, done (with `manager`, its app link and the " +
         "transaction) or failed (with the reason — a creation that fails after payment is refunded by hand).",
       inputSchema: { quoteId: zQuoteId },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async ({ quoteId }) => guarded(async () => answer(await request(deps, "GET", `/op/${quoteId}`, undefined, {}, LABEL))),
   );
@@ -200,7 +200,7 @@ export function registerRelayerTools(server: McpServer, deps: RelayerApiDeps) {
         "in wei and USD, how many creations it has gas for (`capacity`) and `status` — ok, low (< 5), empty, paused or unavailable. " +
         "Anyone may top the relayer up; it is the same snapshot the site footer shows.",
       inputSchema: {},
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async () =>
       guarded(async () => {

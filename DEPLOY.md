@@ -33,6 +33,7 @@ Project → **Settings → CI/CD → Variables** (mark **Masked**; **Protected**
 | `ARBITRUM_RPC_URL` | runtime | `/api/rpc/42161` |
 | `ARBITRUM_RPC_URL_FALLBACK` | runtime | optional (task_176): a second Arbitrum upstream (another provider or key) that `/api/rpc/42161` and the `rpc:42161` probe switch to only when the primary answers HTTP 429. Blank = no fallback. Any chain takes `<VAR>_FALLBACK` the same way; only this one is written into `.env` by the deploy job |
 | `ANTHROPIC_API_KEY` | runtime | optional (task_243): the landing wizard's free-text answers with Claude Haiku 5.5. Since task_252 the LLM is chosen in the host's `llm.env` (section 5), which wins over this. Blank + no `llm.env` = the wizard works on its option chips only. Masked + Protected; set a spend limit on the key in the Anthropic Console |
+| `OPENAI_APPS_CHALLENGE` | runtime | optional (task_284): the domain-proof token the OpenAI plugin portal hands out; served as text at `/.well-known/openai-apps-challenge`. Blank = that path is a 404. Not a secret by nature (it is served publicly), but set it Masked like the rest |
 | `BASE_RPC_URL` | runtime | `/api/rpc/8453` |
 | `UNICHAIN_SEPOLIA_RPC_URL` | runtime | `/api/rpc/1301` |
 

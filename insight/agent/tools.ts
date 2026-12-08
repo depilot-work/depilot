@@ -72,7 +72,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
         "product (stable/volatile), pools, the paper run's live numbers and the backtest, and `blocked` — null when it may be started now, " +
         "otherwise why not. `fresh` says how old the shelf is. Free, read-only. Next: get_strategy(id) for one in full.",
       inputSchema: {},
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async () => guarded(async () => json(await listStrategies(deps.strategies))),
   );
@@ -87,7 +87,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
         "with the reason — and its manager template (the pools a manager for it is created with). `next` says how to run it: " +
         "prepare_create_manager with this strategy, then deposit and an operator, and watch_strategy for the Watcher.",
       inputSchema: { id: z.string().min(1).max(220).describe("think-tank/<slug> or <slug>") },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async ({ id }) => guarded(async () => json(await getStrategy(id, deps.strategies))),
   );
@@ -102,7 +102,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
         "action (Telegram to the owner; in `agent` mode it audits the owner's agent). Price per manager per period in USDC " +
         "(`priceUsdc` 0 = free beta), `periodDays`, how payment is taken (x402, in USDC) and the Telegram bot.",
       inputSchema: {},
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async () => guarded(() => watchTerms(deps.watch)),
   );
@@ -115,7 +115,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
         "Whether the Watcher can follow a strategy, and how: `action` recenter (it says when to recenter) or notify (it says the " +
         "position is out of range), and the wait before it speaks. `ok: false` with a reason — do not ask the owner to sign or pay for it.",
       inputSchema: { id: z.string().min(1).max(220).describe("think-tank/<slug> or <slug>") },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async ({ id }) => guarded(() => watchStrategy(deps.watch, id)),
   );
@@ -128,7 +128,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
         "A manager's watches (strategy, positions, mode, status, paid `until`) and the Watcher's current advice per position " +
         "(`due` = act now, `waiting` = out of range, inside the strategy's wait), plus the owner's shared strategy bindings. Public.",
       inputSchema: { chainId: zChainId, manager: zManager },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async ({ chainId, manager }) => guarded(() => watchStatus(deps.watch, chainId, manager)),
   );
@@ -143,7 +143,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
         "{chainId, message, signature} to — watch_subscribe, watch_cancel or watch_bind. This server signs nothing and an agent's " +
         "own key is not the owner's unless it owns the manager.",
       inputSchema: watchPrepareShape,
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async (a) => guarded(async () => json(await watchPrepare(a, { publicUrl: deps.watch.publicUrl, clientFor: deps.prepare.clientFor }))),
   );
@@ -198,7 +198,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
         "Owner only. An operator may rebalance (allocate, recenter, move, claim, reinvest) inside the manager's pools and can never " +
         "withdraw. To hand a manager to an operator agent, allow the address of the local envelop-mcp-lp server's operator wallet.",
       inputSchema: setOperatorShape,
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async (a) => guarded(async () => json(await prepareSetOperator(a, deps.prepare))),
   );
@@ -212,7 +212,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
         "A plain transfer to the manager (an ERC-20 `transfer`, or a native value send) — managers do not pull, so there is no " +
         "approve. Amount in raw base units. The funds land idle; an operator or the owner then allocates them into positions.",
       inputSchema: depositShape,
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async (a) => guarded(async () => json(await prepareDeposit(a, deps.prepare))),
   );
@@ -227,7 +227,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
         "owner escape hatch `executeEncodedTxBatch`. Liquidity inside positions is withdrawn in the app's Withdraw page, which " +
         "plans it against live prices.",
       inputSchema: withdrawShape,
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async (a) => guarded(async () => json(await prepareWithdraw(a, deps.prepare))),
   );
@@ -244,7 +244,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
         "template fixes product and pools) or `product` + `pools`. The pool set is fixed forever; the chain's price oracle is wired in. " +
         "The new address is the `proxy` of the factory's EnvelopV2Deployment event in the receipt.",
       inputSchema: createManagerShape,
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async (a) => guarded(async () => json(await prepareCreateManager(a, deps.prepare))),
   );

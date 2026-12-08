@@ -109,6 +109,11 @@ const nextConfig = {
   // routes never had — both were noindex and robots-disallowed. The audience is bookmarks and the
   // pinned agent-skill zips that shipped these paths. Next merges the incoming query into the
   // destination, so ?mode=advanced rides along.
+  // OpenAI plugin directory domain proof (task_284): served from a route because the token is a runtime
+  // secret (CI variable OPENAI_APPS_CHALLENGE), not a file in public/.
+  async rewrites() {
+    return [{ source: "/.well-known/openai-apps-challenge", destination: "/api/openai-apps-challenge" }];
+  },
   async redirects() {
     return [
       { source: "/create", destination: "/app?create=stable", permanent: false },

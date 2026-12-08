@@ -10,6 +10,7 @@ const CONTENT_UPDATED = {
   landing: "2026-11-04",
   agents: "2026-11-25",
   privacy: "2026-11-25",
+  terms: "2026-12-08",
   llms: "2026-10-14",
   strategies: "2026-11-06",
 } as const;
@@ -37,6 +38,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     // route at "/" and this one would never be indexed at all.
     { url: AGENTS_URL, lastModified: CONTENT_UPDATED.agents, changeFrequency: "monthly", priority: 0.8 },
     { url: `${SITE_URL}/privacy`, lastModified: CONTENT_UPDATED.privacy, changeFrequency: "yearly", priority: 0.3 },
+    { url: `${SITE_URL}/terms`, lastModified: CONTENT_UPDATED.terms, changeFrequency: "yearly", priority: 0.3 },
     // The Think Tank shelf (task_223). Its tiles change every few minutes; the page — what it is and
     // which fields it shows — is what lastmod dates.
     { url: `${SITE_URL}/strategies`, lastModified: CONTENT_UPDATED.strategies, changeFrequency: "daily", priority: 0.7 },
