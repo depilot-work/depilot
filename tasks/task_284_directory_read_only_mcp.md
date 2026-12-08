@@ -47,3 +47,23 @@ heal: no
 * `/terms` 200, `/.well-known/openai-apps-challenge` 200 с токеном при заданной переменной.
 * `claude plugin validate` на копии плагина для каталога — без ошибок.
 * `npm run lint && npm run typecheck && npm run coverage && npm run build`, тесты insight.
+
+## Сделано (2026-12-08, шаги 1–4)
+
+* `/mcp/directory` — `insight/agent/directory.ts` (`DIRECTORY_EXCLUDED`, `forDirectory`): фильтр ставится до
+  регистрации, исключённые инструменты не видны и не вызываются. Свой текст `instructions` без отсылок к ним.
+  В варианте 21 инструмент из 29: `get_position_history`, `list_managers`, `list_operators`, `rank_pools`,
+  `suggest_move`, `get_prices`, `list_strategies`, `get_strategy`, `watch_terms`, `watch_strategy`,
+  `watch_status`, `watch_prepare`, `prepare_set_operator`, `prepare_deposit`, `prepare_withdraw`,
+  `prepare_create_manager`, `get_operation`, `relayer_status`, `executor_terms`, `executor_prepare`,
+  `executor_status`. traefik (`PathPrefix(/mcp)`) и CF rate-limit путь уже покрывают.
+* Аннотации: у всех 29 явные `readOnlyHint`/`destructiveHint`/`openWorldHint`; тест `directory.test.ts`
+  держит фильтр и полноту подсказок (агентские модули — по `tools/list`, `server.ts` — по исходнику).
+* `/terms` (EN), ссылка в футере и в sitemap. `mcp.json` — копия `server.json` без ссылок, не тронут.
+* `/.well-known/openai-apps-challenge` → rewrite на `/api/openai-apps-challenge`, текст из
+  `OPENAI_APPS_CHALLENGE` (пусто → 404); строка в `.env` деплоя, `.gitlab-ci.yml` (шапка) и `DEPLOY.md`.
+* Проверки: lint, typecheck, coverage (2 715 тестов), build, mcp typecheck/selftest/check:skill/build,
+  insight typecheck/build/тесты (360) — зелёные. Visual в образе CI — 70/70, эталоны не менялись.
+
+Осталось владельцу: CI-переменная `OPENAI_APPS_CHALLENGE` (токен из портала OpenAI), шаг 5 — публичный
+GitHub-репозиторий плагина.
