@@ -9,8 +9,21 @@
   "homepage": "https://unisafe.envelop.is/agents",
   "repository": "https://github.com/dao-envelop/unisafe-plugin",
   "license": "MIT",
-  "keywords": ["uniswap", "uniswap-v4", "liquidity", "defi", "stablecoin", "envelop", "unisafe", "mcp"],
-  "mcpServers": ["./.mcp.json"],
+  "keywords": [
+    "uniswap",
+    "uniswap-v4",
+    "liquidity",
+    "defi",
+    "stablecoin",
+    "envelop",
+    "unisafe",
+    "mcp"
+  ],
+  "mcpServers": [
+    "./.mcp.json"
+  ],
   "icon": "./.claude-plugin/icon.png",
-  "privacyPolicyUrl": "https://unisafe.envelop.is/privacy"
+  "privacyPolicyUrl": "https://unisafe.envelop.is/privacy",
+  "supportUrl": "mailto:tech@niftsy.io",
+  "documentationUrl": "https://unisafe.envelop.is/agents#directory"
 }
