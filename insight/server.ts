@@ -282,8 +282,9 @@ async function handleMcp(req: IncomingMessage, res: ServerResponse, directory = 
 }
 
 /**
- * One line per `initialize`: which client, from where. The usage counter says how many; this says who,
- * so "users cannot connect" can be read off the log instead of the CDN's analytics (task_180).
+ * One line per `initialize`: which client. The usage counter says how many; this says who, so "users cannot
+ * connect" can be read off the log instead of the CDN's analytics (task_180). No IP address (task_285): the
+ * privacy page promises none, and the client name, protocol and user agent are what the diagnosis needs.
  */
 function logInitialize(req: IncomingMessage, body: unknown) {
   for (const m of Array.isArray(body) ? body : [body]) {
@@ -293,7 +294,7 @@ function logInitialize(req: IncomingMessage, body: unknown) {
     const clip = (v: unknown) => String(v ?? "-").replace(/[^\x20-\x7e]/g, "?").slice(0, 80);
     console.log(
       `mcp initialize client=${clip(p?.clientInfo?.name)}@${clip(p?.clientInfo?.version)} ` +
-        `proto=${clip(p?.protocolVersion)} ip=${clip(req.headers["cf-connecting-ip"])} ua=${clip(req.headers["user-agent"])}`,
+        `proto=${clip(p?.protocolVersion)} ua=${clip(req.headers["user-agent"])}`,
     );
   }
 }

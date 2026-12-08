@@ -519,7 +519,7 @@ plugin-github:
     - if: '$CI_COMMIT_BRANCH == "master"'
       changes:
         paths:
-          - mcp/plugin/**/*
+          - mcp/plugin-directory/**/*
           - mcp/package.json
           - scripts/plugin-github-sync.sh
   allow_failure: true

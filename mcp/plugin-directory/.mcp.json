@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "unisafe-insight": {
+      "type": "http",
+      "url": "https://unisafe.envelop.is/mcp/directory"
+    }
+  }
+}

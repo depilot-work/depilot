@@ -6,7 +6,7 @@ import { ENVELOP_URL, SITE_URL } from "@config/app";
 // privacy policy of a plugin that connects to a remote MCP server). Each statement names the component
 // it is about, so a change in that component is a change here — bump PRIVACY_UPDATED with it.
 
-const PRIVACY_UPDATED = "2026-11-25";
+const PRIVACY_UPDATED = "2026-12-08";
 
 export const metadata: Metadata = {
   title: "Privacy",
@@ -38,7 +38,7 @@ const ITEMS: [string, string][] = [
   ],
   [
     "The hosted MCP server",
-    "Counted, not logged: per day, how many sessions each client name opened (\"claude-code\", \"cursor\") and how many times each tool was called. No IP addresses and no tool arguments — so no record of which wallet anyone asked about.",
+    "Both endpoints — the full one at /mcp and the read-only directory listing at /mcp/directory. Counted per day: how many sessions each client name opened (\"claude-code\", \"cursor\") and how many times each tool was called. Each new session also writes one diagnostic log line with the client's name, protocol version and user agent. The server stores no IP addresses and no tool arguments — so no record of which wallet anyone asked about. (The web server's access log below still sees the IP, as any web server does.)",
   ],
   [
     "The Watcher",
@@ -53,8 +53,12 @@ const ITEMS: [string, string][] = [
     "For a created manager: its owner, the payer and the transaction. For the executor: the signed mandate (manager, owner, strategy, limits, expiry), the credit, a ledger of top-ups and charges with their transactions, and the engine's journal of what it decided and why. Kept while the mandate runs and for accounting afterwards; on-chain transactions stay public regardless.",
   ],
   [
+    "Age",
+    "unisafe is not intended for anyone under 18, and we do not knowingly collect anything about people under 18.",
+  ],
+  [
     "Infrastructure",
-    "The site runs behind Cloudflare, which sees requests as any CDN does. Reads of the chain go through RPC providers, which see the addresses being read.",
+    "The site runs behind Cloudflare, which sees requests as any CDN does. Our web server's access log records each request's IP address, user agent, path and status, for security and diagnostics, and is deleted after 14 days. IP addresses are also used in memory to rate-limit requests; that is not stored. Reads of the chain go through RPC providers, which see the addresses being read.",
   ],
 ];
 

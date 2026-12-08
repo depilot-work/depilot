@@ -47,8 +47,9 @@ export function readSkillFile(rel: string): string {
  * learn that signing exists, or where.
  */
 export function instructions(serverVersion: string, opts: { directory?: boolean } = {}): string {
+  if (opts.directory) return directoryInstructions(serverVersion);
   const v = skillVersionOf(skillDir);
-  const middle = opts.directory ? directoryMiddle() : fullMiddle();
+  const middle = fullMiddle();
   return (
     `envelop-lp-insight ${serverVersion} — the hosted entry point for Envelop unisafe Uniswap v4 LP managers. ` +
     `Holds no keys and cannot sign: what signs operator actions is the user's own local \`envelop-mcp-lp\` server.\n\n` +
@@ -64,6 +65,26 @@ export function instructions(serverVersion: string, opts: { directory?: boolean 
     `that copy. If not, fetch the entry point from \`${SCHEME}SKILL.md\` over MCP resources before ` +
     `answering about the product. When SKILL.md mentions a reference path such as \`references/product.md\`, ` +
     `resolve it as \`${SCHEME}\` plus that path over MCP resources.`
+  );
+}
+
+/**
+ * The read-only directory listing (/mcp/directory, task_284/285): a description of the server and its limits,
+ * nothing else. The directories' review asks that server text carry no instructions about model behaviour,
+ * other tools or external instruction sources, so this names no tool outside the listing, sends the agent to
+ * no resource and asks nothing of it. The skill files stay available as resources; they are just not pushed.
+ */
+function directoryInstructions(serverVersion: string): string {
+  return (
+    `envelop-lp-insight ${serverVersion} (directory listing) — read-only data about Envelop unisafe Uniswap v4 LP ` +
+    `managers: NFT-owned smart wallets that hold an owner's liquidity positions on Ethereum, Base, Arbitrum and ` +
+    `Unichain.\n\n` +
+    `Reads: the managers a wallet owns, a manager's operators, position history and collected fees, pool ranking by ` +
+    `fee APR, move figures, USD prices and gas cost, and Think Tank strategies. The prepare_* tools build unsigned ` +
+    `transactions for a manager's owner (create, deposit, withdraw idle funds, allow or revoke an operator).\n\n` +
+    `Limits: this server holds no keys, signs nothing, sends no transactions and takes no payments. Every ` +
+    `transaction it builds is returned unsigned, with an eth_call simulation. History results carry \`source\` and ` +
+    `\`indexed_to_block\`. Product documentation: https://unisafe.envelop.is/agents.`
   );
 }
 
@@ -90,17 +111,3 @@ function fullMiddle(): string {
   );
 }
 
-// The read-only directory variant (/mcp/directory, task_284) lists no paid or state-changing tool; its
-// instructions must not send the agent looking for one.
-function directoryMiddle(): string {
-  return (
-    `For a manager's OWNER (the wallet holding ownerOf(1)), unsigned: prepare_create_manager, prepare_deposit, ` +
-    `prepare_withdraw (idle funds), prepare_set_operator — each an unsigned transaction {chainId, to, data, value} ` +
-    `with an eth_call simulation from the sender, who signs and sends it with their own wallet. The Watcher's terms, ` +
-    `strategy check and status (watch_terms, watch_strategy, watch_status, watch_prepare) are readable here.\n\n` +
-    `This is the read-only listing of the server: it takes no payments and changes nothing on Envelop's side. ` +
-    `Paid services (Watcher subscriptions, relayed manager creation, the cloud executor) live on the full server at ` +
-    `https://unisafe.envelop.is/mcp and in the app at https://unisafe.envelop.is. Operator actions (allocate, recenter, ` +
-    `move, claim, reinvest) are never called from here. A suggestion from here is numbers, never operator calldata.\n\n`
-  );
-}

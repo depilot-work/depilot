@@ -59,6 +59,24 @@ const TOOLS = [
   ["executor_*", "Envelop's cloud executor: your Manager run on a strategy by our relayer as its operator, paid per operation from prepaid USDC credit."],
 ];
 
+// The read-only listing for the Anthropic and OpenAI directories (task_284/285): the same server and data,
+// only the reads and the unsigned prepare_* tools. Must match DIRECTORY_TOOLS in insight/agent/directory.ts.
+const DIRECTORY_URL = `${MCP_HTTP_URL}/directory`;
+const DIRECTORY_TOOL_LINES = [
+  ["list_managers", "The LP managers a wallet owns, on every chain the Envelop index covers."],
+  ["list_operators", "The addresses allowed to rebalance a manager; they can never withdraw."],
+  ["get_position_history", "A manager's positions: when each opened, its pool, its collected fees and its events."],
+  ["rank_pools", "A manager's own pools, ranked by fee APR over the last 24 hours."],
+  ["suggest_move", "Figures for moving a position to a pool with a higher fee APR — no calldata."],
+  ["get_prices", "Token USD prices, the gas price and the typical gas cost of each manager operation."],
+  ["list_strategies", "The Envelop Think Tank's released strategies."],
+  ["get_strategy", "One Think Tank strategy in full: playbook, verified rules and manager template."],
+  ["prepare_create_manager", "An unsigned transaction that creates a manager."],
+  ["prepare_deposit", "An unsigned deposit into a manager."],
+  ["prepare_withdraw", "An unsigned owner withdrawal of idle funds."],
+  ["prepare_set_operator", "An unsigned owner transaction that allows or revokes an operator."],
+];
+
 export default function AgentsPage() {
   return (
     <div className="space-y-14">
@@ -147,6 +165,34 @@ export default function AgentsPage() {
           </a>
           , so MCP clients and catalogs that read the registry find it by name.
         </p>
+      </section>
+
+      {/* 1b — the read-only directory listing */}
+      <section id="directory">
+        <h2 className="font-display text-[19px] font-semibold">The read-only listing — {DIRECTORY_URL.replace("https://", "")}</h2>
+        <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
+          The same hosted server, limited to reads and unsigned transactions: the version made for the Claude and
+          ChatGPT connector directories. Streamable HTTP, no authentication, no keys. It holds no key, signs
+          nothing, sends no transaction and takes no payment; every <span className="num">prepare_*</span> tool
+          returns an unsigned transaction with a simulation, for the owner to sign in their own wallet. What it
+          leaves out compared with <span className="num">/mcp</span>: the Watcher, relayed manager creation and
+          the cloud executor — the paid services. The skill files are served as MCP resources here too.
+        </p>
+        <div className="mt-3 grid gap-2">
+          <CommandCard label="Claude Code" value={`claude mcp add --transport http unisafe-insight ${DIRECTORY_URL}`} />
+        </div>
+        <div className="mt-3 overflow-x-auto rounded-[13px] border border-line">
+          <table className="w-full text-left text-[12.5px] text-tx2">
+            <tbody>
+              {DIRECTORY_TOOL_LINES.map(([name, what]) => (
+                <tr key={name} className="border-t border-line first:border-t-0">
+                  <td className="num whitespace-nowrap px-4 py-2.5 text-tx">{name}</td>
+                  <td className="px-4 py-2.5 leading-relaxed">{what}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       {/* 2 — the skill */}
