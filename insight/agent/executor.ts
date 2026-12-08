@@ -70,7 +70,7 @@ export function registerExecutorTools(server: McpServer, deps: RelayerApiDeps) {
         "this URL). Returns the operator address the owner allows, the chains, the price (each sent operation: its gas × 1.5, at " +
         "least a per-chain minimum), top-up limits, the mandate defaults and the conditions (credit is per manager and not refunded).",
       inputSchema: {},
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async () => guarded(async () => fromGet(await request(deps, "GET", "/executor/terms", undefined, {}, LABEL))),
   );
@@ -85,7 +85,7 @@ export function registerExecutorTools(server: McpServer, deps: RelayerApiDeps) {
         "whether the executor is already the manager's operator — if not, the owner first sends setOperator(operator, true) " +
         "(prepare_set_operator). Sign `typedData` with eth_signTypedData_v4 within 10 minutes, then executor_subscribe.",
       inputSchema: prepareToolShape,
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async (a) => guarded(async () => fromGet(await request(deps, "POST", "/executor/prepare", a, {}, LABEL, 60_000))),
   );
@@ -127,7 +127,7 @@ export function registerExecutorTools(server: McpServer, deps: RelayerApiDeps) {
         "Free. Whether the executor runs this manager (and why not), the mandate, the credit left, today's operations and charges, the " +
         "last ledger entries (top-ups, charges with their transactions) and the engine's recent notes (held decisions, refusals).",
       inputSchema: { chainId: zChain, manager: zAddr },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async ({ chainId, manager }) => guarded(async () => fromGet(await request(deps, "GET", `/executor/status/${chainId}/${manager.toLowerCase()}`, undefined, {}, LABEL))),
   );

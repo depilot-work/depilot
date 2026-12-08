@@ -46,15 +46,31 @@ export function readSkillFile(rel: string): string {
  * more here than on the local server, because an agent that meets only this one has no other way to
  * learn that signing exists, or where.
  */
-export function instructions(serverVersion: string): string {
+export function instructions(serverVersion: string, opts: { directory?: boolean } = {}): string {
   const v = skillVersionOf(skillDir);
+  const middle = opts.directory ? directoryMiddle() : fullMiddle();
   return (
     `envelop-lp-insight ${serverVersion} — the hosted entry point for Envelop unisafe Uniswap v4 LP managers. ` +
-    `Holds no keys and cannot sign.\n\n` +
+    `Holds no keys and cannot sign: what signs operator actions is the user's own local \`envelop-mcp-lp\` server.\n\n` +
     `Reads: which managers a wallet owns (list_managers), what a position has earned since it opened ` +
     `(get_position_history), a manager's operators (list_operators), which of its pools pays best and whether moving ` +
     `is worth it (rank_pools, suggest_move), prices and gas (get_prices), Think Tank strategies (list_strategies, ` +
     `get_strategy).\n\n` +
+    middle +
+    `Every history answer carries \`source\` and \`indexed_to_block\` — an answer from the index that is behind the ` +
+    `block you care about is not an answer about that block.\n\n` +
+    `The product explanation, the two fee numbers, the roles and the deep links live in the ` +
+    `\`${SKILL_NAME}\` skill${v ? ` (version ${v})` : ""}. If a copy is already loaded in your context, use ` +
+    `that copy. If not, fetch the entry point from \`${SCHEME}SKILL.md\` over MCP resources before ` +
+    `answering about the product. When SKILL.md mentions a reference path such as \`references/product.md\`, ` +
+    `resolve it as \`${SCHEME}\` plus that path over MCP resources.`
+  );
+}
+
+// The paragraphs between the reads and the history note: the full server (/mcp) describes the owner's
+// unsigned transactions, the Watcher, relayed creation and the cloud executor.
+function fullMiddle(): string {
+  return (
     `For a manager's OWNER (the wallet holding ownerOf(1)), unsigned: prepare_create_manager, prepare_deposit, ` +
     `prepare_withdraw (idle funds), prepare_set_operator — each an unsigned transaction {chainId, to, data, value} ` +
     `with an eth_call simulation from the sender, who signs and sends it with their own wallet (a create may come from anyone; the NFT goes to the named owner). The Watcher ` +
@@ -70,13 +86,21 @@ export function instructions(serverVersion: string): string {
     `cannot run a local server: the relayer runs the manager on a strategy as its operator, paid from prepaid credit. ` +
     `executor_terms → prepare_set_operator(relayer address, owner signs) → executor_prepare → the owner signs the Mandate → ` +
     `executor_subscribe → executor_topup (x402, same two ways) → executor_status; executor_cancel stops it. It can never withdraw. The owner can always act in the app at https://unisafe.envelop.is. ` +
-    `A suggestion from here is numbers, never operator calldata.\n\n` +
-    `Every history answer carries \`source\` and \`indexed_to_block\` — an answer from the index that is behind the ` +
-    `block you care about is not an answer about that block.\n\n` +
-    `The product explanation, the two fee numbers, the roles and the deep links live in the ` +
-    `\`${SKILL_NAME}\` skill${v ? ` (version ${v})` : ""}. If a copy is already loaded in your context, use ` +
-    `that copy. If not, fetch the entry point from \`${SCHEME}SKILL.md\` over MCP resources before ` +
-    `answering about the product. When SKILL.md mentions a reference path such as \`references/product.md\`, ` +
-    `resolve it as \`${SCHEME}\` plus that path over MCP resources.`
+    `A suggestion from here is numbers, never operator calldata.\n\n`
+  );
+}
+
+// The read-only directory variant (/mcp/directory, task_284) lists no paid or state-changing tool; its
+// instructions must not send the agent looking for one.
+function directoryMiddle(): string {
+  return (
+    `For a manager's OWNER (the wallet holding ownerOf(1)), unsigned: prepare_create_manager, prepare_deposit, ` +
+    `prepare_withdraw (idle funds), prepare_set_operator — each an unsigned transaction {chainId, to, data, value} ` +
+    `with an eth_call simulation from the sender, who signs and sends it with their own wallet. The Watcher's terms, ` +
+    `strategy check and status (watch_terms, watch_strategy, watch_status, watch_prepare) are readable here.\n\n` +
+    `This is the read-only listing of the server: it takes no payments and changes nothing on Envelop's side. ` +
+    `Paid services (Watcher subscriptions, relayed manager creation, the cloud executor) live on the full server at ` +
+    `https://unisafe.envelop.is/mcp and in the app at https://unisafe.envelop.is. Operator actions (allocate, recenter, ` +
+    `move, claim, reinvest) are never called from here. A suggestion from here is numbers, never operator calldata.\n\n`
   );
 }

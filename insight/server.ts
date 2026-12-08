@@ -20,6 +20,7 @@ import { AgentInputError } from "./agent/errors.js";
 import type { SimClient } from "./agent/prepare.js";
 import { handleRelayerRest, registerRelayerTools, type RelayerApiDeps } from "./agent/relayer.js";
 import { handleExecutorRest, registerExecutorTools } from "./agent/executor.js";
+import { forDirectory } from "./agent/directory.js";
 
 /**
  * One process, two surfaces over the same reads: MCP over HTTP for an agent, plain REST for the
@@ -76,8 +77,14 @@ const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
 // Keep equal to insight/package.json and server.json (the registry job checks those two, not this).
 const VERSION = "0.9.0";
 
-function buildMcpServer() {
-  const server = new McpServer({ name: "envelop-lp-insight", version: VERSION }, { instructions: instructions(VERSION) });
+function buildMcpServer(directory = false) {
+  const server = new McpServer(
+    { name: "envelop-lp-insight", version: VERSION },
+    { instructions: instructions(VERSION, { directory }) },
+  );
+  // /mcp/directory: the read-only listing for the Anthropic and OpenAI directories (task_284). The filter
+  // goes on before the first tool, so the excluded ones are never registered.
+  if (directory) forDirectory(server);
 
   // The skill, as resources — the same files the local server serves, under this server's scheme. For a
   // client that can only reach remote servers this is the only copy of the manual there is. See skill.ts.
@@ -103,7 +110,7 @@ function buildMcpServer() {
         "collected since it opened (current uncollected fees are not included: add them for the total) and its events. Answered from the index, falling back to the Envelop history API and then " +
         "to a log scan; the answer says which one served it and how current that source is.",
       inputSchema: { chainId: zChainId, manager: zManager, salt: zSalt.optional() },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async ({ chainId, manager, salt }) => {
       const a = await reads.positionHistory({ chainId, manager: manager as Address, salt: salt as Hex | undefined });
@@ -121,7 +128,7 @@ function buildMcpServer() {
         "managers. Other Envelop wNFTs the wallet holds are left out. An empty list means it owns none; when " +
         "the oracle cannot answer this is an error, not an empty list.",
       inputSchema: { owner: zOwner },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async ({ owner }) => json(await listOwnedManagers(owner as Address)),
   );
@@ -135,7 +142,7 @@ function buildMcpServer() {
         "that is enforced by the contract. On the scan path the answer may be `partial`, which means a " +
         "revoked operator could still be listed; from the index it never is.",
       inputSchema: { chainId: zChainId, manager: zManager },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async ({ chainId, manager }) => {
       const a = await reads.operators({ chainId, manager: manager as Address });
@@ -156,7 +163,7 @@ function buildMcpServer() {
         "separately with the reason — a pool missing from the ranking is not a bad pool. `gatewayStale` / " +
         "`gatewayDataAt` say when the gateway's figures are older than they should be.",
       inputSchema: { chainId: zChainId, manager: zManager },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async ({ chainId, manager }) => json(await rankPools(chainId, manager as Address, { lens })),
   );
@@ -184,7 +191,7 @@ function buildMcpServer() {
           .optional()
           .describe("Minimum APR advantage, in percentage points, before moving is suggested. Default 1."),
       },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async ({ chainId, manager, salt, minGainPct }) =>
       json(await suggestMove(chainId, manager as Address, salt as Hex, { lens, minGainPct })),
@@ -207,7 +214,7 @@ function buildMcpServer() {
         chainId: zChainId,
         tokens: z.array(z.string().regex(/^0x[0-9a-fA-F]{40}$/)).max(50).optional().describe("Token addresses to price; all known when omitted"),
       },
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async ({ chainId, tokens }) => json(await prices(chainId, tokens)),
   );
@@ -225,7 +232,7 @@ function json(value: unknown) {
 
 // ─────────────────────────── HTTP ───────────────────────────
 
-async function handleMcp(req: IncomingMessage, res: ServerResponse) {
+async function handleMcp(req: IncomingMessage, res: ServerResponse, directory = false) {
   // Stateless: a fresh server and transport per request, no session id. Several replicas behind one
   // name is then just load balancing rather than a sticky-session problem, and this service has no
   // per-client state worth keeping anyway — every read is a pure function of its arguments.
@@ -269,7 +276,7 @@ async function handleMcp(req: IncomingMessage, res: ServerResponse) {
   // stricter validators handle JSON first time.
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => void transport.close());
-  const server = buildMcpServer();
+  const server = buildMcpServer(directory);
   await server.connect(transport);
   await transport.handleRequest(req, res, body);
 }
@@ -469,7 +476,13 @@ const server = createServer((req, res) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
 
   const handler =
-    url.pathname === "/healthz" ? handleHealth(res) : url.pathname === "/mcp" ? handleMcp(req, res) : handleRest(req, url, res);
+    url.pathname === "/healthz"
+      ? handleHealth(res)
+      : url.pathname === "/mcp"
+        ? handleMcp(req, res)
+        : url.pathname === "/mcp/directory"
+          ? handleMcp(req, res, true)
+          : handleRest(req, url, res);
   handler.catch((err: unknown) => {
     if (res.headersSent) return;
     if (err instanceof NoSourceAnswered) {
