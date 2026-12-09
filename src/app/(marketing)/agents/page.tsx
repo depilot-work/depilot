@@ -62,6 +62,7 @@ const TOOLS = [
 // The read-only listing for the Anthropic and OpenAI directories (task_284/285): the same server and data,
 // data reads only. Must match DIRECTORY_TOOLS in insight/agent/directory.ts.
 const DIRECTORY_URL = `${MCP_HTTP_URL}/directory`;
+const CLAUDE_DIRECTORY_URL = "https://claude.ai/directory/connectors/unisafe";
 const DIRECTORY_TOOL_LINES = [
   ["list_managers", "The LP managers a wallet owns, on every chain the Envelop index covers."],
   ["list_operators", "The addresses allowed to rebalance a manager; they can never withdraw."],
@@ -171,6 +172,13 @@ export default function AgentsPage() {
           (the Watcher, relayed manager creation, the cloud executor), and pool ranking, move suggestions and
           prices, whose figures come from Uniswap&apos;s data service rather than from Envelop&apos;s own index and
           the chain.
+        </p>
+        <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
+          Listed in the Claude directory:{" "}
+          <a href={CLAUDE_DIRECTORY_URL} className="text-accent underline underline-offset-2">
+            claude.ai/directory/connectors/unisafe
+          </a>
+          .
         </p>
         <div className="mt-3 grid gap-2">
           <CommandCard label="Claude Code" value={`claude mcp add --transport http unisafe-insight ${DIRECTORY_URL}`} />
