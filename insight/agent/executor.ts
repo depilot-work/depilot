@@ -65,10 +65,10 @@ export function registerExecutorTools(server: McpServer, deps: RelayerApiDeps) {
     {
       title: "Cloud executor: terms",
       description:
-        "Free. Envelop's cloud executor runs a manager on a strategy as its OPERATOR — allocate, recenter, move, claim, reinvest, " +
+        "Envelop's cloud executor runs a manager on a strategy as its OPERATOR — automated rebalancing: allocate, recenter, move, claim, reinvest, " +
         "never withdraw — for owners who cannot run the local envelop-mcp-lp server (claude.ai chat, a phone, any agent with only " +
         "this URL). Returns the operator address the owner allows, the chains, the price (each sent operation: its gas × 1.5, at " +
-        "least a per-chain minimum), top-up limits, the mandate defaults and the conditions (credit is per manager and not refunded).",
+        "least a per-chain minimum), top-up limits, the mandate defaults and the conditions (credit is per manager and not refunded). Free.",
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
@@ -80,10 +80,10 @@ export function registerExecutorTools(server: McpServer, deps: RelayerApiDeps) {
     {
       title: "Cloud executor: the Mandate to sign",
       description:
-        "Free. Builds the EIP-712 Mandate the manager's OWNER signs to let the cloud executor run it: manager, strategy and its sha256, " +
+        "Builds the EIP-712 Mandate the manager's OWNER signs to let the cloud executor run it: manager, strategy and its sha256, " +
         "operations and USDC a day, expiry. Checks the manager (type from its implementation) and that the strategy fits it. Also says " +
         "whether the executor is already the manager's operator — if not, the owner first sends setOperator(operator, true) " +
-        "(prepare_set_operator). Sign `typedData` with eth_signTypedData_v4 within 10 minutes, then executor_subscribe.",
+        "(prepare_set_operator). Sign `typedData` with eth_signTypedData_v4 within 10 minutes, then executor_subscribe. Free.",
       inputSchema: prepareToolShape,
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
@@ -95,9 +95,9 @@ export function registerExecutorTools(server: McpServer, deps: RelayerApiDeps) {
     {
       title: "Cloud executor: turn it on",
       description:
-        "Free. Hands the owner-signed Mandate to the executor. Refused unless the signer is the manager's ownerOf(1), the signature is " +
+        "Hands the owner-signed Mandate to the executor. Refused unless the signer is the manager's ownerOf(1), the signature is " +
         "under 10 minutes old and new, the strategy still hashes to what was signed, and the executor is already the manager's operator. " +
-        "Returns the status and `telegram`: a t.me link the owner opens to get the executor's notes (acted, held a decision, stopped) — handed out only here. Then executor_topup — without credit the executor only observes.",
+        "Returns the status and `telegram`: a t.me link the owner opens to get the executor's notes (acted, held a decision, stopped) — handed out only here. Then executor_topup — without credit the executor only observes. Free.",
       inputSchema: signedShape,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
@@ -124,8 +124,8 @@ export function registerExecutorTools(server: McpServer, deps: RelayerApiDeps) {
     {
       title: "Cloud executor: a manager's mandate, credit and recent work",
       description:
-        "Free. Whether the executor runs this manager (and why not), the mandate, the credit left, today's operations and charges, the " +
-        "last ledger entries (top-ups, charges with their transactions) and the engine's recent notes (held decisions, refusals).",
+        "Whether the executor runs this manager (and why not), the mandate, the credit left, today's operations and charges, the " +
+        "last ledger entries (top-ups, charges with their transactions) and the engine's recent notes (held decisions, refusals). Free.",
       inputSchema: { chainId: zChain, manager: zAddr },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
@@ -137,8 +137,8 @@ export function registerExecutorTools(server: McpServer, deps: RelayerApiDeps) {
     {
       title: "Cloud executor: stop it",
       description:
-        "Free. Without `signature`: returns the EIP-712 Revoke typed data for the owner to sign. With `message` + `signature`: stops " +
-        "the executor on this manager. The owner can also stop it without us at any time: setOperator(operator, false).",
+        "Without `signature`: returns the EIP-712 Revoke typed data for the owner to sign. With `message` + `signature`: stops " +
+        "the executor on this manager. The owner can also stop it without us at any time: setOperator(operator, false). Free.",
       inputSchema: { chainId: zChain, manager: zAddr, message: signedShape.message.optional(), signature: signedShape.signature.optional() },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },

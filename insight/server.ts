@@ -75,7 +75,7 @@ const zOwner = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Wallet address 
 const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
 
 // Keep equal to insight/package.json and server.json (the registry job checks those two, not this).
-const VERSION = "0.9.0";
+const VERSION = "0.9.1";
 
 function buildMcpServer(directory = false) {
   const server = new McpServer(
@@ -125,7 +125,7 @@ function buildMcpServer(directory = false) {
     {
       title: "Managers a wallet owns",
       description:
-        "Every unisafe LP manager (Stable and Volatile) the wallet currently owns, on every chain the Envelop " +
+        "Every unisafe Uniswap v4 LP manager (Stable for stablecoin pairs, Volatile for any other pair) the wallet currently owns, on every chain the Envelop " +
         "oracle indexes, with the app link for each — the way in when you know the owner and not the " +
         "managers. Other Envelop wNFTs the wallet holds are left out. An empty list means it owns none; when " +
         "the oracle cannot answer this is an error, not an empty list.",
@@ -157,7 +157,7 @@ function buildMcpServer(directory = false) {
     {
       title: "Rank a manager's pools by what they are paying",
       description:
-        "Fee APR over the last 24 hours for each pool this manager is configured with, best first — " +
+        "Fee APR of Uniswap v4 pools over the last 24 hours, for each pool this manager is configured with, best first — " +
         "the Uniswap gateway's figure, or the subgraph's last complete day for a pool the gateway does " +
         "not list (`aprSource`). " +
         "Only the manager's own pools are candidates: a move can target a pool only if the owner fixed " +

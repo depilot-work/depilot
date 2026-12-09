@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "is.envelop.unisafe/insight",
   "title": "unisafe LP insight",
-  "description": "Uniswap v4 LP managers for agents: history, strategies, Watcher, cloud executor, create for USDC.",
-  "version": "0.9.0",
+  "description": "Stablecoin & LP yield on Uniswap v4 for agents: pool APR ranking, strategies, executor via x402.",
+  "version": "0.9.1",
   "websiteUrl": "https://unisafe.envelop.is/agents",
   "remotes": [
     {

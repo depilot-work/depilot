@@ -68,7 +68,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
     {
       title: "Think Tank strategies",
       description:
-        "The strategies the Envelop Think Tank factory has released (the shelf on unisafe's landing and /strategies): id, title, chain, " +
+        "The liquidity strategies for stablecoin and volatile Uniswap v4 pools that the Envelop Think Tank factory has released (the shelf on unisafe's landing and /strategies): id, title, chain, " +
         "product (stable/volatile), pools, the paper run's live numbers and the backtest, and `blocked` — null when it may be started now, " +
         "otherwise why not. `fresh` says how old the shelf is. Free, read-only. Next: get_strategy(id) for one in full.",
       inputSchema: {},
@@ -98,7 +98,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
     {
       title: "Watcher: price and terms",
       description:
-        "The Watcher (Сторож) follows a manager's positions against a Think Tank strategy and says when the strategy calls for an " +
+        "The Watcher follows a manager's positions against a Think Tank strategy and says when the strategy calls for an " +
         "action (Telegram to the owner; in `agent` mode it audits the owner's agent). Price per manager per period in USDC " +
         "(`priceUsdc` 0 = free beta), `periodDays`, how payment is taken (x402, in USDC) and the Telegram bot.",
       inputSchema: {},
@@ -180,8 +180,8 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
     {
       title: "Watcher: share which positions follow a strategy",
       description:
-        "Free. The owner-signed `Bind` from watch_prepare(kind: Bind): which positions of the manager follow which strategy, so every " +
-        "browser (and agent) sees it. No positions forgets the binding. No watching, no payment.",
+        "The owner-signed `Bind` from watch_prepare(kind: Bind): which positions of the manager follow which strategy, so every " +
+        "browser (and agent) sees it. No positions forgets the binding. No watching, no payment. Free.",
       inputSchema: watchSignedShape,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },

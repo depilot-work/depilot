@@ -143,12 +143,12 @@ export function registerRelayerTools(server: McpServer, deps: RelayerApiDeps) {
     {
       title: "Quote: create a manager, gas paid by Envelop's relayer",
       description:
-        "Free. Step 1 of having a manager created WITHOUT gas of your own on Base, Arbitrum or Unichain: Envelop's relayer sends " +
+        "Step 1 of having a manager created WITHOUT gas of your own on Base, Arbitrum or Unichain: Envelop's relayer sends " +
         "LPManagerFactory.createManagerNondeterministic and the manager NFT goes to `owner` (explicit — never assumed to be the payer). " +
         "Either `strategy` (a Think Tank id) or `product` + `pools`. Returns quoteId, the price in USDC (gas × 1.2 × fee + L1 fee, " +
         "× 1.5, at least $0.10 — usually exactly $0.10), the networks to pay on (USDC on Base or Arbitrum), expiresAt (≈2 minutes), " +
         "the relayer's address, balance and how many creations it has gas for on that chain, and payUrl. Refused, with nothing to pay, " +
-        "when the creation would revert or the relayer is out of gas. Next: create_manager(quoteId).",
+        "when the creation would revert or the relayer is out of gas. Next: create_manager(quoteId). Free.",
       inputSchema: quoteToolShape,
       // Not read-only: a quote is recorded at the relayer (one quote = one manager).
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
@@ -183,8 +183,8 @@ export function registerRelayerTools(server: McpServer, deps: RelayerApiDeps) {
     {
       title: "A relayed creation's status",
       description:
-        "Free. The state of quoteId: quoted / expired before payment; paid, sent, done (with `manager`, its app link and the " +
-        "transaction) or failed (with the reason — a creation that fails after payment is refunded by hand).",
+        "The state of quoteId: quoted / expired before payment; paid, sent, done (with `manager`, its app link and the " +
+        "transaction) or failed (with the reason — a creation that fails after payment is refunded by hand). Free.",
       inputSchema: { quoteId: zQuoteId },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
@@ -196,9 +196,9 @@ export function registerRelayerTools(server: McpServer, deps: RelayerApiDeps) {
     {
       title: "The relayer: address, balance, capacity",
       description:
-        "Free. Envelop's relayer address and, per chain (Base, Arbitrum, Unichain): its ETH balance, the typical cost of one creation " +
+        "Envelop's relayer address and, per chain (Base, Arbitrum, Unichain): its ETH balance, the typical cost of one creation " +
         "in wei and USD, how many creations it has gas for (`capacity`) and `status` — ok, low (< 5), empty, paused or unavailable. " +
-        "Anyone may top the relayer up; it is the same snapshot the site footer shows.",
+        "Anyone may top the relayer up; it is the same snapshot the site footer shows. Free.",
       inputSchema: {},
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
