@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { StrategyDetails } from "@/components/strategies/StrategyDetails";
+import { AdvancedShelfProvider, StrategyAdvancedCard } from "@/components/strategies/StrategyAdvancedCard";
 import { StrategyFilters } from "@/components/strategies/StrategyFilters";
 import { StrategyModeView } from "@/components/strategies/StrategyModeView";
 import { StrategyTile } from "@/components/strategies/StrategyTile";
@@ -11,7 +11,7 @@ import { strategySlug } from "@/lib/strategyTemplate";
 import { SITE_URL } from "@config/app";
 
 // The Envelop Think Tank shelf, whole (task_223, stage 1 of the integration): every strategy the factory has
-// released, as server-rendered tiles with their playbook and metrics underneath. Each tile leads to the
+// released, as server-rendered Lite tiles; the Advanced cards with playbook and metrics load in the browser (task_288). Each tile leads to the
 // strategy's own page, /strategies/<slug>, where "Use this strategy" starts a manager (task_225). The canonical is required: the root layout's would point this page at "/".
 export const metadata: Metadata = {
   title: "Uniswap v4 LP strategies tested by Envelop Think Tank",
@@ -71,6 +71,7 @@ export default async function StrategiesPage() {
             </p>
           )}
           <StrategyModeView>
+            <AdvancedShelfProvider>
             <StrategyFilters
               aside={<ModeSwitch />}
               items={strategies.map((s) => ({ chain: String(s.chain_id), type: s.manager_type, stage: s.stage.name }))}
@@ -103,20 +104,16 @@ export default async function StrategiesPage() {
                     >
                       <StrategyTile s={s} staleHours={staleHours} className="min-w-0 flex-1 transition group-hover:border-accent-line" />
                     </Link>
-                    <StrategyTile
-                      s={s}
-                      variant="advanced"
-                      heading
+                    <StrategyAdvancedCard
+                      id={s.id}
                       href={`/strategies/${strategySlug(s.id)}`}
-                      staleHours={staleHours}
-                      className="hidden min-w-0 flex-1 group-data-[mode=advanced]/mode:flex"
-                    >
-                      <StrategyDetails s={s} href={`/strategies/${strategySlug(s.id)}`} />
-                    </StrategyTile>
+                      className="min-w-0 flex-1"
+                    />
                   </div>
                 ))}
               </div>
             </StrategyFilters>
+            </AdvancedShelfProvider>
           </StrategyModeView>
         </section>
       ) : (

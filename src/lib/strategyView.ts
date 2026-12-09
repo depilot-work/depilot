@@ -3,6 +3,14 @@ import type { PaperResult, ShelfStrategy } from "@/lib/data/thinkTank";
 // Display helpers for the Think Tank shelf (task_223). Pure, so the tile's wording is tested here rather
 // than eyeballed in a screenshot.
 
+/** As on the catalogue's dashboard (`FEE_APR_EARLY_DAYS` in its site/build.py). */
+export const FEE_APR_EARLY_DAYS = 7;
+
+/** Paper Fee APR before day 7 is "early": the factory flags it, the tile greys it. */
+export function isEarly(s: ShelfStrategy): boolean {
+  return s.stage.name === "paper" && s.stage.days < FEE_APR_EARLY_DAYS;
+}
+
 const CHAIN_NAMES: Record<number, string> = { 1: "Ethereum", 130: "Unichain", 42161: "Arbitrum", 8453: "Base" };
 
 export function chainName(id: number): string {

@@ -6,9 +6,9 @@ import { ModeProvider, useMode } from "@/mode/ModeProvider";
 // Lite/Advanced on /strategies (task_223), the app's own switch and its stored choice (ModeProvider,
 // `stablelp.uiMode`): a user who reads managers in Advanced reads strategies in Advanced too.
 //
-// Both depths of every tile are server-rendered; this only puts the mode on a wrapper, and the tiles
-// show or hide themselves by `group-data-[mode=…]/mode` utilities. So crawlers and no-JS readers get
-// the whole page (Lite visible), and switching costs no round trip.
+// This puts the mode on a wrapper, and the Lite tiles hide themselves by `group-data-[mode=…]/mode`
+// utilities. Only Lite is server-rendered (task_288): crawlers and no-JS readers get every strategy once;
+// the Advanced cards come from /api/strategies on the first switch (StrategyAdvancedCard).
 export function StrategyModeView({ children }: { children: ReactNode }) {
   return (
     <ModeProvider>

@@ -4,8 +4,8 @@ import type { ReactNode } from "react";
 import type { Address } from "viem";
 import { chainLogo } from "@config/chainMeta";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
-import { isEarly, type ShelfStrategy } from "@/lib/data/thinkTank";
-import { chainName, feeLabel, pct, signedPct, stageLabel } from "@/lib/strategyView";
+import type { ShelfStrategy } from "@/lib/data/thinkTank";
+import { chainName, feeLabel, isEarly, pct, signedPct, stageLabel } from "@/lib/strategyView";
 import { StrategyRangeBar } from "./StrategyRangeBar";
 
 // One strategy from the Envelop Think Tank shelf (task_223). A Server Component: the landing row and

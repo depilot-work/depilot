@@ -27,8 +27,9 @@ import {
 
 export const SHELF_SCHEMA_MAJOR = 1;
 export const RELEASE_SCHEMA_MAJOR = 1;
-/** As on the catalogue's dashboard (`FEE_APR_EARLY_DAYS` in its site/build.py). */
-export const FEE_APR_EARLY_DAYS = 7;
+// FEE_APR_EARLY_DAYS and isEarly live in strategyView (no node:fs there), so client components can use them.
+export { FEE_APR_EARLY_DAYS, isEarly } from "@/lib/strategyView";
+import { isEarly } from "@/lib/strategyView";
 
 export type ManagerType = "stable" | "volatile";
 export type StageName = "paper" | "small" | "full" | (string & {});
@@ -478,11 +479,6 @@ export function shelfAgeHours(generatedAt: number, now: number): number {
 // ---------------------------------------------------------------- selection
 
 const STAGE_RANK: Record<string, number> = { paper: 1, small: 2, full: 3 };
-
-/** Paper Fee APR before day 7 is "early": the factory flags it, the tile greys it. */
-export function isEarly(s: ShelfStrategy): boolean {
-  return s.stage.name === "paper" && s.stage.days < FEE_APR_EARLY_DAYS;
-}
 
 /** May the landing row show it at all? Not an unknown stage, not a stopped paper run. */
 export function isFeaturable(s: ShelfStrategy): boolean {
