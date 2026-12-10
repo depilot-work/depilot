@@ -34,6 +34,7 @@ import {
   defaultRecenterRange,
   planRecenter,
   recenterPreSwap,
+  redeployShare,
   type RecenterParams,
 } from "@/lib/planner/recenter";
 import { rangeAroundTick, usableSpacing } from "./ticks.js";
@@ -652,6 +653,15 @@ export class Writer {
       // The balancing swap was cut to what the pool absorbs inside its bounds: the new range is only
       // partly rebalanced, and another recenter (or allocate) finishes the job.
       swapClamped,
+      // What share of the freed value the new range takes back (task_289); the rest stays idle. The
+      // executor does not send a discretionary narrowing when this is low.
+      redeployShare: redeployShare(
+        { amount0: pos.amount0, amount1: pos.amount1, sqrtPriceX96: pos.sqrtPriceX96 },
+        params.swapAmountIn > 0n ? { zeroForOne: params.zeroForOne, swapAmountIn: params.swapAmountIn } : undefined,
+        pos.key.fee,
+        params.newTickLower,
+        params.newTickUpper,
+      ),
       params,
     }, [
       this.swapWarning(ctx, {

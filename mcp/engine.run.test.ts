@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EngineStore, emptyEngineState, positionKey, managerKey } from "./engine.store.js";
 import { AutopilotSchema } from "./engine.config.js";
-import { JOURNAL_REPEAT_MS, onlyChanges, runPass, rulesBrain, sessionBrain, type Brain } from "./engine.run.js";
+import { JOURNAL_REPEAT_MS, onlyChanges, runPass, rulesBrain, sendCandidate, sessionBrain, type Brain } from "./engine.run.js";
 import { H, MANAGER, NOW, SALT, TX, key, mcp, notFound, world } from "./engine.testkit.js";
 import { poolIdOf } from "@/lib/planner/allocate";
 
@@ -337,5 +337,49 @@ describe("a strategy's scope (task_230)", () => {
   it("a bad scope is a config error", () => {
     expect(() => AutopilotSchema.parse({ managers: [{ chainId: 42161, address: MANAGER, strategy: "x/y", scope: { pools: [] } }] })).toThrow();
     expect(() => AutopilotSchema.parse({ managers: [{ chainId: 42161, address: MANAGER, strategy: "x/y", scope: { pools: ["0x12"] } }] })).toThrow();
+  });
+});
+
+describe("a narrowing whose balancing swap was cut (task_289)", () => {
+  const candidate = (signal: "width_off_target" | "out_of_range") =>
+    ({
+      id: "c1",
+      spec: { action: "recenter", chainId: 42161, manager: MANAGER, salt: SALT, tickLower: -600, tickUpper: 600 },
+      signal,
+      reason: "test",
+      costUsd: 0.02,
+    }) as never;
+  const send = async (signal: "width_off_target" | "out_of_range", share: number) => {
+    const s = setup();
+    const w = world();
+    w.proposeRecenter.mockImplementation(async () => ({ intentId: "0x01" as `0x${string}`, plan: { redeployShare: share } }) as never);
+    const r = await sendCandidate({
+      store: s.store,
+      rt: w.rt as never,
+      chainId: 42161,
+      manager: MANAGER,
+      mode: "live",
+      c: candidate(signal),
+      budget: { opsPerDay: 6 },
+      breakerFailures: 3,
+      now: NOW,
+    });
+    return { r, w };
+  };
+
+  it("is held when the new range would take back too little of the principal", async () => {
+    const { r, w } = await send("width_off_target", 0.28);
+    expect(r).toEqual({ kind: "not_sent", why: expect.stringMatching(/only 28% back/) });
+    expect(w.execute).not.toHaveBeenCalled();
+  });
+
+  it("still goes out when it takes back nearly all of it", async () => {
+    const { r } = await send("width_off_target", 0.97);
+    expect(r.kind).toBe("sent");
+  });
+
+  it("does not hold a recenter of a position that left its range", async () => {
+    const { r } = await send("out_of_range", 0.28);
+    expect(r.kind).toBe("sent");
   });
 });

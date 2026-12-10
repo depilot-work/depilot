@@ -318,6 +318,9 @@ function bookSuccess(s: EngineState, chainId: number, manager: string, action: s
   if (action === "allocate_idle") p.allocatedAt = at;
 }
 
+/** Below this share of the principal going back into the range, a discretionary narrowing is not sent (task_289). */
+export const MIN_NARROW_REDEPLOY_SHARE = 0.7;
+
 /** A failed send counts toward the circuit breaker; returns whether the manager is now frozen. */
 function bookFailure(s: EngineState, chainId: number, manager: string, error: string, breakerFailures: number, now: number): boolean {
   const m = (s.managers[managerKey(chainId, manager)] ??= { ops: [], failures: 0 });
@@ -351,10 +354,20 @@ export async function sendCandidate(a: {
   const salt = "salt" in c.spec ? c.spec.salt : undefined;
 
   let intentId: Hex;
+  let proposed: Awaited<ReturnType<typeof proposeCandidate>>;
   try {
-    intentId = (await proposeCandidate(rt, c.spec)).intentId;
+    proposed = await proposeCandidate(rt, c.spec);
+    intentId = proposed.intentId;
   } catch (e) {
     return { kind: "refused", error: redactUrls((e as Error).message).slice(0, 400) };
+  }
+  // A narrowing is discretionary: the position is in range and earning. When its balancing swap was
+  // cut (the oracle bounds an operator's swap, and a pool already trading off the reference leaves it
+  // no room) the new range takes back only part of the principal and the rest sits idle — the payback
+  // the rule priced assumed all of it (task_289: 28% went back, 72% sat idle). Hold instead.
+  const share = (proposed as { plan?: { redeployShare?: number } }).plan?.redeployShare;
+  if (c.signal === "width_off_target" && share !== undefined && share < MIN_NARROW_REDEPLOY_SHARE) {
+    return { kind: "not_sent", why: `narrowing would put only ${Math.round(share * 100)}% back into the range (balancing swap cut); held` };
   }
 
   // Budget: checked and the op reserved under the send lock, so the executor and the MCP server

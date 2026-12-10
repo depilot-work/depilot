@@ -3,7 +3,7 @@ name: envelop-mcp-lp
 description: Use for Envelop unisafe (unisafe.envelop.is) Uniswap v4 LP managers — both explaining the product to someone meeting it for the first time (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through the two MCP servers — envelop-mcp-lp (local, holds the operator key; allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and envelop-lp-insight (hosted, no key; which managers a wallet owns, position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it, Think Tank strategies, the Watcher, the cloud executor that operates for you) — or installing and connecting either. Trigger on "unisafe", "manager NFT", "recenter", "allocate", "claim fees", "reinvest", "position history", "which pool pays best", "Think Tank strategy", "think-tank/", "cloud executor", or any envelop-mcp-lp / envelop-lp-insight tool call.
 compatibility: "Signing needs the local envelop-mcp-lp server (Node 20+; Claude Code, Cowork desktop). Where only remote MCP works (claude.ai chat, phones), the hosted envelop-lp-insight server reads everything and its cloud executor signs as the manager's operator."
 metadata:
-  version: 4.11.2
+  version: 4.12.0
   audience: agents operating live on-chain LP positions
   server: envelop-mcp-lp (@envelop/mcp-lp)
   package: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
@@ -174,6 +174,22 @@ as it is now. It also carries `source` and `indexed_to_block`: which of the
 index, the Envelop oracle or a log scan answered, and how current that source is. An answer from an index
 that has not reached the block you care about is not an answer about that block. Details in
 [references/tools.md](references/tools.md).
+
+## Answering "have I lost money?" and "what is the impermanent loss?"
+
+Use `insight/get_manager_ledger` on the hosted server. Do **not** measure a position against its
+`entryAmount0/1` once it has been recentered, moved or reinvested: whatever left the range and did not go
+back into the new one sits in the manager's **idle balance**, so that comparison reports a loss that did
+not happen (a real case: −73% on a position that was ahead of holding).
+
+- **A position's IL** is per *segment* — the stretch since its range was last set. The open segment's
+  `basis0/1` against the position's amounts now, both at today's prices. A closed stretch's IL is in each
+  `exits[]` entry: `(out0 − basis0)·P + (out1 − basis1)` in token1 at that exit's `sqrtPriceX96`.
+- **The manager against holding** answers "did I lose money": everything it holds now (positions,
+  uncollected fees after the protocol fee, idle balances) against `flows` (deposited − withdrawn per
+  currency) at today's prices. A market that fell is in neither number's favour.
+- `status: complete` is checked against the contract; `incomplete` withholds the positions that do not add
+  up; `scanning` means the ledger has not reached this manager yet — say so rather than guess.
 
 ## Hard rules
 

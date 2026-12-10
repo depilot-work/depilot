@@ -21,6 +21,8 @@ import type { SimClient } from "./agent/prepare.js";
 import { handleRelayerRest, registerRelayerTools, type RelayerApiDeps } from "./agent/relayer.js";
 import { handleExecutorRest, registerExecutorTools } from "./agent/executor.js";
 import { forDirectory } from "./agent/directory.js";
+import { makeLedger, LedgerUnavailable } from "./ledger/service.js";
+import { ledgerToJson } from "./ledger/answer.js";
 
 /**
  * One process, two surfaces over the same reads: MCP over HTTP for an agent, plain REST for the
@@ -58,6 +60,13 @@ const agent: AgentDeps = {
 };
 // The relayer (task_249, stage 2): a separate container with its own key; this process only proxies to it.
 const relayerApi: RelayerApiDeps = { baseUrl: process.env.RELAYER_URL?.trim() || "http://lp_relayer_prod:8790", publicUrl: publicBase };
+// Every manager's liquidity changes and deposits, scanned once per chain in the background (task_289).
+const ledger = makeLedger({
+  clients: clients as unknown as Map<number, unknown>,
+  dir: process.env.INSIGHT_LEDGER_DIR?.trim() || "/data/ledger",
+  log: (s) => console.log(s),
+});
+if (process.env.INSIGHT_LEDGER !== "false") ledger.start();
 const usage = makeUsage({ file: process.env.INSIGHT_USAGE_FILE?.trim() || "/data/insight-usage.json" });
 setInterval(() => usage.flush(), 60_000).unref();
 for (const sig of ["SIGTERM", "SIGINT"] as const) {
@@ -75,7 +84,7 @@ const zOwner = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Wallet address 
 const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
 
 // Keep equal to insight/package.json and server.json (the registry job checks those two, not this).
-const VERSION = "0.9.1";
+const VERSION = "0.10.0";
 
 function buildMcpServer(directory = false) {
   const server = new McpServer(
@@ -219,6 +228,28 @@ function buildMcpServer(directory = false) {
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async ({ chainId, tokens }) => json(await prices(chainId, tokens)),
+  );
+
+  server.registerTool(
+    "get_manager_ledger",
+    {
+      title: "Impermanent loss by segment, and the manager against holding",
+      description:
+        "The right baseline for impermanent loss. For each position: its segments — the stretches between " +
+        "changes of its range — each with what went in (`in0/in1`), its current basis (`basis0/basis1`), and every " +
+        "exit (`out0/out1` against the share of the basis it took, at the pool price `sqrtPriceX96` of that moment). " +
+        "IL of the open segment = the position's amounts now against its `basis` at today's prices; IL of an exit = " +
+        "(out0 − basis0)·P + (out1 − basis1) in token1 at that exit's price. Do NOT measure a position against its " +
+        "opening deposit after a recenter, move or reinvest: what left the range went back to the manager's idle " +
+        "balance, and that comparison shows a loss that did not happen. For the whole manager: `flows` = deposited " +
+        "and withdrawn per currency (zero address = native); compare everything the manager holds now (positions, " +
+        "uncollected fees, idle) with the net deposits at today's prices. `status` complete = checked against the " +
+        "contract; incomplete = some positions do not add up and their segments are withheld; scanning = the " +
+        "ledger has not reached this manager yet. Amounts are base-unit strings.",
+      inputSchema: { chainId: zChainId, manager: zManager },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+    },
+    async ({ chainId, manager }) => json(ledgerToJson(await ledger.answer(chainId, manager as Address))),
   );
 
   registerAgentTools(server, agent);
@@ -379,6 +410,16 @@ async function handleRest(req: IncomingMessage, url: URL, res: ServerResponse) {
     return send(res, 200, historyToJson(a));
   }
 
+  const ledgerRoute = url.pathname.match(/^\/v2\/managers\/(\d+)\/(0x[0-9a-fA-F]{40})\/ledger$/);
+  if (ledgerRoute) {
+    try {
+      return send(res, 200, ledgerToJson(await ledger.answer(Number(ledgerRoute[1]), ledgerRoute[2] as Address)));
+    } catch (e) {
+      if (e instanceof LedgerUnavailable) return send(res, 404, { error: e.message });
+      throw e;
+    }
+  }
+
   const pools = url.pathname.match(/^\/v2\/managers\/(\d+)\/(0x[0-9a-fA-F]{40})\/pools$/);
   if (pools) {
     const [, chainId, manager] = pools;
@@ -403,6 +444,8 @@ async function handleRest(req: IncomingMessage, url: URL, res: ServerResponse) {
   }
 
   // Aggregate call counts per UTC day (task_171) — what the duty weekly reads for "Агенты".
+  if (url.pathname === "/v2/ledger/status") return send(res, 200, { chains: ledger.status() });
+
   if (url.pathname === "/v2/usage") {
     const days = Math.min(35, Math.max(1, Number(url.searchParams.get("days") ?? 14) || 14));
     return send(res, 200, { days: usage.recent(days) });

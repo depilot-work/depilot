@@ -33,6 +33,7 @@ vi.mock("@/hooks/useWatch", () => ({ useWatches: () => watches }));
 vi.mock("@/hooks/usePool", () => ({
   usePool: () => ({ pool: undefined, apr: undefined, days: undefined, isPending: false, isError: false, hasSource: false }),
 }));
+vi.mock("@/hooks/useManagerLedger", () => ({ useManagerLedger: () => ({ data: undefined }) }));
 vi.mock("@/hooks/usePositionHistory", () => ({
   usePositionHistory: () => ({ data: undefined, loaded: false, loading: false, load: () => {}, error: undefined, source: undefined }),
 }));

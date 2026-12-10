@@ -1,6 +1,6 @@
 import type { Hex } from "viem";
 import type { PositionView } from "@/lib/types";
-import { getAmountsForLiquidity, getLiquidityForAmounts, getSqrtRatioAtTick, sqrtPriceAfterSwap } from "./allocate";
+import { getAmountsForLiquidity, getLiquidityForAmounts, getSqrtRatioAtTick, rangeShare0, sqrtPriceAfterSwap } from "./allocate";
 import { minLiquidityForPriceBand } from "./priceBand";
 import { clampPreSwap, preSwapLimit } from "./spotGuard";
 import { guardPreSwap, type PreSwapRequest } from "./volatileAllocate";
@@ -246,4 +246,42 @@ export function planRecenter(
     minAmountOut,
     minLiquidity,
   };
+}
+
+/**
+ * The share of a recenter's freed value that the new range can take back, after the balancing swap
+ * (task_289). 1 when the swap balances it; far less when the swap was cut — an operator's swap is
+ * bounded by the oracle's spot deviation, and in a pool already trading off the reference it can be
+ * cut to nothing. What the range cannot take stays in the manager's idle balance. Approximate (the
+ * swap is valued at the current price less the pool fee, impact ignored): it decides whether a
+ * DISCRETIONARY recenter is worth sending, not an amount.
+ */
+export function redeployShare(
+  freed: { amount0: bigint; amount1: bigint; sqrtPriceX96: bigint },
+  swap: { zeroForOne: boolean; swapAmountIn: bigint } | undefined,
+  feePips: number,
+  newLower: number,
+  newUpper: number,
+): number | undefined {
+  const sp = Number(freed.sqrtPriceX96) / 2 ** 96;
+  if (!(sp > 0)) return undefined;
+  const price = sp * sp; // token1 raw per token0 raw
+  const keep = 1 - feePips / 1e6;
+  let a0 = Number(freed.amount0);
+  let a1 = Number(freed.amount1);
+  if (swap && swap.swapAmountIn > 0n) {
+    const x = Number(swap.swapAmountIn);
+    if (swap.zeroForOne) {
+      a0 -= x;
+      a1 += x * price * keep;
+    } else {
+      a1 -= x;
+      a0 += (x / price) * keep;
+    }
+  }
+  const value = a0 * price + a1;
+  if (!(value > 0)) return undefined;
+  const r0 = rangeShare0(freed.sqrtPriceX96, getSqrtRatioAtTick(newLower), getSqrtRatioAtTick(newUpper));
+  const deployable = r0 >= 1 ? a0 * price : r0 <= 0 ? a1 : Math.min((a0 * price) / r0, a1 / (1 - r0));
+  return Math.max(0, Math.min(1, deployable / value));
 }

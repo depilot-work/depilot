@@ -67,15 +67,23 @@ export const POSITION_HINTS = {
     "is further out than the bar can show.",
   history:
     "Loads this position's on-chain history and compares it against simply having held the tokens " +
-    "you opened with. That gap is impermanent loss — the opportunity cost of providing liquidity " +
-    "while prices move. Fees earned are what offsets it, so read the two together.",
+    "that went into it. That gap is impermanent loss — the opportunity cost of providing liquidity " +
+    "while prices move. It is measured from the last time the range was set: a recenter or a move " +
+    "starts a new basis, and whatever did not go back into the range is in the manager's idle " +
+    "balance, not lost. Earlier ranges are listed with what each one gained or lost. Fees earned are " +
+    "what offsets it, so read the two together.",
+  vsHold:
+    "Everything this manager holds now — positions, uncollected fees after the protocol fee, idle " +
+    "balances — against simply holding what was deposited (less withdrawals), both at today's prices. " +
+    "A market that fell is in neither number's favour, so what is left is what the pools, the swaps " +
+    "and the fees did. Excludes gas paid by the operator.",
 
   feesVsIl:
     "The two halves of the same question, on one dollar scale: fees this position has earned " +
     "(collected plus unclaimed, after the protocol fee, at today's prices) against how far behind " +
     "simply holding the deposited tokens it has fallen. Fees are what pays for impermanent loss, so " +
-    "only the net matters. Both figures exclude gas, and the loss side is approximate — it compares " +
-    "the entry basket to now and ignores fees. Where an operator has recentered or reinvested, the " +
+    "only the net matters. Both figures exclude gas; the loss side adds up every range the position " +
+    "has had, each against what went into it, and ignores fees. Where an operator has recentered or reinvested, the " +
     "net is not shown at all: fees folded back into the position are missing from the fee side and " +
     "show up as a gain on the other, so any total of the two would be wrong by twice that amount.",
 

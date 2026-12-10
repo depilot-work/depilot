@@ -22,12 +22,13 @@ import { feesPanelState } from "@/lib/charts/poolFees";
 import { Swatch } from "@/components/charts/Swatch";
 import { SERIES } from "@/components/charts/tokens";
 import { poolIdOf } from "@/lib/planner/allocate";
-import { fmtAge, fmtAmount, fmtAprWindow, fmtDateTime, fmtPoolSharePct, fmtUsd, inRange, priceAtTick, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
+import { fmtAge, fmtAmount, fmtAprWindow, fmtDate, fmtDateTime, fmtPoolSharePct, fmtUsd, inRange, priceAtTick, shortAddr, stableToUsd, tickFromSqrtPriceX96 } from "@/lib/format";
 import { poolSharePct } from "@/lib/valuation";
 import { valueUsd } from "@/lib/pricing/usd";
 import { earnedRows, realisedYield } from "@/lib/data/realisedYield";
 import { historySourceLabel } from "@/lib/data/historySource";
-import { impermanentLossDetail } from "@/lib/data/positionHistory";
+import { positionIl } from "@/lib/data/positionIl";
+import { useManagerLedger } from "@/hooks/useManagerLedger";
 import type { PositionView } from "@/lib/types";
 
 export function PositionCard({
@@ -130,20 +131,23 @@ export function PositionCard({
   // being locals rather than property reads (react-hooks/preserve-manual-memoization), and the React
   // Compiler — enabled in next.config.mjs — infers the correct dependencies for this itself. This is a
   // pure call over values already in scope, which is exactly what it memoizes well.
-  const ilDetail = (() => {
-    const entry = history.data?.entry;
-    if (!entry) return undefined;
-    return impermanentLossDetail({
-      entry0: entry.amount0,
-      entry1: entry.amount1,
-      now0: p.amount0,
-      now1: p.amount1,
-      dec0,
-      dec1,
-      price0: price?.(p.key.currency0),
-      price1: price?.(p.key.currency1),
-    });
-  })();
+  // IL by segment (task_289): the open stretch of the position against what went into IT, from the
+  // manager ledger. Without a ledger, the opening deposit is a basis only while nothing has changed the
+  // position; after a recenter part of that deposit sits in the manager's idle balance, and measuring
+  // against it showed −73% on a position that was ahead of holding.
+  const ledger = useManagerLedger(chainId, manager);
+  const ledgerPos = ledger.data?.positions.get(p.salt.toLowerCase());
+  const ilInfo = positionIl({
+    segments: ledgerPos?.verified ? ledgerPos.segments : undefined,
+    entry: history.data?.entry,
+    events: history.data?.events,
+    now: { amount0: p.amount0, amount1: p.amount1 },
+    dec0,
+    dec1,
+    price0: price?.(p.key.currency0),
+    price1: price?.(p.key.currency1),
+  });
+  const ilDetail = ilInfo.current;
   const il = ilDetail?.pct;
   // `now` is read on the client after mount (keeps render pure + avoids an SSR hydration mismatch); the
   // "open for" label is a snapshot, it needn't tick every second.
@@ -497,7 +501,11 @@ export function PositionCard({
           {history.loaded && il !== undefined && (
             <span
               className={`num text-[12px] font-semibold ${il < 0 ? "text-warn" : "text-accent"}`}
-              title="Position value vs holding the deposited tokens, at current prices (approximate; excludes fees)"
+              title={
+                ilInfo.source === "ledger" && ilInfo.since
+                  ? `Since the range was last set (${fmtDate(ilInfo.since)}): position value vs holding what went into it, at current prices (excludes fees)`
+                  : "Position value vs holding the deposited tokens, at current prices (excludes fees)"
+              }
             >
               ≈ IL {il >= 0 ? "+" : ""}
               {(il * 100).toFixed(2)}%
@@ -520,7 +528,7 @@ export function PositionCard({
             title="Fees vs impermanent loss"
             hint={POSITION_HINTS.feesVsIl}
             feesUsd={earnedUsd}
-            ilUsd={ilDetail.deltaUsd}
+            ilUsd={ilInfo.lifetimeUsd ?? ilDetail.deltaUsd}
             // A capped scan means `lifetimeFees` is missing whatever fell outside the window, which
             // understates the fee side and can flip the net to "behind" on a position that is not.
             // The event list says the same thing below, but a list is descriptive where this chart
@@ -565,8 +573,55 @@ export function PositionCard({
             {history.data.truncated && (
               <div className="text-[11px] text-tx3">Some earlier history may be omitted (scan window capped).</div>
             )}
+            {ilInfo.source === "ledger" && ilInfo.closed.length > 0 && (
+              <div className="mt-1 space-y-1 border-t border-line pt-2" data-testid="il-segments">
+                <div className="text-[11px] font-semibold text-tx2">Impermanent loss by range</div>
+                <ul className="space-y-0.5">
+                  {ilInfo.closed.map((c, i) => (
+                    <li key={i} className="flex flex-wrap items-baseline gap-x-2 text-[11.5px]">
+                      <span className="num text-tx3">
+                        {c.from ? fmtDate(c.from) : "—"} – {c.to ? fmtDate(c.to) : "—"}
+                      </span>
+                      <span className={`num ${c.ilUsd !== undefined && c.ilUsd < 0 ? "text-warn" : "text-tx2"}`}>
+                        {c.ilUsd !== undefined ? `${c.ilUsd >= 0 ? "+" : "−"}${fmtUsd(Math.abs(c.ilUsd))}` : "—"}
+                      </span>
+                      {(c.toIdle0 ?? 0n) > 0n || (c.toIdle1 ?? 0n) > 0n ? (
+                        <span className="text-tx3">
+                          · back to idle{" "}
+                          {[
+                            (c.toIdle0 ?? 0n) > 0n ? `${fmtAmount(c.toIdle0!, dec0, 4)} ${t0.symbol}` : undefined,
+                            (c.toIdle1 ?? 0n) > 0n ? `${fmtAmount(c.toIdle1!, dec1, 4)} ${t1.symbol}` : undefined,
+                          ]
+                            .filter(Boolean)
+                            .join(" + ")}
+                        </span>
+                      ) : null}
+                    </li>
+                  ))}
+                  {ilDetail && (
+                    <li className="flex flex-wrap items-baseline gap-x-2 text-[11.5px]">
+                      <span className="num text-tx3">{ilInfo.since ? fmtDate(ilInfo.since) : "—"} – now</span>
+                      <span className={`num ${ilDetail.deltaUsd < 0 ? "text-warn" : "text-tx2"}`}>
+                        {ilDetail.deltaUsd >= 0 ? "+" : "−"}
+                        {fmtUsd(Math.abs(ilDetail.deltaUsd))}
+                      </span>
+                    </li>
+                  )}
+                </ul>
+                {ilInfo.lifetimeUsd !== undefined && (
+                  <div className="text-[11px] text-tx3">
+                    Over the position&apos;s life: {ilInfo.lifetimeUsd >= 0 ? "+" : "−"}
+                    {fmtUsd(Math.abs(ilInfo.lifetimeUsd))}
+                  </div>
+                )}
+              </div>
+            )}
             {il === undefined && (
-              <div className="text-[11px] text-tx3">Impermanent loss needs the entry deposit + live prices — unavailable for this position.</div>
+              <div className="text-[11px] text-tx3">
+                {ilInfo.source === "none" && history.data.events.some((e) => e.kind === "recenter" || e.kind === "move" || e.kind === "reinvest")
+                  ? "Impermanent loss is measured from the last range change, and that range's deposit is not available yet — part of the opening deposit may now sit in the manager's idle balance, so it is not compared against."
+                  : "Impermanent loss needs the entry deposit + live prices — unavailable for this position."}
+              </div>
             )}
           </div>
         )}

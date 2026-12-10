@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Skill 4.12.0: impermanent loss by segment and the manager against holding — `insight/get_manager_ledger`
+  on the hosted server (0.10.0). A position is no longer measured against its opening deposit after a
+  recenter, move or reinvest: what left the range went to the idle balance, and that comparison showed −73%
+  on a position ahead of holding (task_289).
+- Engine: `width_off_target` (narrowing a position that is in range) is not sent when its balancing swap was
+  cut and the new range would take back under 70% of the principal (`plan.redeployShare` of
+  `propose_recenter`). The oracle bounds an operator's swap; in a pool already trading off the reference it
+  can be cut to nothing, and the narrowing then left most of the position idle. Recenters of positions that
+  left their range are unchanged. The strategy files are unchanged, so signed mandates stay valid (task_289).
 - RPC reserve: each chain may name a reserve endpoint (`rpcFallbackUrl`, `rpcFallbackUrlEnv`, or the
   conventional `<VAR>_FALLBACK`, e.g. `ARBITRUM_RPC_URL_FALLBACK`). Reads and sends move to it when the primary
   is out of requests or unreachable, and stay on the primary otherwise. The cloud executor and the relayer

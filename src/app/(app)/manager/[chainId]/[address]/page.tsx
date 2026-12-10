@@ -41,6 +41,8 @@ import { MoveModal } from "@/components/manager/MoveModal";
 import { useMoveSupport } from "@/hooks/useMove";
 import { useManagerBindings } from "@/hooks/useManagerBindings";
 import { useManagerRole } from "@/hooks/useManagerRole";
+import { useManagerLedger } from "@/hooks/useManagerLedger";
+import { vsHold } from "@/lib/data/vsHold";
 
 export default function ManagerPage(props: { params: Promise<{ chainId: string; address: string }> }) {
   const params = use(props.params);
@@ -100,6 +102,21 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   // Округление то же, что на карточке позиции: у менеджера с одной позицией эти два числа
   // стоят на одном экране и обязаны совпасть.
   const earnedNet = earnedNetUsd(earned.data);
+  // Everything the manager holds against simply holding what was put in (task_289) — the honest
+  // answer to "did I lose money?", where a position's IL alone can mislead after a recenter.
+  const ledger = useManagerLedger(chainId, manager);
+  const hold =
+    ledger.data && ledger.data.status !== "unavailable" && ledger.data.status !== "scanning" && info
+      ? vsHold({
+          flows: ledger.data.flows,
+          positions,
+          idleTokens: idle.tokens,
+          idleBalances: idle.balances,
+          protocolFeeBps: info.protocolFeeBps,
+          get,
+          price: priceGet,
+        })
+      : undefined;
 
   // Active liquidity per configured pool, keyed by poolId — it rides along on the same lens read that
   // produced `info.pools`, so a position card can show its share of the pool without another request.
@@ -216,7 +233,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 product — two pool APRs and the on-chain one drawn inside the NFT — and nothing on
                 screen said which answered which question; the tooltip did, but a tooltip has to be
                 aimed at. Left is what has been earned, right is what the pools pay. */}
-            <div className="grid max-w-[460px] grid-cols-2 gap-2.5">
+            <div className={`grid gap-2.5 ${hold ? "max-w-[690px] grid-cols-2 sm:grid-cols-3" : "max-w-[460px] grid-cols-2"}`}>
               <HeroStat
                 label="Earned"
                 value={`${earned.data?.lowerBound ? "≥ " : ""}${earnedNet !== undefined ? fmtUsd(earnedNet) : "—"}`}
@@ -239,6 +256,14 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 sub={avgApr ? `over ${avgApr.windowDays === 1 ? "24h" : `${avgApr.windowDays}d`}` : undefined}
                 hint={POSITION_HINTS.avgApr}
               />
+              {hold && (
+                <HeroStat
+                  label="vs holding"
+                  value={`${hold.deltaUsd >= 0 ? "+" : "−"}${fmtUsd(Math.abs(hold.deltaUsd))}`}
+                  sub={`${hold.pct >= 0 ? "+" : ""}${(hold.pct * 100).toFixed(2)}% · deposits worth ${fmtUsd(hold.hodlUsd)} today`}
+                  hint={POSITION_HINTS.vsHold}
+                />
+              )}
             </div>
 
             <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11.5px] text-tx3">
