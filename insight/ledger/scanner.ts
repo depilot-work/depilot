@@ -2,7 +2,8 @@ import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, wr
 import { dirname, join } from "node:path";
 import { decodeEventLog, parseAbiItem, toEventSelector, type Address, type Hex } from "viem";
 import { deploymentAddresses, factoryFromBlock } from "@/lib/contracts";
-import { changesFromReceipt, MODIFY_LIQUIDITY, type LiquidityChange, type RawLog } from "@/lib/data/segments";
+import { redactUrls } from "../../mcp/json.js";
+import { changesFromReceipt, MODIFY_LIQUIDITY, POOL_SWAP, type LiquidityChange, type RawLog } from "@/lib/data/segments";
 
 /**
  * The manager ledger (task_289): every liquidity change of every unisafe manager on a chain, and every
@@ -35,6 +36,9 @@ const GET_SLOT0 = parseAbiItem(
 
 const T_DEPLOY = toEventSelector(ENVELOP_DEPLOYMENT);
 const T_MODIFY = toEventSelector(MODIFY_LIQUIDITY);
+const T_SWAP = toEventSelector(POOL_SWAP);
+/** How far back the swap-log price search goes before giving up. */
+const LAST_SWAP_MAX_BLOCKS = 1_000_000n;
 const T_TRANSFER = toEventSelector(ERC20_TRANSFER);
 const T_ETHER = toEventSelector(ETHER_RECEIVED);
 const T_WITHDRAWN = toEventSelector(WITHDRAWN_TO);
@@ -168,7 +172,10 @@ export class LedgerScanner {
       this.lastError = undefined;
       return false;
     } catch (e) {
-      this.lastError = (e as Error).message?.slice(0, 200);
+      // viem joins `URL: …` into the message, and the RPC URL carries the provider key: keep the short
+      // message only, with any URL cut to its host. This text is served on /v2/ledger/status.
+      const err = e as { shortMessage?: string; message?: string };
+      this.lastError = redactUrls(String(err.shortMessage ?? err.message ?? "error")).slice(0, 160);
       this.o.log(`[ledger ${this.chainId}] ${this.lastError}`);
       return false;
     } finally {
@@ -183,6 +190,30 @@ export class LedgerScanner {
     })) as { address: Address; topics: Hex[]; data: Hex; blockNumber: Hex; transactionHash: Hex; logIndex: Hex }[];
     if (!Array.isArray(raw)) throw new Error("eth_getLogs: not a list");
     return raw.map((l) => ({ ...l, blockNumber: BigInt(l.blockNumber), logIndex: Number(l.logIndex) }));
+  }
+
+  /**
+   * sqrtPriceX96 after the pool's last Swap at or before `upTo`, searching back in windows that grow
+   * from 200 blocks: a busy pool is found in the first one, and a query over the PoolManager's whole
+   * swap traffic is slow on Ethereum (10,000 blocks timed out at 20 s).
+   */
+  private async lastSwapPrice(poolId: Hex, upTo: bigint): Promise<bigint> {
+    let hi = upTo;
+    let span = 200n;
+    let searched = 0n;
+    while (hi > 0n && searched < LAST_SWAP_MAX_BLOCKS) {
+      const lo = hi >= span ? hi - span + 1n : 0n;
+      const logs = await this.logs({ address: this.poolManager, topics: [T_SWAP, poolId] }, lo, hi);
+      const last = logs.sort((a, b) => (a.blockNumber === b.blockNumber ? a.logIndex - b.logIndex : a.blockNumber < b.blockNumber ? -1 : 1)).pop();
+      if (last) {
+        const d = decodeEventLog({ abi: [POOL_SWAP], data: last.data, topics: last.topics as [Hex, ...Hex[]] });
+        return d.args.sqrtPriceX96 as bigint;
+      }
+      searched += hi - lo + 1n;
+      hi = lo - 1n;
+      if (span < this.o.chunk) span = span * 5n > this.o.chunk ? this.o.chunk : span * 5n;
+    }
+    throw new Error(`no price for pool ${poolId.slice(0, 10)} before block ${upTo}`);
   }
 
   private batches(): Hex[][] {
@@ -224,14 +255,20 @@ export class LedgerScanner {
       const priceBefore = async (poolId: Hex) => {
         let p = prices.get(poolId);
         if (p === undefined) {
-          const slot0 = (await this.o.client.readContract({
-            address: this.stateView,
-            abi: [GET_SLOT0],
-            functionName: "getSlot0",
-            args: [poolId],
-            blockNumber: block - 1n,
-          })) as readonly [bigint, number, number, number];
-          p = slot0[0];
+          try {
+            const slot0 = (await this.o.client.readContract({
+              address: this.stateView,
+              abi: [GET_SLOT0],
+              functionName: "getSlot0",
+              args: [poolId],
+              blockNumber: block - 1n,
+            })) as readonly [bigint, number, number, number];
+            p = slot0[0];
+          } catch {
+            // No archive state on this RPC (Ethereum's primary keeps only recent state). The price at the
+            // end of block − 1 is the last Swap of the pool up to it — only swaps move a pool's price.
+            p = await this.lastSwapPrice(poolId, block - 1n);
+          }
           prices.set(poolId, p);
         }
         return p;
