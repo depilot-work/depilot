@@ -21,7 +21,8 @@ import type { SimClient } from "./agent/prepare.js";
 import { handleRelayerRest, registerRelayerTools, type RelayerApiDeps } from "./agent/relayer.js";
 import { handleExecutorRest, registerExecutorTools } from "./agent/executor.js";
 import { forDirectory } from "./agent/directory.js";
-import { makeLedger, LedgerUnavailable } from "./ledger/service.js";
+import { makeLedger, LedgerUnavailable, LedgerRpcUnavailable } from "./ledger/service.js";
+import { redactUrls } from "../mcp/json.js";
 import { ledgerToJson } from "./ledger/answer.js";
 
 /**
@@ -249,7 +250,14 @@ function buildMcpServer(directory = false) {
       inputSchema: { chainId: zChainId, manager: zManager },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
-    async ({ chainId, manager }) => json(ledgerToJson(await ledger.answer(chainId, manager as Address))),
+    async ({ chainId, manager }) => {
+      try {
+        return json(ledgerToJson(await ledger.answer(chainId, manager as Address)));
+      } catch (e) {
+        // The SDK turns a throw into tool-error text: never let an RPC URL (and its key) through (task_291).
+        throw new Error(redactUrls(e instanceof Error ? e.message : String(e)));
+      }
+    },
   );
 
   registerAgentTools(server, agent);
@@ -415,6 +423,7 @@ async function handleRest(req: IncomingMessage, url: URL, res: ServerResponse) {
     try {
       return send(res, 200, ledgerToJson(await ledger.answer(Number(ledgerRoute[1]), ledgerRoute[2] as Address)));
     } catch (e) {
+      if (e instanceof LedgerRpcUnavailable) return send(res, 503, { error: e.message });
       if (e instanceof LedgerUnavailable) return send(res, 404, { error: e.message });
       throw e;
     }
@@ -538,7 +547,8 @@ const server = createServer((req, res) => {
       if (err.notFound) return send(res, 404, { error: "no source knows this manager", degraded: err.degraded });
       return send(res, 503, { error: "no source could answer", degraded: err.degraded });
     }
-    send(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    // An unmapped RPC failure carries the provider URL, key included (task_291).
+    send(res, 500, { error: redactUrls(err instanceof Error ? err.message : String(err)) });
   });
 });
 

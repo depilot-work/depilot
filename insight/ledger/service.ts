@@ -5,6 +5,7 @@ import { stablecoinsFor } from "@config/stablecoins";
 import { maxLagBlocks } from "../config.js";
 import { LedgerScanner, NATIVE, type LedgerClient } from "./scanner.js";
 import { ledgerAnswer, type LedgerAnswer, type LivePosition } from "./answer.js";
+import { redactUrls } from "../../mcp/json.js";
 
 type Client = LedgerClient & { readContract(args: unknown): Promise<unknown> };
 
@@ -44,7 +45,14 @@ export function makeLedger(opts: { clients: Map<number, unknown>; dir: string; l
       const client = opts.clients.get(chainId) as Client;
       const lens = deploymentAddresses(chainId)?.lens as Address | undefined;
       const cursor = BigInt(s.state.cursor);
-      const head = await (client as LedgerClient).getBlockNumber();
+      let head: bigint;
+      try {
+        head = await (client as LedgerClient).getBlockNumber();
+      } catch (err) {
+        // viem puts the RPC URL — and with it the provider key — into the message (task_291).
+        const e = err as { shortMessage?: string; message?: string };
+        throw new LedgerRpcUnavailable(redactUrls(String(e?.shortMessage ?? e?.message ?? "error")).slice(0, 160));
+      }
       let live: LivePosition[] | undefined;
       let currencies: string[] = [];
       if (lens && s.state.managers.includes(manager.toLowerCase())) {
@@ -86,3 +94,6 @@ export function makeLedger(opts: { clients: Map<number, unknown>; dir: string; l
 }
 
 export class LedgerUnavailable extends Error {}
+
+/** The chain's RPC could not be asked: transient, so a 503 rather than the 404 of "no ledger here". */
+export class LedgerRpcUnavailable extends LedgerUnavailable {}
