@@ -35,3 +35,19 @@ describe("vsHold", () => {
     expect(r).toBeUndefined();
   });
 });
+
+describe("vsHold after a withdrawal (task_290)", () => {
+  it("is level when 400 of 1000 USDC went to the owner and 600 sit idle", () => {
+    const r = vsHold({
+      flows: new Map([[USDC, { deposited: 1000_000000n, withdrawn: 400_000000n }]]),
+      positions: [],
+      idleTokens: [USDC],
+      idleBalances: [600_000000n],
+      protocolFeeBps: 1000,
+      get,
+      price,
+    })!;
+    expect(r.hodlUsd).toBeCloseTo(600, 6);
+    expect(Math.abs(r.deltaUsd)).toBeLessThan(1e-6);
+  });
+});

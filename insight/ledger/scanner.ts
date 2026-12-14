@@ -19,7 +19,9 @@ import { changesFromReceipt, MODIFY_LIQUIDITY, POOL_SWAP, type LiquidityChange, 
  *   2. PoolManager ModifyLiquidity with sender ∈ managers — then each such transaction's receipt, for
  *      the Swap that priced it, and StateView.getSlot0 at block − 1 when there was none;
  *   3. ERC-20 Transfer with to ∈ managers, not from the PoolManager — the token deposits;
- *   4. the managers' own EtherReceived (not from the PoolManager) and WithdrawnTo.
+ *   4. the managers' own EtherReceived (not from the PoolManager) and WithdrawnTo;
+ *   5. withdrawals without WithdrawnTo — the owner escape hatch (task_290): ERC-20 Transfer from a
+ *      manager not to the PoolManager, and the managers' EtherBalanceChanged; see outflowsFromReceipt.
  * The cursor moves only after the whole chunk was read and saved. A failed call throws and the same
  * chunk is tried again on the next tick — an empty answer from a failing provider is never "no events".
  */
@@ -30,6 +32,12 @@ const ENVELOP_DEPLOYMENT = parseAbiItem(
 const ERC20_TRANSFER = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
 const ETHER_RECEIVED = parseAbiItem("event EtherReceived(uint256 indexed balance, uint256 indexed txValue, address indexed txSender)");
 const WITHDRAWN_TO = parseAbiItem("event WithdrawnTo(address indexed recipient, address indexed stable, uint256 amount)");
+const ETHER_BALANCE_CHANGED = parseAbiItem(
+  "event EtherBalanceChanged(uint256 indexed balanceBefore, uint256 indexed balanceAfter, uint256 indexed txValue, address txSender)",
+);
+const PROTOCOL_FEE_TAKEN = parseAbiItem("event ProtocolFeeTaken(address indexed currency, uint256 amount)");
+const ALLOCATED = parseAbiItem("event Allocated(uint256 legs)");
+const REINVESTED = parseAbiItem("event Reinvested(bytes32 indexed salt, uint128 addedLiquidity)");
 const GET_SLOT0 = parseAbiItem(
   "function getSlot0(bytes32 poolId) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)",
 );
@@ -42,6 +50,13 @@ const LAST_SWAP_MAX_BLOCKS = 1_000_000n;
 const T_TRANSFER = toEventSelector(ERC20_TRANSFER);
 const T_ETHER = toEventSelector(ETHER_RECEIVED);
 const T_WITHDRAWN = toEventSelector(WITHDRAWN_TO);
+const T_ETHER_BALANCE = toEventSelector(ETHER_BALANCE_CHANGED);
+const T_FEE = toEventSelector(PROTOCOL_FEE_TAKEN);
+const T_ALLOCATED = toEventSelector(ALLOCATED);
+const T_REINVESTED = toEventSelector(REINVESTED);
+
+/** State format. 2 (task_290): withdrawals through the owner escape hatch are read too — a v1 file is re-read from the start. */
+const LEDGER_VERSION = 2;
 
 export const NATIVE = "0x0000000000000000000000000000000000000000";
 
@@ -53,7 +68,7 @@ export type StoredChange = Omit<LiquidityChange, "block" | "liquidityDelta" | "s
 };
 
 export type ChainLedger = {
-  version: 1;
+  version: typeof LEDGER_VERSION;
   chainId: number;
   /** Last block read completely. */
   cursor: string;
@@ -97,12 +112,15 @@ export function ledgerFile(dir: string, chainId: number) {
 
 export function loadChainLedger(dir: string, chainId: number, startBlock: bigint): ChainLedger {
   try {
-    const s = JSON.parse(readFileSync(ledgerFile(dir, chainId), "utf8")) as ChainLedger;
-    if (s.version === 1 && s.chainId === chainId) return s;
+    const s = JSON.parse(readFileSync(ledgerFile(dir, chainId), "utf8")) as Omit<ChainLedger, "version"> & { version: number };
+    if (s.version === LEDGER_VERSION && s.chainId === chainId) return s as ChainLedger;
+    // v1 never read the escape-hatch withdrawals (task_290): read the whole history again, the same way
+    // as the first backfill. What it holds stays (every add is deduplicated, a recorded change is not re-priced).
+    if (s.version === 1 && s.chainId === chainId) return { ...s, version: LEDGER_VERSION, cursor: (startBlock - 1n).toString() };
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
-  return { version: 1, chainId, cursor: (startBlock - 1n).toString(), managers: [], changes: {}, flows: {} };
+  return { version: LEDGER_VERSION, chainId, cursor: (startBlock - 1n).toString(), managers: [], changes: {}, flows: {} };
 }
 
 function save(dir: string, s: ChainLedger) {
@@ -243,7 +261,11 @@ export class LedgerScanner {
         txs.set(l.transactionHash, l.blockNumber);
       }
     }
+    // A re-read of the history (a format upgrade) does not fetch and price again what is already recorded:
+    // one receipt's changes are all saved together.
+    const recorded = new Set(Object.values(s.changes).flatMap((l) => l.map((c) => c.tx)));
     for (const [hash, block] of [...txs].sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))) {
+      if (recorded.has(hash)) continue;
       const r = (await this.o.client.getTransactionReceipt({ hash })) as {
         blockNumber: bigint;
         transactionIndex: number;
@@ -300,14 +322,18 @@ export class LedgerScanner {
       }
     }
 
-    // 4. native deposits and every withdrawal, from the managers' own events.
+    // 4. native deposits and withdrawTo, from the managers' own events.
+    // Transactions that may hold a withdrawal without WithdrawnTo (the owner escape hatch, step 5).
+    const outTxs = new Map<Hex, bigint>();
     const addrs = s.managers;
     for (let i = 0; i < addrs.length; i += this.o.topicBatch) {
       const address = addrs.slice(i, i + this.o.topicBatch);
-      for (const l of await this.logs({ address, topics: [[T_ETHER, T_WITHDRAWN]] }, from, to)) {
+      for (const l of await this.logs({ address, topics: [[T_ETHER, T_WITHDRAWN, T_ETHER_BALANCE]] }, from, to)) {
         const m = l.address.toLowerCase();
         try {
-          if (l.topics[0].toLowerCase() === T_ETHER.toLowerCase()) {
+          if (l.topics[0].toLowerCase() === T_ETHER_BALANCE.toLowerCase()) {
+            if (known.has(m)) outTxs.set(l.transactionHash, l.blockNumber);
+          } else if (l.topics[0].toLowerCase() === T_ETHER.toLowerCase()) {
             const d = decodeEventLog({ abi: [ETHER_RECEIVED], data: l.data, topics: l.topics as [Hex, ...Hex[]] });
             const sender = (d.args.txSender as string).toLowerCase();
             if (sender === pm) continue;
@@ -321,7 +347,94 @@ export class LedgerScanner {
         }
       }
     }
+
+    // 5. withdrawals that carry no WithdrawnTo: the owner escape hatch (executeEncodedTxBatch), which the
+    // app's "Withdraw idle" uses — a raw ERC-20 transfer, or native value under EtherBalanceChanged. The
+    // candidates are the manager's ERC-20 transfers out to anyone but the PoolManager, and its native
+    // balance changes; each candidate transaction's receipt decides (they are few).
+    for (const batch of this.batches()) {
+      for (const l of await this.logs({ topics: [T_TRANSFER, batch] }, from, to)) {
+        if (l.topics.length !== 3) continue; // the manager NFT's own ERC-721 Transfer
+        if (unpad(l.topics[2]) === pm || !known.has(unpad(l.topics[1]))) continue;
+        outTxs.set(l.transactionHash, l.blockNumber);
+      }
+    }
+    for (const [hash, block] of outTxs) {
+      const r = (await this.o.client.getTransactionReceipt({ hash })) as { logs: RawLog[] };
+      for (const [m, f] of outflowsFromReceipt(r.logs, known, pm)) {
+        addFlow(s, m, { block: block.toString(), tx: hash, kind: "withdraw", currency: f.currency, amount: f.amount.toString() });
+      }
+    }
   }
+}
+
+const isTopic = (l: RawLog, t: Hex) => l.topics[0]?.toLowerCase() === t.toLowerCase();
+/** A one-word uint, or undefined for a log that does not hold one (a non-standard token) — skipped, never thrown. */
+const uint = (h: Hex | undefined) => (h && /^0x[0-9a-fA-F]{1,64}$/.test(h) ? BigInt(h) : undefined);
+
+/**
+ * Withdrawals in one transaction that carry no WithdrawnTo (task_290), per manager:
+ *  - an ERC-20 Transfer from the manager to anyone but the PoolManager (that is a swap's or a
+ *    liquidity add's settlement), except one that pays a ProtocolFeeTaken of the same currency and
+ *    amount (the protocol's share is a real cost and stays in "vs holding"), and none at all in a
+ *    transaction with the manager's WithdrawnTo (withdrawTo transfers too — counted once, by step 4);
+ *  - the drop of the native balance an EtherBalanceChanged reports (before + txValue − after), less the
+ *    native protocol fee, in a transaction without the manager's Allocated, Reinvested or WithdrawnTo
+ *    and without its own ModifyLiquidity or Swap on the PoolManager — the ones that move native for
+ *    liquidity, not to the owner.
+ */
+export function outflowsFromReceipt(logs: readonly RawLog[], managers: ReadonlySet<string>, poolManager: string) {
+  const pm = poolManager.toLowerCase();
+  const out: [string, { currency: string; amount: bigint }][] = [];
+  const own = (m: string) => logs.filter((l) => l.address.toLowerCase() === m);
+  const involved = new Set<string>();
+  for (const l of logs) {
+    if (isTopic(l, T_TRANSFER) && l.topics.length === 3 && managers.has(unpad(l.topics[1]))) involved.add(unpad(l.topics[1]));
+    else if (isTopic(l, T_ETHER_BALANCE) && managers.has(l.address.toLowerCase())) involved.add(l.address.toLowerCase());
+  }
+  for (const m of involved) {
+    const mine = own(m);
+    if (mine.some((l) => isTopic(l, T_WITHDRAWN))) continue;
+    // protocol fees of this transaction, per currency: amounts not yet matched to a transfer
+    const fees = new Map<string, bigint[]>();
+    for (const l of mine) {
+      if (!isTopic(l, T_FEE) || l.topics.length < 2) continue;
+      const c = unpad(l.topics[1]);
+      const a = uint(l.data);
+      if (a !== undefined) (fees.get(c) ?? fees.set(c, []).get(c)!).push(a);
+    }
+    const takeFee = (c: string, amount: bigint) => {
+      const list = fees.get(c);
+      const i = list?.indexOf(amount) ?? -1;
+      if (i < 0) return false;
+      list!.splice(i, 1);
+      return true;
+    };
+
+    for (const l of logs) {
+      if (!isTopic(l, T_TRANSFER) || l.topics.length !== 3 || unpad(l.topics[1]) !== m || unpad(l.topics[2]) === pm) continue;
+      const currency = l.address.toLowerCase();
+      const amount = uint(l.data);
+      if (!amount || takeFee(currency, amount)) continue;
+      out.push([m, { currency, amount }]);
+    }
+
+    const touchesPool = logs.some(
+      (l) => l.address.toLowerCase() === pm && (isTopic(l, T_MODIFY) || isTopic(l, T_SWAP)) && l.topics.length >= 3 && unpad(l.topics[2]) === m,
+    );
+    if (touchesPool || mine.some((l) => isTopic(l, T_ALLOCATED) || isTopic(l, T_REINVESTED))) continue;
+    let drop = 0n;
+    for (const l of mine) {
+      if (!isTopic(l, T_ETHER_BALANCE) || l.topics.length !== 4) continue;
+      const [before, after, value] = [uint(l.topics[1]), uint(l.topics[2]), uint(l.topics[3])];
+      if (before === undefined || after === undefined || value === undefined) continue;
+      const d = before + value - after;
+      if (d > 0n) drop += d;
+    }
+    for (const f of fees.get(NATIVE) ?? []) drop -= f;
+    if (drop > 0n) out.push([m, { currency: NATIVE, amount: drop }]);
+  }
+  return out;
 }
 
 function addFlow(s: ChainLedger, m: string, f: Flow) {
