@@ -28,8 +28,15 @@ export function vsHold(args: {
     return p === undefined ? undefined : valueUsd(raw, get(token).decimals, p);
   };
 
+  // Only currencies the holdings side can see (task_292): money the manager does not count as held —
+  // say ETH anyone sent to a stable manager — must not count as put in either.
+  const seen = new Set<string>([
+    ...(idleTokens ?? []).map((t) => t.toLowerCase()),
+    ...positions.flatMap((p) => [p.key.currency0.toLowerCase(), p.key.currency1.toLowerCase()]),
+  ]);
   let hodlUsd = 0;
   for (const [currency, f] of flows) {
+    if (!seen.has(currency.toLowerCase())) continue;
     const v = usd(f.deposited - f.withdrawn, currency as Address);
     if (v === undefined) return undefined; // a deposit we cannot price makes the comparison meaningless
     hodlUsd += v;

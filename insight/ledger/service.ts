@@ -3,7 +3,7 @@ import { UniLensAbi } from "@abi/index";
 import { deploymentAddresses } from "@/lib/contracts";
 import { stablecoinsFor } from "@config/stablecoins";
 import { maxLagBlocks } from "../config.js";
-import { LedgerScanner, NATIVE, type LedgerClient } from "./scanner.js";
+import { LedgerScanner, type LedgerClient } from "./scanner.js";
 import { ledgerAnswer, type LedgerAnswer, type LivePosition } from "./answer.js";
 import { redactUrls } from "../../mcp/json.js";
 
@@ -73,7 +73,7 @@ export function makeLedger(opts: { clients: Map<number, unknown>; dir: string; l
           };
           // The manager's own currencies plus the chain's known stablecoins — the same set the app
           // counts as idle (it probes those as `extraTokens`), so both sides of the comparison agree.
-          currencies = [...cfg.managed.map((c) => c.currency.toLowerCase()), ...((stablecoinsFor(chainId) ?? []) as readonly string[]).map((a) => a.toLowerCase())];
+          currencies = ledgerCurrencies(cfg.managed, (stablecoinsFor(chainId) ?? []) as readonly string[]);
         } catch {
           currencies = [];
         }
@@ -84,13 +84,23 @@ export function makeLedger(opts: { clients: Map<number, unknown>; dir: string; l
       // and managers receive lookalike-token "address poisoning" transfers (a fake sender one or two
       // characters off the owner's address) — valuing those would invent deposits.
       if (currencies.length) {
-        const keep = new Set([...currencies, NATIVE]);
+        const keep = new Set(currencies);
         a.flowList = a.flowList.filter((f) => keep.has(f.currency));
         for (const k of Object.keys(a.flows)) if (!keep.has(k)) delete a.flows[k];
       }
       return { ...a, currencies };
     },
   };
+}
+
+/**
+ * The currencies whose flows count (task_292): the manager's own plus the chain's stablecoins, all
+ * lowercase — the set the app counts as idle. Native ETH is in it only when the manager manages it
+ * (the zero address in `managed`): on a stable manager anyone's ETH transfer is not a deposit, since
+ * the holdings side never sees it.
+ */
+export function ledgerCurrencies(managed: readonly { currency: string }[], stables: readonly string[]): string[] {
+  return [...managed.map((c) => c.currency.toLowerCase()), ...stables.map((a) => a.toLowerCase())];
 }
 
 export class LedgerUnavailable extends Error {}

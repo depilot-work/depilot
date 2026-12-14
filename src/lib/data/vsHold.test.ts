@@ -51,3 +51,22 @@ describe("vsHold after a withdrawal (task_290)", () => {
     expect(Math.abs(r.deltaUsd)).toBeLessThan(1e-6);
   });
 });
+
+describe("vsHold with ETH sent to a stable manager (task_292)", () => {
+  it("does not count a deposit in a currency the holdings side cannot see", () => {
+    const r = vsHold({
+      flows: new Map([
+        [USDC, { deposited: 1000_000000n, withdrawn: 0n }],
+        [ETH, { deposited: 10n ** 17n, withdrawn: 0n }],
+      ]),
+      positions: [],
+      idleTokens: [USDC],
+      idleBalances: [1000_000000n],
+      protocolFeeBps: 1000,
+      get,
+      price,
+    })!;
+    expect(r.hodlUsd).toBeCloseTo(1000, 6);
+    expect(Math.abs(r.deltaUsd)).toBeLessThan(1e-6);
+  });
+});
