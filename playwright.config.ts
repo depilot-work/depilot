@@ -8,6 +8,8 @@ const PORT = 3210;
 
 export default defineConfig({
   testDir: "./e2e",
+  // e2e/wallet — e2e с настоящим MetaMask, свой конфиг (playwright.wallet.config.js, task_293).
+  testIgnore: ["wallet/**"],
   fullyParallel: false,
   workers: 1,
   timeout: 90_000,
