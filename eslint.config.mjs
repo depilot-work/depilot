@@ -23,6 +23,7 @@ const config = [
       "insight/dist/", // same, for the hosted read/strategy service
       ".seo-ops/", // gitignored operator scripts of the seo-web-ops subagent, not shipped code
       ".claude/", // agent worktrees (whole repo copies with node_modules): linting them ran eslint out of memory
+      "e2e/.cache/", // unpacked MetaMask build for the wallet e2e (task_293), third-party bundle
     ],
   },
   ...nextCoreWebVitals,
@@ -49,6 +50,11 @@ const config = [
         },
       ],
     },
+  },
+  {
+    // Playwright fixtures hand their value over with `use(...)` — not React's hook of the same name.
+    files: ["e2e/**/*.{js,mjs,ts}"],
+    rules: { "react-hooks/rules-of-hooks": "off" },
   },
 ];
 

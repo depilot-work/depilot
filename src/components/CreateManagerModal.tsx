@@ -223,9 +223,11 @@ export function CreateManagerModal({
 
   return (
     <Modal open={open} onClose={onClose}>
+      {/* role/aria as in StartWizard; data-testid anchors the wallet e2e (task_293). */}
+      <div role="dialog" aria-modal="true" aria-labelledby="create-manager-title" data-testid="create-manager-dialog">
       {/* header — sticky: the Modal panel scrolls inside itself, and Close must stay in reach */}
       <div className="sticky top-0 z-10 flex items-center justify-between rounded-t-[22px] border-b border-line bg-s1 px-6 py-4">
-        <h2 className="font-display text-[17px] font-semibold">Create manager</h2>
+        <h2 id="create-manager-title" className="font-display text-[17px] font-semibold">Create manager</h2>
         <button onClick={onClose} className="text-[20px] text-tx3 hover:text-tx" aria-label="Close">×</button>
       </div>
 
@@ -300,6 +302,7 @@ export function CreateManagerModal({
                 className={`w-full rounded-[11px] border bg-bg px-3 py-2.5 text-[14px] outline-none placeholder:text-tx3 ${
                   nameTooLong ? "border-danger" : "border-line2"
                 }`}
+                data-testid="manager-name-input"
                 placeholder={isStable ? "My stable vault" : "My volatile vault"}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -316,6 +319,7 @@ export function CreateManagerModal({
                   className={`num w-full rounded-[11px] border bg-bg px-3 py-2.5 text-[13px] outline-none placeholder:text-tx3 ${
                     overrideValid ? "border-line2" : "border-danger"
                   }`}
+                  data-testid="owner-input"
                   placeholder={address ?? "0x…"}
                   value={ownerOverride}
                   onChange={(e) => setOwnerOverride(e.target.value)}
@@ -605,6 +609,7 @@ export function CreateManagerModal({
                   isPending || isConfirming || isConfirmed || count === 0 || nameTooLong || !encodable || !oracle || (isStable && ticksLoading)
                 }
                 onClick={deploy}
+                data-testid="deploy-manager"
               >
                 {isPending
                   ? "Confirm in wallet…"
@@ -619,14 +624,16 @@ export function CreateManagerModal({
         )}
 
         {step === 4 && (
-          <div className="flex flex-col items-center gap-3 py-4 text-center">
+          <div data-testid="manager-deployed" className="flex flex-col items-center gap-3 py-4 text-center">
             <div className="flex h-14 w-14 items-center justify-center rounded-full border border-accent-line bg-accent-soft text-accent">
               <CheckIcon size={30} />
             </div>
             <div className="font-display text-[18px] font-semibold">Manager deployed</div>
             {createdAddress && (
               <div className="flex items-center gap-1.5 text-[12.5px]">
-                <span className="num text-tx2">{shortAddr(createdAddress)}</span>
+                <span className="num text-tx2" data-testid="deployed-manager-address" data-address={createdAddress}>
+                  {shortAddr(createdAddress)}
+                </span>
                 <CopyButton value={createdAddress} title="Copy manager address" />
               </div>
             )}
@@ -665,6 +672,7 @@ export function CreateManagerModal({
             </button>
           </div>
         )}
+      </div>
       </div>
     </Modal>
   );
@@ -709,6 +717,9 @@ function CandidateRow({
     <button
       disabled={blocked || locked}
       onClick={onToggle}
+      data-testid="pool-candidate"
+      data-pair={`${c.symbol0}/${c.symbol1}`}
+      data-fee={c.fee}
       className={`flex w-full items-center gap-3 rounded-[11px] border px-3 py-2.5 text-left transition ${
         on ? "border-accent-line bg-accent-soft" : "border-line bg-bg hover:border-line2"
       } ${blocked ? "cursor-not-allowed opacity-45 hover:border-line" : ""} ${locked ? "cursor-default" : ""}`}

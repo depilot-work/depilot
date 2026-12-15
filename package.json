@@ -28,7 +28,9 @@
     "test:visual:update": "playwright test --update-snapshots",
     "test:visual:ci": "node e2e/run-in-image.mjs",
     "test:visual:ci:update": "node e2e/run-in-image.mjs --update-snapshots",
-    "shot": "node e2e/shot.mjs"
+    "shot": "node e2e/shot.mjs",
+    "test:e2e": "playwright test -c playwright.wallet.config.js",
+    "test:e2e:headless-host": "xvfb-run --auto-servernum --server-args=\"-screen 0 1920x1080x24\" playwright test -c playwright.wallet.config.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.7.0",
@@ -44,6 +46,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@coinbase/onchaintestkit": "^1.2.1",
     "@playwright/test": "^1.61.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",

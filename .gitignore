@@ -72,6 +72,9 @@ coverage/
 # Ad-hoc screenshots (e2e/shot.mjs)
 e2e/shots/
 
+# Wallet e2e (task_293): the unpacked MetaMask build onchaintestkit loads from <cwd>/e2e/.cache
+e2e/.cache/
+
 # SEO/analytics ops — local secrets + tooling (service-account key, runbook). NEVER commit.
 .seo-ops/
 .sa-key.json
