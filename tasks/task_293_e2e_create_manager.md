@@ -23,6 +23,10 @@ Deploy → кнопка «Confirm in wallet…» → подтверждение 
 `CreateManagerDialog`, `PoolSelector`, `SelectedPoolsList`, `ManagerDeployedPopup`, `MetaMaskPopup`
 (подтверждения в кошельке). Тестовые данные (имя, пулы) — `e2e/wallet/fixtures/managerData.js`.
 
+**HTTP-моки** `e2e/wallet/mocks/httpMocks.js` — Playwright перехватывает `/api/pools/42161` и
+`/api/tokens/42161` и отдаёт снимки данных Uniswap (12 пулов Arbitrum и их токены), чтобы тест не
+зависел от доступности и выдачи Uniswap. RPC идёт в форк без моков.
+
 **Инфраструктура** `e2e/wallet/fixtures/walletTest.js` — worker-фикстура: форк Arbitrum (anvil через
 `@coinbase/onchaintestkit`), браузер с MetaMask 12.8.1, импорт тестовой мнемоники, выбор сети.
 Конфиг — `playwright.wallet.config.js`, отдельно от визуального: `webServer` поднимает `next dev` с

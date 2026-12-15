@@ -17,6 +17,7 @@ import { tmpdir } from 'os'
 import path from 'path'
 import { buildWalletConfig, CHAIN_NAME } from '../config/walletConfig.js'
 import { selectMetaMaskNetwork } from './metamaskNetwork.js'
+import { setupHttpMocks } from '../mocks/httpMocks.js'
 
 export const test = base.extend({
     wallet: [
@@ -61,6 +62,11 @@ export const test = base.extend({
     },
 })
 
+test.beforeEach(async ({ page }) => {
+    // Пулы и токены Uniswap — из снимков, не из живых сервисов.
+    await setupHttpMocks(page)
+})
+
 test.afterEach(async ({ page }) => {
     // Отзываем доступ сайта к кошельку: иначе следующий тест не увидит окно подключения MetaMask.
     if (page.isClosed()) return
@@ -69,6 +75,7 @@ test.afterEach(async ({ page }) => {
             window.ethereum?.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] }),
         )
         .catch(() => {})
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 export { expect } from '@playwright/test'
