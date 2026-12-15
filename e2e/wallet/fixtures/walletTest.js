@@ -17,6 +17,7 @@ import { tmpdir } from 'os'
 import path from 'path'
 import { buildWalletConfig, CHAIN_NAME } from '../config/walletConfig.js'
 import { selectMetaMaskNetwork } from './metamaskNetwork.js'
+import { setupHttpMocks } from '../mocks/httpMocks.js'
 
 export const test = base.extend({
     wallet: [
@@ -62,14 +63,8 @@ export const test = base.extend({
 })
 
 test.beforeEach(async ({ page }) => {
-    // Контекст переживает тесты — каждый тест начинаем с чистого состояния приложения
-    // (иначе wagmi переподключит кошелёк сам, без кнопки Connect).
-    await page.addInitScript(() => {
-        try {
-            localStorage.clear()
-            sessionStorage.clear()
-        } catch {}
-    })
+    // Пулы и токены Uniswap — из снимков, не из живых сервисов.
+    await setupHttpMocks(page)
 })
 
 test.afterEach(async ({ page }) => {
@@ -80,6 +75,7 @@ test.afterEach(async ({ page }) => {
             window.ethereum?.request({ method: 'wallet_revokePermissions', params: [{ eth_accounts: {} }] }),
         )
         .catch(() => {})
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 export { expect } from '@playwright/test'

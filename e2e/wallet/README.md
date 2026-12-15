@@ -9,6 +9,9 @@ e2e/wallet/
   config/walletConfig.js     сеть, порт форка, мнемоника, адрес кошелька
   fixtures/walletTest.js     общий test: форк + MetaMask один раз на воркер
   fixtures/metamaskNetwork.js выбор сети в MetaMask (в onchaintestkit 1.2.1 это заглушка)
+  fixtures/*Data.js          тестовые данные spec'ов (имена, пулы)
+  fixtures/uniswap*.json     снимки ответов /api/pools и /api/tokens (данные Uniswap)
+  mocks/httpMocks.js         page.route: /api/pools и /api/tokens отдаются из снимков
   pages/                     Page Object'ы — по классу на визуальный элемент
   *.spec.js                  тесты
 ```
@@ -46,5 +49,15 @@ import { test, expect } from './fixtures/walletTest.js'
 import { ManagersPage } from './pages/index.js'
 ```
 
-Page Object нового экрана — отдельный класс в `pages/` и строка в `pages/index.js`. Если элементу нужен
+Page Object нового экрана — отдельный класс в `pages/` и строка в `pages/index.js`. Подтверждения в
+MetaMask — через `MetaMaskPopup` (`approveConnection`, `approveTransaction`), а не `handleAction` в тесте.
+Тестовые данные — в `fixtures/<что-то>Data.js`, не в spec'е.
+
+## HTTP-моки
+
+Списки пулов и токенов сервер приложения берёт у Uniswap (Data API / subgraph, tokens.uniswap.org).
+Браузер их запросы не видит, поэтому Playwright (`page.route`, общий `beforeEach` в `walletTest.js`)
+перехватывает запросы браузера к `/api/pools/42161` и `/api/tokens/42161` и отвечает снимками из
+`fixtures/`. Блокчейн (`/api/rpc/42161`) не мокается — он идёт в форк. Обновить снимок:
+`curl "https://unisafe.envelop.is/api/pools/42161?stableOnly=false"` и урезать до нужных пулов. Если элементу нужен
 точный селектор, добавьте `data-testid` в компонент приложения.

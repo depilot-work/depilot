@@ -1,4 +1,6 @@
-// Шапка приложения: текущая сеть и кнопка Connect (injected-коннектор wagmi -> MetaMask).
+import { expect } from '@playwright/test'
+
+// Шапка приложения: текущая сеть и кнопка Connect (injected-коннектор -> MetaMask).
 export class AppHeader {
     /** @param {import('@playwright/test').Page} page */
     constructor(page) {
@@ -9,7 +11,13 @@ export class AppHeader {
         this.networkButton = this.root.locator('button[aria-label]').first()
     }
 
-    async clickConnect() {
+    /**
+     * Подключить кошелёк: Connect -> подтверждение в MetaMask -> кнопка Connect пропала.
+     * @param {import('./MetaMaskPopup.js').MetaMaskPopup} wallet
+     */
+    async connectWallet(wallet) {
         await this.connectButton.click()
+        await wallet.approveConnection()
+        await expect(this.connectButton).toBeHidden()
     }
 }

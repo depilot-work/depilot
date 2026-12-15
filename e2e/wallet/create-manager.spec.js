@@ -1,54 +1,48 @@
 // Создание Volatile-менеджера на форке Arbitrum с настоящим MetaMask (task_293).
-import { ActionApprovalType, BaseActionType } from '@coinbase/onchaintestkit'
 import { test, expect } from './fixtures/walletTest.js'
-import { ManagersPage, CreateManagerDialog } from './pages/index.js'
-import { WALLET_ADDRESS } from './config/walletConfig.js'
+import { VOLATILE_MANAGER as MANAGER } from './fixtures/managerData.js'
+import { ManagersPage, CreateManagerDialog, MetaMaskPopup } from './pages/index.js'
+import { CHAIN_NAME, WALLET_ADDRESS } from './config/walletConfig.js'
 
 // Форк лениво подтягивает состояние из удалённого RPC: первая транзакция в фабрику идёт долго.
 test.setTimeout(300_000)
 
-const MANAGER_NAME = 'E2E manager'
-// На Arbitrum USDT называется USD₮0 (USDT0) — так пару и показывает мастер.
-const POOLS = [
-    { pair: 'ETH/USDC', fee: '0.05%' },
-    { pair: 'ETH/USD₮0', fee: '0.05%' },
-]
-
 let managersPage
 let dialog
+let wallet
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, metamask }) => {
     managersPage = new ManagersPage(page)
     dialog = new CreateManagerDialog(page)
+    wallet = new MetaMaskPopup(metamask)
     // Advanced: только в нём мастер показывает поле Owner.
     await managersPage.open({ mode: 'advanced' })
 })
 
-test('Volatile-менеджер создаётся из MetaMask и показывает адрес и транзакцию', async ({ metamask }) => {
-    // Подключаем кошелёк: Connect -> окно MetaMask -> разрешить.
-    await managersPage.header.clickConnect()
-    await metamask.handleAction(BaseActionType.CONNECT_TO_DAPP)
-    await expect(managersPage.header.networkButton).toHaveAttribute('aria-label', /^Arbitrum/)
+test('Volatile-менеджер создаётся из MetaMask и показывает адрес и транзакцию', async () => {
+    // Подключаем кошелёк — приложение работает в сети кошелька, Arbitrum.
+    await managersPage.header.connectWallet(wallet)
+    await expect(managersPage.header.networkButton).toHaveAttribute('aria-label', new RegExp(`^${CHAIN_NAME}`))
 
-    // Шаг 1: тип Volatile, имя, владелец по умолчанию — подключённый кошелёк.
+    // Шаг 1: тип, имя, владелец по умолчанию — подключённый кошелёк.
     await managersPage.clickCreateManager()
-    await dialog.selectType('Volatile')
-    await dialog.fillName(MANAGER_NAME)
+    await dialog.selectType(MANAGER.type)
+    await dialog.fillName(MANAGER.name)
     await expect(dialog.ownerInput).toHaveAttribute('placeholder', WALLET_ADDRESS)
 
     // Шаг 2: выбираем пулы — каждый появляется в разделе Selected.
     await dialog.goToPools()
-    for (const { pair, fee } of POOLS) {
+    for (const { pair, fee } of MANAGER.pools) {
         await dialog.pools.select(pair, fee)
         await expect(dialog.selected.row(pair, fee)).toBeVisible()
     }
-    await expect(dialog.selected.rows).toHaveCount(POOLS.length)
+    await expect(dialog.selected.rows).toHaveCount(MANAGER.pools.length)
 
     // Шаг 3: Deploy -> кнопка ждёт подтверждения в кошельке -> подтверждаем транзакцию.
     await dialog.goToReview()
     await dialog.clickDeploy()
     await expect(dialog.deployButton).toHaveText('Confirm in wallet…')
-    await metamask.handleAction(BaseActionType.HANDLE_TRANSACTION, { approvalType: ActionApprovalType.APPROVE })
+    await wallet.approveTransaction()
 
     // Шаг 4: «Manager deployed», адрес менеджера и ссылка на транзакцию.
     const popup = dialog.deployedPopup
