@@ -20,7 +20,8 @@ Deploy → кнопка «Confirm in wallet…» → подтверждение 
 адрес менеджера, ссылка на транзакцию.
 
 **Page Object'ы** `e2e/wallet/pages/` — по классу на визуальный элемент: `AppHeader`, `ManagersPage`,
-`CreateManagerDialog`, `PoolSelector`, `SelectedPoolsList`, `ManagerDeployedPopup`.
+`CreateManagerDialog`, `PoolSelector`, `SelectedPoolsList`, `ManagerDeployedPopup`, `MetaMaskPopup`
+(подтверждения в кошельке). Тестовые данные (имя, пулы) — `e2e/wallet/fixtures/managerData.js`.
 
 **Инфраструктура** `e2e/wallet/fixtures/walletTest.js` — worker-фикстура: форк Arbitrum (anvil через
 `@coinbase/onchaintestkit`), браузер с MetaMask 12.8.1, импорт тестовой мнемоники, выбор сети.

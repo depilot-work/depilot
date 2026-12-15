@@ -61,17 +61,6 @@ export const test = base.extend({
     },
 })
 
-test.beforeEach(async ({ page }) => {
-    // Контекст переживает тесты — каждый тест начинаем с чистого состояния приложения
-    // (иначе wagmi переподключит кошелёк сам, без кнопки Connect).
-    await page.addInitScript(() => {
-        try {
-            localStorage.clear()
-            sessionStorage.clear()
-        } catch {}
-    })
-})
-
 test.afterEach(async ({ page }) => {
     // Отзываем доступ сайта к кошельку: иначе следующий тест не увидит окно подключения MetaMask.
     if (page.isClosed()) return
