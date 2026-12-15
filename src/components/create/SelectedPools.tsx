@@ -58,6 +58,9 @@ export function SelectedPools({
             return (
               <div
                 key={k}
+                data-testid="selected-pool"
+                data-pair={`${p.symbol0 ?? shortAddr(p.currency0)}/${p.symbol1 ?? shortAddr(p.currency1)}`}
+                data-fee={p.fee}
                 className={`flex flex-wrap items-center gap-2 rounded-[11px] border bg-bg px-3 py-2 ${
                   issue ? "border-danger" : "border-line"
                 }`}
