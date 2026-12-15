@@ -78,6 +78,22 @@ describe("LedgerScanner withdrawals without WithdrawnTo", () => {
     expect(sum("withdraw", USDC)).toBe(100_000000n);
   });
 
+  // task_294: "close to Manager" and "Swap idle" withdraw to the manager itself — the money stays inside.
+  it("does not count a withdrawTo to the manager itself", async () => {
+    const sum = await scan([transfer(1, OWNER, M, 1000_000000n), log(9, M, [T_WITHDRAWN, topic(M), topic(USDC)], `0x${word(400_000000n)}`)]);
+    expect(sum("deposit", USDC)).toBe(1000_000000n);
+    expect(sum("withdraw", USDC)).toBe(0n);
+  });
+
+  it("counts idle withdrawn after a withdrawTo to the manager itself once", async () => {
+    const sum = await scan([
+      transfer(1, OWNER, M, 1000_000000n),
+      log(9, M, [T_WITHDRAWN, topic(M), topic(USDC)], `0x${word(400_000000n)}`),
+      transfer(10, M, OWNER, 400_000000n),
+    ]);
+    expect(sum("withdraw", USDC)).toBe(400_000000n);
+  });
+
   it("does not count the protocol fee paid to the treasury, but does count the rest of that tx", async () => {
     const sum = await scan([log(5, M, [T_FEE, topic(USDC)], `0x${word(7_000000n)}`), transfer(5, M, TREASURY, 7_000000n), transfer(5, M, OWNER, 30_000000n)]);
     expect(sum("withdraw", USDC)).toBe(30_000000n);
@@ -95,14 +111,41 @@ describe("LedgerScanner withdrawals without WithdrawnTo", () => {
 });
 
 describe("LedgerScanner state format", () => {
-  it("re-reads the history of a version-1 ledger, keeping what it already holds", () => {
+  // task_294: v1 and v2 files hold false withdrawals (a WithdrawnTo to the manager itself); a re-read only
+  // adds, so the flows are dropped and read again — managers and changes are right and stay.
+  it("re-reads the history of a version-1 ledger, keeping managers and changes but not flows", () => {
     const dir = mkdtempSync(join(tmpdir(), "ledger-"));
     const flow = { block: "120", tx: `0x${"44".repeat(32)}`, kind: "deposit", currency: NATIVE, amount: "1" };
     writeFileSync(join(dir, "8453.json"), JSON.stringify({ version: 1, chainId: 8453, cursor: "999", managers: ["0xaa"], changes: {}, flows: { "0xaa": [flow] } }));
     const s = loadChainLedger(dir, 8453, 100n);
-    expect(s.version).toBe(2);
+    expect(s.version).toBe(3);
     expect(s.cursor).toBe("99");
     expect(s.managers).toEqual(["0xaa"]);
+    expect(s.flows).toEqual({});
+  });
+
+  it("re-reads the history of a version-2 ledger, keeping managers and changes but not flows", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ledger-"));
+    const flow = { block: "120", tx: `0x${"44".repeat(32)}`, kind: "withdraw", currency: NATIVE, amount: "1" };
+    const change = { tx: `0x${"55".repeat(32)}`, order: 0, block: "110", liquidityDelta: "5", sqrtPriceX96: "7" };
+    writeFileSync(
+      join(dir, "8453.json"),
+      JSON.stringify({ version: 2, chainId: 8453, cursor: "999", managers: ["0xaa"], changes: { "0xaa": [change] }, flows: { "0xaa": [flow] } }),
+    );
+    const s = loadChainLedger(dir, 8453, 100n);
+    expect(s.version).toBe(3);
+    expect(s.cursor).toBe("99");
+    expect(s.managers).toEqual(["0xaa"]);
+    expect(s.changes).toEqual({ "0xaa": [change] });
+    expect(s.flows).toEqual({});
+  });
+
+  it("keeps a version-3 ledger as it is", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ledger-"));
+    const flow = { block: "120", tx: `0x${"44".repeat(32)}`, kind: "deposit", currency: NATIVE, amount: "1" };
+    writeFileSync(join(dir, "8453.json"), JSON.stringify({ version: 3, chainId: 8453, cursor: "999", managers: ["0xaa"], changes: {}, flows: { "0xaa": [flow] } }));
+    const s = loadChainLedger(dir, 8453, 100n);
+    expect(s.cursor).toBe("999");
     expect(s.flows["0xaa"]).toEqual([flow]);
   });
 });

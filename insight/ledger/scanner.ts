@@ -19,7 +19,9 @@ import { changesFromReceipt, MODIFY_LIQUIDITY, POOL_SWAP, type LiquidityChange, 
  *   2. PoolManager ModifyLiquidity with sender ∈ managers — then each such transaction's receipt, for
  *      the Swap that priced it, and StateView.getSlot0 at block − 1 when there was none;
  *   3. ERC-20 Transfer with to ∈ managers, not from the PoolManager — the token deposits;
- *   4. the managers' own EtherReceived (not from the PoolManager) and WithdrawnTo;
+ *   4. the managers' own EtherReceived (not from the PoolManager) and WithdrawnTo to anyone but the
+ *      manager itself (task_294: "close to Manager" and "Swap idle" withdraw to the manager — the money
+ *      stays inside, so it is not a withdrawal);
  *   5. withdrawals without WithdrawnTo — the owner escape hatch (task_290): ERC-20 Transfer from a
  *      manager not to the PoolManager, and the managers' EtherBalanceChanged; see outflowsFromReceipt.
  * The cursor moves only after the whole chunk was read and saved. A failed call throws and the same
@@ -55,8 +57,12 @@ const T_FEE = toEventSelector(PROTOCOL_FEE_TAKEN);
 const T_ALLOCATED = toEventSelector(ALLOCATED);
 const T_REINVESTED = toEventSelector(REINVESTED);
 
-/** State format. 2 (task_290): withdrawals through the owner escape hatch are read too — a v1 file is re-read from the start. */
-const LEDGER_VERSION = 2;
+/**
+ * State format. 2 (task_290): withdrawals through the owner escape hatch are read too. 3 (task_294): a
+ * WithdrawnTo to the manager itself is not a withdrawal — v1 and v2 files hold such false withdrawals,
+ * so their flows are dropped and the history is re-read from the start (managers and changes stay).
+ */
+const LEDGER_VERSION = 3;
 
 export const NATIVE = "0x0000000000000000000000000000000000000000";
 
@@ -114,9 +120,12 @@ export function loadChainLedger(dir: string, chainId: number, startBlock: bigint
   try {
     const s = JSON.parse(readFileSync(ledgerFile(dir, chainId), "utf8")) as Omit<ChainLedger, "version"> & { version: number };
     if (s.version === LEDGER_VERSION && s.chainId === chainId) return s as ChainLedger;
-    // v1 never read the escape-hatch withdrawals (task_290): read the whole history again, the same way
-    // as the first backfill. What it holds stays (every add is deduplicated, a recorded change is not re-priced).
-    if (s.version === 1 && s.chainId === chainId) return { ...s, version: LEDGER_VERSION, cursor: (startBlock - 1n).toString() };
+    // v1 never read the escape-hatch withdrawals (task_290); v1 and v2 counted a WithdrawnTo to the manager
+    // itself as a withdrawal (task_294): read the whole history again, the same way as the first backfill.
+    // The flows go — a re-read only adds, it would never remove the false ones. Managers and changes are
+    // right and stay (a recorded change is not re-priced). Until the re-read catches up the answer is "scanning".
+    if ((s.version === 1 || s.version === 2) && s.chainId === chainId)
+      return { ...s, version: LEDGER_VERSION, cursor: (startBlock - 1n).toString(), flows: {} };
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
   }
@@ -340,6 +349,9 @@ export class LedgerScanner {
             addFlow(s, m, { block: l.blockNumber.toString(), tx: l.transactionHash, kind: "deposit", currency: NATIVE, amount: (d.args.txValue as bigint).toString(), from: sender });
           } else {
             const d = decodeEventLog({ abi: [WITHDRAWN_TO], data: l.data, topics: l.topics as [Hex, ...Hex[]] });
+            // To the manager itself ("close to Manager", "Swap idle") the money stays inside: not a
+            // withdrawal (task_294). To another manager it is one — and a deposit there (step 3).
+            if ((d.args.recipient as string).toLowerCase() === m) continue;
             addFlow(s, m, { block: l.blockNumber.toString(), tx: l.transactionHash, kind: "withdraw", currency: (d.args.stable as string).toLowerCase(), amount: (d.args.amount as bigint).toString() });
           }
         } catch {
