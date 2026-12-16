@@ -174,12 +174,17 @@ export function isAddress(v: string): v is Address {
  * Nominal seconds per block, per chain — the conversion from a staleness budget in time to one in
  * blocks. Approximate on purpose: this decides when to prefer a source, not what to show a user, and
  * a chain drifting from its nominal rate moves the threshold by minutes, not by hours.
+ *
+ * The ledger depends on it more tightly (task_295): its "scanning" budget is five minutes in blocks,
+ * and that must stay above what the chain produces during one scanner pause at head (60 s). Base runs
+ * at ~0.2 s per block; a nominal 2 s made the budget 160 blocks, under one pause, so a healthy ledger
+ * answered "scanning" half of every minute. Measure the real rate before changing a value here.
  */
 const BLOCK_SECONDS: Record<number, number> = {
   1: 12,
   130: 1,
   1301: 1,
-  8453: 2,
+  8453: 0.2,
   42161: 0.25,
 };
 
