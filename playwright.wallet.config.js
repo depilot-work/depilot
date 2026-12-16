@@ -29,7 +29,9 @@ export default defineConfig({
     projects: [{ name: 'chromium-metamask', use: { ...devices['Desktop Chrome'] } }],
     webServer: {
         command: `npx next dev -p ${PORT}`,
-        url: `http://localhost:${PORT}`,
+        // Именно 127.0.0.1: Playwright отдельно запрашивает IPv6-адрес localhost, и если в /etc/hosts его
+        // нет, запрос уходит в DNS — с VPN ответить может чужой адрес, и сервер «не поднимается».
+        url: `http://127.0.0.1:${PORT}`,
         timeout: 180_000,
         // Сервер нужен именно с RPC на форк — чужой dev-сервер на этом порту не подойдёт.
         reuseExistingServer: false,

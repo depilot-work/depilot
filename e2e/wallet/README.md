@@ -9,6 +9,7 @@ e2e/wallet/
   config/walletConfig.js     сеть, порт форка, мнемоника, адрес кошелька
   fixtures/walletTest.js     общий test: форк + MetaMask один раз на воркер
   fixtures/metamaskNetwork.js выбор сети в MetaMask (в onchaintestkit 1.2.1 это заглушка)
+  fixtures/metamaskSettings.js выключает автопоиск токенов (иначе форк минуту качает их балансы)
   fixtures/*Data.js          тестовые данные spec'ов (имена, пулы)
   fixtures/uniswap*.json     снимки ответов /api/pools и /api/tokens (данные Uniswap)
   mocks/httpMocks.js         page.route: /api/pools и /api/tokens отдаются из снимков

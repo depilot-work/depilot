@@ -17,6 +17,7 @@ import { tmpdir } from 'os'
 import path from 'path'
 import { buildWalletConfig, CHAIN_NAME } from '../config/walletConfig.js'
 import { selectMetaMaskNetwork } from './metamaskNetwork.js'
+import { disableTokenAutodetection } from './metamaskSettings.js'
 import { setupHttpMocks } from '../mocks/httpMocks.js'
 
 export const test = base.extend({
@@ -38,7 +39,10 @@ export const test = base.extend({
             // 3. Импорт seed, пароль, добавление сети Arbitrum -> форк.
             await walletConfig.walletSetup(metamask, { localNodePort: node.port })
 
-            // 4. Arbitrum — сеть по умолчанию в кошельке: с ней приложение и подключится.
+            // 4. Без автопоиска токенов — до переключения на форк, иначе поиск успеет начаться.
+            await disableTokenAutodetection(metamaskPage)
+
+            // 5. Arbitrum — сеть по умолчанию в кошельке: с ней приложение и подключится.
             await selectMetaMaskNetwork(metamaskPage, CHAIN_NAME)
 
             await use({ context: metamaskContext, metamask })
