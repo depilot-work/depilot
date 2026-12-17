@@ -17,6 +17,7 @@ import { usePoolsLiquidity } from "@/hooks/usePoolsLiquidity";
 import { usePricesUsd } from "@/hooks/usePricesUsd";
 import { withPoolSpotPrices } from "@/lib/valuation";
 import { useVolatileAllocateFlow } from "@/hooks/useVolatileAllocateFlow";
+import { useRefreshManager } from "@/hooks/useRefreshManager";
 import { useToast } from "@/components/ui/Toast";
 import { poolIdOf } from "@/lib/planner/allocate";
 import { usePoolAprs } from "@/hooks/usePoolAprs";
@@ -50,6 +51,7 @@ export function VolatileAllocate({
 }) {
   const router = useRouter();
   const toast = useToast();
+  const refreshManager = useRefreshManager(manager);
   const { mode } = useMode();
   const advanced = mode === "advanced";
   const { address: account } = useAccount();
@@ -161,6 +163,7 @@ export function VolatileAllocate({
     const add = pendingBind.current.map((b) => ({ ...b, at: Date.now() }));
     pendingBind.current = [];
     if (add.length) updateBindings((list) => withBindings(list, add));
+    refreshManager();
     router.push(base);
   });
   const { allocate, isPending, isSimulating, isConfirming, hash, error, reverted, reset } = tx;

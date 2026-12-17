@@ -17,6 +17,7 @@ import { fmtAmount } from "@/lib/format";
 import { TxFeedback } from "@/components/ui/TxFeedback";
 import { track } from "@/lib/analytics";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
+import { useRefreshManager } from "@/hooks/useRefreshManager";
 
 export default function DepositPage(props: { params: Promise<{ chainId: string; address: string }> }) {
   const params = use(props.params);
@@ -25,6 +26,7 @@ export default function DepositPage(props: { params: Promise<{ chainId: string; 
   const base = `/manager/${chainId}/${manager}`;
   const { address: owner } = useAccount();
   const toast = useToast();
+  const refreshManager = useRefreshManager(manager);
 
   const { data: info } = useManagerInfo(manager, chainId);
   const stables = info?.managedStables;
@@ -52,6 +54,7 @@ export default function DepositPage(props: { params: Promise<{ chainId: string; 
     toast("Deposit confirmed");
     setAmount("");
     refetch();
+    refreshManager();
     reset();
   });
 
