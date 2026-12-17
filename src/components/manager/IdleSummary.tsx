@@ -56,6 +56,8 @@ export function IdleSummary({
           const cls = `flex items-center gap-1.5 rounded-[8px] border py-1 pl-1.5 pr-2.5 ${
             short ? "border-[rgba(255,122,122,.4)] bg-[rgba(255,122,122,.1)]" : "border-line bg-s2"
           }`;
+          // Both chip shapes below carry the exact balance for the e2e: the text is cut to 2dp.
+          const testAttrs = { "data-testid": "idle-balance", "data-symbol": m.symbol, "data-amount": formatUnits(bal, m.decimals) };
           const inner = (
             <>
               <TokenIcon address={a} symbol={m.symbol} chainId={chainId} size={18} />
@@ -67,6 +69,7 @@ export function IdleSummary({
             return (
               <Link
                 key={a}
+                {...testAttrs}
                 href={`${withdrawBase}/withdraw?stable=${a}&amount=${formatUnits(bal, m.decimals)}`}
                 title={`Withdraw ${exact} to your wallet`}
                 className={`${cls} transition hover:border-accent-line`}
@@ -77,7 +80,7 @@ export function IdleSummary({
             );
           }
           return (
-            <span key={a} className={cls} title={exact}>
+            <span key={a} {...testAttrs} className={cls} title={exact}>
               {inner}
             </span>
           );

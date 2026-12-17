@@ -35,8 +35,9 @@ test('Депозит 1 ETH размещается в пул ETH/USDC в диап
     await wallet.approveTransaction()
     await expect(depositPage.confirmedToast).toBeVisible({ timeout: 60_000 })
 
-    // Шаг 2: MAX подставляет весь депозит в долларах.
+    // Шаг 2: на менеджере лежит весь депозит, MAX подставляет его в долларах.
     await managerPage.openAllocate()
+    await expect.poll(() => allocatePage.idle.amount(deposit.token)).toBe(Number(deposit.amount))
     const poolCard = allocatePage.pool(pool.pair, pool.fee)
     await poolCard.clickMax()
     await expect(poolCard.amountInput).toHaveValue(/^[1-9]\d*(\.\d+)?$/)
@@ -61,6 +62,10 @@ test('Депозит 1 ETH размещается в пул ETH/USDC в диап
     await allocatePage.clickAllocate()
     await wallet.approveTransaction()
     await page.waitForURL(/\/manager\/\d+\/0x[0-9a-fA-F]{40}$/, { timeout: 120_000 })
+
+    // Шаг 5: депозит ушёл в позицию — свободного ETH стало меньше. Ноль не ждём: приложение
+    // оставляет небольшой запас, и его размер зависит от цены.
+    await expect.poll(() => managerPage.idle.amount(deposit.token)).toBeLessThan(Number(deposit.amount))
 
     // ВРЕМЕННО: пауза, чтобы посмотреть на результат. Заменить проверками открытой позиции.
     await page.waitForTimeout(5_000)

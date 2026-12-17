@@ -1,3 +1,4 @@
+import { IdleBalances } from './IdleBalances.js'
 import { ManagerPoolsSection } from './ManagerPoolsSection.js'
 import { OpenPositionsSection } from './OpenPositionsSection.js'
 
@@ -11,6 +12,7 @@ export class ManagerPage {
         this.name = page.getByTestId('manager-name')
         this.address = page.getByTestId('manager-address')
         this.owner = page.getByTestId('manager-owner')
+        this.idle = new IdleBalances(page)
         this.availablePools = new ManagerPoolsSection(page)
         this.openPositions = new OpenPositionsSection(page)
     }

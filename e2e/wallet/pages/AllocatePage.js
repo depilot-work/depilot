@@ -1,3 +1,4 @@
+import { IdleBalances } from './IdleBalances.js'
 import { AllocatePoolCard } from './AllocatePoolCard.js'
 import { feeTier } from './PoolSelector.js'
 
@@ -6,6 +7,7 @@ export class AllocatePage {
     /** @param {import('@playwright/test').Page} page */
     constructor(page) {
         this.page = page
+        this.idle = new IdleBalances(page)
         this.submitButton = page.getByTestId('allocate-submit')
     }
 
