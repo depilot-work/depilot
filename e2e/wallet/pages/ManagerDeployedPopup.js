@@ -17,5 +17,7 @@ export class ManagerDeployedPopup {
     /** Перейти на страницу созданного менеджера. */
     async openManager() {
         await this.openManagerButton.click()
+        // next dev собирает страницу при первом заходе — ждём переход, а не первый элемент на ней.
+        await this.root.page().waitForURL(/\/manager\/\d+\/0x[0-9a-fA-F]{40}$/)
     }
 }

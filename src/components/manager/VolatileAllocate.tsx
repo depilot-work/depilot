@@ -357,7 +357,7 @@ export function VolatileAllocate({
             <div className="num text-[15px] font-semibold">{fmtUsd(plan.totalSwap)}</div>
           </div>
         </div>
-        <button className="btn-accent ml-auto" disabled={!submittable} onClick={() => {
+        <button data-testid="allocate-submit" className="btn-accent ml-auto" disabled={!submittable} onClick={() => {
             pendingBind.current = strategy
               ? plan.legs
                   .filter((l) => isStrategyPool(strategy, l.poolId))
