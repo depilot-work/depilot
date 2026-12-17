@@ -14,6 +14,7 @@ e2e/wallet/
   fixtures/uniswap*.json     снимки ответов API с данными Uniswap (пулы, токены, цены)
   mocks/httpMocks.js         page.route: /api/pools, /api/pool, /api/tokens, /api/prices — из снимков
   pages/                     Page Object'ы — по классу на визуальный элемент
+  utils/ticks.js             перевод цены в тики пула
   *.spec.js                  тесты
 ```
 
@@ -59,6 +60,7 @@ MetaMask — через `MetaMaskPopup` (`approveConnection`, `approveTransactio
 Списки пулов и токенов сервер приложения берёт у Uniswap (Data API / subgraph, tokens.uniswap.org).
 Браузер их запросы не видит, поэтому Playwright (`page.route`, общий `beforeEach` в `walletTest.js`)
 перехватывает запросы браузера к `/api/pools/42161`, `/api/pool/42161/<poolId>`, `/api/tokens/42161` и
-`/api/prices/42161` и отвечает снимками из `fixtures/`. Блокчейн (`/api/rpc/42161`) не мокается — он идёт в форк. Обновить снимок:
+`/api/prices/42161` и отвечает снимками из `fixtures/`. Цены ETH в ответе нет намеренно: приложение
+берёт её из пула форка, иначе застывшая цена снимка расходилась бы с живой. Блокчейн (`/api/rpc/42161`) не мокается — он идёт в форк. Обновить снимок:
 `curl "https://unisafe.envelop.is/api/pools/42161?stableOnly=false"` и урезать до нужных пулов. Если элементу нужен
 точный селектор, добавьте `data-testid` в компонент приложения.

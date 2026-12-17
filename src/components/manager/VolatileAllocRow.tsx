@@ -182,6 +182,7 @@ export function VolatileAllocRow({
           <div className="flex items-center gap-1.5 rounded-[10px] border border-line2 bg-s1 px-3 py-2">
             <span className="num text-[13px] text-tx3">$</span>
             <input
+              data-testid="allocate-amount"
               className="num w-20 bg-transparent text-right text-[13px] outline-none placeholder:text-tx3 disabled:cursor-not-allowed"
               placeholder="0.00"
               inputMode="decimal"

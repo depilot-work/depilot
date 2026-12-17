@@ -69,6 +69,7 @@ function Handle({ label, value, min, max, step, onChange }: { label: string; val
       <span className="w-12 text-[11px] text-tx3">{label}</span>
       <input
         type="range"
+        data-testid={`range-${label.toLowerCase()}`}
         min={min}
         max={max}
         step={step}
@@ -86,7 +87,7 @@ function Readout({ label, price, tick, accent, center, right }: { label: string;
     <div className={center ? "text-center" : right ? "text-right" : ""}>
       <div className={`text-[10px] ${accent ? "text-accent" : "text-tx3"}`}>{label}</div>
       <div className={`num text-[12px] ${accent ? "font-semibold text-accent" : ""}`}>{price}</div>
-      <div className="num text-[9.5px] text-tx3">{tick}</div>
+      <div className="num text-[9.5px] text-tx3" data-testid={`range-tick-${label.toLowerCase()}`}>{tick}</div>
     </div>
   );
 }

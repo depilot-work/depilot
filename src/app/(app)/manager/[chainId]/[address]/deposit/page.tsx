@@ -17,6 +17,7 @@ import { fmtAmount } from "@/lib/format";
 import { TxFeedback } from "@/components/ui/TxFeedback";
 import { track } from "@/lib/analytics";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
+import { useRefreshManager } from "@/hooks/useRefreshManager";
 
 export default function DepositPage(props: { params: Promise<{ chainId: string; address: string }> }) {
   const params = use(props.params);
@@ -25,6 +26,7 @@ export default function DepositPage(props: { params: Promise<{ chainId: string; 
   const base = `/manager/${chainId}/${manager}`;
   const { address: owner } = useAccount();
   const toast = useToast();
+  const refreshManager = useRefreshManager(manager);
 
   const { data: info } = useManagerInfo(manager, chainId);
   const stables = info?.managedStables;
@@ -52,6 +54,7 @@ export default function DepositPage(props: { params: Promise<{ chainId: string; 
     toast("Deposit confirmed");
     setAmount("");
     refetch();
+    refreshManager();
     reset();
   });
 
@@ -98,6 +101,7 @@ export default function DepositPage(props: { params: Promise<{ chainId: string; 
               </div>
               <div className="flex items-center gap-2">
                 <input
+                  data-testid="deposit-amount"
                   className="num min-w-0 flex-1 bg-transparent text-[22px] outline-none placeholder:text-tx3"
                   placeholder="0.00"
                   value={amount}
@@ -109,6 +113,7 @@ export default function DepositPage(props: { params: Promise<{ chainId: string; 
                   </button>
                 )}
                 <select
+                  data-testid="deposit-token"
                   className="btn num cursor-pointer py-1.5"
                   value={selected ?? ""}
                   onChange={(e) => setSelected(e.target.value as Address)}
@@ -133,7 +138,7 @@ export default function DepositPage(props: { params: Promise<{ chainId: string; 
             {overBalance && !parseError && <Notice tone="danger">Amount exceeds your wallet balance.</Notice>}
             <TxFeedback status={{ error, reverted, receiptError, hash }} what="the deposit" chainId={chainId} />
 
-            <button className="btn-accent w-full" disabled={!canSubmit} onClick={() => selected && deposit(selected, parsed)}>
+            <button data-testid="deposit-submit" className="btn-accent w-full" disabled={!canSubmit} onClick={() => selected && deposit(selected, parsed)}>
               {isPending ? "Confirm in wallet…" : isConfirming ? "Depositing…" : "Deposit"}
             </button>
           </div>

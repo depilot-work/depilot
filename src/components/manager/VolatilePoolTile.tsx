@@ -244,7 +244,12 @@ export function VolatilePoolTile({
     budgets[rowId] ?? { idle0: 0n, idle1: 0n, max0: 0n, max1: 0n };
 
   return (
-    <div className="space-y-2.5 rounded-[14px] border border-line bg-s1 p-4">
+    <div
+      className="space-y-2.5 rounded-[14px] border border-line bg-s1 p-4"
+      data-testid="allocate-pool"
+      data-pair={`${t0.symbol}/${t1.symbol}`}
+      data-fee={pc.key.fee}
+    >
       <div className="flex items-center gap-3">
         <TokenGlyphStack
           tokens={[

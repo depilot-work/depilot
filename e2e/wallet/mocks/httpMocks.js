@@ -13,6 +13,16 @@ import pools from '../fixtures/uniswapPools.arbitrum.json'
 import tokens from '../fixtures/uniswapTokens.arbitrum.json'
 import prices from '../fixtures/uniswapPrices.arbitrum.json'
 
+// Цену ETH не подменяем: в снимке она застыла, а пулы форка живут по настоящей. Без неё приложение
+// само берёт курс из пула ETH/USDC, и суммы в долларах сходятся с тем, что увидит контракт.
+const ETH_ADDRESSES = [
+    '0x0000000000000000000000000000000000000000', // ETH
+    '0x82af49447d8a07e3bd95bd0d56f35241523fbab1', // WETH
+]
+const pricesWithoutEth = Object.fromEntries(
+    Object.entries(prices.prices).filter(([address]) => !ETH_ADDRESSES.includes(address)),
+)
+
 /** @param {import('@playwright/test').Page} page */
 export async function setupHttpMocks(page) {
     // Время снимка — «сейчас», иначе приложение пометит APR как устаревший.
@@ -32,7 +42,7 @@ export async function setupHttpMocks(page) {
     })
     await page.route(`**/api/prices/${CHAIN_ID}`, (route) => {
         const now = Date.now()
-        route.fulfill({ json: { ...prices, updatedAt: now, dataAt: now } })
+        route.fulfill({ json: { ...prices, prices: pricesWithoutEth, updatedAt: now, dataAt: now } })
     })
     // Статистика одного пула: APR берём из того же снимка, что и список.
     await page.route(`**/api/pool/${CHAIN_ID}/*`, (route) => {

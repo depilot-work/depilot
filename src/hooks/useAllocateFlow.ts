@@ -7,6 +7,7 @@ import { usePublicClient } from "wagmi";
 import { deploymentAddresses } from "@/lib/contracts";
 import { useAllocate } from "@/hooks/useAllocate";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
+import { useRefreshManager } from "@/hooks/useRefreshManager";
 import { useToast } from "@/components/ui/Toast";
 import { decodeTransferFlows, type Flow } from "@/lib/tx/transfers";
 import { track } from "@/lib/analytics";
@@ -27,6 +28,7 @@ export function useAllocateFlow(
 ) {
   const router = useRouter();
   const toast = useToast();
+  const refreshManager = useRefreshManager(manager);
   // The MANAGER's chain, not whichever the wallet is on: the receipt lives where the tx was sent.
   const client = usePublicClient({ chainId: chainId as SupportedChainId });
   // The whole status, not a hand-picked few: picking dropped `reverted`, so a mined revert here could
@@ -76,6 +78,7 @@ export function useAllocateFlow(
       mode: tracking.mode,
     });
     toast("Allocation submitted");
+    refreshManager();
     void buildAllocResult(hash!);
   });
 
