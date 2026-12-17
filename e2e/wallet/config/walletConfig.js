@@ -36,10 +36,10 @@ export function buildWalletConfig() {
             chainId: CHAIN_ID,
             forkUrl: FORK_URL,
             port: FORK_PORT,
-            // Не cancun: anvil 1.8 на форке Arbitrum под cancun отвечает на каждый eth_call
-            // "Excess blob gas not set" (см. insight/relayer/fork.test.ts). Типы kit'а shanghai не
-            // перечисляют, но в anvil значение уходит как есть.
-            hardfork: 'shanghai',
+            // Именно cancun: под shanghai не выполняются descriptor (имя и картинка NFT) и lens —
+            // страница менеджера остаётся без имени. Под cancun форку нужен один свой блок, см.
+            // node.mine(1) в walletTest.js.
+            hardfork: 'cancun',
         })
         .withMetaMask()
         .withSeedPhrase({ seedPhrase: SEED_PHRASE, password: WALLET_PASSWORD })

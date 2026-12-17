@@ -11,8 +11,8 @@ e2e/wallet/
   fixtures/metamaskNetwork.js выбор сети в MetaMask (в onchaintestkit 1.2.1 это заглушка)
   fixtures/metamaskSettings.js выключает автопоиск токенов (иначе форк минуту качает их балансы)
   fixtures/*Data.js          тестовые данные spec'ов (имена, пулы)
-  fixtures/uniswap*.json     снимки ответов /api/pools и /api/tokens (данные Uniswap)
-  mocks/httpMocks.js         page.route: /api/pools и /api/tokens отдаются из снимков
+  fixtures/uniswap*.json     снимки ответов API с данными Uniswap (пулы, токены, цены)
+  mocks/httpMocks.js         page.route: /api/pools, /api/pool, /api/tokens, /api/prices — из снимков
   pages/                     Page Object'ы — по классу на визуальный элемент
   *.spec.js                  тесты
 ```
@@ -58,7 +58,7 @@ MetaMask — через `MetaMaskPopup` (`approveConnection`, `approveTransactio
 
 Списки пулов и токенов сервер приложения берёт у Uniswap (Data API / subgraph, tokens.uniswap.org).
 Браузер их запросы не видит, поэтому Playwright (`page.route`, общий `beforeEach` в `walletTest.js`)
-перехватывает запросы браузера к `/api/pools/42161` и `/api/tokens/42161` и отвечает снимками из
-`fixtures/`. Блокчейн (`/api/rpc/42161`) не мокается — он идёт в форк. Обновить снимок:
+перехватывает запросы браузера к `/api/pools/42161`, `/api/pool/42161/<poolId>`, `/api/tokens/42161` и
+`/api/prices/42161` и отвечает снимками из `fixtures/`. Блокчейн (`/api/rpc/42161`) не мокается — он идёт в форк. Обновить снимок:
 `curl "https://unisafe.envelop.is/api/pools/42161?stableOnly=false"` и урезать до нужных пулов. Если элементу нужен
 точный селектор, добавьте `data-testid` в компонент приложения.

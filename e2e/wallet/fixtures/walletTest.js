@@ -15,7 +15,7 @@ import { getExtensionId } from '@coinbase/onchaintestkit/utils/extensionManager.
 import { mkdtemp, rm } from 'fs/promises'
 import { tmpdir } from 'os'
 import path from 'path'
-import { buildWalletConfig, CHAIN_NAME } from '../config/walletConfig.js'
+import { buildWalletConfig, CHAIN_NAME, FORK_PORT } from '../config/walletConfig.js'
 import { selectMetaMaskNetwork } from './metamaskNetwork.js'
 import { disableTokenAutodetection } from './metamaskSettings.js'
 import { setupHttpMocks } from '../mocks/httpMocks.js'
@@ -25,31 +25,47 @@ export const test = base.extend({
         async ({}, use) => {
             const config = buildWalletConfig()
             const walletConfig = config.wallets.metamask
-
-            // 1. Форк Arbitrum на фиксированном порту — в него же смотрит RPC-прокси приложения.
             const node = new LocalNodeManager(config.nodeConfig)
-            await node.start()
-
-            // 2. Браузер с расширением MetaMask.
             const profileDir = await mkdtemp(path.join(tmpdir(), 'unisafe-mm-'))
-            const { metamaskContext, metamaskPage } = await MetaMask.initialize(undefined, profileDir, walletConfig)
-            const extensionId = await getExtensionId(metamaskContext, 'MetaMask')
-            const metamask = new MetaMask(walletConfig, metamaskContext, metamaskPage, extensionId)
+            let context
 
-            // 3. Импорт seed, пароль, добавление сети Arbitrum -> форк.
-            await walletConfig.walletSetup(metamask, { localNodePort: node.port })
+            // finally — чтобы при ошибке подготовки anvil не остался висеть и не занял порт
+            // следующему прогону.
+            try {
+                // 1. Форк Arbitrum на фиксированном порту — в него же смотрит RPC-прокси приложения.
+                await node.start()
+                // Если порт занят, kit молча берёт соседний, и приложение читает чужой форк.
+                if (node.port !== FORK_PORT) {
+                    throw new Error(
+                        `Порт форка ${FORK_PORT} занят (возможно, остался старый anvil: ss -ltnp | grep ${FORK_PORT}). ` +
+                            'Освободите его или задайте E2E_FORK_PORT.',
+                    )
+                }
+                // В блоках Arbitrum нет excessBlobGas, и под cancun anvil на каждый eth_call отвечает
+                // «Excess blob gas not set», пока последний блок чужой. Выпускаем один свой.
+                await node.mine(1)
 
-            // 4. Без автопоиска токенов — до переключения на форк, иначе поиск успеет начаться.
-            await disableTokenAutodetection(metamaskPage)
+                // 2. Браузер с расширением MetaMask.
+                const { metamaskContext, metamaskPage } = await MetaMask.initialize(undefined, profileDir, walletConfig)
+                context = metamaskContext
+                const extensionId = await getExtensionId(metamaskContext, 'MetaMask')
+                const metamask = new MetaMask(walletConfig, metamaskContext, metamaskPage, extensionId)
 
-            // 5. Arbitrum — сеть по умолчанию в кошельке: с ней приложение и подключится.
-            await selectMetaMaskNetwork(metamaskPage, CHAIN_NAME)
+                // 3. Импорт seed, пароль, добавление сети Arbitrum -> форк.
+                await walletConfig.walletSetup(metamask, { localNodePort: node.port })
 
-            await use({ context: metamaskContext, metamask })
+                // 4. Без автопоиска токенов — до переключения на форк, иначе поиск успеет начаться.
+                await disableTokenAutodetection(metamaskPage)
 
-            await metamaskContext.close()
-            await node.stop()
-            await rm(profileDir, { recursive: true, force: true }).catch(() => {})
+                // 5. Arbitrum — сеть по умолчанию в кошельке: с ней приложение и подключится.
+                await selectMetaMaskNetwork(metamaskPage, CHAIN_NAME)
+
+                await use({ context: metamaskContext, metamask })
+            } finally {
+                await context?.close().catch(() => {})
+                await node.stop()
+                await rm(profileDir, { recursive: true, force: true }).catch(() => {})
+            }
         },
         { scope: 'worker', timeout: 180_000 },
     ],

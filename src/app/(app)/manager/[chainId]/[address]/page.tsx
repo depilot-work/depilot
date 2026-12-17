@@ -185,7 +185,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
           <div className="min-w-[260px] flex-1 space-y-5">
             <div>
               <div className="mb-2 flex items-center gap-2.5">
-                <span className="font-display text-[15px] font-semibold">{nft.name ?? "Manager"}</span>
+                <span className="font-display text-[15px] font-semibold" data-testid="manager-name">{nft.name ?? "Manager"}</span>
                 <span className="pill inline-flex items-center gap-1.5">
                   <ChainIcon id={chainId} size={14} />
                   {chainShort(chainId)}
@@ -202,13 +202,13 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 )}
               </div>
               <div className="num flex items-center gap-2 text-[13px] text-tx2">
-                {advanced ? manager : shortAddr(manager, 6, 4)}
+                <span data-testid="manager-address">{advanced ? manager : shortAddr(manager, 6, 4)}</span>
                 <CopyButton value={manager} />
               </div>
               {info && (
                 <div className="mt-1.5 flex items-center gap-1.5 text-[12px] text-tx3">
                   <span>Owner</span>
-                  <span className="num text-tx2">{advanced ? info.owner : shortAddr(info.owner, 6, 4)}</span>
+                  <span className="num text-tx2" data-testid="manager-owner">{advanced ? info.owner : shortAddr(info.owner, 6, 4)}</span>
                   <CopyButton value={info.owner} />
                 </div>
               )}
@@ -307,7 +307,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
 
       {isVol && <WatchAdviceCard chainId={chainId} manager={manager} positions={positions} canAct={role.canOperate} onRecenter={setRecenterTarget} />}
 
-      <section>
+      <section data-testid="open-positions">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="font-display text-[17px] font-semibold">
             Open positions {positions ? <span className="text-tx3">· {positions.length}</span> : null}
