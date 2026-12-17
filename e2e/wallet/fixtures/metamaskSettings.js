@@ -9,11 +9,17 @@ import { expect } from '@playwright/test'
  */
 export async function disableTokenAutodetection(metamaskPage) {
     const home = metamaskPage.url().split('#')[0]
-    await metamaskPage.goto(`${home}#settings/security`)
     const setting = metamaskPage.getByTestId('autoDetectTokens')
     const checkbox = setting.locator('input[type="checkbox"]')
-    await expect(checkbox).toHaveValue('true')
-    await setting.locator('.toggle-button').click()
-    await expect(checkbox).toHaveValue('false')
+    // Сразу после импорта кошелька MetaMask может сам вернуться с настроек на главный экран, даже
+    // посреди клика. Тогда открываем настройки снова; уже выключенный переключатель не трогаем.
+    await expect(async () => {
+        await metamaskPage.goto(`${home}#settings/security`)
+        await expect(checkbox).toHaveValue(/^(true|false)$/, { timeout: 5_000 })
+        if ((await checkbox.inputValue({ timeout: 1_000 })) === 'true') {
+            await setting.locator('.toggle-button').click({ timeout: 3_000 })
+        }
+        await expect(checkbox).toHaveValue('false', { timeout: 3_000 })
+    }).toPass({ timeout: 45_000 })
     await metamaskPage.goto(`${home}#`)
 }

@@ -46,7 +46,7 @@ export function AvailablePools({
   if (!pools.length) return null;
 
   return (
-    <section>
+    <section data-testid="manager-pools">
       <div className="mb-2.5 text-[11px] font-semibold uppercase tracking-[.06em] text-tx3">
         Available pools <span className="text-tx2">· {pools.length}</span>
       </div>
@@ -69,7 +69,13 @@ export function AvailablePools({
           });
           const hooked = pc.key.hooks.toLowerCase() !== NATIVE_ADDRESS;
           return (
-            <div key={i} className="flex items-center gap-2.5 rounded-[10px] border border-line bg-s1 py-1.5 pl-2.5 pr-3">
+            <div
+              key={i}
+              data-testid="manager-pool"
+              data-pair={`${t0.symbol}/${t1.symbol}`}
+              data-fee={pc.key.fee}
+              className="flex items-center gap-2.5 rounded-[10px] border border-line bg-s1 py-1.5 pl-2.5 pr-3"
+            >
               <TokenGlyphStack
                 tokens={[
                   { address: pc.key.currency0, symbol: t0.symbol },
