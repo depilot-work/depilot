@@ -3,7 +3,7 @@ import { UniLensAbi } from "@abi/index";
 import { deploymentAddresses } from "@/lib/contracts";
 import { stablecoinsFor } from "@config/stablecoins";
 import { maxLagBlocks } from "../config.js";
-import { LedgerScanner, type LedgerClient } from "./scanner.js";
+import { LedgerScanner, NATIVE, type LedgerClient } from "./scanner.js";
 import { ledgerAnswer, type LedgerAnswer, type LivePosition } from "./answer.js";
 import { redactUrls } from "../../mcp/json.js";
 
@@ -71,8 +71,8 @@ export function makeLedger(opts: { clients: Map<number, unknown>; dir: string; l
           const cfg = (await client.readContract({ address: lens, abi: UniLensAbi, functionName: "managerConfig", args: [manager, []] })) as {
             managed: readonly { currency: string }[];
           };
-          // The manager's own currencies plus the chain's known stablecoins — the same set the app
-          // counts as idle (it probes those as `extraTokens`), so both sides of the comparison agree.
+          // The manager's own currencies plus the chain's known stablecoins and native ETH — the same
+          // set the app counts as idle (it probes those as `extraTokens`), so both sides agree.
           currencies = ledgerCurrencies(cfg.managed, (stablecoinsFor(chainId) ?? []) as readonly string[]);
         } catch {
           currencies = [];
@@ -82,7 +82,8 @@ export function makeLedger(opts: { clients: Map<number, unknown>; dir: string; l
       const a = ledgerAnswer(s.state, manager, live, head, lag + 10n);
       // Only the manager's own currencies count as deposits. Anyone can send a token to any address,
       // and managers receive lookalike-token "address poisoning" transfers (a fake sender one or two
-      // characters off the owner's address) — valuing those would invent deposits.
+      // characters off the owner's address) — valuing those would invent deposits. Native ETH stays
+      // (task_298): the app counts ETH on any manager as idle, so its deposits must count too.
       if (currencies.length) {
         const keep = new Set(currencies);
         a.flowList = a.flowList.filter((f) => keep.has(f.currency));
@@ -94,13 +95,14 @@ export function makeLedger(opts: { clients: Map<number, unknown>; dir: string; l
 }
 
 /**
- * The currencies whose flows count (task_292): the manager's own plus the chain's stablecoins, all
- * lowercase — the set the app counts as idle. Native ETH is in it only when the manager manages it
- * (the zero address in `managed`): on a stable manager anyone's ETH transfer is not a deposit, since
- * the holdings side never sees it.
+ * The currencies whose flows count (task_292, task_298): the manager's own, the chain's stablecoins
+ * and native ETH, all lowercase, without duplicates — the set the app counts as idle. Native is always
+ * in it: the app probes address(0) as an `extraTokens` candidate on every manager, so ETH on a stable
+ * manager shows in the holdings and its deposit has to show in the flows, or "vs holding" reads it as
+ * a gain. ERC-20s outside the set (address-poisoning lookalikes) are still dropped.
  */
 export function ledgerCurrencies(managed: readonly { currency: string }[], stables: readonly string[]): string[] {
-  return [...managed.map((c) => c.currency.toLowerCase()), ...stables.map((a) => a.toLowerCase())];
+  return [...new Set([...managed.map((c) => c.currency.toLowerCase()), ...stables.map((a) => a.toLowerCase()), NATIVE])];
 }
 
 export class LedgerUnavailable extends Error {}

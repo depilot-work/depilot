@@ -70,3 +70,22 @@ describe("vsHold with ETH sent to a stable manager (task_292)", () => {
     expect(Math.abs(r.deltaUsd)).toBeLessThan(1e-6);
   });
 });
+
+describe("vsHold on a stable manager holding ETH idle (task_298)", () => {
+  it("is level when the ETH deposit is in the flows and the ETH is in idle", () => {
+    const r = vsHold({
+      flows: new Map([
+        [USDC, { deposited: 1000_000000n, withdrawn: 0n }],
+        [ETH, { deposited: 10n ** 16n, withdrawn: 0n }],
+      ]),
+      positions: [],
+      idleTokens: [USDC, ETH],
+      idleBalances: [1000_000000n, 10n ** 16n],
+      protocolFeeBps: 1000,
+      get,
+      price,
+    })!;
+    expect(r.hodlUsd).toBeCloseTo(1014.8, 6);
+    expect(Math.abs(r.deltaUsd)).toBeLessThan(1e-6);
+  });
+});

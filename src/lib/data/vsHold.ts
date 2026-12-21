@@ -29,7 +29,8 @@ export function vsHold(args: {
   };
 
   // Only currencies the holdings side can see (task_292): money the manager does not count as held —
-  // say ETH anyone sent to a stable manager — must not count as put in either.
+  // say ETH a stable manager no longer shows as idle (zero balance after an escape-hatch withdrawal) —
+  // must not count as put in either (task_298: while it is idle, it counts on both sides).
   const seen = new Set<string>([
     ...(idleTokens ?? []).map((t) => t.toLowerCase()),
     ...positions.flatMap((p) => [p.key.currency0.toLowerCase(), p.key.currency1.toLowerCase()]),
