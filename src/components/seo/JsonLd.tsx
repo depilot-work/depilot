@@ -12,6 +12,10 @@ import {
 } from "@config/app";
 import { FAQ_ITEMS, type Faq } from "@/content/landing";
 
+const CLAUDE_DIRECTORY_URL = "https://claude.ai/directory/connectors/unisafe";
+const MCP_SOURCE_URL = "https://github.com/dao-envelop/uniswap-v4-lp-mcp";
+const REPO_URL = "https://gitlab.com/envelop/protocol-v2/stablelp-ui";
+
 // Server-only structured-data helpers. Renders a JSON-LD <script>; builders produce schema.org
 // objects reused across layout (Organization, WebSite) and the landing (SoftwareApplication, FAQPage).
 
@@ -32,10 +36,12 @@ export function organizationSchema() {
     // Stable @ids so other graphs can point at these entities instead of describing them again.
     "@id": `${SITE_URL}#organization`,
     name: APP_NAME,
+    alternateName: ["unisafe by Envelop", "Envelop unisafe"],
     url: SITE_URL,
     description: APP_DESCRIPTION,
     logo: `${SITE_URL}/icon.svg`,
-    sameAs: [ENVELOP_URL],
+    // Directory and source listings (task_303): the Claude connector, the MCP repo named in insight/server.json, this repo.
+    sameAs: [ENVELOP_URL, CLAUDE_DIRECTORY_URL, MCP_SOURCE_URL, REPO_URL],
   };
 }
 
@@ -103,12 +109,11 @@ export function agentsGraphSchema() {
         "@id": `${AGENTS_URL}#mcp-http`,
         name: "envelop-lp-insight — hosted MCP server",
         description:
-          "Read-only Model Context Protocol server for unisafe Uniswap v4 LP managers: position history and realised fees, authorised operators, which of a manager's pools pays best, and whether moving a position is worth it. Streamable HTTP, no install, no API key; it holds no key and cannot sign a transaction.",
+          "Model Context Protocol server for unisafe Uniswap v4 LP managers: position history and realised fees, authorised operators, which of a manager's pools pays best, and whether moving a position is worth it. Streamable HTTP, no install; it holds no key and cannot sign a transaction. Reads are free and need no API key; creating a manager, the Watcher and the cloud Executor are paid in USDC over x402.",
         url: MCP_HTTP_URL,
         documentation: MCP_DOCS_URL,
         sameAs: [MCP_REGISTRY_URL],
         provider: { "@id": `${SITE_URL}#organization` },
-        isAccessibleForFree: true,
         potentialAction: {
           "@type": "Action",
           name: "Call an MCP tool (JSON-RPC 2.0 over Streamable HTTP)",

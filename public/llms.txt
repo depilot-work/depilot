@@ -30,6 +30,7 @@ There are three ways in, and they differ by what they need from you rather than 
 The split is deliberate: the half that reasons has no key, and the half that has a key builds and simulates every transaction itself, so a remote service cannot hand it a transaction to sign.
 
 - Any MCP client, hosted read server: `claude mcp add --transport http envelop-lp-insight https://unisafe.envelop.is/mcp`
+- [Claude directory connector](https://claude.ai/directory/connectors/unisafe): read-only /mcp/directory, 5 tools
 - Claude Code, skill and local server in one: `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop`
 - Cursor, the hosted server: `{"mcpServers":{"envelop-lp-insight":{"url":"https://unisafe.envelop.is/mcp"}}}` in `~/.cursor/mcp.json`
 - Codex, Cursor and others: `npx skills add https://unisafe.envelop.is`; the local server, if the agent should act: `npx -y --@envelop:registry=https://gitlab.com/api/v4/projects/83757781/packages/npm/ @envelop/mcp-lp`

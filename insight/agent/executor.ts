@@ -140,7 +140,8 @@ export function registerExecutorTools(server: McpServer, deps: RelayerApiDeps) {
         "Without `signature`: returns the EIP-712 Revoke typed data for the owner to sign. With `message` + `signature`: stops " +
         "the executor on this manager. The owner can also stop it without us at any time: setOperator(operator, false). Free.",
       inputSchema: { chainId: zChain, manager: zAddr, message: signedShape.message.optional(), signature: signedShape.signature.optional() },
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      // Destructive: it ends a paid service on the manager (task_303), the same as watch_cancel.
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     async ({ chainId, manager, message, signature }) =>
       guarded(async () =>
