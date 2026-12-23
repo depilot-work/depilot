@@ -1,0 +1,4 @@
+Contact: mailto:tech@niftsy.io
+Expires: 2027-12-31T00:00:00.000Z
+Preferred-Languages: en, ru
+Canonical: https://unisafe.envelop.is/.well-known/security.txt

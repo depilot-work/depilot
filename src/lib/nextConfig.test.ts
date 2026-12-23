@@ -25,6 +25,14 @@ describe("next.config security headers", () => {
     expect(header(index, "Access-Control-Allow-Origin")).toBe("*");
   });
 
+  it("serves the x402 discovery documents as public JSON (task_302)", async () => {
+    const r = await rules();
+    const wk = r.find((x) => x.source === "/.well-known/:doc(x402|x402\\.json)");
+    expect(header(wk, "Content-Type")).toBe("application/json; charset=utf-8");
+    expect(header(wk, "Access-Control-Allow-Origin")).toBe("*");
+    expect(header(r.find((x) => x.source === "/openapi.json"), "Access-Control-Allow-Origin")).toBe("*");
+  });
+
   it("does not send x-powered-by", () => {
     expect(nextConfig.poweredByHeader).toBe(false);
   });

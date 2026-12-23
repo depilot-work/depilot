@@ -169,7 +169,8 @@ export async function handleExecutor(req: IncomingMessage, url: URL, ex: Executo
       if (raw === undefined) return { status: 413, body: { error: "request too large" } };
       const pay = paymentHeaderOf(req.headers["payment-signature"], raw);
       if (pay.error) return { status: 400, body: { error: pay.error } };
-      return await ex.topup(Number(tp[1]), tp[2], Number(url.searchParams.get("amount")), pay.header);
+      const amount = url.searchParams.get("amount");
+      return await ex.topup(Number(tp[1]), tp[2], amount === null ? undefined : Number(amount), pay.header);
     }
     if (req.method !== "POST") return { status: 404, body: { error: "not found" } };
     const j = await jsonBody(req);

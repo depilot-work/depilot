@@ -281,7 +281,16 @@ describe("Executor", () => {
 
   it("tops up with x402: 402 first, credit after, one authorization once", async () => {
     const ex = make();
-    expect((await ex.topup(CHAIN, MANAGER, 5)).status).toBe(404); // no mandate yet
+    // No mandate yet: an unpaid probe still gets the 402 (catalogs list a route only then, task_302), but a signed
+    // payment is refused before charge() — nothing is settled for a manager the executor does not run.
+    expect((await ex.topup(CHAIN, MANAGER, 5)).status).toBe(402);
+    const early = paymentHeader(OTHER, `0x${"02".repeat(32)}`, "5000000");
+    expect((await ex.topup(CHAIN, MANAGER, 5, early)).status).toBe(404);
+    expect(gate.charges).toHaveLength(0);
+    expect(creditOf(state, KEY)).toBe(0n);
+    // No amount named: the smallest top-up is asked for.
+    expect((await ex.topup(CHAIN, MANAGER, undefined)).status).toBe(402);
+    expect(gate.demands.at(-1)?.amount).toBe("2000000");
     state.mandates[KEY] = mandate();
     expect((await ex.topup(CHAIN, MANAGER, 1)).status).toBe(400);
     expect((await ex.topup(CHAIN, MANAGER, 5)).status).toBe(402);

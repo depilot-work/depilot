@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkDiscovery, openapi, wellKnownX402 } from "./x402-discovery.mjs";
 
 // Generates the agent-skill artifacts the SITE serves. Runs as `prebuild`, so they exist in the Docker
 // builder before the runner stage copies /app/public — nothing here is read at runtime.
@@ -206,7 +207,16 @@ mkdirSync(join(out, ".well-known", "mcp"), { recursive: true });
 writeFileSync(join(out, ".well-known", "mcp", "server.json"), serverJson);
 writeFileSync(join(out, ".well-known", "mcp.json"), serverJson);
 
+// x402 discovery (task_302): /openapi.json for x402scan and Circle, /.well-known/x402 (+ .json) for older crawlers.
+const spec = openapi(serverCard.version);
+const x402doc = wellKnownX402();
+const x402problems = checkDiscovery(spec, x402doc);
+if (x402problems.length) die(`x402 discovery:\n  ${x402problems.join("\n  ")}`);
+writeFileSync(join(out, "openapi.json"), JSON.stringify(spec, null, 2) + "\n");
+writeFileSync(join(out, ".well-known", "x402"), JSON.stringify(x402doc, null, 2) + "\n");
+writeFileSync(join(out, ".well-known", "x402.json"), JSON.stringify(x402doc, null, 2) + "\n");
+
 console.log(
   `gen-agent-dist: ${SKILL} ${version} → ${out} (${entries.length} zip entries, ${archive.length} B, ` +
-    `sha256 ${sha256.slice(0, 12)}…) + .claude-plugin/marketplace.json + .well-known/agent-skills + .well-known/mcp`,
+    `sha256 ${sha256.slice(0, 12)}…) + .claude-plugin/marketplace.json + .well-known/agent-skills + .well-known/mcp + openapi.json + .well-known/x402`,
 );

@@ -314,21 +314,26 @@ export class Executor {
   }
 
   /** Add credit to a manager with an x402 payment of `amountUsdc`. The first call without payment answers 402. */
-  async topup(chainId: number, managerRaw: string, amountUsdc: number, paymentHeader?: string): Promise<Answer> {
+  async topup(chainId: number, managerRaw: string, amountUsdc: number | undefined, paymentHeader?: string): Promise<Answer> {
     if (!/^0x[0-9a-fA-F]{40}$/.test(managerRaw)) return { status: 400, body: { error: "manager: an address" } };
     const manager = getAddress(managerRaw);
     const key = execKey(chainId, manager);
     const frozen = this.d.frozen?.();
     if (frozen) return { status: 503, body: { error: `the executor is not taking payments right now: ${frozen}` } };
-    const m = this.state.mandates[key];
-    if (!m || m.revokedAt) return { status: 404, body: { error: "no active mandate for this manager: executor_prepare → executor_subscribe first (credit is only taken for a manager the executor runs)" } };
     const L = this.limits;
+    // No amount named (a catalog probe of the bare path, task_302): the smallest top-up.
+    if (amountUsdc === undefined) amountUsdc = L.minTopupUsdc;
     if (!Number.isFinite(amountUsdc) || amountUsdc < L.minTopupUsdc || amountUsdc > L.maxTopupUsdc) return { status: 400, body: { error: `amount: ${L.minTopupUsdc}–${L.maxTopupUsdc} USDC` } };
     if (!this.d.gate) return { status: 503, body: { error: "the executor takes no payments right now (not configured)" } };
     const amount = String(Math.round(amountUsdc * 1e6));
     const resource = this.topupResource(chainId, manager, amount);
     const description = `unisafe cloud executor: ${amountUsdc} USDC credit for manager ${manager} on chain ${chainId}`;
+    // The 402 comes before the mandate check (task_302): x402 catalogs (x402scan, paidbybots, CDP Bazaar) list a route
+    // only if an unpaid probe gets the challenge. A challenge moves no money; a signed payment for a manager with no
+    // active mandate is refused below before charge(), so nothing is ever settled for it.
     if (!paymentHeader) return asAnswer(await this.d.gate.demand(resource, { amount, description }));
+    const m = this.state.mandates[key];
+    if (!m || m.revokedAt) return { status: 404, body: { error: "no active mandate for this manager: executor_prepare → executor_subscribe first (credit is only taken for a manager the executor runs)" } };
     const pre = peekAuthorization(paymentHeader);
     if (pre && this.state.topups[pre.key]) return { status: 409, body: { error: "this payment authorization was already used; sign a new one" } };
     const paid = await this.d.gate.charge({ "payment-signature": paymentHeader }, resource, { amount, description });

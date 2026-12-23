@@ -194,11 +194,13 @@ export async function handleExecutorRest(req: IncomingMessage, url: URL, deps: R
     const tp = p.match(/^\/v2\/agent\/executor\/(\d+)\/(0x[0-9a-fA-F]{40})\/topup$/);
     if (tp) {
       if (req.method !== "POST") return { status: 405, body: { error: "POST" }, headers: { allow: "POST" } };
-      const amount = Number(url.searchParams.get("amount"));
-      if (!Number.isFinite(amount) || amount <= 0) return { status: 400, body: { error: "amount: USDC, e.g. ?amount=5" } };
+      // No ?amount= (a catalog probe of the bare path, task_302): the relayer asks for the smallest top-up.
+      const raw = url.searchParams.get("amount");
+      const amount = raw === null ? undefined : Number(raw);
+      if (amount !== undefined && (!Number.isFinite(amount) || amount <= 0)) return { status: 400, body: { error: "amount: USDC, e.g. ?amount=5" } };
       const sig = req.headers["payment-signature"];
       const h = Array.isArray(sig) ? sig[0] : sig;
-      const r = await request(deps, "POST", `/executor/topup/${tp[1]}/${tp[2].toLowerCase()}?amount=${amount}`, {}, h ? { "PAYMENT-SIGNATURE": h } : {}, LABEL, 150_000);
+      const r = await request(deps, "POST", `/executor/topup/${tp[1]}/${tp[2].toLowerCase()}${amount === undefined ? "" : `?amount=${amount}`}`, {}, h ? { "PAYMENT-SIGNATURE": h } : {}, LABEL, 150_000);
       return { status: r.status, body: r.body, headers: { ...passHeaders(r.headers), ...noStore } };
     }
     return { status: 404, body: { error: "not found" } };
