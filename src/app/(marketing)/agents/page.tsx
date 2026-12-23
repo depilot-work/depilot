@@ -63,6 +63,8 @@ const TOOLS = [
 // data reads only. Must match DIRECTORY_TOOLS in insight/agent/directory.ts.
 const DIRECTORY_URL = `${MCP_HTTP_URL}/directory`;
 const CLAUDE_DIRECTORY_URL = "https://claude.ai/directory/connectors/unisafe";
+// The Glama listing of the full server; awesome-remote-mcp-servers merges only when the site links back to it.
+const GLAMA_URL = "https://glama.ai/mcp/connectors/is.envelop.unisafe/insight";
 const DIRECTORY_TOOL_LINES = [
   ["list_managers", "The LP managers a wallet owns, on every chain the Envelop index covers."],
   ["list_operators", "The addresses allowed to rebalance a manager; they can never withdraw."],
@@ -157,7 +159,12 @@ export default function AgentsPage() {
           <a href={MCP_REGISTRY_URL} className="num text-accent underline underline-offset-2">
             {MCP_REGISTRY_NAME}
           </a>
-          , so MCP clients and catalogs that read the registry find it by name.
+          , so MCP clients and catalogs that read the registry find it by name. Glama keeps an independent score
+          of its tool definitions:{" "}
+          <a href={GLAMA_URL} className="text-accent underline underline-offset-2">
+            glama.ai/mcp/connectors/is.envelop.unisafe/insight
+          </a>
+          .
         </p>
       </section>
 

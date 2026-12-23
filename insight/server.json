@@ -2,9 +2,13 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "is.envelop.unisafe/insight",
   "title": "unisafe LP insight",
-  "description": "Stablecoin & LP yield on Uniswap v4 for agents: pool APR ranking, strategies, executor via x402.",
-  "version": "0.10.0",
+  "description": "Uniswap v4 LP & stablecoin yield for agents: APR ranking of a manager's pools, strategies, x402.",
+  "version": "0.10.1",
   "websiteUrl": "https://unisafe.envelop.is/agents",
+  "repository": {
+    "url": "https://github.com/dao-envelop/uniswap-v4-lp-mcp",
+    "source": "github"
+  },
   "remotes": [
     {
       "type": "streamable-http",
