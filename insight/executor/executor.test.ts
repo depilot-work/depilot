@@ -291,6 +291,7 @@ describe("Executor", () => {
     // No amount named: the smallest top-up is asked for.
     expect((await ex.topup(CHAIN, MANAGER, undefined)).status).toBe(402);
     expect(gate.demands.at(-1)?.amount).toBe("2000000");
+    expect(gate.demandResources.at(-1)).toBe(`https://unisafe.envelop.is/v2/agent/executor/${CHAIN}/${MANAGER.toLowerCase()}/topup?amount=2`);
     state.mandates[KEY] = mandate();
     expect((await ex.topup(CHAIN, MANAGER, 1)).status).toBe(400);
     expect((await ex.topup(CHAIN, MANAGER, 5)).status).toBe(402);

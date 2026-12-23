@@ -140,7 +140,7 @@ export function paymentHeader(from: Address, nonce: Hex, amount = "100000", netw
   return encodePaymentSignatureHeader(p as unknown as PaymentPayload);
 }
 
-export type FakeGate = X402Gate & { charges: { resource: string; amount?: string }[]; demands: { amount?: string; error?: string }[]; settle: (h: string, amount: string) => PaymentResult };
+export type FakeGate = X402Gate & { charges: { resource: string; amount?: string }[]; demands: { amount?: string; error?: string }[]; demandResources: string[]; settle: (h: string, amount: string) => PaymentResult };
 
 /** A gate whose settle succeeds for a header that carries the asked amount (overridable). */
 export function fakeGate(): FakeGate {
@@ -148,6 +148,7 @@ export function fakeGate(): FakeGate {
     terms: { scheme: "x402", network: "eip155:8453", asset: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", payTo: "0x9999999999999999999999999999999999999999" },
     charges: [],
     demands: [],
+    demandResources: [],
     settle: (h, amount) => {
       const p = JSON.parse(Buffer.from(h, "base64").toString("utf8"));
       if (p.accepted.amount !== amount) return { ok: false, status: 402, body: { error: "the payment does not match this price" } };
@@ -162,6 +163,7 @@ export function fakeGate(): FakeGate {
     },
     async demand(resource, opts, error) {
       g.demands.push({ amount: opts.amount, error });
+      g.demandResources.push(resource);
       const pr = paymentRequired(resource, opts.amount ?? "0", error);
       return { ok: false, status: 402, body: pr, headers: { "PAYMENT-REQUIRED": encodePaymentRequiredHeader(pr as never) } };
     },

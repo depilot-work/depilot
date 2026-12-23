@@ -309,8 +309,10 @@ export class Executor {
     }
   }
 
-  private topupResource(chainId: number, manager: Address, amount: string) {
-    return `${this.d.publicBase}/v2/agent/executor/${chainId}/${manager.toLowerCase()}/topup?amount=${amount}`;
+  /** The route's own URL: `amount` in USDC, as the route reads it — not atomic units (task_302: the 402 named
+   *  ?amount=2000000, and a client or catalog that followed resource.url got a 400). */
+  private topupResource(chainId: number, manager: Address, amountUsdc: number) {
+    return `${this.d.publicBase}/v2/agent/executor/${chainId}/${manager.toLowerCase()}/topup?amount=${amountUsdc}`;
   }
 
   /** Add credit to a manager with an x402 payment of `amountUsdc`. The first call without payment answers 402. */
@@ -326,7 +328,7 @@ export class Executor {
     if (!Number.isFinite(amountUsdc) || amountUsdc < L.minTopupUsdc || amountUsdc > L.maxTopupUsdc) return { status: 400, body: { error: `amount: ${L.minTopupUsdc}–${L.maxTopupUsdc} USDC` } };
     if (!this.d.gate) return { status: 503, body: { error: "the executor takes no payments right now (not configured)" } };
     const amount = String(Math.round(amountUsdc * 1e6));
-    const resource = this.topupResource(chainId, manager, amount);
+    const resource = this.topupResource(chainId, manager, amountUsdc);
     const description = `unisafe cloud executor: ${amountUsdc} USDC credit for manager ${manager} on chain ${chainId}`;
     // The 402 comes before the mandate check (task_302): x402 catalogs (x402scan, paidbybots, CDP Bazaar) list a route
     // only if an unpaid probe gets the challenge. A challenge moves no money; a signed payment for a manager with no
