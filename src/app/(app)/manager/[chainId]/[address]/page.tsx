@@ -43,6 +43,8 @@ import { useManagerBindings } from "@/hooks/useManagerBindings";
 import { useManagerRole } from "@/hooks/useManagerRole";
 import { useManagerLedger } from "@/hooks/useManagerLedger";
 import { vsHold } from "@/lib/data/vsHold";
+import { managerIlUsd, managerResult } from "@/lib/data/managerResult";
+import { ManagerResult } from "@/components/manager/ManagerResult";
 
 export default function ManagerPage(props: { params: Promise<{ chainId: string; address: string }> }) {
   const params = use(props.params);
@@ -59,7 +61,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   const boundBySalt = new Map(useManagerBindings(chainId, manager).map((b) => [b.salt, { slug: b.strategy, title: b.title }]));
   const { flipped, toggle: toggleCard, setAll: setFlips } = useDetailFlips(`${mode}:${chainId}:${manager.toLowerCase()}`);
 
-  const { info, positions, idle, isOwner, tvl, unpriced, get, priceGet, product, refetch } = useManagerView(manager, chainId, { poll: true });
+  const { info, positions, idle, isOwner, tvl, unpriced, pricesLoading, get, priceGet, product, refetch } = useManagerView(manager, chainId, { poll: true });
   const isVol = product === "volatile";
   // task_248: what the connected wallet may do here. `isOwner` above stays as it was — the recenter and
   // move popups read it to decide whether the oracle bounds apply (an operator's call), not to gate.
@@ -117,6 +119,19 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
           price: priceGet,
         })
       : undefined;
+  // task_300: the result against what was put in, and what it is made of.
+  const ilUsd =
+    ledger.data && info && positions ? managerIlUsd({ ledger: ledger.data, positions, pools: info.pools, get, price: priceGet }) : undefined;
+  const result = managerResult({
+    ledger: ledger.data,
+    loading: ledger.isPending || !info || !positions || earned.isPending || pricesLoading,
+    hold,
+    todayUnpriced: unpriced,
+    feesUsd: earnedNet,
+    feesLowerBound: !!earned.data?.lowerBound,
+    ilUsd,
+    symbol: (c) => get(c as Address).symbol,
+  });
 
   // Active liquidity per configured pool, keyed by poolId — it rides along on the same lens read that
   // produced `info.pools`, so a position card can show its share of the pool without another request.
@@ -293,6 +308,8 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
           onConnected={() => nft.refetch()}
         />
       )}
+
+      <ManagerResult result={result} />
 
       <IdleSummary
         stables={idle.tokens}
