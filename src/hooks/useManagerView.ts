@@ -54,5 +54,5 @@ export function useManagerView(manager?: Address, chainId?: number, opts: { poll
     infoQuery.refetch();
     positionsQuery.refetch();
   };
-  return { info, positions, idle, isOwner, idleUsd, tvl, unpriced, get, priceGet, product, refetch };
+  return { info, positions, idle, isOwner, idleUsd, tvl, unpriced, pricesLoading, get, priceGet, product, refetch };
 }

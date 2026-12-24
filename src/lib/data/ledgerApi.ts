@@ -9,10 +9,31 @@ export type ManagerLedger = {
   positions: Map<string, { segments: Segment[]; verified: boolean }>;
   /** Lowercased currency (zero address = native) → base units. */
   flows: Map<string, { deposited: bigint; withdrawn: bigint }>;
+  /** Every deposit and withdrawal, each with its USD value at its block once priced (task_300). */
+  flowList: LedgerFlow[];
+  /** Deposited and withdrawn in USD at the time of each — only when every flow is priced. */
+  flowsUsd?: { deposited: number; withdrawn: number };
+  /** Currencies with a flow that has no price yet. */
+  unpriced: string[];
+  /** Of those, the ones no source has a price for (the rest are still being priced). */
+  noPrice: string[];
   reason?: string;
 };
 
-const UNAVAILABLE = (reason: string): ManagerLedger => ({ status: "unavailable", positions: new Map(), flows: new Map(), reason });
+export type LedgerFlow = { block: bigint; kind: "deposit" | "withdraw"; currency: string; amount: bigint; valueUsd?: number };
+
+const UNAVAILABLE = (reason: string): ManagerLedger => ({
+  status: "unavailable",
+  positions: new Map(),
+  flows: new Map(),
+  flowList: [],
+  unpriced: [],
+  noPrice: [],
+  reason,
+});
+
+const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const lowerList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string").map((x) => x.toLowerCase()) : []);
 
 type WireExit = { block: string; time?: number; tx: Hex; fraction: number; out0: string; out1: string; basis0: string; basis1: string; sqrtPriceX96: string };
 type WireSegment = {
@@ -36,7 +57,7 @@ type WireSegment = {
 /** @internal exported for tests. */
 export function parseLedger(json: unknown): ManagerLedger {
   if (!json || typeof json !== "object") return UNAVAILABLE("not an object");
-  const b = json as { status?: string; positions?: unknown; flows?: unknown; error?: string };
+  const b = json as { status?: string; positions?: unknown; flows?: unknown; flowList?: unknown; flowsUsd?: unknown; unpriced?: unknown; noPrice?: unknown; error?: string };
   if (b.status !== "complete" && b.status !== "incomplete" && b.status !== "scanning") return UNAVAILABLE(b.error ?? "no status");
   const positions = new Map<string, { segments: Segment[]; verified: boolean }>();
   for (const p of Array.isArray(b.positions) ? (b.positions as { salt: string; verified: boolean; segments: WireSegment[] }[]) : []) {
@@ -76,7 +97,26 @@ export function parseLedger(json: unknown): ManagerLedger {
       }
     }
   }
-  return { status: b.status, positions, flows };
+  const flowList: LedgerFlow[] = [];
+  for (const f of Array.isArray(b.flowList) ? (b.flowList as Record<string, unknown>[]) : []) {
+    if ((f?.kind !== "deposit" && f?.kind !== "withdraw") || typeof f.currency !== "string") continue;
+    try {
+      flowList.push({
+        block: BigInt(f.block as string),
+        kind: f.kind,
+        currency: f.currency.toLowerCase(),
+        amount: BigInt(f.amount as string),
+        ...(finite(f.valueUsd) ? { valueUsd: f.valueUsd } : {}),
+      });
+    } catch {
+      return UNAVAILABLE("bad flow entry");
+    }
+  }
+  const u = b.flowsUsd as { deposited?: unknown; withdrawn?: unknown } | undefined;
+  const flowsUsd = u && finite(u.deposited) && finite(u.withdrawn) ? { deposited: u.deposited, withdrawn: u.withdrawn } : undefined;
+  // An older insight sends no prices at all: every currency with a flow is then "not priced yet".
+  const unpriced = b.flowsUsd === undefined && b.unpriced === undefined ? [...new Set(flowList.map((f) => f.currency))] : lowerList(b.unpriced);
+  return { status: b.status, positions, flows, flowList, flowsUsd, unpriced, noPrice: lowerList(b.noPrice) };
 }
 
 /** Never throws: an unreachable ledger is "unavailable", and the card falls back to what it can say. */

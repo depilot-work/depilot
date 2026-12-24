@@ -244,7 +244,13 @@ function buildMcpServer(directory = false) {
         "opening deposit after a recenter, move or reinvest: what left the range went back to the manager's idle " +
         "balance, and that comparison shows a loss that did not happen. For the whole manager: `flows` = deposited " +
         "and withdrawn per currency (zero address = native); compare everything the manager holds now (positions, " +
-        "uncollected fees, idle) with the net deposits at today's prices. `status` complete = checked against the " +
+        "uncollected fees, idle) with the net deposits at today's prices. For the result in dollars against what " +
+        "was put in: each `flowList` entry carries `priceUsd` (per whole token at its block — Chainlink, a stablecoin's " +
+        "$1, or through a pool; `priceSource`) and `valueUsd`; `flowsUsd` = deposited and withdrawn in USD at the time " +
+        "of each, present only when every flow is priced, else `unpriced` lists the currencies without a price " +
+        "(`noPrice`: of those, the ones no source has — the rest are still being priced). " +
+        "Result = holdings now − (flowsUsd.deposited − flowsUsd.withdrawn); of it, the market = net deposits at " +
+        "today's prices − the same, and the rest is the manager against holding. `status` complete = checked against the " +
         "contract; incomplete = some positions do not add up and their segments are withheld; scanning = the " +
         "ledger has not reached this manager yet. Amounts are base-unit strings.",
       inputSchema: { chainId: zChainId, manager: zManager },

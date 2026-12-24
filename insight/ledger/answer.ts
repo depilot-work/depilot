@@ -83,6 +83,23 @@ export function ledgerAnswer(
   return { chainId: ledger.chainId, manager, status, cursor: ledger.cursor, positions, flows, flowList, mismatches };
 }
 
+/**
+ * What was put in and taken out, in USD at the time of each (task_300): the sum of the flows' own values.
+ * `flowsUsd` only when every flow is priced — a total with a hole in it would read as a smaller deposit;
+ * otherwise `unpriced` names the currencies that have no price yet (or none at all).
+ */
+export function flowsUsd(list: readonly Flow[]): { flowsUsd?: { deposited: number; withdrawn: number }; unpriced: string[] } {
+  const unpriced = [...new Set(list.filter((f) => f.valueUsd === undefined).map((f) => f.currency))];
+  if (unpriced.length) return { unpriced };
+  let deposited = 0;
+  let withdrawn = 0;
+  for (const f of list) {
+    if (f.kind === "deposit") deposited += f.valueUsd!;
+    else withdrawn += f.valueUsd!;
+  }
+  return { flowsUsd: { deposited, withdrawn }, unpriced: [] };
+}
+
 const big = (_k: string, v: unknown) => (typeof v === "bigint" ? v.toString() : v);
 
 /** JSON for REST and MCP: bigints as base-10 strings. */

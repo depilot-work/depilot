@@ -66,12 +66,40 @@ export const POSITION_HINTS = {
     "range the marker leaves the band, and a marker pinned to an edge with a chevron means the price " +
     "is further out than the bar can show.",
   history:
-    "Loads this position's on-chain history and compares it against simply having held the tokens " +
-    "that went into it. That gap is impermanent loss — the opportunity cost of providing liquidity " +
-    "while prices move. It is measured from the last time the range was set: a recenter or a move " +
-    "starts a new basis, and whatever did not go back into the range is in the manager's idle " +
-    "balance, not lost. Earlier ranges are listed with what each one gained or lost. Fees earned are " +
-    "what offsets it, so read the two together.",
+    "Loads this position's on-chain history and compares it against simply having held the same " +
+    "coins of the pair that went into it. That gap is impermanent loss — the opportunity cost of " +
+    "providing liquidity while prices move. It is measured from the last time the range was set: a " +
+    "recenter or a move starts a new basis, and whatever did not go back into the range is in the " +
+    "manager's idle balance, not lost. Earlier ranges are listed with what each one gained or lost. " +
+    "Fees earned are what offsets it, so read the two together. It is not what you gained or lost " +
+    "against what you deposited — a market that fell costs the coins you hold as much as the " +
+    "position; that answer is Result on the manager's page.",
+  result:
+    "What the manager is worth now against what was put in, in dollars: every deposit at its price " +
+    "at the moment of the deposit, less every withdrawal at its own. Below it, what that is made of: " +
+    "the market — what the deposited coins did by themselves — and the manager against simply " +
+    "holding them, which splits into fees earned, impermanent loss and the rest. Excludes gas.",
+
+  resultInvested:
+    "Each deposit valued at its token's price at the block of the deposit, less each withdrawal at the " +
+    "block of the withdrawal: Chainlink's feed when the token has one, $1 for a stablecoin without one, " +
+    "otherwise through the manager's pool with a token that has a feed.",
+
+  resultNow:
+    "Everything the manager holds today at today's prices: its positions, the fees still unclaimed in " +
+    "them after the protocol fee, and idle balances. More than Total value managed above, which leaves " +
+    "the unclaimed fees out.",
+
+  resultMarket:
+    "The deposits (less withdrawals) at today's prices against what they were worth when they came in. " +
+    "This is what simply holding them would have made or lost — the manager had no part in it.",
+
+  resultOther:
+    "What is left of the manager's result after fees and impermanent loss: swapping part of the " +
+    "deposit into the pair's other coin and what that coin did since, and the cost of the swaps a " +
+    "recenter makes (pool fee and price impact). It is computed as the remainder, not measured, so it " +
+    "also holds any fee a recenter realised without recording the amount.",
+
   vsHold:
     "Everything this manager holds now — positions, uncollected fees after the protocol fee, idle " +
     "balances — against simply holding what was deposited (less withdrawals), both at today's prices. " +

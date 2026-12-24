@@ -4,7 +4,7 @@ import { deploymentAddresses } from "@/lib/contracts";
 import { stablecoinsFor } from "@config/stablecoins";
 import { maxLagBlocks } from "../config.js";
 import { LedgerScanner, NATIVE, type LedgerClient } from "./scanner.js";
-import { ledgerAnswer, type LedgerAnswer, type LivePosition } from "./answer.js";
+import { flowsUsd, ledgerAnswer, type LedgerAnswer, type LivePosition } from "./answer.js";
 import { redactUrls } from "../../mcp/json.js";
 
 type Client = LedgerClient & { readContract(args: unknown): Promise<unknown> };
@@ -26,6 +26,8 @@ export function makeLedger(opts: { clients: Map<number, unknown>; dir: string; l
 
   const loop = async (s: LedgerScanner) => {
     const atHead = await s.tick();
+    // Prices of new deposits and withdrawals (task_300) — after the scan, never in its way.
+    await s.priceFlows();
     // Back-to-back while backfilling, then once a minute; a failing RPC waits a minute too.
     setTimeout(() => void loop(s), atHead || s.lastError ? 60_000 : 1_000).unref();
   };
@@ -36,10 +38,10 @@ export function makeLedger(opts: { clients: Map<number, unknown>; dir: string; l
     },
 
     status() {
-      return [...scanners.values()].map((s) => ({ chainId: s.chainId, cursor: s.state.cursor, managers: s.state.managers.length, error: s.lastError }));
+      return [...scanners.values()].map((s) => ({ chainId: s.chainId, cursor: s.state.cursor, managers: s.state.managers.length, error: s.lastError, priceError: s.lastPriceError }));
     },
 
-    async answer(chainId: number, manager: Address): Promise<LedgerAnswer & { currencies: string[] }> {
+    async answer(chainId: number, manager: Address): Promise<LedgerAnswer & { currencies: string[]; noPrice: string[] } & ReturnType<typeof flowsUsd>> {
       const s = scanners.get(chainId);
       if (!s) throw new LedgerUnavailable(`no ledger for chain ${chainId}`);
       const client = opts.clients.get(chainId) as Client;
@@ -89,7 +91,10 @@ export function makeLedger(opts: { clients: Map<number, unknown>; dir: string; l
         a.flowList = a.flowList.filter((f) => keep.has(f.currency));
         for (const k of Object.keys(a.flows)) if (!keep.has(k)) delete a.flows[k];
       }
-      return { ...a, currencies };
+      // Currencies the pricing pass tried and found no price for — apart from the ones it has not reached
+      // yet, so the page can say "no price history for X" rather than "still pricing" forever.
+      const noPrice = [...new Set(a.flowList.filter((f) => s.isUnpriceable(f)).map((f) => f.currency))];
+      return { ...a, currencies, ...flowsUsd(a.flowList), noPrice };
     },
   };
 }

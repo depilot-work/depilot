@@ -4,6 +4,8 @@ import { decodeEventLog, parseAbiItem, toEventSelector, type Address, type Hex }
 import { deploymentAddresses, factoryFromBlock } from "@/lib/contracts";
 import { redactUrls } from "../../mcp/json.js";
 import { changesFromReceipt, MODIFY_LIQUIDITY, POOL_SWAP, type LiquidityChange, type RawLog } from "@/lib/data/segments";
+import { stablecoinsFor } from "@config/stablecoins";
+import { HistoricalPrices, lastSwapPrice, NATIVE, type FlowPrice, type Log } from "./prices.js";
 
 /**
  * The manager ledger (task_289): every liquidity change of every unisafe manager on a chain, and every
@@ -47,8 +49,6 @@ const GET_SLOT0 = parseAbiItem(
 const T_DEPLOY = toEventSelector(ENVELOP_DEPLOYMENT);
 const T_MODIFY = toEventSelector(MODIFY_LIQUIDITY);
 const T_SWAP = toEventSelector(POOL_SWAP);
-/** How far back the swap-log price search goes before giving up. */
-const LAST_SWAP_MAX_BLOCKS = 1_000_000n;
 const T_TRANSFER = toEventSelector(ERC20_TRANSFER);
 const T_ETHER = toEventSelector(ETHER_RECEIVED);
 const T_WITHDRAWN = toEventSelector(WITHDRAWN_TO);
@@ -64,9 +64,21 @@ const T_REINVESTED = toEventSelector(REINVESTED);
  */
 const LEDGER_VERSION = 3;
 
-export const NATIVE = "0x0000000000000000000000000000000000000000";
+export { NATIVE };
 
-export type Flow = { block: string; tx: Hex; kind: "deposit" | "withdraw"; currency: string; amount: string; from?: string };
+export type Flow = {
+  block: string;
+  tx: Hex;
+  kind: "deposit" | "withdraw";
+  currency: string;
+  amount: string;
+  from?: string;
+  /** USD per whole token at `block` (task_300) — set by the pricing pass, absent until it ran. */
+  priceUsd?: number;
+  /** `amount` at `priceUsd`. */
+  valueUsd?: number;
+  priceSource?: FlowPrice["source"];
+};
 export type StoredChange = Omit<LiquidityChange, "block" | "liquidityDelta" | "sqrtPriceX96"> & {
   block: string;
   liquidityDelta: string;
@@ -92,7 +104,6 @@ export type LedgerClient = {
   readContract(args: unknown): Promise<unknown>;
 };
 
-type Log = { address: Address; topics: Hex[]; data: Hex; blockNumber: bigint; transactionHash: Hex; logIndex: number };
 
 export type ScannerOptions = {
   chainId: number;
@@ -156,6 +167,12 @@ export class LedgerScanner {
   private running = false;
   /** Last error, for the health line; cleared by a successful tick. */
   lastError?: string;
+  /** Prices of deposits and withdrawals at their block (task_300); absent without a lens. */
+  private readonly prices?: HistoricalPrices;
+  /** Flows no source could price, in this process — asked again once a manager brings new feeds or pools. */
+  private readonly unpriceable = new Set<string>();
+  /** Last pricing error, for the health line — apart from the scan's: a missing price never holds the cursor. */
+  lastPriceError?: string;
 
   constructor(opts: ScannerOptions) {
     const d = deploymentAddresses(opts.chainId) as { factory?: Address; poolManager?: Address; stateView?: Address };
@@ -173,6 +190,63 @@ export class LedgerScanner {
     } as ScannerOptions & Required<Omit<ScannerOptions, "log">> & { log: (s: string) => void };
     const start = BigInt((deploymentFromBlock(opts.chainId) ?? 0) as number);
     this.state = loadChainLedger(opts.dir, opts.chainId, start);
+    const lens = (d as { lens?: Address }).lens;
+    if (lens && this.poolManager) {
+      this.prices = new HistoricalPrices({
+        client: this.o.client,
+        logs: (args, from, to) => this.logs(args, from, to),
+        lens,
+        poolManager: this.poolManager,
+        stables: (stablecoinsFor(opts.chainId) ?? []) as readonly string[],
+        chunk: this.o.chunk,
+      });
+    }
+  }
+
+  /** A flow the pricing pass tried and no source could price (not one it has not reached yet). */
+  isUnpriceable(f: Flow): boolean {
+    return f.priceUsd === undefined && this.unpriceable.has(flowKey(f));
+  }
+
+  /**
+   * Price up to `limit` flows that have no price yet, at their own block, and save. Separate from the
+   * scan: it never moves or holds the cursor, and a flow it cannot price now is tried again later.
+   */
+  async priceFlows(limit = 50): Promise<number> {
+    if (!this.prices || this.running) return 0;
+    this.running = true;
+    let priced = 0;
+    try {
+      if (await this.prices.learn(this.state.managers)) this.unpriceable.clear();
+      outer: for (const list of Object.values(this.state.flows)) {
+        for (const f of list) {
+          if (f.priceUsd !== undefined) continue;
+          const key = flowKey(f);
+          if (this.unpriceable.has(key)) continue;
+          if (priced >= limit) break outer;
+          const p = await this.prices.priceAt(f.currency, BigInt(f.block));
+          if (!p) {
+            this.unpriceable.add(key);
+            continue;
+          }
+          const dec = await this.prices.decimalsOf(f.currency);
+          f.priceUsd = p.priceUsd;
+          f.priceSource = p.source;
+          f.valueUsd = (Number(BigInt(f.amount)) / 10 ** dec) * p.priceUsd;
+          priced++;
+        }
+      }
+      this.lastPriceError = undefined;
+    } catch (e) {
+      const err = e as { shortMessage?: string; message?: string };
+      this.lastPriceError = redactUrls(String(err.shortMessage ?? err.message ?? "error")).slice(0, 160);
+      this.o.log(`[ledger ${this.chainId} prices] ${this.lastPriceError}`);
+    } finally {
+      // what was priced before an error is kept
+      if (priced) save(this.o.dir, this.state);
+      this.running = false;
+    }
+    return priced;
   }
 
   get usable() {
@@ -217,30 +291,6 @@ export class LedgerScanner {
     })) as { address: Address; topics: Hex[]; data: Hex; blockNumber: Hex; transactionHash: Hex; logIndex: Hex }[];
     if (!Array.isArray(raw)) throw new Error("eth_getLogs: not a list");
     return raw.map((l) => ({ ...l, blockNumber: BigInt(l.blockNumber), logIndex: Number(l.logIndex) }));
-  }
-
-  /**
-   * sqrtPriceX96 after the pool's last Swap at or before `upTo`, searching back in windows that grow
-   * from 200 blocks: a busy pool is found in the first one, and a query over the PoolManager's whole
-   * swap traffic is slow on Ethereum (10,000 blocks timed out at 20 s).
-   */
-  private async lastSwapPrice(poolId: Hex, upTo: bigint): Promise<bigint> {
-    let hi = upTo;
-    let span = 200n;
-    let searched = 0n;
-    while (hi > 0n && searched < LAST_SWAP_MAX_BLOCKS) {
-      const lo = hi >= span ? hi - span + 1n : 0n;
-      const logs = await this.logs({ address: this.poolManager, topics: [T_SWAP, poolId] }, lo, hi);
-      const last = logs.sort((a, b) => (a.blockNumber === b.blockNumber ? a.logIndex - b.logIndex : a.blockNumber < b.blockNumber ? -1 : 1)).pop();
-      if (last) {
-        const d = decodeEventLog({ abi: [POOL_SWAP], data: last.data, topics: last.topics as [Hex, ...Hex[]] });
-        return d.args.sqrtPriceX96 as bigint;
-      }
-      searched += hi - lo + 1n;
-      hi = lo - 1n;
-      if (span < this.o.chunk) span = span * 5n > this.o.chunk ? this.o.chunk : span * 5n;
-    }
-    throw new Error(`no price for pool ${poolId.slice(0, 10)} before block ${upTo}`);
   }
 
   private batches(): Hex[][] {
@@ -298,7 +348,9 @@ export class LedgerScanner {
           } catch {
             // No archive state on this RPC (Ethereum's primary keeps only recent state). The price at the
             // end of block − 1 is the last Swap of the pool up to it — only swaps move a pool's price.
-            p = await this.lastSwapPrice(poolId, block - 1n);
+            const last = await lastSwapPrice((args, f, t) => this.logs(args, f, t), this.poolManager!, poolId, block - 1n, this.o.chunk);
+            if (last === undefined) throw new Error(`no price for pool ${poolId.slice(0, 10)} before block ${block - 1n}`);
+            p = last;
           }
           prices.set(poolId, p);
         }
@@ -448,6 +500,8 @@ export function outflowsFromReceipt(logs: readonly RawLog[], managers: ReadonlyS
   }
   return out;
 }
+
+const flowKey = (f: Flow) => `${f.tx}:${f.kind}:${f.currency}:${f.amount}`;
 
 function addFlow(s: ChainLedger, m: string, f: Flow) {
   const list = (s.flows[m] ??= []);

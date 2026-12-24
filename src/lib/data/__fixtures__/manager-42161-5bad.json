@@ -1,0 +1,236 @@
+{
+ "_note": "task_300: the ledger of manager 42161/0x5bad…8918 from insight, and the lens at block 535934260, 2026-12-23",
+ "block": "535934260",
+ "ledger": {
+  "chainId": 42161,
+  "manager": "0x5bade790684b189febcdb4f097139cc3a1d78918",
+  "status": "complete",
+  "cursor": "535934073",
+  "positions": [
+   {
+    "salt": "0x501aecf1274629d2f6c4ecf634c073135f8ba28678cf59339f3340c282f094b4",
+    "poolId": "0xd9f6d67f109e67b9b28117dcf4aafbc874fbd89f92bdca1a66901a3965582748",
+    "segments": [
+     {
+      "startBlock": "522398166",
+      "startTime": 1794149871,
+      "startTx": "0x286046ebd62f754adf5ca8af2b7d3b1eb44a97984fa11ca373b4de759ddef6c1",
+      "poolId": "0xd9f6d67f109e67b9b28117dcf4aafbc874fbd89f92bdca1a66901a3965582748",
+      "tickLower": 51720,
+      "tickUpper": 63720,
+      "basis0": "0",
+      "basis1": "0",
+      "liquidity": "0",
+      "in0": "483731448957289787",
+      "in1": "152221649028521248202",
+      "start0": "483731448957289787",
+      "start1": "152221649028521248202",
+      "exits": [
+       {
+        "block": "522398379",
+        "time": 1794149934,
+        "tx": "0x95753dce9ba5632868999257d4f17f4a0a7c9100849fecfc7acc72c733a50658",
+        "fraction": 1,
+        "out0": "483677982092157767",
+        "out1": "152238727614027937705",
+        "basis0": "483731448957289787",
+        "basis1": "152221649028521248202",
+        "sqrtPriceX96": "1416020168827434816988089645211"
+       }
+      ],
+      "closed": true
+     },
+     {
+      "startBlock": "522398379",
+      "startTime": 1794149934,
+      "startTx": "0x95753dce9ba5632868999257d4f17f4a0a7c9100849fecfc7acc72c733a50658",
+      "poolId": "0xd9f6d67f109e67b9b28117dcf4aafbc874fbd89f92bdca1a66901a3965582748",
+      "tickLower": 56400,
+      "tickUpper": 59100,
+      "basis0": "0",
+      "basis1": "0",
+      "liquidity": "0",
+      "in0": "507135363222481032",
+      "in1": "144353351765280209594",
+      "start0": "507135363222481032",
+      "start1": "144353351765280209594",
+      "exits": [
+       {
+        "block": "522398581",
+        "time": 1794149994,
+        "tx": "0x572ef7154bad93537251908bd1a50ccdea383e5efba9c2ef212c2f75de4b3a26",
+        "fraction": 1,
+        "out0": "507135363222481032",
+        "out1": "144353351765280209594",
+        "basis0": "507135363222481032",
+        "basis1": "144353351765280209594",
+        "sqrtPriceX96": "1416101137612687321195592053449"
+       }
+      ],
+      "closed": true
+     },
+     {
+      "startBlock": "522398581",
+      "startTime": 1794149994,
+      "startTx": "0x572ef7154bad93537251908bd1a50ccdea383e5efba9c2ef212c2f75de4b3a26",
+      "poolId": "0xd9f6d67f109e67b9b28117dcf4aafbc874fbd89f92bdca1a66901a3965582748",
+      "tickLower": 57060,
+      "tickUpper": 58260,
+      "basis0": "0",
+      "basis1": "0",
+      "liquidity": "0",
+      "in0": "472015039302064327",
+      "in1": "154718891750414549379",
+      "start0": "472015039302064327",
+      "start1": "154718891750414549379",
+      "exits": [
+       {
+        "block": "522921904",
+        "time": 1794298616,
+        "tx": "0xfe1512e837d9ea0efd71936eaba75931d11a30aedbabc857783a2bcc7ff47890",
+        "fraction": 1,
+        "out0": "958213368617494161",
+        "out1": "3948887600900051930",
+        "basis0": "472015039302064327",
+        "basis1": "154718891750414549379",
+        "sqrtPriceX96": "1374680306854703661657425373867"
+       }
+      ],
+      "closed": true
+     },
+     {
+      "startBlock": "522921904",
+      "startTime": 1794298616,
+      "startTx": "0xfe1512e837d9ea0efd71936eaba75931d11a30aedbabc857783a2bcc7ff47890",
+      "poolId": "0xd9f6d67f109e67b9b28117dcf4aafbc874fbd89f92bdca1a66901a3965582748",
+      "tickLower": 56460,
+      "tickUpper": 57660,
+      "basis0": "0",
+      "basis1": "0",
+      "liquidity": "0",
+      "in0": "477122218066002102",
+      "in1": "139096832310167552239",
+      "start0": "477122218066002102",
+      "start1": "139096832310167552239",
+      "exits": [
+       {
+        "block": "523743231",
+        "time": 1794539318,
+        "tx": "0x801d9c5e17fae182af9dd2bdc929fca098c2f3f5b8770833985bdd2d6c0c4c25",
+        "fraction": 1,
+        "out0": "0",
+        "out1": "286810992708719971407",
+        "basis0": "477122218066002102",
+        "basis1": "139096832310167552239",
+        "sqrtPriceX96": "1452904100154528996798730480290"
+       }
+      ],
+      "closed": true
+     },
+     {
+      "startBlock": "523743231",
+      "startTime": 1794539318,
+      "startTx": "0x801d9c5e17fae182af9dd2bdc929fca098c2f3f5b8770833985bdd2d6c0c4c25",
+      "poolId": "0xd9f6d67f109e67b9b28117dcf4aafbc874fbd89f92bdca1a66901a3965582748",
+      "tickLower": 57420,
+      "tickUpper": 58920,
+      "basis0": "447243943895604305",
+      "basis1": "158833154991048022954",
+      "liquidity": "229089754811179861869",
+      "in0": "447243943895604305",
+      "in1": "158833154991048022954",
+      "start0": "406453576000554307",
+      "start1": "147032298078584457535",
+      "exits": [],
+      "closed": false
+     }
+    ],
+    "verified": true
+   }
+  ],
+  "flows": {
+   "0x0000000000000000000000000000000000000000": {
+    "deposited": "990000000000000000",
+    "withdrawn": "0"
+   }
+  },
+  "flowList": [
+   {
+    "block": "522398052",
+    "tx": "0xd29c81b4ee11c2a73516d61e21c333e5ea5c6151c7a7617bd08160ad645d4d8f",
+    "kind": "deposit",
+    "currency": "0x0000000000000000000000000000000000000000",
+    "amount": "990000000000000000",
+    "from": "0x5992fe461f81c8e0affa95b831e50e9b3854ba0e"
+   }
+  ],
+  "mismatches": [],
+  "currencies": [
+   "0x0000000000000000000000000000000000000000",
+   "0xfa7f8980b0f1e64a2062791cc3b0871572f1f7f0",
+   "0x61e030a56d33e8260fdd81f03b162a79fe3449cd",
+   "0xba5ddd1f9d7f570dc94a51479a000e3bce967196",
+   "0xf97f4df75117a78c1a5a0dbb814af92458539fb4",
+   "0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+   "0xff970a61a04b1ca14834a43f5de4533ebddb5cc8",
+   "0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9",
+   "0xda10009cbd5d07dd0cecc66161fc93d7c9000da1",
+   "0x5d3a1ff2b6bab83b63cd9ad0787074081a52ef34"
+  ]
+ },
+ "positions": [
+  {
+   "salt": "0x501aecf1274629d2f6c4ecf634c073135f8ba28678cf59339f3340c282f094b4",
+   "key": {
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0xFa7F8980b0f1E64A2062791cc3b0871572f1F7f0",
+    "fee": 3000,
+    "tickSpacing": 60,
+    "hooks": "0x0000000000000000000000000000000000000000"
+   },
+   "tickLower": 57420,
+   "tickUpper": 58920,
+   "liquidity": "229089754811179861869",
+   "openedAt": "1794149871",
+   "sqrtPriceX96": "1503389925246913669316105627729",
+   "amount0": "32634230858089690",
+   "amount1": "303158718493993525834",
+   "fees0": "29760633674380962",
+   "fees1": "10960437149571738708"
+  }
+ ],
+ "managed": [
+  {
+   "currency": "0x0000000000000000000000000000000000000000",
+   "decimals": 18,
+   "symbol": "ETH",
+   "idle": "1352600826068302"
+  },
+  {
+   "currency": "0xFa7F8980b0f1E64A2062791cc3b0871572f1F7f0",
+   "decimals": 18,
+   "symbol": "UNI",
+   "idle": "370592003395671107"
+  },
+  {
+   "currency": "0x61E030A56D33e8260FdD81f03B162A79Fe3449Cd",
+   "decimals": 18,
+   "symbol": "FLUID",
+   "idle": "0"
+  },
+  {
+   "currency": "0xba5DdD1f9d7F570dc94a51479a000E3BCE967196",
+   "decimals": 18,
+   "symbol": "AAVE",
+   "idle": "0"
+  },
+  {
+   "currency": "0xf97f4df75117a78c1A5a0DBb814Af92458539FB4",
+   "decimals": 18,
+   "symbol": "LINK",
+   "idle": "0"
+  }
+ ],
+ "extra": [],
+ "protocolFeeBps": 1000
+}
