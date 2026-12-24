@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Skill 4.12.1: the description names "Uniswap v4 liquidity and stablecoin yield" up front, the phrases catalogs
+  (skills.sh, MCP Registry copies) match whole; the rest is shortened to stay under 1024 characters (task_305).
 - Skill 4.12.0: impermanent loss by segment and the manager against holding — `insight/get_manager_ledger`
   on the hosted server (0.10.0). A position is no longer measured against its opening deposit after a
   recenter, move or reinvest: what left the range went to the idle balance, and that comparison showed −73%

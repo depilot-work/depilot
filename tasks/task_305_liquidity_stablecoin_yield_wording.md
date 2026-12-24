@@ -1,6 +1,6 @@
 # task_305 — слова «liquidity» и «stablecoin yield» в описании скила и записи MCP Registry
 
-heal: ok — правятся только тексты описаний: frontmatter скила `envelop-mcp-lp` и `description` записи insight в Registry. Смарт-контракты,
+heal: no — сделано вручную 2026-12-24 (лекарь сдался, см. «Разбор»). Было: heal: ok — правятся только тексты описаний: frontmatter скила `envelop-mcp-lp` и `description` записи insight в Registry. Смарт-контракты,
 `/mcp/directory`, репозиторий `unisafe-plugin`, деньги и ключи не затрагиваются.
 
 Источник: агент продвижения (growth daily 2026-12-23 16:00; выпущена повторно 2026-12-24 10:00, потому что первый раз обёртка её не подала).
@@ -56,3 +56,14 @@ heal: ok — правятся только тексты описаний: frontm
 * Через сутки после выкатки `skills.sh/api/search?q=stablecoin%20yield&limit=200`: мы в выдаче.
 * После выпуска Registry, `ai.mcpharbor.dev/api/v0/servers?q=liquidity&limit=100`: мы в выдаче. По `stablecoin yield` позиция не
   ниже 1-й из 8.
+
+## Разбор (2026-12-24, интерактивная сессия)
+
+Лекарь сдался после двух попыток. Вероятная причина — п.2: новое описание в Registry требует нового номера версии
+insight, а номер должен совпадать в `insight/package.json`, `server.json` и `server.ts`. `package.json` у лекаря
+в `mr_required`, поэтому одной прямой правкой задачу не закрыть, а проверки без него красные. Вторая ловушка — п.1:
+«остальной текст не менять» при описании 1009 знаков даёт больше 1024 (лимит Agent Skills), поэтому хвост пришлось
+сократить. Задачи с номером версии insight впредь ставить `heal: no` или делить: тексты — лекарю, выпуск версии — отдельно.
+
+Сделано: скил 4.12.1 (описание начинается с «Uniswap v4 liquidity and stablecoin yield», 982 знака), insight 0.10.2
+с описанием «Uniswap v4 liquidity & stablecoin yield for agents: manager pool APR ranking, strategies, x402.» (95).
