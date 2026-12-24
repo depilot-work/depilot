@@ -98,7 +98,11 @@ export default function AgentsPage() {
         <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
           A hosted MCP server over HTTP. No install, no keys, no wallet. Your agent gets position history and
           the fees those positions actually earned, who may operate a manager, which of that manager&apos;s
-          pools pays best today, and whether moving a position is worth it — plus the Think Tank strategies,
+          pools pays best today, and whether moving a position is worth it — plus the{" "}
+          <Link href="/strategies" className="text-accent underline underline-offset-2">
+            Think Tank strategies
+          </Link>
+          ,
           the Envelop Watcher, unsigned owner transactions for your wallet to sign, and a Manager created for
           you by Envelop&apos;s relayer. The server holds no key and cannot sign a transaction: anything that
           moves money or pays — a transaction, a relayer fee, a Watcher subscription — needs your wallet&apos;s

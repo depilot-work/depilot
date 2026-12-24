@@ -6,8 +6,8 @@ import { StrategyMetrics } from "@/components/strategies/StrategyDetails";
 import { StrategyRangeBar } from "@/components/strategies/StrategyRangeBar";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
 import { getStrategyBySlug, getStrategyTemplate } from "@/lib/data/thinkTankManager";
-import type { ShelfStrategy } from "@/lib/data/thinkTank";
-import type { StrategyTemplate, TemplateOutcome } from "@/lib/strategyTemplate";
+import { pickRelated, type ShelfStrategy } from "@/lib/data/thinkTank";
+import { strategySlug, type StrategyTemplate, type TemplateOutcome } from "@/lib/strategyTemplate";
 import { chainName, feeLabel, signedPct, stageLabel } from "@/lib/strategyView";
 import { SITE_URL } from "@config/app";
 
@@ -49,6 +49,8 @@ export default async function StrategyPage(props: Props) {
   const outcome = await getStrategyTemplate(s);
   const p = s.paper;
   const staleHours = shelf.fresh === "stale" ? shelf.ageHours : null;
+  // task_306: server-rendered links to other published strategies — same pair first, then same network.
+  const related = shelf.fresh === "hidden" ? [] : pickRelated(s, shelf.strategies);
 
   return (
     <div className="space-y-6" data-strategy={s.id}>
@@ -135,6 +137,25 @@ export default async function StrategyPage(props: Props) {
           </div>
         </aside>
       </div>
+
+      {related.length > 0 && (
+        <nav aria-labelledby="related" className="rounded-[18px] border border-line bg-s1 px-5 py-5" data-testid="related-strategies">
+          <h2 id="related" className="font-display text-[17px] font-semibold">Related strategies</h2>
+          <ul className="mt-3 space-y-1.5 text-[13px]">
+            {related.map((r) => (
+              <li key={r.id}>
+                <Link href={`/strategies/${strategySlug(r.id)}`} className="text-accent underline underline-offset-2">
+                  {r.title}
+                </Link>
+                <span className="text-tx3">
+                  {" "}
+                  · {r.pair} on {chainName(r.chain_id)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
     </div>
   );
 }

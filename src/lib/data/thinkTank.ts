@@ -522,6 +522,25 @@ export function pickFeatured(strategies: ShelfStrategy[], n = 4): ShelfStrategy[
   return [...row, ...fill.slice(0, n - row.length)].sort(compareStrategies);
 }
 
+/**
+ * Up to `n` other strategies for the "Related strategies" block on /strategies/<slug> (task_306): the same
+ * pair first (on the same network before another), then the same network, then the rest — each group in
+ * `compareStrategies` order. Never the strategy itself, never an archived one.
+ */
+export function pickRelated(current: ShelfStrategy, strategies: ShelfStrategy[], n = 3): ShelfStrategy[] {
+  if (n <= 0) return [];
+  const pair = current.pair.toUpperCase();
+  const rank = (s: ShelfStrategy) => {
+    const samePair = s.pair.toUpperCase() === pair;
+    const sameChain = s.chain_id === current.chain_id;
+    return samePair ? (sameChain ? 0 : 1) : sameChain ? 2 : 3;
+  };
+  return strategies
+    .filter((s) => s.id !== current.id && !s.archived)
+    .sort((a, b) => rank(a) - rank(b) || compareStrategies(a, b))
+    .slice(0, n);
+}
+
 // ---------------------------------------------------------------- fetching
 
 // The last good feed, on `globalThis` for the same reason as poolCache's failures: Next compiles the
