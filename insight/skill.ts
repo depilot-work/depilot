@@ -55,7 +55,7 @@ export function instructions(serverVersion: string, opts: { directory?: boolean 
     `Holds no keys and cannot sign: what signs operator actions is the user's own local \`envelop-mcp-lp\` server.\n\n` +
     `Reads: which managers a wallet owns (list_managers), what a position has earned since it opened ` +
     `(get_position_history), a manager's operators (list_operators), which of its pools pays best and whether moving ` +
-    `is worth it (rank_pools, suggest_move), prices and gas (get_prices), Think Tank strategies (list_strategies, ` +
+    `is worth it (rank_pools, suggest_move), the best-paying pools of a chain with no manager needed (top_pools), prices and gas (get_prices), Think Tank strategies (list_strategies, ` +
     `get_strategy).\n\n` +
     middle +
     `Every history answer carries \`source\` and \`indexed_to_block\` — an answer from the index that is behind the ` +

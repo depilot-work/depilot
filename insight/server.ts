@@ -10,6 +10,7 @@ import { makeReads, historyToJson, operatorsToJson } from "./service/reads.js";
 import { makeLens } from "./service/lens.js";
 import { rankPools, suggestMove, type ContractClient } from "./service/strategy.js";
 import { makePrices, type GasClient } from "./service/prices.js";
+import { makeTopPools, TOP_POOLS_MAX_LIMIT } from "./service/topPools.js";
 import { listOwnedManagers } from "./service/owners.js";
 import { indexedToBlock } from "./sources/graphHistory.js";
 import { NoSourceAnswered } from "./sources/types.js";
@@ -45,6 +46,8 @@ const index = config.index ? openIndexDb(config.index.dsn, { caFile: config.inde
 const clients = makeClients();
 const reads = makeReads({ config, db: index, clients });
 const lens = makeLens(clients as unknown as Map<number, ContractClient>);
+// Market-wide pool ranking for an agent without a manager (task_307); one cache per process.
+const topPools = makeTopPools();
 const prices = makePrices({ clientFor: (chainId) => clients.get(chainId) as unknown as GasClient | undefined });
 // Call counts for the hosted server (task_171): on the shared volume when there is one, so a deploy does
 // not reset the week the duty report compares against.
@@ -178,6 +181,34 @@ function buildMcpServer(directory = false) {
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
     async ({ chainId, manager }) => json(await rankPools(chainId, manager as Address, { lens })),
+  );
+
+  server.registerTool(
+    "top_pools",
+    {
+      title: "Top Uniswap v4 pools of a chain by fee APR — no manager needed",
+      description:
+        "The best-paying hookless Uniswap v4 pools of a chain right now, by fee APR over the last 24 hours — no manager " +
+        "needed. `kind` stable = stablecoin/stablecoin pools; volatile = every other pair. `pair` (two symbols or token " +
+        "addresses, either order) narrows to one pair. Each pool comes with its poolId, PoolKey, symbols, TVL (liquidity " +
+        "in USD), APR and `source`; pools under `minTvlUsd` or without an APR are not ranked. `dataAt` is when the data " +
+        "was read and `stale: true` marks a cached copy served because a refresh failed. An empty list comes with " +
+        "`reason`. APR is past fees annualised, not a forecast or a position's return. To earn it: list_strategies, then " +
+        "quote_create_manager or prepare_create_manager.",
+      inputSchema: {
+        chainId: z
+          .union([z.literal(1), z.literal(130), z.literal(8453), z.literal(42161)])
+          .describe("1 Ethereum, 130 Unichain, 8453 Base, 42161 Arbitrum One"),
+        kind: z.enum(["stable", "volatile"]).describe("stable = stablecoin/stablecoin pools; volatile = all other pairs"),
+        pair: z
+          .tuple([z.string().min(1).max(64), z.string().min(1).max(64)])
+          .optional()
+          .describe("Two token symbols or addresses, in any order, e.g. [\"USDC\", \"USDT\"]"),
+        limit: z.number().int().min(1).max(TOP_POOLS_MAX_LIMIT).optional().describe("How many pools, default 10, at most 50"),
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+    },
+    async ({ chainId, kind, pair, limit }) => json(await topPools({ chainId, kind, pair, limit })),
   );
 
   server.registerTool(
