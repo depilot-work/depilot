@@ -48,6 +48,7 @@ const PLUGIN_INSTALL = `/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}\n/plug
 const TOOLS = [
   ["get_position_history", "Every position of a manager: when it opened, its pool, its realised fees and its events."],
   ["list_operators", "Who may currently act on a manager. They can rebalance; they can never withdraw."],
+  ["top_pools", "The best-paying hookless Uniswap v4 pools of a chain by fee APR over the last 24 hours — no manager needed."],
   ["rank_pools", "The manager's own pools, scored by fee APR over the last 24 hours."],
   ["suggest_move", "Whether moving a position to one of those pools is worth it, as numbers — never as calldata."],
   ["get_prices", "Token USD prices and what a recenter, move or reinvest costs in gas right now."],
@@ -98,7 +99,8 @@ export default function AgentsPage() {
         <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
           A hosted MCP server over HTTP. No install, no keys, no wallet. Your agent gets position history and
           the fees those positions actually earned, who may operate a manager, which of that manager&apos;s
-          pools pays best today, and whether moving a position is worth it — plus the{" "}
+          pools pays best today, a chain&apos;s hookless pools with the best fee APR over the last 24 hours even
+          before you create a manager, and whether moving a position is worth it — plus the{" "}
           <Link href="/strategies" className="text-accent underline underline-offset-2">
             Think Tank strategies
           </Link>

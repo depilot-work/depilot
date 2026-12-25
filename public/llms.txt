@@ -23,7 +23,7 @@ unisafe lets you deposit tokens, deploy them to hookless Uniswap v4 pools in a s
 ## AI agents
 There are three ways in, and they differ by what they need from you rather than by capability. Start with the first: it needs nothing.
 
-1. **Hosted MCP server, no install and no keys** — point an agent at `https://unisafe.envelop.is/mcp` (HTTP transport). It reads position history and realised fees, a wallet's managers, who may operate a manager, which of its pools pays best right now and whether moving a position is worth it; it serves the Think Tank strategies and the Envelop Watcher, prepares unsigned owner transactions, and can have a Manager created by Envelop's relayer for about $0.10 in USDC (x402). It holds no key and cannot sign: anything that moves money or pays needs your wallet's signature.
+1. **Hosted MCP server, no install and no keys** — point an agent at `https://unisafe.envelop.is/mcp` (HTTP transport). It reads position history and realised fees, a wallet's managers, who may operate a manager, which of its pools pays best right now and whether moving a position is worth it, and ranks a chain's hookless Uniswap v4 pools by fee APR over the last 24 hours with no manager needed (top_pools); it serves the Think Tank strategies and the Envelop Watcher, prepares unsigned owner transactions, and can have a Manager created by Envelop's relayer for about $0.10 in USDC (x402). It holds no key and cannot sign: anything that moves money or pays needs your wallet's signature.
 2. **Agent skill** — a folder of documentation the agent loads: what a Manager NFT is, how Stable differs from Volatile, what the fees are, and which steps need the NFT holder's signature, with the link for each. No keys, no configuration.
 3. **Local MCP server (`@envelop/mcp-lp`)** — the half that holds an operator key and signs. Once the owner authorizes its address, it can allocate, recenter, move liquidity between pools, claim and reinvest. It can never withdraw funds, change the price oracle or add another operator; its swaps and its liquidity adds are checked against a Chainlink price and fail closed. One `setOperator(addr, false)` revokes it.
 
@@ -41,7 +41,7 @@ The split is deliberate: the half that reasons has no key, and the half that has
 - [Create a Volatile manager](https://unisafe.envelop.is/app?create=volatile): opens the create wizard on the Volatile product (requires a wallet).
 - [Envelop](https://envelop.is): the team behind unisafe.
 - [Full description](https://unisafe.envelop.is/llms-full.txt): extended overview and FAQ.
-- [Hosted MCP server](https://unisafe.envelop.is/mcp): read and strategy tools over HTTP — history, operators, pool ranking, move suggestions. No install, no keys.
+- [Hosted MCP server](https://unisafe.envelop.is/mcp): read and strategy tools over HTTP — history, operators, pool APR ranking with or without a manager, move suggestions. No install, no keys.
 - [MCP Registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/is.envelop.unisafe%2Finsight/versions/latest): the hosted server in the official MCP Registry as `is.envelop.unisafe/insight`.
 - [Plugin marketplace](https://unisafe.envelop.is/.claude-plugin/marketplace.json): Claude Code catalog for the unisafe plugin.
 - [Agent skill zip](https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip): the skill folder, for agents that install from a file.
