@@ -26,7 +26,7 @@ and every owner action is a wallet signature.
 
 ```
 /plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json
-/plugin install unisafe@envelop
+/plugin install depilot@depilot
 ```
 
 In claude.ai: Customize → Plugins → Add, with the same marketplace URL; then connect the

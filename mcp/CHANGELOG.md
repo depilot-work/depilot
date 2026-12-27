@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 1.12.0 — plugin `depilot`
+
+- The Claude Code plugin is now **`depilot`** (display name "Depilot"); it was `unisafe` before (task_316).
+  The catalog that existing users added keeps its name `envelop` and carries `"renames": {"unisafe": "depilot"}`,
+  so Claude Code moves `unisafe@envelop` to `depilot@envelop` on the next marketplace update. New installs use
+  `/plugin marketplace add https://depilot.work/.claude-plugin/marketplace.json` → `depilot@depilot`. depilot.work
+  serves the same catalog under the name `depilot`.
+- The plugin's local server runs `npx -y @depilot/operator` from npmjs (no GitLab registry flag). The hosted server
+  is `https://depilot.work/mcp`. Server keys stay `envelop-mcp-lp` and `envelop-lp-insight` until the skill is renamed.
+- Permission rules written against `mcp__plugin_unisafe_*` tool names do not carry over: allow them again as
+  `mcp__plugin_depilot_*`. Skill 4.12.2 (install and update commands).
+
 ## 1.11.1
 
 - The Claude Code catalog (`/.claude-plugin/marketplace.json`) fetches the plugin from the public GitHub mirror

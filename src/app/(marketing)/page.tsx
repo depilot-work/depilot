@@ -37,7 +37,7 @@ const HERO_PRODUCTS = [
 // One string per install block: the same value is rendered in <code> and handed to the copy button,
 // so the two can never drift apart.
 const CLAUDE_CODE_INSTALL = `/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}
-/plugin install unisafe@envelop`;
+/plugin install depilot@depilot`;
 const HOSTED_INSTALL = `claude mcp add --transport http envelop-lp-insight ${MCP_HTTP_URL}`;
 
 export default function HomePage() {

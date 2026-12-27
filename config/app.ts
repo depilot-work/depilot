@@ -45,7 +45,7 @@ export const SKILL_UPDATE = "npx skills update envelop-mcp-lp";
 // against the catalog cached at install time and reports nothing new. An open session then needs
 // /reload-plugins. Claude Code never auto-updates a third-party marketplace unless the user enables it
 // (task_131).
-export const PLUGIN_UPDATE = "claude plugin marketplace update envelop\nclaude plugin update unisafe@envelop";
+export const PLUGIN_UPDATE = "claude plugin marketplace update depilot\nclaude plugin update depilot@depilot";
 
 // The hosted read/strategy MCP server. Deliberately NOT rendered as a link anywhere: it speaks
 // JSON-RPC over POST and answers a browser GET with 406, so a click would show a person an error.

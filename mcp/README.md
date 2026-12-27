@@ -20,7 +20,7 @@ it. On Claude Code one plugin brings the skill *and* this server, and keeps them
 
 ```
 /plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json
-/plugin install unisafe@envelop
+/plugin install depilot@depilot
 ```
 
 Any other agent takes the skill from the hosted zip:
@@ -278,8 +278,8 @@ for its marketplace (below); the rest are copies, so re-run them when the versio
 
 | Client | Command |
 |---|---|
-| **Claude Code** (recommended: skill **and** server; enable auto-update, see below) | `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop` |
-| Claude Code, straight from git (same plugin, no site involved) | `/plugin marketplace add https://gitlab.com/envelop/protocol-v2/stablelp-ui.git` then `/plugin install unisafe@envelop` |
+| **Claude Code** (recommended: skill **and** server; enable auto-update, see below) | `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install depilot@depilot` |
+| Claude Code, straight from git (same plugin, no site involved) | `/plugin marketplace add https://gitlab.com/envelop/protocol-v2/stablelp-ui.git` then `/plugin install depilot@depilot` |
 | Codex, Cursor, Copilot, Gemini CLI, … | `npx skills add https://unisafe.envelop.is` (add `--agent codex`, `-g` for user scope) |
 | claude.ai / Claude Desktop | download [the zip](https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip), then Skills → Upload. The server cannot run there; the skill still explains the product. |
 | You already install the npm package | `cp -r "$(npm root -g)/@envelop/mcp-lp/plugin/skills/envelop-mcp-lp" ~/.claude/skills/` |
@@ -315,8 +315,8 @@ Two of them are deliberately pinned together; the other two float.
 
 | Number | Lives in | Versions | Released by | Currently |
 |---|---|---|---|---|
-| **package** | `mcp/package.json` | the server binary (`dist/server.mjs`) | git tag `mcp-v<version>` → GitLab CI publishes `@envelop/mcp-lp` to the GitLab registry; the GitHub mirror's `publish-operator` workflow publishes `@depilot/operator` to npmjs (trusted publishing, provenance) | `1.11.1` |
-| **plugin** | `mcp/plugin/.claude-plugin/plugin.json` + the entry in `/.claude-plugin/marketplace.json` | the Claude Code plugin as a unit (skill + both server registrations) | a commit to `master` that changes the number in the catalog | `1.11.1` |
+| **package** | `mcp/package.json` | the server binary (`dist/server.mjs`) | git tag `mcp-v<version>` → GitLab CI publishes `@envelop/mcp-lp` to the GitLab registry; the GitHub mirror's `publish-operator` workflow publishes `@depilot/operator` to npmjs (trusted publishing, provenance) | `1.12.0` |
+| **plugin** | `mcp/plugin/.claude-plugin/plugin.json` + the entry in `/.claude-plugin/marketplace.json` | the Claude Code plugin as a unit (skill + both server registrations) | a commit to `master` that changes the number in the catalog | `1.12.0` |
 | **skill** | `metadata.version` in `SKILL.md` | the manual itself | a deploy of the site (it names the hosted zip) | `4.12.1` |
 | **site** | root `package.json` + `APP_VERSION` in `config/app.ts` | the web app | a deploy of the site | `0.6.0` |
 
@@ -336,15 +336,15 @@ immutable**: to fix anything in the skill you bump the number, never rewrite a v
 
 Claude Code does **not** auto-update a third-party marketplace by default — only Anthropic's own. Turn it
 on once: `/plugin` → **Marketplaces** → `envelop` → **Enable auto-update**. Without that, update by hand —
-in your shell `claude plugin marketplace update envelop` then `claude plugin update unisafe@envelop`, or in
-a session `/plugin marketplace update envelop` then **Update now** on the plugin in `/plugin` → Installed —
+in your shell `claude plugin marketplace update depilot` then `claude plugin update depilot@depilot`, or in
+a session `/plugin marketplace update depilot` then **Update now** on the plugin in `/plugin` → Installed —
 and finish with `/reload-plugins` (no restart needed). Either way a new plugin arrives only when its
 `version` moves, i.e. on a package release.
 
 | You installed via | You get a new skill when | You get a new server when |
 |---|---|---|
 | the plugin, auto-update on | the plugin version moves — i.e. on a package release; `/reload-plugins` or the next session applies it | on every server start: `npx -y @envelop/mcp-lp` has no version, so it checks the registry and fetches a newer release |
-| the plugin, auto-update off (Claude Code's default for this marketplace) | you run `claude plugin marketplace update envelop` + `claude plugin update unisafe@envelop` (or **Update now** in `/plugin`), then `/reload-plugins` | same as above — the server does not depend on the plugin version |
+| the plugin, auto-update off (Claude Code's default for this marketplace) | you run `claude plugin marketplace update depilot` + `claude plugin update depilot@depilot` (or **Update now** in `/plugin`), then `/reload-plugins` | same as above — the server does not depend on the plugin version |
 | `npx skills add https://unisafe.envelop.is` | you run `npx skills update envelop-mcp-lp` after the site deploys | never; the server is a separate install |
 | claude.ai / Claude Desktop zip upload | you download and upload the zip again | never; the server is a separate install |
 | `cp -r` from the npm package | you reinstall the package | you reinstall the package |

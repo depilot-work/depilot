@@ -172,6 +172,17 @@ writeFileSync(join(out, "skills", `${SKILL}-${version}.zip.sha256`), `${sha256} 
 
 mkdirSync(join(out, ".claude-plugin"), { recursive: true });
 copyFileSync(join(root, ".claude-plugin", "marketplace.json"), join(out, ".claude-plugin", "marketplace.json"));
+// The same catalog under the name `depilot` (task_316). Claude Code identifies a marketplace by its name and
+// has no way to rename one, so the old host keeps serving `envelop` (above, with `renames` carrying the
+// plugin from unisafe to depilot) and depilot.work serves this file at the same path via a rewrite in
+// src/lib/hostRouting.ts. A new install there is `depilot@depilot`.
+{
+  const catalog = JSON.parse(readFileSync(join(root, ".claude-plugin", "marketplace.json"), "utf8"));
+  catalog.name = "depilot";
+  catalog.description = catalog.description.replace(/ New installs: .*$/, "");
+  delete catalog.renames;
+  writeFileSync(join(out, ".claude-plugin", "marketplace.depilot.json"), JSON.stringify(catalog, null, 2) + "\n");
+}
 
 // Discovery: same files, SKILL.md at the archive root, and an index that names this exact archive.
 const discoveryArchive = zip([

@@ -4,13 +4,12 @@
       "command": "npx",
       "args": [
         "-y",
-        "--@envelop:registry=https://gitlab.com/api/v4/projects/83757781/packages/npm/",
-        "@envelop/mcp-lp"
+        "@depilot/operator"
       ]
     },
     "envelop-lp-insight": {
       "type": "http",
-      "url": "https://unisafe.envelop.is/mcp"
+      "url": "https://depilot.work/mcp"
     }
   }
 }

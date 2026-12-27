@@ -216,7 +216,7 @@ const plugin = JSON.parse(read(`${PLUGIN_DIR}/.claude-plugin/plugin.json`)) as {
   mcpServers?: string | string[];
 };
 
-check(plugin.name === "unisafe", `plugin.json name is ${plugin.name ?? "(missing)"}, expected "unisafe"`);
+check(plugin.name === "depilot", `plugin.json name is ${plugin.name ?? "(missing)"}, expected "depilot"`);
 check(
   plugin.version === pkg.version,
   `plugin.json version ${plugin.version ?? "(missing)"} != package.json ${pkg.version} — users would ` +

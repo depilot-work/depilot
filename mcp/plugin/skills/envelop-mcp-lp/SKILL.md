@@ -3,7 +3,7 @@ name: envelop-mcp-lp
 description: Use for Envelop unisafe (unisafe.envelop.is) — Uniswap v4 liquidity and stablecoin yield through LP managers — both explaining the product to a newcomer (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through two MCP servers — envelop-mcp-lp (local, holds the operator key; allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and envelop-lp-insight (hosted, no key; which managers a wallet owns, position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it, Think Tank strategies, the Watcher, the cloud executor) — or installing either. Trigger on "unisafe", "manager NFT", "recenter", "allocate", "claim fees", "reinvest", "position history", "which pool pays best", "Think Tank strategy", "think-tank/", "cloud executor", or any envelop-mcp-lp / envelop-lp-insight tool call.
 compatibility: "Signing needs the local envelop-mcp-lp server (Node 20+; Claude Code, Cowork desktop). Where only remote MCP works (claude.ai chat, phones), the hosted envelop-lp-insight server reads everything and its cloud executor signs as the manager's operator."
 metadata:
-  version: 4.12.1
+  version: 4.12.2
   audience: agents operating live on-chain LP positions
   server: envelop-mcp-lp (@envelop/mcp-lp)
   package: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages

@@ -1,28 +1,30 @@
 {
   "$schema": "https://code.claude.com/schemas/marketplace.json",
   "name": "envelop",
-  "description": "Envelop plugins for agents: unisafe (Uniswap v4 LP managers) — the envelop-mcp-lp skill, the hosted server at https://unisafe.envelop.is/mcp (reads, the Watcher, the cloud executor) and the local MCP operator server that signs.",
+  "description": "Depilot (formerly unisafe by Envelop) for agents: Uniswap v4 LP managers — the skill, the hosted server at https://depilot.work/mcp (reads, the Watcher, the cloud executor) and the local MCP operator server that signs. New installs: /plugin marketplace add https://depilot.work/.claude-plugin/marketplace.json",
   "owner": {
-    "name": "Envelop",
-    "url": "https://envelop.is"
+    "name": "iber.dev",
+    "url": "https://iber.dev"
   },
   "plugins": [
     {
-      "name": "unisafe",
-      "version": "1.11.1",
-      "description": "Operate Envelop unisafe Uniswap v4 LP managers from your agent: the envelop-mcp-lp skill, the hosted server (history, operators, pool ranking, move suggestions, Think Tank, the cloud executor that runs a manager for you — no keys on your side) and the local MCP operator server that signs (allocate, recenter, move liquidity, claim fees, reinvest).",
+      "name": "depilot",
+      "displayName": "Depilot",
+      "version": "1.12.0",
+      "description": "Operate Depilot Uniswap v4 LP managers from your agent (formerly unisafe by Envelop): the skill, the hosted server (history, operators, pool ranking, move suggestions, Think Tank, the cloud executor that runs a manager for you — no keys on your side) and the local MCP operator server that signs (allocate, recenter, move liquidity, claim fees, reinvest).",
       "author": {
-        "name": "Envelop",
-        "url": "https://envelop.is"
+        "name": "iber.dev",
+        "url": "https://iber.dev"
       },
-      "homepage": "https://unisafe.envelop.is",
+      "homepage": "https://depilot.work",
       "category": "productivity",
       "keywords": [
         "uniswap",
         "defi",
         "stablecoin",
         "liquidity",
-        "mcp"
+        "mcp",
+        "depilot"
       ],
       "source": {
         "source": "git-subdir",
@@ -31,5 +33,8 @@
         "ref": "master"
       }
     }
-  ]
+  ],
+  "renames": {
+    "unisafe": "depilot"
+  }
 }

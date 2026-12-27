@@ -23,6 +23,10 @@ export type HostDecision =
   | { kind: "rewrite"; pathname: string; noindex: boolean }
   | { kind: "redirect"; location: string; status: 301 | 308 };
 
+// The Claude Code catalog (task_316): the old host keeps `envelop`, the new hosts serve `depilot`.
+export const MARKETPLACE_PATH = "/.claude-plugin/marketplace.json";
+export const DEPILOT_MARKETPLACE_PATH = "/.claude-plugin/marketplace.depilot.json";
+
 // Wallet pages. On the site host they move to the app host; on the app host they are served.
 const APP_PREFIXES = ["/app", "/manager/", "/pool/"];
 // Indexable pages. On the app host they move to the site host.
@@ -37,6 +41,9 @@ export function normalizeHost(raw: string | null | undefined): string {
 }
 
 export function decideHost(host: string, pathname: string, search: string): HostDecision {
+  if ((host === APP_HOST || host === SITE_HOST || host === `www.${SITE_HOST}`) && pathname === MARKETPLACE_PATH) {
+    return { kind: "rewrite", pathname: DEPILOT_MARKETPLACE_PATH, noindex: host === APP_HOST };
+  }
   if (host === APP_HOST) {
     if (pathname === "/") return { kind: "rewrite", pathname: "/app", noindex: true };
     if (matches(pathname, SITE_PAGES)) {

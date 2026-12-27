@@ -47,13 +47,13 @@ installed, so the product half is the whole job (see the constraints above).
 
 ```
 /plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json
-/plugin install unisafe@envelop
+/plugin install depilot@depilot
 ```
 
 Claude Code does **not** auto-update a third-party marketplace by default — only Anthropic's own. Turn it
 on once: `/plugin` → **Marketplaces** → `envelop` → **Enable auto-update**. Without that, update by hand —
-in your shell `claude plugin marketplace update envelop` then `claude plugin update unisafe@envelop`, or in
-a session `/plugin marketplace update envelop` then **Update now** on the plugin in `/plugin` → Installed —
+in your shell `claude plugin marketplace update depilot` then `claude plugin update depilot@depilot`, or in
+a session `/plugin marketplace update depilot` then **Update now** on the plugin in `/plugin` → Installed —
 and finish with `/reload-plugins` (no restart needed). Either way a new plugin arrives only when its
 `version` moves, i.e. on a package release.
 

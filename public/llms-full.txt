@@ -52,7 +52,7 @@ The local MCP server (`@envelop/mcp-lp`) is a stdio process that turns the agent
 How to install, by client:
 
 - Any MCP client, hosted read server only — `claude mcp add --transport http envelop-lp-insight https://depilot.work/mcp`, or just hand the agent that URL. Nothing to install, no key on the server.
-- Claude Code — one plugin brings the skill and the local server, and updates arrive on their own: `/plugin marketplace add https://depilot.work/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop`.
+- Claude Code — one plugin brings the skill and the local server, and updates arrive on their own: `/plugin marketplace add https://depilot.work/.claude-plugin/marketplace.json` then `/plugin install depilot@depilot`.
 - Cursor — the hosted server: `{"mcpServers":{"envelop-lp-insight":{"url":"https://depilot.work/mcp"}}}` in `~/.cursor/mcp.json` (or Settings → MCP → Add, type URL; no OAuth fields).
 - Codex, Cursor and other agents — the skill: `npx skills add https://depilot.work`; to let the agent act, add the local server as a stdio MCP server with the command `npx -y --@envelop:registry=https://gitlab.com/api/v4/projects/83757781/packages/npm/ @envelop/mcp-lp` (published to the project's GitLab npm registry, not npmjs.org — the scoped flag is what makes `npx` find it).
 - claude.ai and Claude Desktop — download https://depilot.work/skills/envelop-mcp-lp-latest.zip and upload it under Skills. The server cannot run there.

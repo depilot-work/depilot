@@ -43,7 +43,7 @@ const CURSOR_JSON = `{\n  "mcpServers": {\n    "envelop-lp-insight": { "url": "$
 const CURSOR_INSTALL_URL =
   "cursor://anysphere.cursor-deeplink/mcp/install?name=envelop-lp-insight&config=" +
   encodeURIComponent(btoa(JSON.stringify({ url: MCP_HTTP_URL })));
-const PLUGIN_INSTALL = `/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}\n/plugin install unisafe@envelop`;
+const PLUGIN_INSTALL = `/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}\n/plugin install depilot@depilot`;
 
 const TOOLS = [
   ["get_position_history", "Every position of a manager: when it opened, its pool, its realised fees and its events."],

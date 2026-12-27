@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APP_HOST, LEGACY_HOST, SITE_HOST, appTargetFor, decideHost, normalizeHost } from "./hostRouting";
+import { APP_HOST, DEPILOT_MARKETPLACE_PATH, LEGACY_HOST, MARKETPLACE_PATH, SITE_HOST, appTargetFor, decideHost, normalizeHost } from "./hostRouting";
 
 describe("decideHost", () => {
   it("sends the old host's site pages to depilot.work with a 301", () => {
@@ -67,5 +67,13 @@ describe("appTargetFor", () => {
   it("maps the old /app to the app host's root and keeps other paths", () => {
     expect(appTargetFor("/app", "")).toBe(`https://${APP_HOST}/`);
     expect(appTargetFor("/manager/8453/0xabc", "?t=1")).toBe(`https://${APP_HOST}/manager/8453/0xabc?t=1`);
+  });
+});
+
+describe("the Claude Code catalog", () => {
+  it("is `depilot` on the new hosts and stays `envelop` on the old one", () => {
+    expect(decideHost(SITE_HOST, MARKETPLACE_PATH, "")).toEqual({ kind: "rewrite", pathname: DEPILOT_MARKETPLACE_PATH, noindex: false });
+    expect(decideHost(APP_HOST, MARKETPLACE_PATH, "")).toEqual({ kind: "rewrite", pathname: DEPILOT_MARKETPLACE_PATH, noindex: true });
+    expect(decideHost(LEGACY_HOST, MARKETPLACE_PATH, "")).toEqual({ kind: "next", noindex: false });
   });
 });
