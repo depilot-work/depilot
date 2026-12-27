@@ -1,10 +1,12 @@
-# unisafe — full overview
+# Depilot — full overview
 
-> unisafe is an NFT-owned vault ("Manager") that keeps your tokens safe and earns trading fees by providing liquidity on Uniswap v4. A Stable manager holds stablecoins and earns fees in stablecoin pools that reinvest compounds in one transaction; a Volatile manager runs any other Uniswap v4 pair, such as ETH/USDC. The Manager is an ERC-721 NFT — whoever holds it controls the funds. Built by Envelop. Live at https://unisafe.envelop.is
+> Depilot is an NFT-owned vault ("Manager") that keeps your tokens safe and earns trading fees by providing liquidity on Uniswap v4. A Stable manager holds stablecoins and earns fees in stablecoin pools that reinvest compounds in one transaction; a Volatile manager runs any other Uniswap v4 pair, such as ETH/USDC. The Manager is an ERC-721 NFT — whoever holds it controls the funds. Built by Envelop. Live at https://depilot.work
+
+Depilot was called unisafe (unisafe.envelop.is) until December 2026. The old address still answers every machine path (/mcp, /v2, /.well-known/*), so existing integrations keep working.
 
 ## What it is
 
-unisafe turns idle tokens into liquidity that earns Uniswap v4 trading fees. You create a "Manager" — your own separate smart-contract wallet, deployed just for you, that is itself a singleton ERC-721 NFT and custodies your tokens. The Manager deploys those tokens as liquidity into hookless Uniswap v4 pools and collects swap fees. You can claim the fees to the Manager balance at any time, compound them (Stable managers reinvest straight back into the position; Volatile managers compound by claiming and allocating again), and withdraw to any address whenever you want. Because the Manager is an NFT, transferring the NFT transfers control of everything it holds.
+Depilot turns idle tokens into liquidity that earns Uniswap v4 trading fees. You create a "Manager" — your own separate smart-contract wallet, deployed just for you, that is itself a singleton ERC-721 NFT and custodies your tokens. The Manager deploys those tokens as liquidity into hookless Uniswap v4 pools and collects swap fees. You can claim the fees to the Manager balance at any time, compound them (Stable managers reinvest straight back into the position; Volatile managers compound by claiming and allocating again), and withdraw to any address whenever you want. Because the Manager is an NFT, transferring the NFT transfers control of everything it holds.
 
 ## The two products
 
@@ -37,11 +39,11 @@ You pick one when the Manager is created, and it cannot be changed afterwards. R
 - Operator delegation: the owner can authorize operator addresses to allocate and claim fees, reinvest (Stable), recenter and move liquidity between the Manager's pools (Volatile) — one operation per transaction. An operator cannot withdraw funds, change the price oracle or authorize another operator; its swaps and liquidity adds must be vouched for by the price oracle or they revert; transferring the NFT revokes every operator.
 - A Manager shows two figures: the plan (what its pools pay now, an estimate from recent activity) and the fact ("Earned" — fees this Manager actually made). They answer different questions and are not expected to match. See the FAQ below.
 
-## Using unisafe from an AI agent
+## Using Depilot from an AI agent
 
-unisafe ships three things for agents, and they are useful separately. The order below is the order to try them in: the first needs nothing at all.
+Depilot ships three things for agents, and they are useful separately. The order below is the order to try them in: the first needs nothing at all.
 
-The hosted MCP server is the entry point that costs nothing to set up: `https://unisafe.envelop.is/mcp`, HTTP transport, no install, no key, no configuration. It answers read and strategy questions — every position of a manager with its realised fees and timeline, the managers a wallet owns, who is authorized to operate one, which of its pools pays best over the last 24 hours, a chain's hookless Uniswap v4 pools ranked by fee APR over the last 24 hours with no manager needed (`top_pools`), and whether moving a position is worth the move — serves the Envelop Think Tank strategies and the Envelop Watcher, prepares unsigned owner transactions (create, deposit, withdraw, set operator) for the owner's wallet to sign, and can have a Manager created by Envelop's relayer for about $0.10 in USDC paid through x402 (Base, Arbitrum, Unichain). History comes from the Envelop history service with a log scan behind it, and every answer says which source served it. It holds no key and cannot sign; anything that moves money or pays needs the owner's wallet signature.
+The hosted MCP server is the entry point that costs nothing to set up: `https://depilot.work/mcp`, HTTP transport, no install, no key, no configuration. It answers read and strategy questions — every position of a manager with its realised fees and timeline, the managers a wallet owns, who is authorized to operate one, which of its pools pays best over the last 24 hours, a chain's hookless Uniswap v4 pools ranked by fee APR over the last 24 hours with no manager needed (`top_pools`), and whether moving a position is worth the move — serves the Envelop Think Tank strategies and the Envelop Watcher, prepares unsigned owner transactions (create, deposit, withdraw, set operator) for the owner's wallet to sign, and can have a Manager created by Envelop's relayer for about $0.10 in USDC paid through x402 (Base, Arbitrum, Unichain). History comes from the Envelop history service with a log scan behind it, and every answer says which source served it. It holds no key and cannot sign; anything that moves money or pays needs the owner's wallet signature.
 
 The agent skill (`envelop-mcp-lp`) is documentation an agent loads: what a Manager NFT is, how a Stable manager (one frozen range per pool) differs from a Volatile one (ranges you choose and can recenter), what the fees are, which steps need the NFT holder's signature, and the deep link for each. It needs no keys and no configuration, and it is the whole story on a client that cannot run a local process.
 
@@ -49,18 +51,18 @@ The local MCP server (`@envelop/mcp-lp`) is a stdio process that turns the agent
 
 How to install, by client:
 
-- Any MCP client, hosted read server only — `claude mcp add --transport http envelop-lp-insight https://unisafe.envelop.is/mcp`, or just hand the agent that URL. Nothing to install, no key on the server.
-- Claude Code — one plugin brings the skill and the local server, and updates arrive on their own: `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop`.
-- Cursor — the hosted server: `{"mcpServers":{"envelop-lp-insight":{"url":"https://unisafe.envelop.is/mcp"}}}` in `~/.cursor/mcp.json` (or Settings → MCP → Add, type URL; no OAuth fields).
-- Codex, Cursor and other agents — the skill: `npx skills add https://unisafe.envelop.is`; to let the agent act, add the local server as a stdio MCP server with the command `npx -y --@envelop:registry=https://gitlab.com/api/v4/projects/83757781/packages/npm/ @envelop/mcp-lp` (published to the project's GitLab npm registry, not npmjs.org — the scoped flag is what makes `npx` find it).
-- claude.ai and Claude Desktop — download https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip and upload it under Skills. The server cannot run there.
+- Any MCP client, hosted read server only — `claude mcp add --transport http envelop-lp-insight https://depilot.work/mcp`, or just hand the agent that URL. Nothing to install, no key on the server.
+- Claude Code — one plugin brings the skill and the local server, and updates arrive on their own: `/plugin marketplace add https://depilot.work/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop`.
+- Cursor — the hosted server: `{"mcpServers":{"envelop-lp-insight":{"url":"https://depilot.work/mcp"}}}` in `~/.cursor/mcp.json` (or Settings → MCP → Add, type URL; no OAuth fields).
+- Codex, Cursor and other agents — the skill: `npx skills add https://depilot.work`; to let the agent act, add the local server as a stdio MCP server with the command `npx -y --@envelop:registry=https://gitlab.com/api/v4/projects/83757781/packages/npm/ @envelop/mcp-lp` (published to the project's GitLab npm registry, not npmjs.org — the scoped flag is what makes `npx` find it).
+- claude.ai and Claude Desktop — download https://depilot.work/skills/envelop-mcp-lp-latest.zip and upload it under Skills. The server cannot run there.
 
 ## FAQ
 
-Q: What is unisafe?
-A: unisafe gives you a Manager: your own smart-contract wallet, which is itself an NFT, that holds your tokens and earns trading fees by providing liquidity on Uniswap v4. A Stable manager earns in stablecoin pools, and reinvest puts its fees back into the position in one transaction; a Volatile manager runs any other Uniswap v4 pair, such as ETH/USDC. Whoever holds the Manager NFT controls the funds.
+Q: What is Depilot?
+A: Depilot gives you a Manager: your own smart-contract wallet, which is itself an NFT, that holds your tokens and earns trading fees by providing liquidity on Uniswap v4. A Stable manager earns in stablecoin pools, and reinvest puts its fees back into the position in one transaction; a Volatile manager runs any other Uniswap v4 pair, such as ETH/USDC. Whoever holds the Manager NFT controls the funds.
 
-Q: How does unisafe work?
+Q: How does Depilot work?
 A: Create a Manager (minted as an NFT): choose its type — Stable for pegged pairs, Volatile for any other Uniswap v4 pair — and up to 32 pools for it. That set of pools is fixed once the Manager exists; another pool means another Manager. Fund it with tokens, deploy them into its pools in a single transaction, then claim or reinvest the fees and withdraw to any address at any time.
 
 Q: Stable or Volatile — which manager should I pick?
@@ -73,10 +75,10 @@ Q: Which stablecoins and chains are supported?
 A: Major stablecoins such as USDC, USDT, DAI and USDe, on Ethereum, Unichain, Arbitrum and Base — which ones depends on the network: PYUSD and FRAX are on Ethereum only, Unichain has USDT0 instead of USDT. Volatile managers run on the same four networks and take any hookless Uniswap v4 pair, including ETH/USDC and WBTC/USDC.
 
 Q: What are the fees?
-A: unisafe charges no deposit or withdrawal fee, and creating a Manager costs only network gas. A 10% protocol fee is taken only from the trading fees you earn, at the moment they are realised — claimed, reinvested, recentered, moved or withdrawn; the remaining 90% stays in your Manager. Swaps you make, such as converting to another token on the way out, pay the Uniswap pool's own swap fee.
+A: Depilot charges no deposit or withdrawal fee, and creating a Manager costs only network gas. A 10% protocol fee is taken only from the trading fees you earn, at the moment they are realised — claimed, reinvested, recentered, moved or withdrawn; the remaining 90% stays in your Manager. Swaps you make, such as converting to another token on the way out, pay the Uniswap pool's own swap fee.
 
-Q: Is unisafe safe and non-custodial?
-A: Yes. Each Manager is your own separate smart-contract wallet, deployed just for you, that is itself a singleton ERC-721 NFT — whoever holds that one NFT controls the wallet and is the only address that can move funds out of it. Both Stable and Volatile managers use hookless Uniswap v4 pools only, and unisafe never takes custody of your principal.
+Q: Is Depilot safe and non-custodial?
+A: Yes. Each Manager is your own separate smart-contract wallet, deployed just for you, that is itself a singleton ERC-721 NFT — whoever holds that one NFT controls the wallet and is the only address that can move funds out of it. Both Stable and Volatile managers use hookless Uniswap v4 pools only, and Depilot never takes custody of your principal.
 
 Q: How do I earn yield on stablecoins?
 A: Your stablecoins provide liquidity to stable pools and collect swap fees. You — or an operator you authorise — can reinvest those fees back into the position to compound, or claim them to the Manager balance. Nothing compounds on its own.
@@ -96,8 +98,8 @@ A: Managers created from contract v2.2 (October 2026) draw a card with two figur
 Q: Can I delegate management to an operator?
 A: Yes. The owner can authorize operator addresses to work the Manager: allocate idle balance and claim fees on both types, reinvest on Stable, recenter and move liquidity between the Manager's pools on Volatile — one operation per transaction. An operator can never withdraw funds, change the price oracle or authorize another operator, and transferring the Manager NFT revokes every operator automatically.
 
-Q: Can I use unisafe with an AI agent?
-A: Yes, and the cheapest way needs nothing installed: point your agent at https://unisafe.envelop.is/mcp and it can read your positions, the fees they have earned, who is authorised to operate a manager, and which of that manager's pools pays best. The same server lists a wallet's Managers, serves the Think Tank strategies and the Envelop Watcher, prepares unsigned transactions for the owner's wallet to sign (create, deposit, withdraw, authorize an operator), and can have a Manager created for you through Envelop's relayer for about $0.10 in USDC (on Base, Arbitrum and Unichain; you pay with your wallet's x402 signature). It holds no key and cannot sign anything itself. Second, the agent skill is documentation your agent loads: what a Manager is, how Stable differs from Volatile, what the fees are, and which steps need the owner's signature; it needs no keys either. Third, the local MCP server runs on your machine, holds a dedicated operator key and places the transactions once you authorise its address as an operator. In Claude Code the skill and the local server arrive together as a plugin; other agents install the skill with one npx skills add command; on claude.ai you upload the skill folder as a zip.
+Q: Can I use Depilot with an AI agent?
+A: Yes, and the cheapest way needs nothing installed: point your agent at https://depilot.work/mcp and it can read your positions, the fees they have earned, who is authorised to operate a manager, and which of that manager's pools pays best. The same server lists a wallet's Managers, serves the Think Tank strategies and the Envelop Watcher, prepares unsigned transactions for the owner's wallet to sign (create, deposit, withdraw, authorize an operator), and can have a Manager created for you through Envelop's relayer for about $0.10 in USDC (on Base, Arbitrum and Unichain; you pay with your wallet's x402 signature). It holds no key and cannot sign anything itself. Second, the agent skill is documentation your agent loads: what a Manager is, how Stable differs from Volatile, what the fees are, and which steps need the owner's signature; it needs no keys either. Third, the local MCP server runs on your machine, holds a dedicated operator key and places the transactions once you authorise its address as an operator. In Claude Code the skill and the local server arrive together as a plugin; other agents install the skill with one npx skills add command; on claude.ai you upload the skill folder as a zip.
 
 Q: What can an AI agent do with my Manager, and what can it not do?
 A: An agent authorized as an operator can only move liquidity around inside the Manager: allocate idle balance, recenter a position, move a position from one of the Manager's pools into another, claim fees and reinvest them. It cannot withdraw funds to any address, change the price oracle, or authorize another operator — those are restricted to the NFT holder by the contract itself, not by the agent's good behaviour. Every swap and every liquidity add the operator triggers is checked against the price oracle and rejected outright if it cannot be vouched for. Within the oracle's tolerance an operation can still cost a little slippage, and an operator can leave funds idle — authorize agents you trust to do the work, not to hold the money. The owner revokes an agent at any time with a single setOperator transaction, and transferring the NFT revokes every operator.
@@ -116,12 +118,12 @@ A: A service that follows a Manager's strategy for you and messages you in Teleg
 
 ## Links
 
-- App and landing: https://unisafe.envelop.is/
-- Create a Stable manager: https://unisafe.envelop.is/app?create=stable
-- Create a Volatile manager: https://unisafe.envelop.is/app?create=volatile
+- App and landing: https://depilot.work/
+- Create a Stable manager: https://depilot.work/app?create=stable
+- Create a Volatile manager: https://depilot.work/app?create=volatile
 - Envelop (team): https://envelop.is
-- Claude Code plugin marketplace: https://unisafe.envelop.is/.claude-plugin/marketplace.json
-- Hosted MCP server (read and strategy, no install, no keys): https://unisafe.envelop.is/mcp
+- Claude Code plugin marketplace: https://depilot.work/.claude-plugin/marketplace.json
+- Hosted MCP server (read and strategy, no install, no keys): https://depilot.work/mcp
 - The same server in the official MCP Registry, as is.envelop.unisafe/insight: https://registry.modelcontextprotocol.io/v0.1/servers/is.envelop.unisafe%2Finsight/versions/latest
-- Agent skill zip (claude.ai / Claude Desktop upload): https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip
+- Agent skill zip (claude.ai / Claude Desktop upload): https://depilot.work/skills/envelop-mcp-lp-latest.zip
 - Skill and MCP server docs: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp

@@ -91,7 +91,7 @@ describe("watch rules", () => {
     const [c] = watchConditions(watch(), strategy, snapOf([pos({ sqrtPriceX96: getSqrtRatioAtTick(150) })]), tokens, 7200);
     expect(c.dwellSec).toBe(24 * 3600);
     expect(c.text).toMatch(/out of range.*above the upper edge.*The strategy says recenter/);
-    expect(Object.values(c.links!)[0]).toBe(`https://unisafe.envelop.is/manager/${CHAIN}/${MANAGER}?recenter=${SALT}`);
+    expect(Object.values(c.links!)[0]).toBe(`https://app.depilot.work/manager/${CHAIN}/${MANAGER}?recenter=${SALT}`);
   });
 
   it("adds the agent grace in agent mode and says the agent missed it", () => {
@@ -106,7 +106,7 @@ describe("watch rules", () => {
     expect(c.dwellSec).toBe(6 * 3600);
     expect(c.text).toMatch(/out of range.*earns no fees.*keeps its range: nothing to sign/);
     expect(c.text).not.toMatch(/recenter/i);
-    expect(c.links).toEqual({ "Open the manager": `https://unisafe.envelop.is/manager/${CHAIN}/${MANAGER}` });
+    expect(c.links).toEqual({ "Open the manager": `https://app.depilot.work/manager/${CHAIN}/${MANAGER}` });
   });
 
   it("watches only the subscribed positions", () => {

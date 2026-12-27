@@ -17,7 +17,7 @@ describe("agent-surface structured data (task_303)", () => {
 
   it("Organization carries alternate names and the directory and source listings", () => {
     const org = organizationSchema();
-    expect(org.alternateName).toEqual(["unisafe by Envelop", "Envelop unisafe"]);
+    expect(org.alternateName).toEqual(["unisafe", "unisafe by Envelop"]);
     expect(org.sameAs).toEqual(
       expect.arrayContaining([
         CLAUDE_DIRECTORY_URL,

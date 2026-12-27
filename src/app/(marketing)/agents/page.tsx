@@ -25,14 +25,14 @@ import {
 export const metadata: Metadata = {
   title: "MCP server for Uniswap v4 liquidity",
   description:
-    "Hosted MCP server at unisafe.envelop.is/mcp — no install, no keys — plus the agent skill and a local operator server for Uniswap v4 LP managers.",
+    "Hosted MCP server at depilot.work/mcp — no install, no keys — plus the agent skill and a local operator server for Uniswap v4 LP managers.",
   alternates: { canonical: "/agents" },
   openGraph: {
     type: "article",
     url: AGENTS_URL,
-    title: "MCP server for Uniswap v4 liquidity — unisafe",
+    title: "MCP server for Uniswap v4 liquidity — Depilot",
     description:
-      "Point an agent at unisafe.envelop.is/mcp and it can read positions, realised fees and which pool pays best. Add the local server when it should sign.",
+      "Point an agent at depilot.work/mcp and it can read positions, realised fees and which pool pays best. Add the local server when it should sign.",
   },
 };
 
@@ -85,7 +85,7 @@ export default function AgentsPage() {
           Run Uniswap v4 liquidity from your AI agent
         </h1>
         <p className="mt-4 max-w-[720px] text-[15px] leading-relaxed text-tx2">
-          unisafe gives an agent three levels of access, and they differ by what they need from you rather
+          Depilot gives an agent three levels of access, and they differ by what they need from you rather
           than by how clever they are. The first needs nothing at all: a URL. The second is documentation.
           Only the third holds a key — and even then the contract, not the agent&apos;s restraint, decides
           what it may do. Where nothing of yours can hold a key, Envelop&apos;s cloud executor holds one for you, as
@@ -310,7 +310,7 @@ export default function AgentsPage() {
           do the work.
         </p>
         <p className="mt-3 text-[13.5px] text-tx2">
-          New to unisafe?{" "}
+          New to Depilot?{" "}
           <Link href="/" className="text-accent underline underline-offset-2">
             Stablecoin and volatile LP managers on Uniswap v4
           </Link>{" "}

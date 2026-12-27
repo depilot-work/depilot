@@ -151,7 +151,7 @@ export function DelegationDialog({
               <div className="text-[13.5px] font-semibold">How to remove it</div>
               <p className="mt-1 text-[12.5px] leading-relaxed text-tx3">
                 Only your wallet can remove a delegation: it signs a new authorization to the zero address. No wallet lets a site
-                ask for that signature today, so unisafe does not offer a button that could not work.
+                ask for that signature today, so Depilot does not offer a button that could not work.
               </p>
             </div>
             <Steps wallet={wallet} unknown={unknown} />

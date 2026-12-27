@@ -20,6 +20,6 @@ describe("managerMetadata", () => {
     const stable = managerMetadata({ name: "Envelop Stable LP Manager", chainName: "Unichain", address: "0x7c77000000000000000000000000000000000000", url });
     const anon = managerMetadata({ name: null, chainName: undefined, address: "0x7c77000000000000000000000000000000000000", url });
     expect(stable.description).toContain("Envelop Stable LP Manager — an NFT-owned Uniswap v4 LP manager on Unichain");
-    expect(anon.description).toBe("Manager — an NFT-owned Uniswap v4 LP manager, earning Uniswap v4 trading fees via unisafe.");
+    expect(anon.description).toBe("Manager — an NFT-owned Uniswap v4 LP manager, earning Uniswap v4 trading fees via Depilot.");
   });
 });

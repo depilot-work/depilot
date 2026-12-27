@@ -1,5 +1,5 @@
 import type { Hex } from "viem";
-import { SITE_URL } from "@config/app";
+import { APP_URL } from "@config/app";
 import { advicePath, type WatchAdvice, type WatchStrategyAction } from "@/lib/watch";
 import type { Condition } from "../monitor/checks.js";
 import { positionUsd, rangeDepth, rangeVerdict, short, tokenLabel, type ManagerSnap, type TokenInfo } from "../monitor/checks.js";
@@ -58,7 +58,7 @@ export function watchConditions(
     const usd = positionUsd(tokens, p);
     const key = watchKey(w.id, p.salt, p.tickLower, p.tickUpper);
     const r = rangeVerdict(p);
-    const link = `${SITE_URL}${advicePath(w.chainId, w.manager, s.action, p.salt)}`;
+    const link = `${APP_URL}${advicePath(w.chainId, w.manager, s.action, p.salt)}`;
     if (!r.inRange) {
       const where = `price ${fmtPct(r.bps)} ${r.side === "below" ? "below the lower" : "above the upper"} edge`;
       const text =

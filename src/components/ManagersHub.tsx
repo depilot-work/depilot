@@ -171,7 +171,7 @@ export function ManagersHub() {
       {/* The wallet's chain gates *creating*, not listing: the oracle answers for every chain, so
           someone connected to an unsupported network still sees what they own. */}
       {isConnected && !deployed && (
-        <Notice tone="warn" title="unisafe isn't on this network">
+        <Notice tone="warn" title="Depilot isn't on this network">
           Switch to a supported chain (Ethereum, Unichain, Arbitrum or Base) to create a manager. Any
           managers you already own are listed below.
         </Notice>

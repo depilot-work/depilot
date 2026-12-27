@@ -1,8 +1,10 @@
-# unisafe
+# Depilot
 
-> unisafe is an NFT-owned vault ("Manager") that keeps your tokens safe and earns trading fees by providing liquidity on Uniswap v4. A Stable manager holds stablecoins and earns fees in stablecoin pools that reinvest compounds in one transaction; a Volatile manager runs any other Uniswap v4 pair, such as ETH/USDC. Each Manager is your own separate smart-contract wallet that is itself a singleton ERC-721 NFT — whoever holds that one NFT controls the wallet and its funds. It is built by Envelop.
+> Depilot is an NFT-owned vault ("Manager") that keeps your tokens safe and earns trading fees by providing liquidity on Uniswap v4. A Stable manager holds stablecoins and earns fees in stablecoin pools that reinvest compounds in one transaction; a Volatile manager runs any other Uniswap v4 pair, such as ETH/USDC. Each Manager is your own separate smart-contract wallet that is itself a singleton ERC-721 NFT — whoever holds that one NFT controls the wallet and its funds. It is built by Envelop.
 
-unisafe lets you deposit tokens, deploy them to hookless Uniswap v4 pools in a single transaction, reinvest or claim the trading fees you earn, and withdraw to any address at any time. Stable managers take major stablecoins (USDC, USDT, DAI) in stable/stable pools on a price range set once at creation; Volatile managers take any other v4 pair on ranges you pick each time you allocate, and reposition with recenter. Supported chains: Ethereum, Unichain, Arbitrum and Base. There is no deposit or withdrawal fee; a 10% protocol fee applies only to earned trading fees.
+Depilot was called unisafe (unisafe.envelop.is) until December 2026. The old address still answers every machine path (/mcp, /v2, /.well-known/*), so existing integrations keep working.
+
+Depilot lets you deposit tokens, deploy them to hookless Uniswap v4 pools in a single transaction, reinvest or claim the trading fees you earn, and withdraw to any address at any time. Stable managers take major stablecoins (USDC, USDT, DAI) in stable/stable pools on a price range set once at creation; Volatile managers take any other v4 pair on ranges you pick each time you allocate, and reposition with recenter. Supported chains: Ethereum, Unichain, Arbitrum and Base. There is no deposit or withdrawal fee; a 10% protocol fee applies only to earned trading fees.
 
 ## How it works
 1. Start with tokens in your own wallet.
@@ -23,26 +25,26 @@ unisafe lets you deposit tokens, deploy them to hookless Uniswap v4 pools in a s
 ## AI agents
 There are three ways in, and they differ by what they need from you rather than by capability. Start with the first: it needs nothing.
 
-1. **Hosted MCP server, no install and no keys** — point an agent at `https://unisafe.envelop.is/mcp` (HTTP transport). It reads position history and realised fees, a wallet's managers, who may operate a manager, which of its pools pays best right now and whether moving a position is worth it, and ranks a chain's hookless Uniswap v4 pools by fee APR over the last 24 hours with no manager needed (top_pools); it serves the Think Tank strategies and the Envelop Watcher, prepares unsigned owner transactions, and can have a Manager created by Envelop's relayer for about $0.10 in USDC (x402). It holds no key and cannot sign: anything that moves money or pays needs your wallet's signature.
+1. **Hosted MCP server, no install and no keys** — point an agent at `https://depilot.work/mcp` (HTTP transport). It reads position history and realised fees, a wallet's managers, who may operate a manager, which of its pools pays best right now and whether moving a position is worth it, and ranks a chain's hookless Uniswap v4 pools by fee APR over the last 24 hours with no manager needed (top_pools); it serves the Think Tank strategies and the Envelop Watcher, prepares unsigned owner transactions, and can have a Manager created by Envelop's relayer for about $0.10 in USDC (x402). It holds no key and cannot sign: anything that moves money or pays needs your wallet's signature.
 2. **Agent skill** — a folder of documentation the agent loads: what a Manager NFT is, how Stable differs from Volatile, what the fees are, and which steps need the NFT holder's signature, with the link for each. No keys, no configuration.
 3. **Local MCP server (`@envelop/mcp-lp`)** — the half that holds an operator key and signs. Once the owner authorizes its address, it can allocate, recenter, move liquidity between pools, claim and reinvest. It can never withdraw funds, change the price oracle or add another operator; its swaps and its liquidity adds are checked against a Chainlink price and fail closed. One `setOperator(addr, false)` revokes it.
 
 The split is deliberate: the half that reasons has no key, and the half that has a key builds and simulates every transaction itself, so a remote service cannot hand it a transaction to sign.
 
-- Any MCP client, hosted read server: `claude mcp add --transport http envelop-lp-insight https://unisafe.envelop.is/mcp`
+- Any MCP client, hosted read server: `claude mcp add --transport http envelop-lp-insight https://depilot.work/mcp`
 - [Claude directory connector](https://claude.ai/directory/connectors/unisafe): read-only /mcp/directory, 5 tools
-- Claude Code, skill and local server in one: `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop`
-- Cursor, the hosted server: `{"mcpServers":{"envelop-lp-insight":{"url":"https://unisafe.envelop.is/mcp"}}}` in `~/.cursor/mcp.json`
-- Codex, Cursor and others: `npx skills add https://unisafe.envelop.is`; the local server, if the agent should act: `npx -y --@envelop:registry=https://gitlab.com/api/v4/projects/83757781/packages/npm/ @envelop/mcp-lp`
+- Claude Code, skill and local server in one: `/plugin marketplace add https://depilot.work/.claude-plugin/marketplace.json` then `/plugin install unisafe@envelop`
+- Cursor, the hosted server: `{"mcpServers":{"envelop-lp-insight":{"url":"https://depilot.work/mcp"}}}` in `~/.cursor/mcp.json`
+- Codex, Cursor and others: `npx skills add https://depilot.work`; the local server, if the agent should act: `npx -y --@envelop:registry=https://gitlab.com/api/v4/projects/83757781/packages/npm/ @envelop/mcp-lp`
 
 ## Links
-- [unisafe app](https://unisafe.envelop.is/): landing page and app.
-- [Create a Stable manager](https://unisafe.envelop.is/app?create=stable): opens the create wizard on the Stable product (requires a wallet).
-- [Create a Volatile manager](https://unisafe.envelop.is/app?create=volatile): opens the create wizard on the Volatile product (requires a wallet).
-- [Envelop](https://envelop.is): the team behind unisafe.
-- [Full description](https://unisafe.envelop.is/llms-full.txt): extended overview and FAQ.
-- [Hosted MCP server](https://unisafe.envelop.is/mcp): read and strategy tools over HTTP — history, operators, pool APR ranking with or without a manager, move suggestions. No install, no keys.
+- [Depilot app](https://depilot.work/): landing page and app.
+- [Create a Stable manager](https://depilot.work/app?create=stable): opens the create wizard on the Stable product (requires a wallet).
+- [Create a Volatile manager](https://depilot.work/app?create=volatile): opens the create wizard on the Volatile product (requires a wallet).
+- [Envelop](https://envelop.is): the team behind Depilot.
+- [Full description](https://depilot.work/llms-full.txt): extended overview and FAQ.
+- [Hosted MCP server](https://depilot.work/mcp): read and strategy tools over HTTP — history, operators, pool APR ranking with or without a manager, move suggestions. No install, no keys.
 - [MCP Registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/is.envelop.unisafe%2Finsight/versions/latest): the hosted server in the official MCP Registry as `is.envelop.unisafe/insight`.
-- [Plugin marketplace](https://unisafe.envelop.is/.claude-plugin/marketplace.json): Claude Code catalog for the unisafe plugin.
-- [Agent skill zip](https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip): the skill folder, for agents that install from a file.
+- [Plugin marketplace](https://depilot.work/.claude-plugin/marketplace.json): Claude Code catalog for the Depilot plugin.
+- [Agent skill zip](https://depilot.work/skills/envelop-mcp-lp-latest.zip): the skill folder, for agents that install from a file.
 - [Skill and server docs](https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp): setup, tools and the safety model.

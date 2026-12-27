@@ -8,7 +8,7 @@ import { BackLink } from "@/components/BackLink";
 import { Notice } from "@/components/ui/Notice";
 import { isChainDeployed } from "@/lib/contracts";
 import { shortAddr } from "@/lib/format";
-import { APP_NAME, SITE_URL } from "@config/app";
+import { APP_NAME, APP_URL } from "@config/app";
 
 // Per-manager metadata (title + share card). Overrides the generic /manager title and the root OG
 // image with this manager's on-chain name and a manager-specific card (see opengraph-image.tsx).
@@ -21,7 +21,7 @@ export async function generateMetadata(
   const params = await props.params;
   const chainId = Number(params.chainId);
   const meta = await getManagerMeta(chainId, params.address);
-  const url = `${SITE_URL}/manager/${chainId}/${params.address}`;
+  const url = `${APP_URL}/manager/${chainId}/${params.address}`;
   return managerMetadata({ name: meta.name, chainName: meta.chainName, address: params.address, url });
 }
 
@@ -35,7 +35,7 @@ export function managerMetadata(m: { name?: string | null; chainName?: string | 
   const name = m.name || "Manager";
   const title = `${name} · ${shortAddr(m.address)}`;
   const where = m.chainName ? ` on ${m.chainName}` : "";
-  const description = `${name} — an NFT-owned Uniswap v4 LP manager${where}, earning Uniswap v4 trading fees via unisafe.`;
+  const description = `${name} — an NFT-owned Uniswap v4 LP manager${where}, earning Uniswap v4 trading fees via Depilot.`;
   return {
     title,
     description,

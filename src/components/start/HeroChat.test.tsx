@@ -56,7 +56,7 @@ describe("HeroChat", () => {
   it("sends the earlier turns as history", async () => {
     const f = reply({ intent: "answer", answer: "First.", sources: [{ id: "faq_1", title: "t", url: "/#faq" }], answers: {} });
     render(<HeroChat items={ITEMS} />);
-    const box = screen.getByRole("textbox", { name: "Ask a question about unisafe" });
+    const box = screen.getByRole("textbox", { name: "Ask a question about Depilot" });
     fireEvent.change(box, { target: { value: "one" } });
     fireEvent.keyDown(box, { key: "Enter" });
     await screen.findByText("First.");
@@ -81,7 +81,7 @@ describe("HeroChat", () => {
   it("fills the picker from what the visitor said and asks only what is left, in the chat (task_261)", async () => {
     reply({ intent: "wizard", answer: "Strategies show their backtests.", sources: [{ id: "site_strategies", title: "s", url: "/strategies" }], answers: { risk: "conservative", asset: "ETH" } });
     render(<HeroChat items={ITEMS} />);
-    const box = screen.getByRole("textbox", { name: "Ask a question about unisafe" });
+    const box = screen.getByRole("textbox", { name: "Ask a question about Depilot" });
     fireEvent.change(box, { target: { value: "I have ETH and want low risk" } });
     fireEvent.submit(box.closest("form")!);
     await screen.findByText("Strategies show their backtests.");
@@ -146,7 +146,7 @@ describe("HeroChat", () => {
     expect((await screen.findByTestId("chat-live")).textContent).toBe("Non-custodial.");
     push('{"t":"done","reply":{"intent":"unknown","answer":"","sources":[],"answers":{}}}\n');
     end();
-    await screen.findByText("That is not in the unisafe docs.");
+    await screen.findByText("That is not in the Depilot docs.");
     expect(screen.queryByTestId("chat-live")).toBeNull();
     expect(screen.queryByText("Non-custodial.")).toBeNull();
   });

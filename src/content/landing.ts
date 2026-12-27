@@ -5,11 +5,11 @@ export type Faq = { q: string; a: string };
 
 export const FAQ_ITEMS: Faq[] = [
   {
-    q: "What is unisafe?",
-    a: "unisafe gives you a Manager: your own smart-contract wallet, which is itself an NFT, that holds your tokens and earns trading fees by providing liquidity on Uniswap v4. A Stable manager earns in stablecoin pools, and reinvest puts its fees back into the position in one transaction; a Volatile manager runs any other Uniswap v4 pair, such as ETH/USDC. Whoever holds the Manager NFT controls the funds.",
+    q: "What is Depilot?",
+    a: "Depilot gives you a Manager: your own smart-contract wallet, which is itself an NFT, that holds your tokens and earns trading fees by providing liquidity on Uniswap v4. A Stable manager earns in stablecoin pools, and reinvest puts its fees back into the position in one transaction; a Volatile manager runs any other Uniswap v4 pair, such as ETH/USDC. Whoever holds the Manager NFT controls the funds.",
   },
   {
-    q: "How does unisafe work?",
+    q: "How does Depilot work?",
     a: "Create a Manager (minted as an NFT): choose its type — Stable for pegged pairs, Volatile for any other Uniswap v4 pair — and up to 32 pools for it. That set of pools is fixed once the Manager exists; another pool means another Manager. Fund it with tokens, deploy them into its pools in a single transaction, then claim or reinvest the fees and withdraw to any address at any time.",
   },
   {
@@ -26,11 +26,11 @@ export const FAQ_ITEMS: Faq[] = [
   },
   {
     q: "What are the fees?",
-    a: "unisafe charges no deposit or withdrawal fee, and creating a Manager costs only network gas. A 10% protocol fee is taken only from the trading fees you earn, at the moment they are realised — claimed, reinvested, recentered, moved or withdrawn; the remaining 90% stays in your Manager. Swaps you make, such as converting to another token on the way out, pay the Uniswap pool's own swap fee.",
+    a: "Depilot charges no deposit or withdrawal fee, and creating a Manager costs only network gas. A 10% protocol fee is taken only from the trading fees you earn, at the moment they are realised — claimed, reinvested, recentered, moved or withdrawn; the remaining 90% stays in your Manager. Swaps you make, such as converting to another token on the way out, pay the Uniswap pool's own swap fee.",
   },
   {
-    q: "Is unisafe safe and non-custodial?",
-    a: "Yes. Each Manager is your own separate smart-contract wallet, deployed just for you, that is itself a singleton ERC-721 NFT — whoever holds that one NFT controls the wallet and is the only address that can move funds out of it. Both Stable and Volatile managers use hookless Uniswap v4 pools only, and unisafe never takes custody of your principal.",
+    q: "Is Depilot safe and non-custodial?",
+    a: "Yes. Each Manager is your own separate smart-contract wallet, deployed just for you, that is itself a singleton ERC-721 NFT — whoever holds that one NFT controls the wallet and is the only address that can move funds out of it. Both Stable and Volatile managers use hookless Uniswap v4 pools only, and Depilot never takes custody of your principal.",
   },
   {
     q: "How do I earn yield on stablecoins?",
@@ -57,8 +57,8 @@ export const FAQ_ITEMS: Faq[] = [
     a: "Yes. The owner can authorize operator addresses to work the Manager: allocate idle balance and claim fees on both types, reinvest on Stable, recenter and move liquidity between the Manager's pools on Volatile — one operation per transaction. An operator can never withdraw funds, change the price oracle or authorize another operator, and transferring the Manager NFT revokes every operator automatically.",
   },
   {
-    q: "Can I use unisafe with an AI agent?",
-    a: "Yes, and the cheapest way needs nothing installed: point your agent at https://unisafe.envelop.is/mcp and it can read your positions, the fees they have earned, who is authorised to operate a manager, and which of that manager's pools pays best. The same server lists a wallet's Managers, serves the Think Tank strategies and the Envelop Watcher, prepares unsigned transactions for the owner's wallet to sign (create, deposit, withdraw, authorize an operator), and can have a Manager created for you through Envelop's relayer for about $0.10 in USDC (on Base, Arbitrum and Unichain; you pay with your wallet's x402 signature). It holds no key and cannot sign anything itself. Second, the agent skill is documentation your agent loads: what a Manager is, how Stable differs from Volatile, what the fees are, and which steps need the owner's signature; it needs no keys either. Third, the local MCP server runs on your machine, holds a dedicated operator key and places the transactions once you authorise its address as an operator. In Claude Code the skill and the local server arrive together as a plugin; other agents install the skill with one npx skills add command; on claude.ai you upload the skill folder as a zip.",
+    q: "Can I use Depilot with an AI agent?",
+    a: "Yes, and the cheapest way needs nothing installed: point your agent at https://depilot.work/mcp and it can read your positions, the fees they have earned, who is authorised to operate a manager, and which of that manager's pools pays best. The same server lists a wallet's Managers, serves the Think Tank strategies and the Envelop Watcher, prepares unsigned transactions for the owner's wallet to sign (create, deposit, withdraw, authorize an operator), and can have a Manager created for you through Envelop's relayer for about $0.10 in USDC (on Base, Arbitrum and Unichain; you pay with your wallet's x402 signature). It holds no key and cannot sign anything itself. Second, the agent skill is documentation your agent loads: what a Manager is, how Stable differs from Volatile, what the fees are, and which steps need the owner's signature; it needs no keys either. Third, the local MCP server runs on your machine, holds a dedicated operator key and places the transactions once you authorise its address as an operator. In Claude Code the skill and the local server arrive together as a plugin; other agents install the skill with one npx skills add command; on claude.ai you upload the skill folder as a zip.",
   },
   {
     q: "What can an AI agent do with my Manager, and what can it not do?",

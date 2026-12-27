@@ -1,9 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { APP_HOST, LEGACY_HOST, SITE_HOST, decideHost, normalizeHost } from "./hostRouting";
+import { APP_HOST, LEGACY_HOST, SITE_HOST, appTargetFor, decideHost, normalizeHost } from "./hostRouting";
 
 describe("decideHost", () => {
-  it("leaves the old host exactly as it was", () => {
-    for (const p of ["/", "/app", "/manager/8453/0xabc", "/agents", "/.well-known/mcp.json", "/api/pools/8453"]) {
+  it("sends the old host's site pages to depilot.work with a 301", () => {
+    expect(decideHost(LEGACY_HOST, "/", "?utm=x")).toEqual({ kind: "redirect", location: `https://${SITE_HOST}/?utm=x`, status: 301 });
+    expect(decideHost(LEGACY_HOST, "/strategies/foo", "")).toEqual({
+      kind: "redirect",
+      location: `https://${SITE_HOST}/strategies/foo`,
+      status: 301,
+    });
+  });
+
+  it("serves the old host's wallet pages through /moved, which carries local settings over", () => {
+    for (const p of ["/app", "/manager/8453/0xabc", "/pool/8453/0x1"]) {
+      expect(decideHost(LEGACY_HOST, p, "")).toEqual({ kind: "rewrite", pathname: "/moved", noindex: true });
+    }
+  });
+
+  it("keeps every machine path on the old host answering", () => {
+    for (const p of ["/.well-known/mcp.json", "/.well-known/x402", "/api/pools/8453", "/openapi.json", "/llms.txt", "/skills/x.zip", "/robots.txt", "/sitemap.xml", "/icon.svg"]) {
       expect(decideHost(LEGACY_HOST, p, "")).toEqual({ kind: "next", noindex: false });
     }
   });
@@ -45,5 +60,12 @@ describe("normalizeHost", () => {
     expect(normalizeHost("App.Depilot.Work:443")).toBe(APP_HOST);
     expect(normalizeHost("depilot.work, proxy.internal")).toBe(SITE_HOST);
     expect(normalizeHost(null)).toBe("");
+  });
+});
+
+describe("appTargetFor", () => {
+  it("maps the old /app to the app host's root and keeps other paths", () => {
+    expect(appTargetFor("/app", "")).toBe(`https://${APP_HOST}/`);
+    expect(appTargetFor("/manager/8453/0xabc", "?t=1")).toBe(`https://${APP_HOST}/manager/8453/0xabc?t=1`);
   });
 });

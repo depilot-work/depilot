@@ -111,8 +111,8 @@ describe("parseManagerTemplate — fails closed", () => {
   });
 
   it("an oracle type that is not the manager type's", () => {
-    expect(reason({ ...base(), oracle_type: 3000 })).toMatch(/not one unisafe can create/);
-    expect(reason({ ...base(), oracle_type: 3002 })).toMatch(/not one unisafe can create/);
+    expect(reason({ ...base(), oracle_type: 3000 })).toMatch(/not one Depilot can create/);
+    expect(reason({ ...base(), oracle_type: 3002 })).toMatch(/not one Depilot can create/);
   });
 
   it("a network unisafe is not deployed on", () => {

@@ -88,7 +88,7 @@ export default function HomePage() {
           crawlable copy the site ranks on. */}
       <section className="space-y-5">
         <p className="max-w-[760px] text-[15px] leading-relaxed text-tx2 sm:text-[16px]">
-          unisafe gives you a Manager — your own smart-contract wallet, itself an NFT — for your liquidity. Deposit USDC,
+          Depilot gives you a Manager — your own smart-contract wallet, itself an NFT — for your liquidity. Deposit USDC,
           USDT or DAI and earn trading fees in Uniswap v4 stable pools, reinvested in one transaction — or run any other v4 pair, ETH/USDC included, on ranges you choose. One transaction to
           deploy, across Ethereum, Unichain, Arbitrum and Base. Withdraw to any address, anytime.
         </p>
@@ -124,7 +124,7 @@ export default function HomePage() {
           cards are the two real levels of access, in that order, because one of them costs nothing to try. */}
       <section id="ai" className="scroll-mt-24">
         <div className="mb-3 text-[11px] font-bold uppercase tracking-[.12em] text-accent">AI agents</div>
-        <h2 className="mb-2 font-display text-[20px] font-semibold">Use unisafe from your own AI agent</h2>
+        <h2 className="mb-2 font-display text-[20px] font-semibold">Use Depilot from your own AI agent</h2>
         <p className="mb-5 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
           Three ways in, ordered by what they ask of you rather than by what they can do. The first is a URL
           and needs nothing installed; the second is documentation; only the third holds a key.
@@ -223,7 +223,7 @@ export default function HomePage() {
       {/* Supported chains & stablecoins */}
       <section id="chains" className="scroll-mt-24">
         <div className="mb-3 text-[11px] font-bold uppercase tracking-[.12em] text-accent">Supported networks</div>
-        <h2 className="mb-5 font-display text-[20px] font-semibold">Networks, stablecoins and pairs unisafe supports</h2>
+        <h2 className="mb-5 font-display text-[20px] font-semibold">Networks, stablecoins and pairs Depilot supports</h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {CHAINS.map((c) => (
             <div key={c.id} className="flex items-center gap-3 rounded-[13px] border border-line bg-s1 px-4 py-3.5">
@@ -248,7 +248,7 @@ export default function HomePage() {
         <h2 className="mb-5 font-display text-[20px] font-semibold">Non-custodial, with fees only on what you earn</h2>
         <div className="grid gap-3 sm:grid-cols-3">
           {[
-            { t: "No deposit or withdrawal fee", d: "unisafe never charges to move tokens in or out; a swap you make on the way out pays only the Uniswap pool's own fee." },
+            { t: "No deposit or withdrawal fee", d: "Depilot never charges to move tokens in or out; a swap you make on the way out pays only the Uniswap pool's own fee." },
             { t: "10% protocol fee on earned fees", d: "A 10% fee applies only to the trading fees you earn, when they are realised — the remaining 90% stays in your Manager." },
             { t: "You hold the keys", d: "Each Manager is your own contract-wallet — a singleton ERC-721 NFT. Only the NFT holder can move funds; operators can manage but never withdraw." },
           ].map((f) => (

@@ -6,8 +6,11 @@
 //   Next: Traefik sends them to insight.
 // - app.depilot.work: the wallet app (/, /manager/*, /pool/*). Kept on its own origin so marketing
 //   scripts never share storage with the signing UI, and marked noindex as a whole host.
-// - unisafe.envelop.is: the old host. It keeps answering exactly as before; page redirects to the new
-//   hosts come in a later step, and machine paths stay served there for good.
+// - unisafe.envelop.is: the old host (task_310). Site pages get a 301 to depilot.work. Wallet pages are
+//   served by /moved, which carries the visitor's local settings over to app.depilot.work (localStorage
+//   does not cross origins) and then goes there. Machine paths (/.well-known, /api, /openapi.json,
+//   /llms.txt, /skills, and /mcp and /v2 in insight) keep answering there for good: installed MCP
+//   clients and x402 payers hold that URL.
 //
 // Pure function so it can be tested without a request; src/proxy.ts applies the decision.
 
@@ -18,7 +21,7 @@ export const LEGACY_HOST = "unisafe.envelop.is";
 export type HostDecision =
   | { kind: "next"; noindex: boolean }
   | { kind: "rewrite"; pathname: string; noindex: boolean }
-  | { kind: "redirect"; location: string; status: 308 };
+  | { kind: "redirect"; location: string; status: 301 | 308 };
 
 // Wallet pages. On the site host they move to the app host; on the app host they are served.
 const APP_PREFIXES = ["/app", "/manager/", "/pool/"];
@@ -49,5 +52,21 @@ export function decideHost(host: string, pathname: string, search: string): Host
       return { kind: "redirect", location: `https://${APP_HOST}${pathname}${search}`, status: 308 };
     }
   }
+  if (host === LEGACY_HOST) {
+    if (pathname === "/" || matches(pathname, SITE_PAGES)) {
+      return { kind: "redirect", location: `https://${SITE_HOST}${pathname}${search}`, status: 301 };
+    }
+    if (matches(pathname, APP_PREFIXES)) return { kind: "rewrite", pathname: "/moved", noindex: true };
+  }
   return { kind: "next", noindex: false };
 }
+
+// Where /moved sends a visitor who opened a wallet page on the old host.
+export function appTargetFor(pathname: string, search: string): string {
+  const path = pathname === "/app" || pathname === "/app/" ? "/" : pathname;
+  return `https://${APP_HOST}${path}${search}`;
+}
+
+// localStorage keys that belong to this app, and so move with the visitor (task_310).
+export const MIGRATED_KEY_PREFIXES = ["stablelp.", "unisafe."];
+export const MIGRATE_HASH = "#dp-migrate=";

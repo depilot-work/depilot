@@ -1,19 +1,24 @@
-// App branding (Envelop / unisafe). Single source of truth for name, tagline, version, and SEO copy.
-export const APP_NAME = "unisafe";
+// App branding (Depilot, formerly unisafe by Envelop; renamed 2026-12, task_310). Single source of truth for name, tagline, version, and SEO copy.
+export const APP_NAME = "Depilot";
 export const APP_TAGLINE = "Keep your stable safe & earn with Uniswap";
 export const APP_VERSION = "0.6.0"; // keep in sync with package.json
 export const ENVELOP_URL = "https://envelop.is";
-export const GITHUB_URL = "https://github.com/dao-envelop/uni-smart-wallet";
+export const GITHUB_URL = "https://github.com/depilot-work/contracts";
 // The agent skill + MCP operator server live in the frontend repo (mcp/), so they can never drift from
 // the planner math and ABIs the app itself uses. Same URL as mcp/package.json's `homepage`.
-export const MCP_DOCS_URL = "https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp";
+export const MCP_DOCS_URL = "https://github.com/depilot-work/depilot/tree/master/mcp";
 
 // Google Tag Manager container id (public, baked into the client bundle). Undefined in dev/preview
 // without the env var → analytics stays off (see src/lib/analytics.ts + layout GoogleTagManager).
 export const GTM_ID = process.env.NEXT_PUBLIC_GTM_ID;
 
 // Canonical production origin (override per-env). Used for metadataBase, canonical, OG, sitemap, robots.
-export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://unisafe.envelop.is";
+export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://depilot.work";
+// The wallet app's own origin (task_309): marketing links to it absolutely, so a click never takes the
+// extra hop through the site host's redirect.
+export const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? "https://app.depilot.work";
+// The host the product had before the rebrand. Machine paths keep answering there for good.
+export const LEGACY_SITE_URL = "https://unisafe.envelop.is";
 
 // Base App (Coinbase) association id. Rendered as <meta name="base:app_id"> in the root layout —
 // that tag is how the Base App recognises this origin as a registered mini app; it must be present
@@ -52,7 +57,7 @@ export const MCP_REGISTRY_URL =
 
 // One-paragraph product description (≤ ~160 chars sweet spot) — used for <meta description>, OG, JSON-LD.
 export const APP_DESCRIPTION =
-  "unisafe is an NFT-owned vault that keeps your stablecoins safe and earns fees you can compound on " +
+  "Depilot is an NFT-owned vault that keeps your stablecoins safe and earns fees you can compound on " +
   "Uniswap v4 — USDC, USDT and DAI in stable pools, or any v4 pair with a Volatile manager. " +
   "Ethereum, Unichain, Arbitrum, Base. Withdraw anytime.";
 

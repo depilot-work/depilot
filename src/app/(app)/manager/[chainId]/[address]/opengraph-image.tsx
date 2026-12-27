@@ -6,7 +6,7 @@ import { APP_NAME } from "@config/app";
 
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
-export const alt = "unisafe stablecoin manager";
+export const alt = "Depilot stablecoin manager";
 
 // Per-manager social card built from the Manager's on-chain metadata (its NFT name, chain, address).
 export default async function Image(props: { params: Promise<{ chainId: string; address: string }> }) {
@@ -59,22 +59,11 @@ export default async function Image(props: { params: Promise<{ chainId: string; 
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-          <div
-            style={{
-              width: 48,
-              height: 48,
-              borderRadius: 14,
-              background: "linear-gradient(135deg, #4AFEBF, #34E3AC)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "#03110C",
-              fontSize: 32,
-              fontWeight: 800,
-            }}
-          >
-            u
-          </div>
+          <svg width="48" height="48" viewBox="0 0 64 64">
+            <rect x="4" y="4" width="56" height="56" rx="16" fill="none" stroke="#34E3AC" strokeWidth="5" />
+            <path d="M12 42 C22 42 22 22 32 22 C42 22 42 42 52 42" fill="none" stroke="#EAEEF4" strokeWidth="7" strokeLinecap="round" />
+            <circle cx="32" cy="22" r="6" fill="#6CB8FF" />
+          </svg>
           <div style={{ fontSize: 32, fontWeight: 800, color: "#34E3AC" }}>{APP_NAME}</div>
         </div>
 

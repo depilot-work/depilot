@@ -10,14 +10,14 @@ const TERMS_UPDATED = "2026-12-08";
 
 export const metadata: Metadata = {
   title: "Terms",
-  description: "What unisafe, its hosted MCP server, the Watcher and the cloud executor do — and what they do not promise.",
+  description: "What Depilot, its hosted MCP server, the Watcher and the cloud executor do — and what they do not promise.",
   alternates: { canonical: "/terms" },
-  openGraph: { type: "article", url: `${SITE_URL}/terms`, title: "Terms — unisafe" },
+  openGraph: { type: "article", url: `${SITE_URL}/terms`, title: "Terms — Depilot" },
 };
 
 const ITEMS: [string, string][] = [
   [
-    "What unisafe is",
+    "What Depilot is",
     "Software: non-custodial smart contracts for Uniswap v4 liquidity (a manager is an NFT you own), this site, a hosted MCP server for AI agents, the Watcher, Envelop's relayer and cloud executor, and a local server you run yourself. Using them is your decision and at your own risk.",
   ],
   [
@@ -61,7 +61,7 @@ export default function TermsPage() {
         <div className="mb-3 text-[11px] font-bold uppercase tracking-[.12em] text-accent">Terms</div>
         <h1 className="font-display text-[30px] font-semibold leading-[1.1] tracking-[-.02em]">Terms of use</h1>
         <p className="mt-4 text-[14px] leading-relaxed text-tx2">
-          These terms cover unisafe — this site, the hosted MCP server for agents, the Watcher, Envelop&apos;s relayer
+          These terms cover Depilot — this site, the hosted MCP server for agents, the Watcher, Envelop&apos;s relayer
           and cloud executor — provided by Envelop. Updated {TERMS_UPDATED}.
         </p>
       </section>
@@ -84,7 +84,7 @@ export default function TermsPage() {
         </Link>
         . Back to{" "}
         <Link href="/" className="text-accent underline underline-offset-2">
-          unisafe
+          Depilot
         </Link>
         .
       </p>

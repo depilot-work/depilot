@@ -4,6 +4,7 @@ import "./globals.css";
 import { Footer } from "@/components/Footer";
 import { JsonLd, organizationSchema, websiteSchema } from "@/components/seo/JsonLd";
 import { GlobalReporting } from "@/components/GlobalReporting";
+import { MigrateFromLegacy } from "@/components/MigrateFromLegacy";
 import { DeferredGtm } from "@/components/seo/DeferredGtm";
 import { gtmInitSnippet } from "@/lib/gtmLoader";
 import { APP_DESCRIPTION, APP_KEYWORDS, APP_NAME, APP_SUMMARY, APP_TAGLINE, BASE_APP_ID, ENVELOP_URL, GTM_ID, SITE_URL } from "@config/app";
@@ -57,7 +58,7 @@ export const metadata: Metadata = {
     follow: true,
     googleBot: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1, "max-video-preview": -1 },
   },
-  // app/icon.svg and app/apple-icon.tsx are picked up automatically; app/opengraph-image.tsx supplies OG/Twitter images.
+  // app/icon.svg and app/apple-icon.png are picked up automatically; app/opengraph-image.png and twitter-image.png are the social cards (growth/brand/depilot in qa-workspace builds them).
   other: { "base:app_id": BASE_APP_ID },
 };
 
@@ -71,6 +72,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {GTM_ID && <script id="gtm-init" dangerouslySetInnerHTML={{ __html: gtmInitSnippet() }} />}
         {GTM_ID && <DeferredGtm gtmId={GTM_ID} />}
         <GlobalReporting />
+        <MigrateFromLegacy />
         <a
           href="#main"
           className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[100] focus:rounded-md focus:bg-accent focus:px-3 focus:py-2 focus:text-[#03110C]"

@@ -21,7 +21,7 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     url: `${SITE_URL}/strategies`,
-    title: "Uniswap v4 LP strategies tested by Envelop Think Tank — unisafe",
+    title: "Uniswap v4 LP strategies tested by Envelop Think Tank — Depilot",
     description: "Paper-traded concentrated-liquidity strategies with their playbooks, net of costs.",
   },
 };
@@ -53,7 +53,7 @@ export default async function StrategiesPage() {
         </p>
         <p className="mt-2.5 text-[14px] leading-relaxed text-tx2">
           Every figure here is <strong className="text-tx">net of costs</strong> — gas, slippage and the exit — and
-          before unisafe&apos;s share of earned fees. Fee APR is the fees of the paper days, annualised; before day 7
+          before Depilot&apos;s share of earned fees. Fee APR is the fees of the paper days, annualised; before day 7
           it is marked early.
         </p>
         <div className="mt-4 rounded-[13px] border border-warn/30 bg-warn/[.06] px-4 py-3 text-[12.5px] leading-relaxed text-tx2">
@@ -135,7 +135,7 @@ export default async function StrategiesPage() {
       )}
 
       <p className="text-[13px] text-tx2">
-        Want to run one? Open it and press <strong className="text-tx">Use this strategy</strong>: unisafe creates a
+        Want to run one? Open it and press <strong className="text-tx">Use this strategy</strong>: Depilot creates a
         manager on the strategy&apos;s pool, and you fund it.{" "}
         <a href={shelf.catalogUrl} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">
           Envelop Think Tank catalogue →

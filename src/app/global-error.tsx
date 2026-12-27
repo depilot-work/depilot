@@ -57,7 +57,7 @@ export default function GlobalError({ error }: { error: Error & { digest?: strin
               fontWeight: 600,
             }}
           >
-            Reload unisafe
+            Reload Depilot
           </button>
           {error.digest && (
             <p style={{ opacity: 0.4, fontSize: 12, marginTop: 20 }}>Reference: {error.digest}</p>

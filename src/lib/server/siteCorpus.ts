@@ -32,7 +32,7 @@ const site: Section[] = [
   },
   {
     id: "site_agents",
-    title: "Using unisafe from your own AI agent",
+    title: "Using Depilot from your own AI agent",
     url: "/agents",
     text:
       `Three ways in. 1) Give any MCP client the hosted read server ${MCP_HTTP_URL}: no install, no keys; it reads positions, earned fees, operators and which pool pays best, and cannot sign. ` +
@@ -44,7 +44,7 @@ const site: Section[] = [
     url: "/app",
     text:
       "Open /app and connect a wallet on Ethereum, Unichain, Arbitrum or Base. Create a Manager (Stable or Volatile), send tokens to it, then allocate them to its pools. Withdraw to any address at any time; only the owner can. " +
-      "unisafe never asks for a seed phrase or a private key — anyone who does is not unisafe.",
+      "Depilot never asks for a seed phrase or a private key — anyone who does is not Depilot.",
   },
 ];
 

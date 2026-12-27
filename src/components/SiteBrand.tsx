@@ -11,7 +11,7 @@ export function SiteBrand() {
   return (
     <Link href="/" className="flex items-center gap-2.5">
       {/* Local /public logo — unoptimized: SVG is already a vector (skips the optimizer + its SVG guard). */}
-      <Image src="/envelop.svg" alt="Envelop" width={34} height={34} className="h-[34px] w-[34px]" unoptimized />
+      <Image src="/depilot-mark.svg" alt="" width={34} height={34} className="h-[34px] w-[34px]" unoptimized />
       <div className="leading-tight">
         <div className="flex items-center gap-2">
           <span className="font-display text-[17px] font-bold text-accent">{APP_NAME}</span>

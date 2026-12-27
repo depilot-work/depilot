@@ -45,7 +45,7 @@ export function ManagerTypes() {
       <div className="mb-3 text-[11px] font-bold uppercase tracking-[.12em] text-accent">Two managers</div>
       <h2 className="mb-2 font-display text-[20px] font-semibold">One vault, two ways to provide liquidity</h2>
       <p className="mb-5 max-w-[760px] text-[13.5px] leading-relaxed text-tx2">
-        Every unisafe Manager is the same NFT-owned contract wallet on the same non-custodial terms. What you choose
+        Every Depilot Manager is the same NFT-owned contract wallet on the same non-custodial terms. What you choose
         at creation is how it holds liquidity: a Stable manager for pegged pairs on a range you set once, or a
         Volatile manager for any other Uniswap v4 pair, where you pick the range each time you allocate. The type is
         fixed for the life of that Manager — running both just means holding two.

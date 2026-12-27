@@ -38,7 +38,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
     description,
     alternates: { canonical: `/strategies/${slug}` },
     ...(s.archived ? { robots: { index: false } } : {}),
-    openGraph: { type: "article", url: `${SITE_URL}/strategies/${slug}`, title: `${s.title} — unisafe`, description },
+    openGraph: { type: "article", url: `${SITE_URL}/strategies/${slug}`, title: `${s.title} — Depilot`, description },
   };
 }
 
@@ -179,7 +179,7 @@ function UsePanel({ s, outcome }: { s: ShelfStrategy; outcome: TemplateOutcome }
         <TemplateSummary t={outcome.template} />
       ) : (
         <p className="mt-2 text-[12.5px] leading-relaxed text-tx2" data-testid="use-unavailable">
-          Not available to start from unisafe right now. {outcome.reason}
+          Not available to start from Depilot right now. {outcome.reason}
         </p>
       )}
       {outcome.ok ? (

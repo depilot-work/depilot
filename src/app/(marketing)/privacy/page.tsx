@@ -10,9 +10,9 @@ const PRIVACY_UPDATED = "2026-12-08";
 
 export const metadata: Metadata = {
   title: "Privacy",
-  description: "What unisafe, its hosted MCP server, the Watcher and the cloud executor keep — and what they never hold.",
+  description: "What Depilot, its hosted MCP server, the Watcher and the cloud executor keep — and what they never hold.",
   alternates: { canonical: "/privacy" },
-  openGraph: { type: "article", url: `${SITE_URL}/privacy`, title: "Privacy — unisafe" },
+  openGraph: { type: "article", url: `${SITE_URL}/privacy`, title: "Privacy — Depilot" },
 };
 
 const ITEMS: [string, string][] = [
@@ -54,7 +54,7 @@ const ITEMS: [string, string][] = [
   ],
   [
     "Age",
-    "unisafe is not intended for anyone under 18, and we do not knowingly collect anything about people under 18.",
+    "Depilot is not intended for anyone under 18, and we do not knowingly collect anything about people under 18.",
   ],
   [
     "Infrastructure",
@@ -67,9 +67,9 @@ export default function PrivacyPage() {
     <div className="max-w-[760px] space-y-8">
       <section>
         <div className="mb-3 text-[11px] font-bold uppercase tracking-[.12em] text-accent">Privacy</div>
-        <h1 className="font-display text-[30px] font-semibold leading-[1.1] tracking-[-.02em]">What unisafe keeps — and what it never holds</h1>
+        <h1 className="font-display text-[30px] font-semibold leading-[1.1] tracking-[-.02em]">What Depilot keeps — and what it never holds</h1>
         <p className="mt-4 text-[14px] leading-relaxed text-tx2">
-          unisafe is a set of non-custodial contracts and the services around them: this site, a hosted MCP
+          Depilot is a set of non-custodial contracts and the services around them: this site, a hosted MCP
           server for agents, the Watcher, Envelop&apos;s relayer and cloud executor, and a local server you run
           yourself. Here is everything each of them keeps. Updated {PRIVACY_UPDATED}.
         </p>
@@ -89,7 +89,7 @@ export default function PrivacyPage() {
         </a>
         . Back to{" "}
         <Link href="/" className="text-accent underline underline-offset-2">
-          unisafe
+          Depilot
         </Link>
         .
       </p>

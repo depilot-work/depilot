@@ -43,9 +43,9 @@ const MAX_KEPT = 12;
 
 const SUGGESTIONS = [
   { label: "What is a manager?", ask: "What is a manager and what is it for?" },
-  { label: "Is it safe?", ask: "Is unisafe safe? Who controls my funds?" },
+  { label: "Is it safe?", ask: "Is Depilot safe? Who controls my funds?" },
   { label: "Pick a strategy for me", wizard: true },
-  { label: "Use it with my AI agent", ask: "How do I use unisafe with my own AI agent?" },
+  { label: "Use it with my AI agent", ask: "How do I use Depilot with my own AI agent?" },
 ] as const;
 
 /** **bold** inside a line → nodes. */
@@ -350,8 +350,8 @@ export function HeroChat({ items }: { items: StartItem[] }) {
           }}
           rows={1}
           maxLength={500}
-          placeholder="Ask anything about unisafe…"
-          aria-label="Ask a question about unisafe"
+          placeholder="Ask anything about Depilot…"
+          aria-label="Ask a question about Depilot"
           // 16px: iOS zooms into a smaller input on focus.
           className="max-h-32 min-h-[28px] min-w-0 flex-1 resize-none bg-transparent py-1 text-[16px] leading-snug text-tx placeholder:text-tx3 focus:outline-none [field-sizing:content]"
         />
@@ -381,7 +381,7 @@ export function HeroChat({ items }: { items: StartItem[] }) {
       </div>
 
       <p className="mt-2.5 text-[11.5px] leading-relaxed text-tx3">
-        Answers come from the unisafe docs and can be wrong · not financial advice · unisafe never asks for a seed phrase or a private key.
+        Answers come from the Depilot docs and can be wrong · not financial advice · Depilot never asks for a seed phrase or a private key.
       </p>
     </div>
   );
@@ -434,7 +434,7 @@ function Answer({ reply }: { reply: Reply }) {
         </p>
       </div>
     );
-  const text = reply.answer?.trim() || (reply.intent === "off_topic" ? "I can only help with unisafe here." : "That is not in the unisafe docs.");
+  const text = reply.answer?.trim() || (reply.intent === "off_topic" ? "I can only help with Depilot here." : "That is not in the Depilot docs.");
   return (
     <div className={bubble} data-intent={reply.intent}>
       <RichText text={text} />

@@ -36,7 +36,7 @@ export function organizationSchema() {
     // Stable @ids so other graphs can point at these entities instead of describing them again.
     "@id": `${SITE_URL}#organization`,
     name: APP_NAME,
-    alternateName: ["unisafe by Envelop", "Envelop unisafe"],
+    alternateName: ["unisafe", "unisafe by Envelop"],
     url: SITE_URL,
     description: APP_DESCRIPTION,
     logo: `${SITE_URL}/icon.svg`,
@@ -99,7 +99,7 @@ export function agentsGraphSchema() {
         "@type": "WebPage",
         "@id": `${AGENTS_URL}#page`,
         url: AGENTS_URL,
-        name: "unisafe for AI agents",
+        name: "Depilot for AI agents",
         isPartOf: { "@id": `${SITE_URL}#website` },
         about: { "@id": `${SITE_URL}#app` },
         mainEntity: { "@id": `${AGENTS_URL}#mcp-http` },
@@ -109,7 +109,7 @@ export function agentsGraphSchema() {
         "@id": `${AGENTS_URL}#mcp-http`,
         name: "envelop-lp-insight — hosted MCP server",
         description:
-          "Model Context Protocol server for unisafe Uniswap v4 LP managers: position history and realised fees, authorised operators, which of a manager's pools pays best, and whether moving a position is worth it. Streamable HTTP, no install; it holds no key and cannot sign a transaction. Reads are free and need no API key; creating a manager, the Watcher and the cloud Executor are paid in USDC over x402.",
+          "Model Context Protocol server for Depilot Uniswap v4 LP managers: position history and realised fees, authorised operators, which of a manager's pools pays best, and whether moving a position is worth it. Streamable HTTP, no install; it holds no key and cannot sign a transaction. Reads are free and need no API key; creating a manager, the Watcher and the cloud Executor are paid in USDC over x402.",
         url: MCP_HTTP_URL,
         documentation: MCP_DOCS_URL,
         sameAs: [MCP_REGISTRY_URL],

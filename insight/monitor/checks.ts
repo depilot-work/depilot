@@ -1,7 +1,7 @@
 import type { Address, Hex } from "viem";
 import { sqrtPriceTick, spotOffsetBps, type OracleReference } from "@/lib/oracleReference";
 import { getSqrtRatioAtTick } from "@/lib/planner/allocate";
-import { SITE_URL } from "@config/app";
+import { APP_URL } from "@config/app";
 import type { Open } from "./alerts.js";
 
 /**
@@ -98,7 +98,7 @@ export type CheckConfig = {
 export const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 /** The manager's page in the app — the same route the dApp links to. */
-export const managerUrl = (chainId: number, manager: string) => `${SITE_URL}/manager/${chainId}/${manager}`;
+export const managerUrl = (chainId: number, manager: string) => `${APP_URL}/manager/${chainId}/${manager}`;
 
 /** The `links` of a condition about one manager: its short label, as it appears in the text, to its page. */
 export const managerLinks = (chainId: number, manager: string) => ({ [short(manager)]: managerUrl(chainId, manager) });

@@ -101,10 +101,10 @@ export function parseManagerTemplate(raw: unknown, s: ShelfStrategy): TemplateOu
   if (!product || product !== s.manager_type) return no("The manager template names a different manager type than the strategy.");
   const oracleType = int(raw.oracle_type);
   if (oracleType === null || productFromOracleType(oracleType) !== product || BigInt(oracleType) !== ORACLE_TYPE[product]) {
-    return no(`Manager type ${String(raw.oracle_type)} is not one unisafe can create here.`);
+    return no(`Manager type ${String(raw.oracle_type)} is not one Depilot can create here.`);
   }
   if (!isChainDeployed(s.chain_id) || (product === "volatile" && !isVolatileCapable(s.chain_id))) {
-    return no("unisafe cannot create this kind of manager on this network yet.");
+    return no("Depilot cannot create this kind of manager on this network yet.");
   }
   // Stable needs a fixed range per pool at creation, which the template does not carry.
   if (product === "stable") return no("Stable strategies cannot be created from a template yet.");
@@ -130,7 +130,7 @@ export function parseManagerTemplate(raw: unknown, s: ShelfStrategy): TemplateOu
     }
     if (BigInt(k.currency0) >= BigInt(k.currency1)) return no("A pool key in the manager template is not in currency order.");
     // Hooked pools are OpenVolatileLPManager's (3002), which this wizard does not create.
-    if (BigInt(k.hooks) !== 0n) return no("The strategy's pool has a hook; unisafe cannot create that manager from here yet.");
+    if (BigInt(k.hooks) !== 0n) return no("The strategy's pool has a hook; Depilot cannot create that manager from here yet.");
 
     const key: PoolKey = { currency0: getAddress(k.currency0), currency1: getAddress(k.currency1), fee, tickSpacing: spacing, hooks: ZERO };
     const poolId = poolIdOf(key);
