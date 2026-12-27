@@ -65,7 +65,7 @@ const TOOLS = [
 const DIRECTORY_URL = `${MCP_HTTP_URL}/directory`;
 const CLAUDE_DIRECTORY_URL = "https://claude.ai/directory/connectors/unisafe";
 // The Glama listing of the full server; awesome-remote-mcp-servers merges only when the site links back to it.
-const GLAMA_URL = "https://glama.ai/mcp/connectors/is.envelop.unisafe/insight";
+const GLAMA_URL = "https://glama.ai/mcp/connectors/work.depilot/mcp";
 const DIRECTORY_TOOL_LINES = [
   ["list_managers", "The LP managers a wallet owns, on every chain the Depilot index covers."],
   ["list_operators", "The addresses allowed to rebalance a manager; they can never withdraw."],
@@ -168,7 +168,7 @@ export default function AgentsPage() {
           , so MCP clients and catalogs that read the registry find it by name. Glama keeps an independent score
           of its tool definitions:{" "}
           <a href={GLAMA_URL} className="text-accent underline underline-offset-2">
-            glama.ai/mcp/connectors/is.envelop.unisafe/insight
+            glama.ai/mcp/connectors/work.depilot/mcp
           </a>
           .
         </p>
