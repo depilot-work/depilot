@@ -88,7 +88,7 @@ const zOwner = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Wallet address 
 const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
 
 // Keep equal to insight/package.json and server.json (the registry job checks those two, not this).
-const VERSION = "0.10.4";
+const VERSION = "0.10.5";
 
 function buildMcpServer(directory = false) {
   const server = new McpServer(
