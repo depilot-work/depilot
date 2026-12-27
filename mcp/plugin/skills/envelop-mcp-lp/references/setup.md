@@ -6,7 +6,7 @@ There are two, and they are connected differently:
 |---|---|---|
 | What | The operator: builds, checks, simulates and **signs** | Reads only: history, realised fees, operators, pool ranking |
 | Holds | The operator key and your RPC URL | Nothing of yours |
-| Runs | **Locally**, as a stdio process on the human's machine | **Hosted**, `https://unisafe.envelop.is/mcp`, Streamable HTTP, no auth |
+| Runs | **Locally**, as a stdio process on the human's machine | **Hosted**, `https://depilot.work/mcp`, Streamable HTTP, no auth |
 | Works from | Desktop and CLI clients that can launch a process | Any MCP client, phones and claude.ai included |
 
 The plugin (below) registers both. Everything else in this file is about the local one unless it says
@@ -46,7 +46,7 @@ installed, so the product half is the whole job (see the constraints above).
 **Claude Code — one plugin, skill and both servers together:**
 
 ```
-/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json
+/plugin marketplace add https://depilot.work/.claude-plugin/marketplace.json
 /plugin install depilot@depilot
 ```
 
@@ -72,12 +72,12 @@ twice.
 **The hosted server by hand** — on any client that speaks Streamable HTTP, no registry and no install:
 
 ```bash
-claude mcp add --transport http envelop-lp-insight https://unisafe.envelop.is/mcp
+claude mcp add --transport http envelop-lp-insight https://depilot.work/mcp
 ```
 
 ```toml
 [mcp_servers.envelop-lp-insight]          # Codex, ~/.codex/config.toml
-url = "https://unisafe.envelop.is/mcp"
+url = "https://depilot.work/mcp"
 ```
 
 Clients with a "remote MCP server" or "custom connector" field (claude.ai, Claude Desktop, phone apps)
@@ -119,14 +119,14 @@ required, nothing is cloned or compiled.
 If the human wants this skill in another agent (Codex, Cursor, Copilot, Gemini CLI):
 
 ```bash
-npx skills add https://unisafe.envelop.is   # add --agent codex, -g for user scope
+npx skills add https://depilot.work   # add --agent codex, -g for user scope
 ```
 
 To update it later: `npx skills update envelop-mcp-lp`. The command takes the bare site URL — the CLI finds
 the skill through the site's `/.well-known/agent-skills/index.json`; a direct zip URL is refused by current
 `skills` versions.
 
-On claude.ai or Claude Desktop it is a manual upload: download https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip
+On claude.ai or Claude Desktop it is a manual upload: download https://depilot.work/skills/envelop-mcp-lp-latest.zip
 and add it under Skills. The
 folder inside is named `envelop-mcp-lp` because the uploader requires the directory name to match — don't
 suggest renaming it. `-latest.zip` is always the current version (older versions stay under `/.well-known/agent-skills/` for
@@ -157,7 +157,7 @@ faulty; it is the normal state of a fresh install. `walletError` at this stage l
 
 **Ask the human — never invent these values:**
 
-1. **A manager page link**, e.g. `https://unisafe.envelop.is/manager/42161/0x6072…264b`. It carries the
+1. **A manager page link**, e.g. `https://app.depilot.work/manager/42161/0x6072…264b`. It carries the
    chain id, the manager address and the app origin in one paste. Ask them to open the manager in the app
    and copy the URL.
 2. **An RPC endpoint for that chain.** It usually contains their provider key, which is exactly why it is

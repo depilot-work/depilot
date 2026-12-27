@@ -10,7 +10,7 @@ describe("the skill, served by the hosted server", () => {
     for (const rel of SKILL_FILES) expect(readSkillFile(rel).length, rel).toBeGreaterThan(200);
     const entry = readSkillFile("SKILL.md");
     expect(entry.startsWith("---")).toBe(false);
-    expect(entry).toMatch(/^# unisafe LP managers/);
+    expect(entry).toMatch(/^# Depilot LP managers/);
   });
 
   // The pointer is the only thing that gets an agent to the resources, and for a client with nothing else

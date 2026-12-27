@@ -98,7 +98,7 @@ for (const reason of [...reasons].sort()) {
 // the agent sending people to a 404.
 const product = read(`${SKILL_DIR}/references/product.md`);
 const routes = new Set<string>();
-for (const m of product.matchAll(/unisafe\.envelop\.is(\/[a-z<>/\][a-zA-Z]*)/g)) {
+for (const m of product.matchAll(/(?:unisafe\.envelop\.is|(?:app\.)?depilot\.work)(\/[a-z<>/\][a-zA-Z]*)/g)) {
   const segments = m[1]
     .split("/")
     .filter(Boolean)

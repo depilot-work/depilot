@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## Unreleased — skill 4.13.0
+
+- Skill 4.13.0 (still named `envelop-mcp-lp`): the product is Depilot (formerly unisafe) throughout. Deep links
+  go to `https://app.depilot.work/manager/...`, site and docs links to `https://depilot.work`, and the hosted server
+  to `https://depilot.work/mcp`. The relayer, cloud executor, Watcher and Think Tank are Depilot's. The skill id,
+  the resource scheme and the server names are unchanged (task_318).
+
 ## 1.12.0 — plugin `depilot`
 
 - The Claude Code plugin is now **`depilot`** (display name "Depilot"); it was `unisafe` before (task_316).

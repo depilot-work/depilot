@@ -1,8 +1,8 @@
-# What unisafe managers are, and the life of one
+# What Depilot managers are, and the life of one
 
 Read this when the human is meeting the product for the first time, when they ask what any of these
 words mean, or when the thing they want is something **only the owner can sign**. The app is
-https://unisafe.envelop.is.
+https://depilot.work.
 
 ## The one-paragraph version
 
@@ -45,7 +45,7 @@ hosted tool.
 
 | Step | Where | What happens | Who may |
 |---|---|---|---|
-| **Create** | browser — `/app` → **Create** (deep links `/app?create=stable`, `/app?create=volatile`, `/app?strategy=<slug>`); or `insight/prepare_create_manager` (any wallet sends it and pays gas, mainnet included); or `insight/quote_create_manager` → `insight/create_manager` (Envelop's relayer sends it, ≈$0.10 USDC through x402; Base, Arbitrum, Unichain) | Picks type, name, chain and up to **32 pools**; the factory deploys a clone and mints the NFT to the owner, with the protocol's price oracle already wired. Cost: gas, or the relayer's USDC price | anyone (the NFT goes to the chosen owner) |
+| **Create** | browser — `/app` → **Create** (deep links `/app?create=stable`, `/app?create=volatile`, `/app?strategy=<slug>`); or `insight/prepare_create_manager` (any wallet sends it and pays gas, mainnet included); or `insight/quote_create_manager` → `insight/create_manager` (the Depilot relayer sends it, ≈$0.10 USDC through x402; Base, Arbitrum, Unichain) | Picks type, name, chain and up to **32 pools**; the factory deploys a clone and mints the NFT to the owner, with the protocol's price oracle already wired. Cost: gas, or the relayer's USDC price | anyone (the NFT goes to the chosen owner) |
 | **Fund** | browser — `/manager/<chainId>/<address>/deposit`; or `insight/prepare_deposit` | A plain ERC-20 `transfer` onto the manager. No approval step; the balance sits **idle** until allocated | anyone can send funds in |
 | **Allocate** | `/manager/<chainId>/<address>/allocate`, or `propose_allocate` here | Turns idle balance into positions — one **leg** per pool, all in a single transaction. A leg may pre-swap one side into the other so a single token can fund both | owner **or operator** |
 | **Monitor** | `/manager/<chainId>/<address>`, or `list_positions` | Total value managed, how many positions are in range, the pool APR (plan) beside fees actually earned (fact), per-position **uncollected** fees, the manager against simply holding its deposits, and on demand each position's impermanent loss since its range was last set (`insight/get_manager_ledger`) | anyone (it is public chain data) |
@@ -131,12 +131,12 @@ bounded downside of authorizing one. Triage for each refusal is in [errors.md](e
 
 ## Strategies and the Watcher
 
-- **Envelop Think Tank strategies** — tested liquidity strategies published at
-  https://unisafe.envelop.is/strategies (and `insight/list_strategies` / `insight/get_strategy`): pair,
+- **Depilot Think Tank strategies** — tested liquidity strategies published at
+  https://depilot.work/strategies (and `insight/list_strategies` / `insight/get_strategy`): pair,
   network, backtest, the live paper run, a playbook, and the manager template to create one with
   (`/app?strategy=<slug>`, or `strategy` in `insight/prepare_create_manager` / `quote_create_manager`).
   Tested, not promised — never quote a backtest as an expected return.
-- **The Envelop Watcher** — follows a manager's strategy and messages the owner in Telegram when it calls
+- **The Depilot Watcher** — follows a manager's strategy and messages the owner in Telegram when it calls
   for a step. Mode `owner`: the owner signs each step; mode `agent`: the owner's own agent acts and the
   Watcher checks it. Envelop holds no key. Paid in USDC through x402 at the price `insight/watch_terms`
   returns (`priceUsdc` 0 = free beta); subscribing takes an EIP-712 signature by the manager's owner
@@ -147,13 +147,13 @@ bounded downside of authorizing one. Triage for each refusal is in [errors.md](e
 Deep links, with `<chainId>` and `<address>` from `get_status` / the manager page:
 
 ```
-https://unisafe.envelop.is/app                                          all managers this wallet owns
-https://unisafe.envelop.is/app?strategy=<slug>                          create a manager for a Think Tank strategy
-https://unisafe.envelop.is/manager/<chainId>/<address>                  the manager itself
-https://unisafe.envelop.is/manager/<chainId>/<address>/deposit          fund it
-https://unisafe.envelop.is/manager/<chainId>/<address>/allocate         allocate by hand
-https://unisafe.envelop.is/manager/<chainId>/<address>/withdraw         withdraw (owner only)
-https://unisafe.envelop.is/manager/<chainId>/<address>/operators        operators, oracle, danger zone
+https://app.depilot.work                                          all managers this wallet owns
+https://app.depilot.work/?strategy=<slug>                          create a manager for a Think Tank strategy
+https://app.depilot.work/manager/<chainId>/<address>                  the manager itself
+https://app.depilot.work/manager/<chainId>/<address>/deposit          fund it
+https://app.depilot.work/manager/<chainId>/<address>/allocate         allocate by hand
+https://app.depilot.work/manager/<chainId>/<address>/withdraw         withdraw (owner only)
+https://app.depilot.work/manager/<chainId>/<address>/operators        operators, oracle, danger zone
 ```
 
 Say plainly which of the two of you does the next step. "I can allocate that once you've authorized this

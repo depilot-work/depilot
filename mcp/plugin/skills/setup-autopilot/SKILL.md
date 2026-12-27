@@ -1,6 +1,6 @@
 ---
 name: setup-autopilot
-description: Set up the envelop-mcp-lp autopilot (the local run executor) for the user's unisafe managers — strategy, mode, password storage, notifications, schedule. Use when the user asks to set up, install or configure the autopilot, or runs /setup-autopilot. Needs the local envelop-mcp-lp server; without it, offer the cloud executor instead (envelop-mcp-lp skill, references/executor.md).
+description: Set up the envelop-mcp-lp autopilot (the local run executor) for the user's Depilot managers — strategy, mode, password storage, notifications, schedule. Use when the user asks to set up, install or configure the autopilot, or runs /setup-autopilot. Needs the local envelop-mcp-lp server; without it, offer the cloud executor instead (envelop-mcp-lp skill, references/executor.md).
 ---
 
 Set up the LP autopilot (envelop-mcp-lp ≥ 1.6; Think Tank strategies ≥ 1.7) with the user, step by step. Read the skill's
@@ -10,8 +10,8 @@ skill is not installed). Ask one question at a time and wait for the answer; nev
 1. **Managers.** Call `get_status`. For each whitelisted manager with our operator authorized, propose a
    strategy by type: `envelop/follow-price` for Volatile, `envelop/compound` for Stable. Show
    `get_brief` for one of them so the user sees what the engine sees and would do.
-   If the user came with an Envelop Think Tank strategy (`think-tank/<slug>`, from
-   unisafe.envelop.is/strategies): list the manager's positions in the strategy's pool
+   If the user came with an Depilot Think Tank strategy (`think-tank/<slug>`, from
+   depilot.work/strategies): list the manager's positions in the strategy's pool
    (`list_positions`), ask which of them the strategy should run (all, or chosen ones), then
    `npx @envelop/mcp-lp strategy add think-tank/<slug> --manager <0x…> [--salts …] --mode propose`.
    Other positions of the manager stay the user's.

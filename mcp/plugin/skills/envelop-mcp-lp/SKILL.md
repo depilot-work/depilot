@@ -1,18 +1,18 @@
 ---
 name: envelop-mcp-lp
-description: Use for Envelop unisafe (unisafe.envelop.is) — Uniswap v4 liquidity and stablecoin yield through LP managers — both explaining the product to a newcomer (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through two MCP servers — envelop-mcp-lp (local, holds the operator key; allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and envelop-lp-insight (hosted, no key; which managers a wallet owns, position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it, Think Tank strategies, the Watcher, the cloud executor) — or installing either. Trigger on "unisafe", "manager NFT", "recenter", "allocate", "claim fees", "reinvest", "position history", "which pool pays best", "Think Tank strategy", "think-tank/", "cloud executor", or any envelop-mcp-lp / envelop-lp-insight tool call.
+description: Use for Depilot (depilot.work, formerly unisafe) — Uniswap v4 liquidity and stablecoin yield through LP managers — both explaining the product to a newcomer (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through two MCP servers — envelop-mcp-lp (local, holds the operator key; allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and envelop-lp-insight (hosted, no key; which managers a wallet owns, position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it, Think Tank strategies, the Watcher, the cloud executor) — or installing either. Trigger on "Depilot", "unisafe", "manager NFT", "recenter", "allocate", "claim fees", "reinvest", "position history", "which pool pays best", "Think Tank strategy", "think-tank/", "cloud executor", or any envelop-mcp-lp / envelop-lp-insight tool call.
 compatibility: "Signing needs the local envelop-mcp-lp server (Node 20+; Claude Code, Cowork desktop). Where only remote MCP works (claude.ai chat, phones), the hosted envelop-lp-insight server reads everything and its cloud executor signs as the manager's operator."
 metadata:
-  version: 4.12.2
+  version: 4.13.0
   audience: agents operating live on-chain LP positions
   server: envelop-mcp-lp (@envelop/mcp-lp)
   package: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
   registry: https://gitlab.com/api/v4/projects/83757781/packages/npm/
   source: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp/plugin/skills/envelop-mcp-lp
-  marketplace: https://unisafe.envelop.is/.claude-plugin/marketplace.json
+  marketplace: https://depilot.work/.claude-plugin/marketplace.json
 ---
 
-# unisafe LP managers, and operating one via envelop-mcp-lp
+# Depilot LP managers, and operating one via envelop-mcp-lp
 
 When there are tools, you are the **operator** of someone's live liquidity: every `execute_*` call spends
 real gas and moves real funds inside a manager. Read this before the first tool call of a session.
@@ -22,7 +22,7 @@ One server process serves **every configured chain**, so nearly every tool takes
 
 ## If this is their first contact with the product
 
-You may well be the first place someone meets unisafe (https://unisafe.envelop.is) — because they asked
+You may well be the first place someone meets Depilot (https://depilot.work) — because they asked
 what it is, or because they have a manager and no idea what an operator is. Read
 [references/product.md](references/product.md) and answer from it; the short version:
 
@@ -30,7 +30,7 @@ what it is, or because they have a manager and no idea what an operator is. Read
   the tokens and positions inside it. Non-custodial, no admin, no shared vault.
 - It provides liquidity to a fixed list (up to 32, chosen at creation) of hookless Uniswap v4 pools and
   earns trading fees. No deposit or withdrawal fee; 10% of *earned fees* goes to the protocol; creating
-  one costs only gas (or ≈$0.10 USDC through Envelop's relayer).
+  one costs only gas (or ≈$0.10 USDC through the Depilot relayer).
 - **Stable** = one frozen range per pool, low-touch, `reinvest`. **Volatile** = you pick ranges, can
   recenter and move a position between the manager's pools.
 - **You are at most an operator**: you can allocate, recenter, move, claim and reinvest — one operation per
@@ -45,7 +45,7 @@ what it is, or because they have a manager and no idea what an operator is. Read
 isn't connected (or can't run at all — some clients cannot launch a local process; see
 [references/setup.md](references/setup.md)). The **hosted** server (`envelop-lp-insight`, plain HTTP, no
 key) may still be there, and it works from any client, a phone included: history, realised fees,
-operators, pool ranking. And it has the **cloud executor**: Envelop's relayer, allowed by the owner as the
+operators, pool ranking. And it has the **cloud executor**: the Depilot relayer, allowed by the owner as the
 manager's operator, runs it on a strategy for prepaid USDC — the way to have operations signed where no local
 server can run ([references/executor.md](references/executor.md)). Without either you can still explain the
 product, read the app with the human, and walk them through the browser. Never offer to make up for it by
@@ -64,7 +64,7 @@ matches what you are about to do, don't guess from memory:
 | [references/setup.md](references/setup.md) | install or connect the server, check whether it can run on their machine at all, or set up a first manager/chain |
 | [references/wallet.md](references/wallet.md) | generate, import, or switch the operator wallet |
 | [references/autopilot.md](references/autopilot.md) | run a manager on a strategy: the `run` executor, `autopilot install`, the engine tools, a session as the brain |
-| [references/executor.md](references/executor.md) | have Envelop's cloud executor run a manager for someone with no local server: operator, mandate, x402 credit, status, stop |
+| [references/executor.md](references/executor.md) | have the Depilot cloud executor run a manager for someone with no local server: operator, mandate, x402 credit, status, stop |
 
 ## What you can and cannot do
 
@@ -78,11 +78,11 @@ but don't treat a read as dangerous.
 There are **two servers**, and they split along the key. This one (`envelop-mcp-lp`, local) holds the
 key and does nothing else: it builds calldata, checks it against the policy, simulates it and signs.
 History, realised fees, operator lists and pool ranking live on the **hosted** server
-(`envelop-lp-insight`, `https://unisafe.envelop.is/mcp`), which holds no key and cannot sign. It also
+(`envelop-lp-insight`, `https://depilot.work/mcp`), which holds no key and cannot sign. It also
 serves Think Tank strategies, the Watcher, and unsigned transactions and typed data for a manager's
 **owner** to sign with their own wallet (create a manager, deposit, withdraw idle, set an operator), and
 a paid way to have a manager created without gas of your own (`quote_create_manager` → `create_manager`,
-about $0.10 in USDC; Envelop's relayer sends it, the NFT goes to the owner you name) — see
+about $0.10 in USDC; the Depilot relayer sends it, the NFT goes to the owner you name) — see
 [references/tools.md](references/tools.md). Its tools
 are written `insight/<name>` in this skill to keep them apart; the prefix is not part of the name.
 Connect both — the plugin does. If only one is available, say what you cannot answer with it rather

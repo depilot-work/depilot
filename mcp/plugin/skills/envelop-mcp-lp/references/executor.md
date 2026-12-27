@@ -1,6 +1,6 @@
 # The cloud executor — when nothing of the user's can hold an operator key
 
-Envelop's relayer can run a manager on a strategy **as its operator**, for owners who cannot run the
+the Depilot relayer can run a manager on a strategy **as its operator**, for owners who cannot run the
 local `envelop-mcp-lp` server: claude.ai chat, a phone, any agent that only has the hosted URL. It is the
 same engine as the local `run` executor (strategy rules; what the rules leave to judgement goes to a
 model; anything uncertain is held), running on Envelop's server with Envelop's key.

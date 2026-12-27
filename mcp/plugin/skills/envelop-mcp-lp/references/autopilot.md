@@ -1,6 +1,6 @@
 # Autopilot: strategies, the executor, and a session as the brain
 
-`envelop-mcp-lp` 1.6 can run a manager on its own; 1.7 also runs the Envelop Think Tank's strategies. Nothing here is required — every layer is optional
+`envelop-mcp-lp` 1.6 can run a manager on its own; 1.7 also runs the Depilot Think Tank's strategies. Nothing here is required — every layer is optional
 and the ones below it work without it:
 
 | Layer | What you get | What it takes |
@@ -40,9 +40,9 @@ and the ones below it work without it:
   its nonce is given back so the next send does not queue behind a hole). `get_brief` shows it as
   `unconfirmed`. If a nonce hole is ever left anyway: `autopilot reset-nonce <chainId>`.
 
-## Envelop Think Tank strategies (1.7)
+## Depilot Think Tank strategies (1.7)
 
-The Think Tank (https://unisafe.envelop.is/strategies) publishes strategies that passed a backtest and
+The Think Tank (https://depilot.work/strategies) publishes strategies that passed a backtest and
 a 30-day paper run, each for one pool on one chain, with an agent strategy in this same format. Install
 one by the id on its page (`think-tank/<slug>`):
 
