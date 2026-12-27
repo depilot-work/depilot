@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.11.1
+
+- The Claude Code catalog (`/.claude-plugin/marketplace.json`) fetches the plugin from the public GitHub mirror
+  `github.com/depilot-work/depilot` (same `mcp/plugin` path), matching `repository` in package.json. The first
+  release published to npmjs by the GitHub workflow with trusted publishing and provenance (task_315).
+
 ## 1.11.0 — Depilot
 
 - The package is **`@depilot/operator`** on npmjs (task_314). It is the same server, now named Depilot,
