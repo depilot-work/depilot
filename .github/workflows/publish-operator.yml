@@ -1,0 +1,60 @@
+# Publishes the local operator MCP server to npmjs as @depilot/operator (task_315).
+#
+# Runs ONLY on the GitHub mirror (github.com/depilot-work/depilot), which GitLab push-mirrors from
+# gitlab.com/envelop/protocol-v2/stablelp-ui: development, tests and deploys stay in GitLab CI. The
+# trigger is the same tag GitLab CI already acts on, `mcp-v<version>`; the GitLab job keeps publishing
+# that build as @envelop/mcp-lp to the GitLab registry for old installs.
+#
+# No npm token: npm trusted publishing (OIDC) is configured on the package for this repository, this
+# workflow file and the `npm` environment, and the publish carries provenance pointing here.
+name: publish-operator
+
+on:
+  push:
+    tags: ["mcp-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-operator
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'depilot-work/depilot'
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - name: Tag matches the package version
+        working-directory: mcp
+        run: |
+          have=$(node -p 'require("./package.json").version')
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME#mcp-v}" != "$have" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match mcp/package.json ${have}" >&2; exit 1
+          fi
+          if npm view "@depilot/operator@${have}" version >/dev/null 2>&1; then
+            echo "@depilot/operator@${have} is already on npmjs — nothing to publish"; echo "SKIP=1" >> "$GITHUB_ENV"
+          fi
+      - name: Install
+        if: env.SKIP != '1'
+        run: npm ci && (cd mcp && npm ci)
+      - name: Check
+        if: env.SKIP != '1'
+        working-directory: mcp
+        run: npm run typecheck && npm run check:skill && npm run selftest && npm run build
+      - name: Publish
+        if: env.SKIP != '1'
+        working-directory: mcp
+        run: |
+          npm install -g npm@^11.5.1
+          npm publish --provenance --access public
