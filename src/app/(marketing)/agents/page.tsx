@@ -53,11 +53,11 @@ const TOOLS = [
   ["suggest_move", "Whether moving a position to one of those pools is worth it, as numbers — never as calldata."],
   ["get_prices", "Token USD prices and what a recenter, move or reinvest costs in gas right now."],
   ["list_managers", "Every Manager a wallet owns, on every network."],
-  ["list_strategies · get_strategy", "The Envelop Think Tank's tested strategies and the playbook for each."],
-  ["watch_*", "The Envelop Watcher: its terms, a subscription for a Manager, its signals and audits."],
+  ["list_strategies · get_strategy", "The Depilot Think Tank's tested strategies and the playbook for each."],
+  ["watch_*", "The Depilot Watcher: its terms, a subscription for a Manager, its signals and audits."],
   ["prepare_*", "Unsigned owner transactions — create, deposit, withdraw, authorise an operator — for your wallet to sign."],
-  ["quote_create_manager · create_manager", "A Manager created for you by Envelop's relayer, paid ~$0.10 in USDC through x402 (Base, Arbitrum, Unichain)."],
-  ["executor_*", "Envelop's cloud executor: your Manager run on a strategy by our relayer as its operator, paid per operation from prepaid USDC credit."],
+  ["quote_create_manager · create_manager", "A Manager created for you by the Depilot relayer, paid ~$0.10 in USDC through x402 (Base, Arbitrum, Unichain)."],
+  ["executor_*", "The Depilot cloud executor: your Manager run on a strategy by our relayer as its operator, paid per operation from prepaid USDC credit."],
 ];
 
 // The read-only listing for the Anthropic and OpenAI directories (task_284/285): the same server and data,
@@ -67,10 +67,10 @@ const CLAUDE_DIRECTORY_URL = "https://claude.ai/directory/connectors/unisafe";
 // The Glama listing of the full server; awesome-remote-mcp-servers merges only when the site links back to it.
 const GLAMA_URL = "https://glama.ai/mcp/connectors/is.envelop.unisafe/insight";
 const DIRECTORY_TOOL_LINES = [
-  ["list_managers", "The LP managers a wallet owns, on every chain the Envelop index covers."],
+  ["list_managers", "The LP managers a wallet owns, on every chain the Depilot index covers."],
   ["list_operators", "The addresses allowed to rebalance a manager; they can never withdraw."],
   ["get_position_history", "A manager's positions: when each opened, its pool, its collected fees and its events."],
-  ["list_strategies", "The Envelop Think Tank's released strategies."],
+  ["list_strategies", "The Depilot Think Tank's released strategies."],
   ["get_strategy", "One Think Tank strategy in full: playbook, verified rules and manager template."],
 ];
 
@@ -88,7 +88,7 @@ export default function AgentsPage() {
           Depilot gives an agent three levels of access, and they differ by what they need from you rather
           than by how clever they are. The first needs nothing at all: a URL. The second is documentation.
           Only the third holds a key — and even then the contract, not the agent&apos;s restraint, decides
-          what it may do. Where nothing of yours can hold a key, Envelop&apos;s cloud executor holds one for you, as
+          what it may do. Where nothing of yours can hold a key, the Depilot cloud executor holds one for you, as
           an operator and nothing more.
         </p>
       </section>
@@ -105,8 +105,8 @@ export default function AgentsPage() {
             Think Tank strategies
           </Link>
           ,
-          the Envelop Watcher, unsigned owner transactions for your wallet to sign, and a Manager created for
-          you by Envelop&apos;s relayer. The server holds no key and cannot sign a transaction: anything that
+          the Depilot Watcher, unsigned owner transactions for your wallet to sign, and a Manager created for
+          you by the Depilot relayer. The server holds no key and cannot sign a transaction: anything that
           moves money or pays — a transaction, a relayer fee, a Watcher subscription — needs your wallet&apos;s
           signature.
         </p>
@@ -156,7 +156,7 @@ export default function AgentsPage() {
         </div>
 
         <p className="mt-3 max-w-[720px] text-[12.5px] leading-relaxed text-tx3">
-          Every answer says which source served it and how current that source is: the Envelop history
+          Every answer says which source served it and how current that source is: the Depilot history
           service, with a scan of the chain&apos;s logs behind it. An empty answer
           is an answer; a source that cannot answer says so instead of returning nothing.
         </p>
@@ -183,7 +183,7 @@ export default function AgentsPage() {
           keys and takes no payments. Changes to a manager are made by its owner in the app. What{" "}
           <span className="num">/mcp</span> has and this does not: unsigned owner transactions, the paid services
           (the Watcher, relayed manager creation, the cloud executor), and pool ranking, move suggestions and
-          prices, whose figures come from Uniswap&apos;s data service rather than from Envelop&apos;s own index and
+          prices, whose figures come from Uniswap&apos;s data service rather than from Depilot&apos;s own index and
           the chain.
         </p>
         <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
@@ -283,7 +283,7 @@ export default function AgentsPage() {
         <h2 className="font-display text-[19px] font-semibold">No machine for a key? The cloud executor</h2>
         <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
           In claude.ai, on a phone, or in any agent that only has the URL above, nothing can run the local
-          server. Envelop&apos;s cloud executor does its job instead: you allow our relayer&apos;s address as
+          server. The Depilot cloud executor does its job instead: you allow our relayer&apos;s address as
           your Manager&apos;s operator, sign a mandate — the strategy, how many operations and how many dollars a
           day, until when — and add USDC credit through x402. The executor then runs the strategy&apos;s rules
           every ten minutes; what the rules leave to judgement goes to a model, and anything it is unsure of

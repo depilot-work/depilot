@@ -21,7 +21,7 @@ export async function FeaturedStrategies() {
     <section aria-labelledby="strategies-row" className="-mb-8">
       <div className="mb-3 flex items-baseline justify-between gap-3">
         <div id="strategies-row" className="text-[11px] font-bold uppercase tracking-[.12em] text-accent">
-          Strategies tested by Envelop Think Tank
+          Strategies tested by Depilot Think Tank
         </div>
         <Link href="/strategies" className="shrink-0 text-[12.5px] text-tx2 underline underline-offset-4 hover:text-tx">
           All strategies →

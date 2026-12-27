@@ -19,7 +19,7 @@ import type { OracleHistoryEvent, OraclePosition } from "@/lib/data/positionHist
 // position's history, and until now the app made the stronger one silently.
 
 /**
- * `graph` = the Substreams index, `oracle` = the Envelop history API, `chain` = lp-insight's own log
+ * `graph` = the Substreams index, `oracle` = the Depilot history API, `chain` = lp-insight's own log
  * scan, `lens` = read straight from the contract. The names are the service's, not ours.
  */
 export type HistorySource = "graph" | "oracle" | "chain" | "lens";

@@ -6,7 +6,7 @@ import { historySourceLabel, historySourceShort, type DisplayedSource } from "./
 describe("historySourceLabel / historySourceShort", () => {
   const cases: Array<[DisplayedSource, RegExp, string]> = [
     ["graph", /From our index/, "index"],
-    ["oracle", /Envelop history service/, "Envelop"],
+    ["oracle", /Depilot history service/, "Envelop"],
     ["lens", /straight from the contract/, "contract"],
     ["chain", /by the history service/, "chain logs"],
     ["browser", /in your browser — earlier history may be missing/, "browser"],

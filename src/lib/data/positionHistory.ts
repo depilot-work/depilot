@@ -74,7 +74,7 @@ export type PositionHistory = {
   // it is asked about one known salt at a time, so its caller already holds them.
   poolId?: Hex;
   openedAt?: number; // unix seconds
-  /** The salt's openings from the Envelop index, oldest first (task_188); see lib/data/historyLives.ts. */
+  /** The salt's openings from the Depilot index, oldest first (task_188); see lib/data/historyLives.ts. */
   lives?: HistoryLife[];
 };
 

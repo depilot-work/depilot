@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ENVELOP_URL, SITE_URL } from "@config/app";
+import { CONTACT_EMAIL, OPERATOR_NAME, SITE_URL } from "@config/app";
 
 // Terms of use (task_284: the OpenAI plugin directory asks for a terms-of-service URL, the Anthropic
 // directory for documentation and support). Plain statements about what the services do and do not do;
 // each names the component it is about — change it with the component and bump TERMS_UPDATED.
 
-const TERMS_UPDATED = "2026-12-08";
+const TERMS_UPDATED = "2026-12-27";
 
 export const metadata: Metadata = {
   title: "Terms",
@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 const ITEMS: [string, string][] = [
   [
     "What Depilot is",
-    "Software: non-custodial smart contracts for Uniswap v4 liquidity (a manager is an NFT you own), this site, a hosted MCP server for AI agents, the Watcher, Envelop's relayer and cloud executor, and a local server you run yourself. Using them is your decision and at your own risk.",
+    "Software: non-custodial smart contracts for Uniswap v4 liquidity (a manager is an NFT you own), this site, a hosted MCP server for AI agents, the Watcher, the relayer and cloud executor, and a local server you run yourself. Using them is your decision and at your own risk.",
   ],
   [
     "Not advice",
@@ -26,7 +26,7 @@ const ITEMS: [string, string][] = [
   ],
   [
     "Your keys and your funds",
-    "We never hold your keys and cannot sign for you. Funds sit in your manager on-chain; only its owner can withdraw. An operator you allow — including Envelop's cloud executor — can move liquidity within the manager under the limits the contract enforces, never withdraw it. Revoking an operator is yours to do at any time.",
+    "We never hold your keys and cannot sign for you. Funds sit in your manager on-chain; only its owner can withdraw. An operator you allow — including the cloud executor — can move liquidity within the manager under the limits the contract enforces, never withdraw it. Revoking an operator is yours to do at any time.",
   ],
   [
     "Risks of DeFi",
@@ -61,8 +61,8 @@ export default function TermsPage() {
         <div className="mb-3 text-[11px] font-bold uppercase tracking-[.12em] text-accent">Terms</div>
         <h1 className="font-display text-[30px] font-semibold leading-[1.1] tracking-[-.02em]">Terms of use</h1>
         <p className="mt-4 text-[14px] leading-relaxed text-tx2">
-          These terms cover Depilot — this site, the hosted MCP server for agents, the Watcher, Envelop&apos;s relayer
-          and cloud executor — provided by Envelop. Updated {TERMS_UPDATED}.
+          These terms cover Depilot — this site, the hosted MCP server for agents, the Watcher, the relayer
+          and cloud executor — provided by {OPERATOR_NAME}. Updated {TERMS_UPDATED}.
         </p>
       </section>
       <dl className="space-y-5">
@@ -75,8 +75,8 @@ export default function TermsPage() {
       </dl>
       <p className="text-[13.5px] leading-relaxed text-tx2">
         Questions:{" "}
-        <a href={ENVELOP_URL} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">
-          Envelop
+        <a href={`mailto:${CONTACT_EMAIL}`} className="text-accent underline underline-offset-2">
+          {CONTACT_EMAIL}
         </a>
         . See also{" "}
         <Link href="/privacy" className="text-accent underline underline-offset-2">

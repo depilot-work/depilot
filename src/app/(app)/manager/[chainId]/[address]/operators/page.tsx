@@ -168,7 +168,7 @@ export default function OperatorsPage(props: { params: Promise<{ chainId: string
 
       <TxFeedback status={{ error, reverted, receiptError, hash }} what="the operator change" chainId={chainId} />
 
-      {/* task_273: Envelop's relayer as this manager's operator, run on a strategy, paid from prepaid credit. */}
+      {/* task_273: the Depilot relayer as this manager's operator, run on a strategy, paid from prepaid credit. */}
       <ExecutorPanel
         chainId={chainId}
         manager={manager}

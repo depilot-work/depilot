@@ -10,7 +10,7 @@ import { dueSummary, payHeaders, payOptions, pickPayChain, type PaymentDue } fro
 import { shortAddr } from "@/lib/format";
 import { Notice } from "@/components/ui/Notice";
 
-// The cloud executor on the Operators page (task_273): Envelop's relayer runs this manager on a strategy as
+// The cloud executor on the Operators page (task_273): the Depilot relayer runs this manager on a strategy as
 // its operator, paid from prepaid credit. Three owner steps — allow the operator (a transaction), sign the
 // mandate (no gas), add credit (a USDC authorization, no gas) — then the status. Rendered only when the
 // service answers and the chain is one it runs on.
@@ -140,7 +140,7 @@ export function ExecutorPanel(props: {
         <span className={s.running ? "pill" : "text-tx3"}>{s.running ? "Running" : m ? "Stopped" : "Off"}</span>
       </div>
       <p>
-        Envelop&apos;s executor can run this manager on a strategy for you — recenter, reinvest, allocate idle funds —
+        Depilot&apos;s executor can run this manager on a strategy for you — recenter, reinvest, allocate idle funds —
         as an operator: it can never withdraw. Each operation it sends is paid from prepaid credit: its gas ×{" "}
         {t.pricing.markup}, at least ${t.pricing.minOperationUsdc[String(chainId)] ?? "0.02"} on {chainName(chainId)}. Unused credit is not refunded.
       </p>

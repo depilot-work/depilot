@@ -76,7 +76,7 @@ export function StrategyMetrics({ s, playbook = true }: { s: ShelfStrategy; play
           rel="noopener noreferrer"
           className="mt-3.5 inline-block text-[12px] text-accent underline underline-offset-2"
         >
-          Full card in the Envelop Think Tank catalogue →
+          Full card in the Depilot Think Tank catalogue →
         </a>
       )}
     </>

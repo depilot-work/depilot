@@ -14,14 +14,14 @@ import { SITE_URL } from "@config/app";
 // released, as server-rendered Lite tiles; the Advanced cards with playbook and metrics load in the browser (task_288). Each tile leads to the
 // strategy's own page, /strategies/<slug>, where "Use this strategy" starts a manager (task_225). The canonical is required: the root layout's would point this page at "/".
 export const metadata: Metadata = {
-  title: "Uniswap v4 LP strategies tested by Envelop Think Tank",
+  title: "Uniswap v4 LP strategies tested by Depilot Think Tank",
   description:
     "Concentrated-liquidity strategies for Uniswap v4 pools, backtested on held-out history and run on paper for 30 days against live pools. Fee APR, return vs HODL and the full playbook, net of costs.",
   alternates: { canonical: "/strategies" },
   openGraph: {
     type: "website",
     url: `${SITE_URL}/strategies`,
-    title: "Uniswap v4 LP strategies tested by Envelop Think Tank — Depilot",
+    title: "Uniswap v4 LP strategies tested by Depilot Think Tank — Depilot",
     description: "Paper-traded concentrated-liquidity strategies with their playbooks, net of costs.",
   },
 };
@@ -43,10 +43,10 @@ export default async function StrategiesPage() {
       <section className="max-w-[760px]">
         <div className="mb-3 text-[11px] font-bold uppercase tracking-[.12em] text-accent">Strategies</div>
         <h1 className="font-display text-[28px] font-semibold leading-tight tracking-[-.01em] sm:text-[34px]">
-          LP strategies tested by Envelop Think Tank
+          LP strategies tested by Depilot Think Tank
         </h1>
         <p className="mt-3 text-[14px] leading-relaxed text-tx2">
-          Envelop Think Tank is a factory of AI agents that searches for concentrated-liquidity strategies on Uniswap&nbsp;v4
+          Depilot Think Tank is a factory of AI agents that searches for concentrated-liquidity strategies on Uniswap&nbsp;v4
           pools and tries to break them. A strategy is first backtested on history it was not tuned on; one that
           survives goes to <strong className="text-tx">paper</strong> — 30 days of a simulated position run against the
           live pool, with real prices, real fees and the cost of every rebalance. Only then is it released.
@@ -120,7 +120,7 @@ export default async function StrategiesPage() {
         <section className="rounded-[16px] border border-line bg-s1 px-5 py-6">
           <div className="text-[15px] font-semibold">The strategy list is not available right now</div>
           <p className="mt-1.5 max-w-[620px] text-[13px] leading-relaxed text-tx2">
-            We could not get a recent list from Envelop Think Tank. The catalogue itself is public and shows every
+            We could not get a recent list from Depilot Think Tank. The catalogue itself is public and shows every
             strategy with its full history.
           </p>
           <a
@@ -129,7 +129,7 @@ export default async function StrategiesPage() {
             rel="noopener noreferrer"
             className="btn-secondary mt-4 inline-flex"
           >
-            Open the Envelop Think Tank catalogue
+            Open the Depilot Think Tank catalogue
           </a>
         </section>
       )}
@@ -138,7 +138,7 @@ export default async function StrategiesPage() {
         Want to run one? Open it and press <strong className="text-tx">Use this strategy</strong>: Depilot creates a
         manager on the strategy&apos;s pool, and you fund it.{" "}
         <a href={shelf.catalogUrl} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">
-          Envelop Think Tank catalogue →
+          Depilot Think Tank catalogue →
         </a>
       </p>
     </div>

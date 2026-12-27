@@ -27,7 +27,7 @@ export function historySourceLabel(source: DisplayedSource, indexedToBlock?: num
         ? `From our index, current to block ${indexedToBlock.toLocaleString("en-US")}`
         : "From our index";
     case "oracle":
-      return "From the Envelop history service";
+      return "From the Depilot history service";
     case "lens":
       return "Read straight from the contract";
     // The service's scan and the browser's are both log folds, but only one of them is bounded by

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { APP_NAME, ENVELOP_URL, GITHUB_URL } from "@config/app";
+import { APP_NAME, GITHUB_URL, OPERATOR_NAME, OPERATOR_URL } from "@config/app";
 import { GithubIcon } from "@/components/ui/Icon";
 import { RelayerFooter } from "@/components/footer/RelayerFooter";
 import { TreasuryFooter } from "@/components/footer/TreasuryFooter";
@@ -62,9 +62,9 @@ export function Footer() {
             <GithubIcon size={18} />
           </a>
           <span>
-            {APP_NAME} — powered by{" "}
-            <a href={ENVELOP_URL} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">
-              Envelop
+            {APP_NAME} — operated by{" "}
+            <a href={OPERATOR_URL} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">
+              {OPERATOR_NAME}
             </a>
           </span>
         </div>

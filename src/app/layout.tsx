@@ -49,7 +49,7 @@ export const metadata: Metadata = {
   applicationName: APP_NAME,
   keywords: APP_KEYWORDS,
   authors: [{ name: "Envelop", url: ENVELOP_URL }],
-  creator: "Envelop",
+  creator: "iber.dev",
   alternates: { canonical: "/" },
   openGraph: { type: "website", siteName: APP_NAME, url: SITE_URL, title: TITLE, description: APP_DESCRIPTION },
   twitter: { card: "summary_large_image", title: TITLE, description: APP_SUMMARY },

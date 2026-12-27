@@ -16,11 +16,11 @@ export const FAQ = {
   },
   costs: {
     q: "What does it cost?",
-    a: "Network gas for each transaction, and a protocol fee on earned fees only (shown before you create the vault). The Envelop Watcher is paid separately in USDC, priced on the vault page (2 USDC per 30 days today).",
+    a: "Network gas for each transaction, and a protocol fee on earned fees only (shown before you create the vault). The Depilot Watcher is paid separately in USDC, priced on the vault page (2 USDC per 30 days today).",
   },
   what_is_agent: {
     q: "What is an AI agent here?",
-    a: "An assistant like Claude or ChatGPT that, with Envelop's tools installed, can read your positions and — if you allow it as an operator — rebalance them. An operator can never withdraw, and you revoke it with one transaction.",
+    a: "An assistant like Claude or ChatGPT that, with Depilot's tools installed, can read your positions and — if you allow it as an operator — rebalance them. An operator can never withdraw, and you revoke it with one transaction.",
   },
   returns: {
     q: "How much will I earn?",

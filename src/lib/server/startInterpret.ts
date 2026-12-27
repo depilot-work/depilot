@@ -46,7 +46,7 @@ Rules:
 - Set a field only when the text clearly decides it; otherwise "none". Never guess.
 - "Grow my ETH / stack more BTC" means goal accumulate with that asset. "Passive income", "yield", "fees" mean cash_flow. "Make money in dollars", "beat holding" mean usd_return. "Safe", "low risk", "can't lose much" mean conservative. "Max yield", "degen", "high risk" mean aggressive.
 - "I have USDC/USDT/DAI/dollars" means asset stable. WBTC, cbBTC, bitcoin mean BTC. ETH, WETH, ether mean ETH.
-- "I'll do it myself" means who self. "My agent / Claude / Cursor / bot does it" means local_agent. "You / Envelop / the platform should watch it" means envelop_watch.
+- "I'll do it myself" means who self. "My agent / Claude / Cursor / bot does it" means local_agent. "You / Depilot / the platform should watch it" means envelop_watch.
 - clarify: the one question the text was about but left undecided, else "none".
 - faq: if the text asks something else, the closest of:
 ${faq}

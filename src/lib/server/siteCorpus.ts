@@ -21,12 +21,12 @@ const site: Section[] = [
     title: "Think Tank strategies and the strategy picker",
     url: "/strategies",
     text:
-      "The Envelop Think Tank publishes tested liquidity strategies on /strategies: each shows its pair, network, backtest and how its live paper run is going. Tested, not promised — past results do not guarantee future ones. " +
+      "The Depilot Think Tank publishes tested liquidity strategies on /strategies: each shows its pair, network, backtest and how its live paper run is going. Tested, not promised — past results do not guarantee future ones. " +
       "The strategy picker on the home page asks four questions (who runs it, risk, goal, which asset you hold) and shows the strategies that fit, each with a button to create a vault for it.",
   },
   {
     id: "site_watcher",
-    title: "The Envelop Watcher",
+    title: "The Depilot Watcher",
     url: "/strategies",
     text: `${FAQ.costs.a} The Watcher follows a vault's strategy and messages you in Telegram when it calls for a step; you sign each step yourself, or your own agent does and the Watcher checks it.`,
   },

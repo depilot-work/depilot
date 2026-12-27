@@ -23,7 +23,7 @@ export class InsightUnavailable extends Error {
 }
 
 /**
- * Which source inside lp-insight produced the answer: the Substreams index, the Envelop history API,
+ * Which source inside lp-insight produced the answer: the Substreams index, the Depilot history API,
  * a log scan, or — for reads the contract can answer directly — the lens.
  *
  * These are the service's own names and have to match it exactly. They did not: this list said `scan`

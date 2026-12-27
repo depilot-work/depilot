@@ -2,7 +2,7 @@ import {
   AGENTS_URL,
   APP_DESCRIPTION,
   APP_NAME,
-  ENVELOP_URL,
+  OPERATOR_URL,
   MCP_DOCS_URL,
   MCP_HTTP_URL,
   MCP_REGISTRY_URL,
@@ -41,7 +41,7 @@ export function organizationSchema() {
     description: APP_DESCRIPTION,
     logo: `${SITE_URL}/icon.svg`,
     // Directory and source listings (task_303): the Claude connector, the MCP repo named in insight/server.json, this repo.
-    sameAs: [ENVELOP_URL, CLAUDE_DIRECTORY_URL, MCP_SOURCE_URL, REPO_URL],
+    sameAs: [OPERATOR_URL, CLAUDE_DIRECTORY_URL, MCP_SOURCE_URL, REPO_URL],
   };
 }
 

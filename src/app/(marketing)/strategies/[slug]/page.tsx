@@ -32,7 +32,7 @@ export async function generateMetadata(props: Props): Promise<Metadata> {
   const { strategy: s } = await getStrategyBySlug(slug);
   if (!s) return { title: "Strategy not found", robots: { index: false } };
   const where = `${s.pair}${s.fee !== null ? ` ${feeLabel(s.fee)}` : ""} on ${chainName(s.chain_id)}`;
-  const description = `${where}, Uniswap v4. ${s.summary || s.title} Paper-traded by Envelop Think Tank, net of costs.`.slice(0, 300);
+  const description = `${where}, Uniswap v4. ${s.summary || s.title} Paper-traded by Depilot Think Tank, net of costs.`.slice(0, 300);
   return {
     title: `${s.title} — ${where}`,
     description,
@@ -164,7 +164,7 @@ function ArchivedNotice({ note }: { note: NonNullable<ShelfStrategy["archived"]>
   const when = note.at ? new Date(note.at).toISOString().slice(0, 10) : null;
   return (
     <div className="mt-3 rounded-[11px] border border-warn/30 bg-warn/[.06] px-3 py-2.5 text-[12.5px] leading-relaxed text-tx2" data-testid="strategy-archived">
-      <strong className="text-warn">Archived by Envelop Think Tank{when ? ` on ${when}` : ""}.</strong>{" "}
+      <strong className="text-warn">Archived by Depilot Think Tank{when ? ` on ${when}` : ""}.</strong>{" "}
       {note.detail ?? "The factory retired this strategy."} It is no longer offered for new managers. A manager already
       following it keeps its positions; decide yourself whether to keep the playbook or change it.
     </div>

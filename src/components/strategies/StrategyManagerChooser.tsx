@@ -38,7 +38,7 @@ export function StrategyManagerChooser({
         <div className="space-y-4 px-6 py-5">
           <div>
             <div className="text-[10.5px] font-bold uppercase tracking-[.1em] text-accent">
-              Strategy · Envelop Think Tank
+              Strategy · Depilot Think Tank
             </div>
             <div className="mt-0.5 text-[14px] font-semibold leading-snug">{template.title}</div>
           </div>

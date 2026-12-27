@@ -118,7 +118,7 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
     <div data-testid="manager-strategy" className="rounded-[14px] border border-accent-line bg-accent-soft px-4 py-3.5">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
-          <div className="text-[10.5px] font-bold uppercase tracking-[.1em] text-accent">Strategy · Envelop Think Tank</div>
+          <div className="text-[10.5px] font-bold uppercase tracking-[.1em] text-accent">Strategy · Depilot Think Tank</div>
           <Link href={`/strategies/${t.slug}`} className="mt-0.5 block text-[14px] font-semibold leading-snug text-tx hover:underline">
             {t.title}
           </Link>

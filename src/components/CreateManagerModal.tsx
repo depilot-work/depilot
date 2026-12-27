@@ -755,7 +755,7 @@ function CandidateRow({
 function StrategyBanner({ t, onScratch }: { t: StrategyTemplate; onScratch: () => void }) {
   return (
     <div data-testid="strategy-banner" className="rounded-[12px] border border-accent-line bg-accent-soft px-3.5 py-3">
-      <div className="text-[10.5px] font-bold uppercase tracking-[.1em] text-accent">Strategy · Envelop Think Tank</div>
+      <div className="text-[10.5px] font-bold uppercase tracking-[.1em] text-accent">Strategy · Depilot Think Tank</div>
       <div className="mt-1 text-[13.5px] font-semibold leading-snug text-tx">{t.title}</div>
       <div className="mt-0.5 text-[11.5px] text-tx2">
         {t.pair} · {chainName(t.chainId)} · {t.product === "stable" ? "Stable" : "Volatile"}

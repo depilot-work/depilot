@@ -41,12 +41,12 @@ export const QUESTIONS: { [K in QuestionKey]: Question<K> } = {
       {
         value: "local_agent",
         label: "My own AI agent",
-        hint: "An agent on your computer (Claude, Cursor…) with the Envelop tools follows the strategy. It may rebalance, never withdraw.",
+        hint: "An agent on your computer (Claude, Cursor…) with the Depilot tools follows the strategy. It may rebalance, never withdraw.",
       },
       {
         value: "envelop_watch",
-        label: "Envelop watches, you sign",
-        hint: "Envelop follows your positions in the cloud and messages you in Telegram when the strategy calls for a step. You sign it; Envelop holds no key.",
+        label: "Depilot watches, you sign",
+        hint: "Depilot follows your positions in the cloud and messages you in Telegram when the strategy calls for a step. You sign it; Depilot holds no key.",
       },
     ],
   },

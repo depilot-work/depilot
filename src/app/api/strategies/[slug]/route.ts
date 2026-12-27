@@ -13,7 +13,7 @@ export async function GET(_req: Request, props: { params: Promise<{ slug: string
   const { slug } = await props.params;
   const { strategy } = await getStrategyBySlug(slug);
   if (!strategy) {
-    return NextResponse.json({ ok: false, reason: "No such strategy on the Envelop Think Tank shelf." }, { status: 404 });
+    return NextResponse.json({ ok: false, reason: "No such strategy on the Depilot Think Tank shelf." }, { status: 404 });
   }
   const outcome = await getStrategyTemplate(strategy);
   return NextResponse.json(outcome, { headers: { "Cache-Control": "public, max-age=60, s-maxage=300" } });

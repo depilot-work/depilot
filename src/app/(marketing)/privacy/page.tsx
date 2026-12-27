@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ENVELOP_URL, SITE_URL } from "@config/app";
+import { CONTACT_EMAIL, OPERATOR_NAME, SITE_URL } from "@config/app";
 
 // What unisafe keeps about the people and agents who use it (task_273: the plugin directory asks for a
 // privacy policy of a plugin that connects to a remote MCP server). Each statement names the component
 // it is about, so a change in that component is a change here — bump PRIVACY_UPDATED with it.
 
-const PRIVACY_UPDATED = "2026-12-08";
+const PRIVACY_UPDATED = "2026-12-27";
 
 export const metadata: Metadata = {
   title: "Privacy",
@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 const ITEMS: [string, string][] = [
   [
     "Your keys",
-    "Never. The site, the hosted MCP server and the Watcher hold no key of yours and cannot sign for you. The local envelop-mcp-lp server keeps its operator key in an encrypted keystore on your own machine; it never sends it anywhere. Envelop's relayer and cloud executor sign with Envelop's own key, as an operator you allowed — never with yours.",
+    "Never. The site, the hosted MCP server and the Watcher hold no key of yours and cannot sign for you. The local envelop-mcp-lp server keeps its operator key in an encrypted keystore on your own machine; it never sends it anywhere. the relayer and cloud executor sign with Envelop's own key, as an operator you allowed — never with yours.",
   ],
   [
     "On-chain data",
@@ -70,8 +70,8 @@ export default function PrivacyPage() {
         <h1 className="font-display text-[30px] font-semibold leading-[1.1] tracking-[-.02em]">What Depilot keeps — and what it never holds</h1>
         <p className="mt-4 text-[14px] leading-relaxed text-tx2">
           Depilot is a set of non-custodial contracts and the services around them: this site, a hosted MCP
-          server for agents, the Watcher, Envelop&apos;s relayer and cloud executor, and a local server you run
-          yourself. Here is everything each of them keeps. Updated {PRIVACY_UPDATED}.
+          server for agents, the Watcher, the relayer and cloud executor, and a local server you run
+          yourself, operated by {OPERATOR_NAME}. Here is everything each of them keeps. Updated {PRIVACY_UPDATED}.
         </p>
       </section>
       <dl className="space-y-5">
@@ -84,8 +84,8 @@ export default function PrivacyPage() {
       </dl>
       <p className="text-[13.5px] leading-relaxed text-tx2">
         Questions or a deletion request for anything above that is not on-chain:{" "}
-        <a href={ENVELOP_URL} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">
-          Envelop
+        <a href={`mailto:${CONTACT_EMAIL}`} className="text-accent underline underline-offset-2">
+          {CONTACT_EMAIL}
         </a>
         . Back to{" "}
         <Link href="/" className="text-accent underline underline-offset-2">

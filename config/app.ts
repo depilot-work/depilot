@@ -3,6 +3,10 @@ export const APP_NAME = "Depilot";
 export const APP_TAGLINE = "Keep your stable safe & earn with Uniswap";
 export const APP_VERSION = "0.6.0"; // keep in sync with package.json
 export const ENVELOP_URL = "https://envelop.is";
+// Who operates Depilot (the owner's decision, 2026-12-27): named in the footer, Terms and Privacy.
+export const OPERATOR_NAME = "iber.dev";
+export const OPERATOR_URL = "https://iber.dev";
+export const CONTACT_EMAIL = "hello@depilot.work";
 export const GITHUB_URL = "https://github.com/depilot-work/contracts";
 // The agent skill + MCP operator server live in the frontend repo (mcp/), so they can never drift from
 // the planner math and ABIs the app itself uses. Same URL as mcp/package.json's `homepage`.
