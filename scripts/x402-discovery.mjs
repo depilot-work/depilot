@@ -29,10 +29,10 @@ export function openapi(version) {
   return {
     openapi: "3.1.0",
     info: {
-      title: "unisafe agent API (Envelop)",
+      title: "Depilot agent API",
       version,
       description:
-        "Paid HTTP routes of the hosted unisafe server for Uniswap v4 LP managers (NFT-owned smart wallets) on " +
+        "Paid HTTP routes of the hosted Depilot server for Uniswap v4 LP managers (NFT-owned smart wallets) on " +
         "Base, Arbitrum and Unichain. Payments are x402 v2 in USDC (" + PAYMENT_NETWORKS + "), settled through the " +
         "Coinbase CDP facilitator only after the request is accepted. The same actions, and the free read tools, are " +
         "on the MCP server at " + ORIGIN + "/mcp (streamable HTTP, no API key). Docs: " + ORIGIN + "/agents",
@@ -78,7 +78,7 @@ export function openapi(version) {
       "/v2/agent/create/{quoteId}": {
         post: {
           operationId: "createManager",
-          summary: "Create a unisafe Uniswap v4 LP manager, paid by x402",
+          summary: "Create a Depilot Uniswap v4 LP manager, paid by x402",
           description:
             "Envelop's relayer sends the creation transaction and pays its gas; the manager NFT goes to the quoted " +
             "owner. Price = the quote's (dynamic). Needs a quote from /v2/agent/quote no older than 120 seconds; an " +
@@ -104,7 +104,7 @@ export function openapi(version) {
       "/v2/agent/executor/{chainId}/{manager}/topup": {
         post: {
           operationId: "executorTopup",
-          summary: "Prepay the unisafe cloud executor for one manager, by x402",
+          summary: "Prepay the Depilot cloud executor for one manager, by x402",
           description:
             "Adds USDC credit that the cloud executor spends on the gas of the operations it runs for this manager " +
             "(recenter, claim, reinvest — as the owner's signed mandate allows; it can never withdraw). Price = amount. " +

@@ -28,3 +28,13 @@ describe("x402 discovery documents", () => {
     expect(checkDiscovery(bad, { version: 1, resources: ["https://depilot.work/v2/relayer"] })).toHaveLength(2);
   });
 });
+
+// task_319: catalogs show info.title and summaries — the documents must carry the Depilot brand, not unisafe.
+describe("x402 discovery branding", () => {
+  it("names the product Depilot and has no leftover unisafe text", () => {
+    const spec = openapi("0.0.0");
+    expect(spec.info.title).toBe("Depilot agent API");
+    expect(JSON.stringify(spec)).not.toMatch(/unisafe/i);
+    expect(JSON.stringify(wellKnownX402())).not.toMatch(/unisafe/i);
+  });
+});
