@@ -32,7 +32,7 @@ three tools exist at all** (see [setup.md](setup.md)); when there is no wallet, 
 ### What is deliberately NOT here any more
 
 History, realised fees, operator lists and pool ranking live on the hosted server
-**`envelop-lp-insight`** at **`https://depilot.work/mcp`** (Streamable HTTP, no auth, no key),
+**`depilot`** at **`https://depilot.work/mcp`** (Streamable HTTP, no auth, no key),
 which you connect alongside this one — see [setup.md](setup.md). It holds no key and cannot sign, so it
 can be shared, cached and scaled; this server holds the key and does nothing else.
 
@@ -233,7 +233,7 @@ and process-local.
 
 ## Autopilot (engine)
 
-The engine behind `envelop-mcp-lp run` (the executor a timer starts), exposed so a session can be the
+The engine behind `depilot-operator run` (the executor a timer starts), exposed so a session can be the
 one deciding. How to run it, the strategies and the session playbook: [autopilot.md](autopilot.md).
 Every manager here must also be whitelisted in `chains.<id>.managers`; its strategy comes from
 `autopilot.json`, or the default for its type (`envelop/follow-price` Volatile, `envelop/compound` Stable).

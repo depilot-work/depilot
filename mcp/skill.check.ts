@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 // The plugin root is mcp/plugin, NOT mcp — see the package.json check in section 6 for why.
 const PLUGIN_DIR = "plugin";
-const SKILL_DIR = `${PLUGIN_DIR}/skills/envelop-mcp-lp`;
+const SKILL_DIR = `${PLUGIN_DIR}/skills/depilot`;
 const read = (p: string) => readFileSync(join(here, p), "utf8");
 
 // Tools are registered in server.ts and, for the autopilot engine, in engine.tools.ts (task_204).
@@ -200,8 +200,8 @@ check(
 
 // `metadata.source` is a repo URL a reader may follow, and it survived a directory move pointing at a
 // path that no longer existed — the kind of rot no test notices because nothing imports it.
-const sourcePath = /^\s+source:[ \t]*\S+\/-\/tree\/[^/]+\/(\S+)/m.exec(frontmatter)?.[1];
-check(Boolean(sourcePath), "SKILL.md metadata.source is missing or is not a /-/tree/<ref>/<path> repo URL");
+const sourcePath = /^\s+source:[ \t]*\S+?\/(?:-\/)?tree\/[^/]+\/(\S+)/m.exec(frontmatter)?.[1];
+check(Boolean(sourcePath), "SKILL.md metadata.source is missing or is not a (/-)/tree/<ref>/<path> repo URL (GitLab or GitHub)");
 check(
   !sourcePath || existsSync(join(here, "..", sourcePath)),
   `SKILL.md metadata.source points at ${sourcePath}, which does not exist in this repo`,
@@ -337,7 +337,7 @@ check(
   "insight/skill.ts `instructions` must name the SKILL.md entry point and how to resolve references/ paths",
 );
 check(
-  /envelop-mcp-lp/.test(insightInstructions) && /cannot sign/i.test(insightInstructions),
+  /depilot-operator/.test(insightInstructions) && /cannot sign/i.test(insightInstructions),
   "insight/skill.ts `instructions` must say this server cannot sign and name the local server that can",
 );
 
@@ -423,6 +423,18 @@ try {
     } else {
       check(false, `discovery index names ${entry.url}, which the generator did not write`);
     }
+  }
+  // The old host's index (task_322): the new skill plus the old id, each archive matching its digest and
+  // carrying a SKILL.md whose frontmatter name is that entry's name.
+  const legacyIndexPath = generated(".well-known/agent-skills/index.legacy.json");
+  const legacyIndex = existsSync(legacyIndexPath) ? JSON.parse(readFileSync(legacyIndexPath, "utf8")) : undefined;
+  const legacyNames = (legacyIndex?.skills ?? []).map((s: { name: string }) => s.name).join(",");
+  check(legacyNames === `${skillName},envelop-mcp-lp`, `index.legacy.json lists [${legacyNames}], expected [${skillName},envelop-mcp-lp]`);
+  for (const s of legacyIndex?.skills ?? []) {
+    const path = generated(`.well-known/agent-skills/${s.url}`);
+    const bytes = existsSync(path) ? readFileSync(path) : Buffer.alloc(0);
+    check(s.digest === `sha256:${createHash("sha256").update(bytes).digest("hex")}`, `index.legacy.json: ${s.name} digest does not match ${s.url}`);
+    check(bytes.includes(Buffer.from(`\nname: ${s.name}\n`)), `index.legacy.json: ${s.url} has no SKILL.md named ${s.name}`);
   }
   check(
     /export const SKILL_INSTALL = `npx skills add \$\{SITE_URL\}`;/.test(appConfig),

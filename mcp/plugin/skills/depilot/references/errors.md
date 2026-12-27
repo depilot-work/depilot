@@ -32,7 +32,7 @@ them matches. Then:
 - `revertReason` carries an `Error(string)` message (a token's `"STF"`, `"transfer amount exceeds
   balance"`) or a `Panic(0x..)` description. Neither is a custom error, so neither goes in `errorName`.
 - Neither present: the call reverted with no data at all — or the server predates these two fields (they
-  arrived after `@envelop/mcp-lp` 1.3.1). Either way, report `error` verbatim and stop.
+  arrived after `@depilot/operator` 1.3.1). Either way, report `error` verbatim and stop.
 
 ## Policy reasons — refused locally, no gas spent
 
@@ -47,7 +47,7 @@ them matches. Then:
 | `engine_disabled` | An autopilot tool with `engine.enabled: false` in the config | The engine's state is off; turn it back on to use `get_brief` and the rest |
 | `candidate_gone` | `execute_candidate` with an id the engine does not produce now — the price, the state or the budget moved | `list_candidates` again and choose from what is there now |
 | `candidate_refused` | The candidate's proposal was refused (any reason in this table, or a simulation revert) | Read the reason; holding is the default answer |
-| `candidate_failed` | The send failed; after `breakerFailures` in a row the manager is frozen | Check the error and the tx; `envelop-mcp-lp autopilot unfreeze <chainId> <manager>` once it is understood |
+| `candidate_failed` | The send failed; after `breakerFailures` in a row the manager is frozen | Check the error and the tx; `depilot-operator autopilot unfreeze <chainId> <manager>` once it is understood |
 | `execute_disabled` | `"execute": false` for that chain | Propose only. Broadcasting needs the human to flip it in the config and reconnect |
 | `no_wallet` | A signing tool (`propose_*`, `execute_*`, `get_wallet`) with no keystore and no `OPERATOR_PRIVATE_KEY`; reads never raise it | See [wallet.md](wallet.md) — `generate_wallet` or `import_wallet` |
 | `no_allocate_from` | `from` passed to a Volatile manager | Volatile draws from idle balances; drop `from` |

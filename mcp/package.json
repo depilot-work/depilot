@@ -1,6 +1,6 @@
 {
   "name": "@depilot/operator",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "type": "module",
   "description": "Depilot operator MCP server (formerly @envelop/mcp-lp): lets an LLM agent operate Depilot Uniswap v4 LP managers (StableLPManager / VolatileLPManager) as an on-chain operator \u2014 read positions, propose and execute allocate / recenter / claimFees / reinvest.",
   "license": "MIT",

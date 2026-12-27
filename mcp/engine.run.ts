@@ -488,7 +488,7 @@ tx ${u.tx}`);
   if (frozen === undefined) return;
   events.push({ ...base, kind: "failed", error });
   await d.notify(
-    `❌ ${row.label}: ${what} failed\n${error}${frozen ? `\n🧊 Manager frozen. \`envelop-mcp-lp autopilot unfreeze ${mr.chainId} ${mr.address}\` to resume.` : ""}`,
+    `❌ ${row.label}: ${what} failed\n${error}${frozen ? `\n🧊 Manager frozen. \`depilot-operator autopilot unfreeze ${mr.chainId} ${mr.address}\` to resume.` : ""}`,
   );
 }
 
@@ -542,7 +542,7 @@ async function act(
     case "failed":
       events.push({ ...base, kind: "failed", reason: c.reason, error: r.error });
       await d.notify(
-        `❌ ${row.label}: ${what} failed\n${r.error}${r.frozen ? `\n🧊 Manager frozen. \`envelop-mcp-lp autopilot unfreeze ${mr.chainId} ${mr.address}\` to resume.` : ""}`,
+        `❌ ${row.label}: ${what} failed\n${r.error}${r.frozen ? `\n🧊 Manager frozen. \`depilot-operator autopilot unfreeze ${mr.chainId} ${mr.address}\` to resume.` : ""}`,
       );
   }
 }

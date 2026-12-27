@@ -3,7 +3,7 @@
   "name": "work.depilot/mcp",
   "title": "Depilot",
   "description": "Uniswap v4 liquidity & stablecoin yield for agents: manager pool APR ranking, strategies, x402.",
-  "version": "0.10.4",
+  "version": "0.10.5",
   "websiteUrl": "https://depilot.work/agents",
   "repository": {
     "url": "https://github.com/depilot-work/depilot",

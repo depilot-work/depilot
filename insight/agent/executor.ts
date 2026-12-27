@@ -7,7 +7,7 @@ import type { RelayerApiDeps } from "./relayer.js";
 
 /**
  * The cloud executor (task_273) on the hosted MCP: Envelop's relayer runs a manager on a strategy, as its
- * operator, for owners who cannot run the local envelop-mcp-lp. This process still holds no key — these
+ * operator, for owners who cannot run the local depilot-operator. This process still holds no key — these
  * tools and REST routes are a thin proxy to the relayer's /executor/* API, like create_manager's.
  *
  * The owner's path, all from an agent: create_manager (or an existing manager) → prepare_set_operator
@@ -66,7 +66,7 @@ export function registerExecutorTools(server: McpServer, deps: RelayerApiDeps) {
       title: "Cloud executor: terms",
       description:
         "Depilot's cloud executor runs a manager on a strategy as its OPERATOR — automated rebalancing: allocate, recenter, move, claim, reinvest, " +
-        "never withdraw — for owners who cannot run the local envelop-mcp-lp server (claude.ai chat, a phone, any agent with only " +
+        "never withdraw — for owners who cannot run the local depilot-operator server (claude.ai chat, a phone, any agent with only " +
         "this URL). Returns the operator address the owner allows, the chains, the price (each sent operation: its gas × 1.5, at " +
         "least a per-chain minimum), top-up limits, the mandate defaults and the conditions (credit is per manager and not refunded). Free.",
       inputSchema: {},

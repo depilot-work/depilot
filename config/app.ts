@@ -37,9 +37,9 @@ export const BASE_APP_ID = "6a7acf6d547e633806294085";
 // versions refuse a direct zip URL (task_127). mcp/skill.check.ts asserts these against what the
 // generator actually writes.
 export const PLUGIN_MARKETPLACE_URL = `${SITE_URL}/.claude-plugin/marketplace.json`;
-export const SKILL_ZIP_URL = `${SITE_URL}/skills/envelop-mcp-lp-latest.zip`;
+export const SKILL_ZIP_URL = `${SITE_URL}/skills/depilot-latest.zip`;
 export const SKILL_INSTALL = `npx skills add ${SITE_URL}`;
-export const SKILL_UPDATE = "npx skills update envelop-mcp-lp";
+export const SKILL_UPDATE = "npx skills update depilot";
 // Claude Code, from the shell: refresh the catalog, then the plugin (there is no in-session `/plugin update
 // <name>` — in a session it is "Update now" in the /plugin panel). Without the first step `update` compares
 // against the catalog cached at install time and reports nothing new. An open session then needs

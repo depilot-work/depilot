@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+## 1.13.0 — skill `depilot`, servers `depilot-operator` and `depilot`
+
+- The skill is now **`depilot`** (5.0.0; it was `envelop-mcp-lp`). In the plugin the servers are registered as
+  **`depilot-operator`** (local, `npx -y @depilot/operator`) and **`depilot`** (hosted, `https://depilot.work/mcp`);
+  they were `envelop-mcp-lp` and `envelop-lp-insight`. Claude Code tool names move with them
+  (`mcp__plugin_depilot_depilot-operator__*`, `mcp__plugin_depilot_depilot__*`): permission rules written for the
+  old names need writing again (task_322).
+- Skill resources: `depilot-operator://skill/…` on the local server and `depilot://skill/…` on the hosted one. The old
+  `envelop-mcp-lp://skill/…` and `envelop-lp-insight://skill/…` URIs still answer, through a resource template that
+  `resources/list` does not enumerate.
+- `npx skills add https://depilot.work` installs `depilot`. The old host's discovery index also lists
+  `envelop-mcp-lp` (same files), so `npx skills update envelop-mcp-lp` keeps working; `skills/envelop-mcp-lp-latest.zip`
+  stays as a claude.ai upload under the old name.
+- Unchanged, so installed setups keep working: the `envelop-mcp-lp` bin, config and keystore paths
+  (`~/.config/envelop-mcp-lp/…`, `envelop-mcp-lp.json`), the keychain service, the autopilot's timer and task names,
+  the strategy file format (`requires["envelop-mcp-lp"]`).
+- README of the package and of the repository describe Depilot and the npmjs package (task_320).
+
 ## Unreleased — skill 4.13.0
 
 - Skill 4.13.0 (still named `envelop-mcp-lp`): the product is Depilot (formerly unisafe) throughout. Deep links

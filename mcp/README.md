@@ -1,10 +1,12 @@
-# @envelop/mcp-lp — `envelop-mcp-lp`
+# @depilot/operator — MCP server for operating Uniswap v4 liquidity
+
+Formerly `@envelop/mcp-lp` (unisafe). The old package name keeps receiving the same builds from the GitLab registry.
 
 An **MCP (Model Context Protocol) server** that lets an LLM agent (Claude Code, Codex, or any MCP client)
-act as the **operator** of your Envelop Uniswap v4 LP managers (`StableLPManager` / `VolatileLPManager`).
+act as the **operator** of your [Depilot](https://depilot.work) Uniswap v4 LP managers (`StableLPManager` / `VolatileLPManager`).
 The agent proposes/executes `allocate` · `recenter` · `moveLiquidity` · `claimFees` · `reinvest` through
 named tools — it never sees your private key. Reading — history, realised fees, operators, which pool pays
-best — is a second, **hosted** MCP server (`envelop-lp-insight`, `https://unisafe.envelop.is/mcp`) that
+best — is a second, **hosted** MCP server (`depilot`, `https://depilot.work/mcp`) that
 holds no key; the plugin below connects both.
 
 One process serves **every chain** you configure. Install it from the package registry; nothing is cloned
@@ -12,21 +14,21 @@ or compiled.
 
 ## Two ways in
 
-**Start with the skill — no keys, no config.** `plugin/skills/envelop-mcp-lp/` is useful on its own. Install it
+**Start with the skill — no keys, no config.** `plugin/skills/depilot/` is useful on its own. Install it
 and your agent can explain what a Manager NFT is, how Stable differs from Volatile, what the fees are, and
 which steps only the owner can do in the browser — handing over the right deep link for each. Nothing is
 connected, nothing can move, and `SKILL.md` handles the no-tools case explicitly rather than guessing at
 it. On Claude Code one plugin brings the skill *and* this server, and keeps them updated:
 
 ```
-/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json
+/plugin marketplace add https://depilot.work/.claude-plugin/marketplace.json
 /plugin install depilot@depilot
 ```
 
 Any other agent takes the skill from the hosted zip:
 
 ```bash
-npx skills add https://unisafe.envelop.is
+npx skills add https://depilot.work
 ```
 
 Every route, including the ones that do not need npm at all, is in
@@ -39,29 +41,20 @@ by the contract, not by its own restraint (see *Why this is safe*).
 The order matters because only the second one costs you anything to set up. Everything below assumes you
 are going for it.
 
-It is published to the **GitLab npm Package Registry of this project** — *not* to npmjs.org — so point the
-`@envelop` scope at it once. The project is public: no token, no `npm login`.
+It is published to npmjs.org (trusted publishing from the GitHub mirror, with provenance):
 
 ```bash
-npm config set @envelop:registry https://gitlab.com/api/v4/projects/83757781/packages/npm/
-npx -y @envelop/mcp-lp        # or: npm i -g @envelop/mcp-lp && envelop-mcp-lp
+npx -y @depilot/operator        # or: npm i -g @depilot/operator && depilot-operator
 ```
 
-Package page: [`@envelop/mcp-lp`](https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages).
-`npm view @envelop/mcp-lp version` (once the scope is set) reports the latest published version.
+Package page: [`@depilot/operator`](https://www.npmjs.com/package/@depilot/operator).
+`npm view @depilot/operator version` reports the latest published version.
 
-Prefer not to touch your global npm config? Put the same line in an `.npmrc` next to the project you work
-in — same effect, local scope:
-
-```bash
-echo '@envelop:registry=https://gitlab.com/api/v4/projects/83757781/packages/npm/' >> .npmrc
-```
-
-> **Scope it — don't override the whole registry.** `npx --registry=<gitlab url> @envelop/mcp-lp` looks
-> equivalent and is not: it redirects *every* package to GitLab, and while GitLab forwards metadata for
-> unknown packages to npmjs.org it hands back its own tarball URLs, so the install dies on
-> `404 '@scure/base@https://gitlab.com/.../@scure/base/-/base-2.2.0.tgz' is not in this registry`. The
-> `@envelop:`-scoped form sends only this one scope to GitLab and leaves everything else on npmjs.
+**If you installed the old name.** `@envelop/mcp-lp` keeps getting the same releases from this project's
+GitLab registry, so an existing setup needs no change; it still needs the `@envelop` scope pointed there
+(`npm config set @envelop:registry https://gitlab.com/api/v4/projects/83757781/packages/npm/`). Scope it —
+don't override the whole registry: `npx --registry=<gitlab url>` redirects *every* package to GitLab and the
+install dies on a transitive dependency's tarball (`404 … is not in this registry`).
 
 ## Why this is safe
 
@@ -82,12 +75,12 @@ Transactions are built and simulated **locally** — no remote service decides w
 ## How it fits together
 
 ```
-LLM agent ──stdio(MCP)──► envelop-mcp-lp ──viem──► your RPC ──► StableLPManager / VolatileLPManager
+LLM agent ──stdio(MCP)──► depilot-operator ──viem──► your RPC ──► StableLPManager / VolatileLPManager
   (chat)   │              (operator key stays
            │               in this process; operator tools call only RPC,
                            autopilot tools also read prices from insight)
-           └──HTTP(MCP)──► envelop-lp-insight ──► index / Envelop API / log scan
-                          (hosted, unisafe.envelop.is/mcp; no key, cannot sign)
+           └──HTTP(MCP)──► depilot ──► index / history API / log scan
+                          (hosted, depilot.work/mcp; no key, cannot sign)
 ```
 
 The published binary is a single self-contained file (`dist/server.mjs`, ~2 MB, no `dependencies` of its
@@ -122,7 +115,7 @@ Start the server with no config at all: it comes up in **setup mode** (only `get
 `setup_*` tools) instead of failing. Then paste your manager page link and the RPC URL:
 
 ```
-you  → https://unisafe.envelop.is/manager/42161/0x6072…264b  (RPC: https://…)
+you  → https://app.depilot.work/manager/42161/0x6072…264b  (RPC: https://…)
 agent → setup_from_manager_url  # derives chain + manager + app origin, verifies the manager on-chain
       → setup_write_config      # writes it, 0600
 you  → /mcp                     # reconnect so the server reloads
@@ -143,7 +136,7 @@ resolve against **the config's own directory**. `chmod 600` it: it can hold an R
   "wallet": { "dir": "~/.foundry/keystores", "password": "" },
   "policy": { "maxOpsPerHour": 20, "maxLegsPerCall": 8, "defaultSlippageBps": 50 },
   "intentTtlBlocks": 200,
-  "frontend": { "origin": "https://unisafe.envelop.is", "enabled": false },  // advisory data only
+  "frontend": { "origin": "https://depilot.work", "enabled": false },  // advisory data only
   "chains": {
     "42161": {
       "rpcUrl": "https://…",              // or "rpcUrlEnv": "ARBITRUM_RPC_URL"
@@ -197,30 +190,26 @@ machine — cannot run it at all; they can still connect the hosted read server 
 that file modes are not enforced, so the empty-keystore-password option protects nothing there: give
 the keystore a real password.
 
-Every command below resolves `@envelop/mcp-lp` through npm, so the `@envelop:registry` line from the top
-of this README must already be in place — otherwise the client starts the server, `npx` 404s, and the
-connection just fails.
-
 **Claude Code** — note that servers are registered **per project scope**, so run this from the directory
 you work in:
 
 ```bash
-claude mcp add envelop-mcp-lp -- npx -y @envelop/mcp-lp
+claude mcp add depilot-operator -- npx -y @depilot/operator
 claude mcp list          # ✔ Connected
 ```
 
 Pass `MCP_CONFIG` (or `--config`) if your config is not in one of the default locations:
 
 ```bash
-claude mcp add envelop-mcp-lp --env MCP_CONFIG=/abs/path/envelop-mcp-lp.json -- npx -y @envelop/mcp-lp
+claude mcp add depilot-operator --env MCP_CONFIG=/abs/path/envelop-mcp-lp.json -- npx -y @depilot/operator
 ```
 
 **Codex** (`~/.codex/config.toml`):
 
 ```toml
-[mcp_servers.envelop-mcp-lp]
+[mcp_servers.depilot-operator]
 command = "npx"
-args = ["-y", "@envelop/mcp-lp"]
+args = ["-y", "@depilot/operator"]
 env = { MCP_CONFIG = "/abs/path/envelop-mcp-lp.json" }
 ```
 
@@ -228,21 +217,21 @@ In-session, `/mcp` reconnects the server after a config edit — no client resta
 to stderr (stdout is the protocol channel): chains, operator address, key source, per-manager
 `authorized=true|false`.
 
-**The hosted read server** — `envelop-lp-insight`, Streamable HTTP, no auth, nothing to install. The
+**The hosted read server** — `depilot`, Streamable HTTP, no auth, nothing to install. The
 plugin registers it already; by hand:
 
 ```bash
-claude mcp add --transport http envelop-lp-insight https://unisafe.envelop.is/mcp
+claude mcp add --transport http depilot https://depilot.work/mcp
 ```
 
 ```toml
-[mcp_servers.envelop-lp-insight]
-url = "https://unisafe.envelop.is/mcp"
+[mcp_servers.depilot]
+url = "https://depilot.work/mcp"
 ```
 
 Its source is `insight/` in this repository; the same reads are served as REST under
-`https://unisafe.envelop.is/v2/…` for the app. It also serves this skill as MCP resources under
-`envelop-lp-insight://skill/…`, exactly as the local server does under `envelop-mcp-lp://skill/…` — so a
+`https://depilot.work/v2/…` for the app. It also serves this skill as MCP resources under
+`depilot://skill/…`, exactly as the local server does under `depilot-operator://skill/…` — so a
 client that can reach only the hosted server still gets the manual, not just bare tool descriptions.
 
 #### Environment variables
@@ -257,19 +246,19 @@ client that can reach only the hosted server still gets the manual, not just bar
 
 The expensive reads — log scans over a manager's whole history — are no longer here, and `RPC_BUDGET_RPS`
 went with them. History, realised fees, operator lists and pool ranking moved to the hosted server at
-`https://unisafe.envelop.is/mcp`, where an index answers them instead of a scan. What is left in this
+`https://depilot.work/mcp`, where an index answers them instead of a scan. What is left in this
 server is the state a transaction is built from, read straight from the chain, one or two calls each.
 
 ### 6. Install the agent skill
 
-`plugin/skills/envelop-mcp-lp/` is the operating manual for the agent, written for progressive disclosure: `SKILL.md` is the
+`plugin/skills/depilot/` is the operating manual for the agent, written for progressive disclosure: `SKILL.md` is the
 short always-loaded part (what the operator may do, read-before-write order, raw base units, the
 propose→execute loop and its TTL, the hard rules), and it points at `references/` for the depth —
 `errors.md` (every policy `reason` and revert `errorName`, and the fix for each), `tools.md` (parameters,
 defaults, result shapes), `setup.md` (install, where the server can run, first run, config shape),
 `wallet.md` (keystores, rotation) and `product.md` (what a manager is, the lifecycle, roles, fees, and
 the deep links for everything only the owner can do in the browser — so the skill is still useful to
-someone meeting unisafe for the first time, or on a client where the server cannot run). Always install the
+someone meeting Depilot for the first time, or on a client where the server cannot run). Always install the
 **whole directory** — a lone SKILL.md loses the references.
 
 Pick the row for your client. Only the plugin can update itself, and only once auto-update is switched on
@@ -278,28 +267,28 @@ for its marketplace (below); the rest are copies, so re-run them when the versio
 
 | Client | Command |
 |---|---|
-| **Claude Code** (recommended: skill **and** server; enable auto-update, see below) | `/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json` then `/plugin install depilot@depilot` |
-| Claude Code, straight from git (same plugin, no site involved) | `/plugin marketplace add https://gitlab.com/envelop/protocol-v2/stablelp-ui.git` then `/plugin install depilot@depilot` |
-| Codex, Cursor, Copilot, Gemini CLI, … | `npx skills add https://unisafe.envelop.is` (add `--agent codex`, `-g` for user scope) |
-| claude.ai / Claude Desktop | download [the zip](https://unisafe.envelop.is/skills/envelop-mcp-lp-latest.zip), then Skills → Upload. The server cannot run there; the skill still explains the product. |
-| You already install the npm package | `cp -r "$(npm root -g)/@envelop/mcp-lp/plugin/skills/envelop-mcp-lp" ~/.claude/skills/` |
-| From a clone (edits on master picked up live) | `ln -sfn "$PWD/mcp/plugin/skills/envelop-mcp-lp" ~/.claude/skills/envelop-mcp-lp` |
+| **Claude Code** (recommended: skill **and** server; enable auto-update, see below) | `/plugin marketplace add https://depilot.work/.claude-plugin/marketplace.json` then `/plugin install depilot@depilot` |
+| Claude Code, straight from git (same plugin, no site involved) | `/plugin marketplace add https://github.com/depilot-work/depilot.git` then `/plugin install depilot@envelop` |
+| Codex, Cursor, Copilot, Gemini CLI, … | `npx skills add https://depilot.work` (add `--agent codex`, `-g` for user scope) |
+| claude.ai / Claude Desktop | download [the zip](https://depilot.work/skills/depilot-latest.zip), then Skills → Upload. The server cannot run there; the skill still explains the product. |
+| You already install the npm package | `cp -r "$(npm root -g)/@depilot/operator/plugin/skills/depilot" ~/.claude/skills/` |
+| From a clone (edits on master picked up live) | `ln -sfn "$PWD/mcp/plugin/skills/depilot" ~/.claude/skills/depilot` |
 
 The plugin route is the one to prefer where it exists: it is the only channel Claude Code can update by
-itself, and it carries `.mcp.json`, so the server is registered in the same step (`npx` resolves
-`@envelop/mcp-lp` through the `@envelop:`-scoped registry flag — no global npm config needed). If you had
-already run `claude mcp add envelop-mcp-lp` by hand, remove one of the two or the tools arrive twice.
+itself, and it carries `.mcp.json`, so the server is registered in the same step (`npx` fetches
+`@depilot/operator` from npmjs — no npm config needed). If you had
+already run `claude mcp add depilot-operator` by hand, remove one of the two or the tools arrive twice.
 
-Notes on the other routes: `npm root -g` rather than `readlink -f "$(which envelop-mcp-lp)"`, because the
+Notes on the other routes: `npm root -g` rather than `readlink -f "$(which depilot-operator)"`, because the
 package ships `plugin/skills/` whether or not its bin landed on your `PATH`. Only the current version's zip is
 hosted — the archive of past versions is the `mcp-v*` git tag and the npm tarball. And the directory is
-named `envelop-mcp-lp` on purpose: claude.ai's uploader (and the open Agent Skills spec) require the
+named `depilot-operator` on purpose: claude.ai's uploader (and the open Agent Skills spec) require the
 folder name to equal the frontmatter `name`, so it must not be renamed on the way in.
 
 ### The skill as MCP resources
 
-The server also serves the same six files as MCP resources — `envelop-mcp-lp://skill/SKILL.md` and
-`envelop-mcp-lp://skill/references/<file>.md` — and says so in its `instructions`, so an agent that has the
+The server also serves the same six files as MCP resources — `depilot-operator://skill/SKILL.md` and
+`depilot-operator://skill/references/<file>.md` — and says so in its `instructions`, so an agent that has the
 server but no installed skill can fetch the manual, always the one matching the running version. `SKILL.md`
 comes back with its frontmatter stripped; the references are byte-for-byte.
 
@@ -315,9 +304,9 @@ Two of them are deliberately pinned together; the other two float.
 
 | Number | Lives in | Versions | Released by | Currently |
 |---|---|---|---|---|
-| **package** | `mcp/package.json` | the server binary (`dist/server.mjs`) | git tag `mcp-v<version>` → GitLab CI publishes `@envelop/mcp-lp` to the GitLab registry; the GitHub mirror's `publish-operator` workflow publishes `@depilot/operator` to npmjs (trusted publishing, provenance) | `1.12.0` |
-| **plugin** | `mcp/plugin/.claude-plugin/plugin.json` + the entry in `/.claude-plugin/marketplace.json` | the Claude Code plugin as a unit (skill + both server registrations) | a commit to `master` that changes the number in the catalog | `1.12.0` |
-| **skill** | `metadata.version` in `SKILL.md` | the manual itself | a deploy of the site (it names the hosted zip) | `4.12.1` |
+| **package** | `mcp/package.json` | the server binary (`dist/server.mjs`) | git tag `mcp-v<version>` → GitLab CI publishes `@envelop/mcp-lp` (the old name) to the GitLab registry; the GitHub mirror's `publish-operator` workflow publishes `@depilot/operator` to npmjs (trusted publishing, provenance) | `1.13.0` |
+| **plugin** | `mcp/plugin/.claude-plugin/plugin.json` + the entry in `/.claude-plugin/marketplace.json` | the Claude Code plugin as a unit (skill + both server registrations) | a commit to `master` that changes the number in the catalog | `1.13.0` |
+| **skill** | `metadata.version` in `SKILL.md` | the manual itself | a deploy of the site (it names the hosted zip) | `5.0.0` |
 | **site** | root `package.json` + `APP_VERSION` in `config/app.ts` | the web app | a deploy of the site | `0.6.0` |
 
 **package == plugin, always.** `npm run check:skill` fails if they differ, and it also fails if the
@@ -327,7 +316,7 @@ package release behind it. One number to bump per release.
 
 **skill floats free**, because the manual changes far more often than the server does — a clearer
 explanation, a new error, a corrected link. It also names the published artifact
-(`envelop-mcp-lp-<version>.zip`, served alongside a `.sha256`), so **a published skill version's bytes are
+(`depilot-<version>.zip`, served alongside a `.sha256`), so **a published skill version's bytes are
 immutable**: to fix anything in the skill you bump the number, never rewrite a version in place.
 
 **site is unrelated.** It is here only so nobody assumes it means something for the package.
@@ -335,7 +324,7 @@ immutable**: to fix anything in the skill you bump the number, never rewrite a v
 ### What that means for each install route
 
 Claude Code does **not** auto-update a third-party marketplace by default — only Anthropic's own. Turn it
-on once: `/plugin` → **Marketplaces** → `envelop` → **Enable auto-update**. Without that, update by hand —
+on once: `/plugin` → **Marketplaces** → `depilot` (`envelop` on an older install) → **Enable auto-update**. Without that, update by hand —
 in your shell `claude plugin marketplace update depilot` then `claude plugin update depilot@depilot`, or in
 a session `/plugin marketplace update depilot` then **Update now** on the plugin in `/plugin` → Installed —
 and finish with `/reload-plugins` (no restart needed). Either way a new plugin arrives only when its
@@ -343,19 +332,19 @@ and finish with `/reload-plugins` (no restart needed). Either way a new plugin a
 
 | You installed via | You get a new skill when | You get a new server when |
 |---|---|---|
-| the plugin, auto-update on | the plugin version moves — i.e. on a package release; `/reload-plugins` or the next session applies it | on every server start: `npx -y @envelop/mcp-lp` has no version, so it checks the registry and fetches a newer release |
+| the plugin, auto-update on | the plugin version moves — i.e. on a package release; `/reload-plugins` or the next session applies it | on every server start: `npx -y @depilot/operator` has no version, so it checks the registry and fetches a newer release |
 | the plugin, auto-update off (Claude Code's default for this marketplace) | you run `claude plugin marketplace update depilot` + `claude plugin update depilot@depilot` (or **Update now** in `/plugin`), then `/reload-plugins` | same as above — the server does not depend on the plugin version |
-| `npx skills add https://unisafe.envelop.is` | you run `npx skills update envelop-mcp-lp` after the site deploys | never; the server is a separate install |
+| `npx skills add https://depilot.work` | you run `npx skills update depilot` after the site deploys | never; the server is a separate install |
 | claude.ai / Claude Desktop zip upload | you download and upload the zip again | never; the server is a separate install |
 | `cp -r` from the npm package | you reinstall the package | you reinstall the package |
 | MCP resources (nothing installed) | immediately, always: they are the copy that shipped inside the running server | — |
 
 So the skill on the site can legitimately be *ahead* of the skill inside the published package — that is
-the normal state between releases, not a bug. At the time of writing, for instance, `@envelop/mcp-lp@0.5.0`
+the normal state between releases, not a bug. At the time of writing, for instance, `@depilot/operator@0.5.0`
 carries skill `3.2.0` while the site serves `3.2.1` (a corrected `metadata.source` link that did not on its
 own justify a release).
 If you need the two identical, install from the package, or take the plugin and read
-`envelop-mcp-lp://skill/SKILL.md`, which is by construction the one the server was built with.
+`depilot-operator://skill/SKILL.md`, which is by construction the one the server was built with.
 
 ### Releasing
 
@@ -398,13 +387,13 @@ every pending one.
 Before the server has a config, only `setup_from_manager_url`, `setup_write_config` and a reduced
 `get_status` are registered — the rest of the table appears after the first `setup_write_config` and a
 reconnect. Failures come back as JSON with a machine `reason` (a policy reason, or
-`simulation_reverted` / `send_reverted` with the decoded `errorName`, or `internal_error`) — `plugin/skills/envelop-mcp-lp/references/errors.md`
+`simulation_reverted` / `send_reverted` with the decoded `errorName`, or `internal_error`) — `plugin/skills/depilot/references/errors.md`
 lists them all with the fix for each.
 
 ## Development (from the repo)
 
-The server lives in `mcp/` inside the [stablelp-ui](https://gitlab.com/envelop/protocol-v2/stablelp-ui)
-repository and imports the frontend's planner/ABIs directly, so the published bundle can never drift from
+The server lives in `mcp/` inside the [depilot](https://github.com/depilot-work/depilot) repository (a
+mirror of the GitLab project [stablelp-ui](https://gitlab.com/envelop/protocol-v2/stablelp-ui)) and imports the frontend's planner/ABIs directly, so the published bundle can never drift from
 the UI.
 
 ```bash
@@ -434,10 +423,10 @@ Tests live beside the code they cover (`mcp/*.test.ts`) and run as the **`mcp` p
 `npx vitest run --project mcp` runs only this one. `keystore.selftest.ts` stays out of vitest
 deliberately: its scrypt vectors burn ~2 s of CPU each by design.
 
-> **Inside `mcp/`, `npx -y @envelop/mcp-lp` does not fetch the published package.** This directory's own
-> `package.json` declares the `envelop-mcp-lp` bin, so `npm exec` resolves that *name* against the local
-> project and dies with `sh: 1: envelop-mcp-lp: not found` instead of installing from the registry. It is a
-> developer-only trap — from any other directory the same command installs and runs 0.5.0 — but in here use
+> **Inside `mcp/`, `npx -y @depilot/operator` does not fetch the published package.** This directory's own
+> `package.json` declares the `depilot-operator` bin, so `npm exec` resolves that *name* against the local
+> project and dies with `sh: 1: depilot-operator: not found` instead of installing from the registry. It is a
+> developer-only trap — from any other directory the same command installs and runs the published release — but in here use
 > `npm start` (tsx, from source) or `node dist/server.mjs` (the built bundle).
 
 `plugin/` is the Claude Code plugin (its manifest, its `.mcp.json`, and the skill itself). It is a
@@ -446,12 +435,12 @@ in the plugin root, so a plugin rooted at `mcp/` copied 38 MB of this package's 
 every user's plugin cache — for nothing, since the server is fetched by `npx` from the registry.
 `skill.check.ts` fails if a `package.json` ever appears there.
 
-Publishing happens in GitLab CI on a `mcp-v<version>` tag (`ci-publish.sh`), into this project's npm
-Package Registry — `https://gitlab.com/api/v4/projects/83757781/packages/npm/`, browsable under
-[Deploy → Package Registry](https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages). GitLab accepts
-publishes only through the **project-level** endpoint, and the scope must be the root namespace
-(`@envelop`) so consumers can install without overriding their default registry for everything else.
-The tag must match `package.json`'s `version` or the job fails.
+Publishing happens on a `mcp-v<version>` tag, twice from the same commit. The GitHub mirror's
+`publish-operator` workflow publishes `@depilot/operator` to npmjs with trusted publishing (OIDC, no token)
+and provenance. GitLab CI (`ci-publish.sh`) publishes the same build as `@envelop/mcp-lp` to this project's
+npm Package Registry — `https://gitlab.com/api/v4/projects/83757781/packages/npm/` — for installs made
+under the old name; GitLab requires the root-namespace scope there. The tag must match `package.json`'s
+`version` or both jobs fail.
 
 ## Autopilot (1.6)
 
@@ -461,14 +450,14 @@ tools alone (L1); the engine's view and candidates by a strategy (L2: `get_brief
 open session as the brain (L4). The full guide is the skill's `references/autopilot.md`.
 
 ```bash
-npx @envelop/mcp-lp run --once            # one pass over the managers in autopilot.json
-npx @envelop/mcp-lp autopilot install     # every 10 min: systemd (Linux), launchd (macOS), Task Scheduler (Windows)
-npx @envelop/mcp-lp autopilot status | password | unfreeze <chainId> <manager> | uninstall
-npx @envelop/mcp-lp strategy add think-tank/<slug> [--manager 0x… [--salts 0x…,…] [--mode propose]] | list   # 1.7
+npx @depilot/operator run --once            # one pass over the managers in autopilot.json
+npx @depilot/operator autopilot install     # every 10 min: systemd (Linux), launchd (macOS), Task Scheduler (Windows)
+npx @depilot/operator autopilot status | password | unfreeze <chainId> <manager> | uninstall
+npx @depilot/operator strategy add think-tank/<slug> [--manager 0x… [--salts 0x…,…] [--mode propose]] | list   # 1.7
 ```
 
-- **Envelop Think Tank strategies** (1.7, task_230): `strategy add` installs one from the shelf at
-  unisafe.envelop.is/strategies, checked against the shelf's sha256 and the strategy's manager template;
+- **Depilot Think Tank strategies** (1.7, task_230): `strategy add` installs one from the shelf at
+  depilot.work/strategies, checked against the shelf's sha256 and the strategy's manager template;
   it runs only the positions in its pools (or the `scope.salts` the owner picked) — the rest of the
   manager is left alone.
 

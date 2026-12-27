@@ -36,12 +36,12 @@ export const metadata: Metadata = {
   },
 };
 
-const CLAUDE_HTTP = `claude mcp add --transport http envelop-lp-insight ${MCP_HTTP_URL}`;
-const CODEX_TOML = `[mcp_servers.envelop-lp-insight]\nurl = "${MCP_HTTP_URL}"`;
-const CURSOR_JSON = `{\n  "mcpServers": {\n    "envelop-lp-insight": { "url": "${MCP_HTTP_URL}" }\n  }\n}`;
+const CLAUDE_HTTP = `claude mcp add --transport http depilot ${MCP_HTTP_URL}`;
+const CODEX_TOML = `[mcp_servers.depilot]\nurl = "${MCP_HTTP_URL}"`;
+const CURSOR_JSON = `{\n  "mcpServers": {\n    "depilot": { "url": "${MCP_HTTP_URL}" }\n  }\n}`;
 // Cursor's install deeplink: the server's own config entry, base64 JSON, under a name.
 const CURSOR_INSTALL_URL =
-  "cursor://anysphere.cursor-deeplink/mcp/install?name=envelop-lp-insight&config=" +
+  "cursor://anysphere.cursor-deeplink/mcp/install?name=depilot&config=" +
   encodeURIComponent(btoa(JSON.stringify({ url: MCP_HTTP_URL })));
 const PLUGIN_INSTALL = `/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}\n/plugin install depilot@depilot`;
 
@@ -241,7 +241,7 @@ export default function AgentsPage() {
       <section>
         <h2 className="font-display text-[19px] font-semibold">Give your agent an operator key — the local server</h2>
         <p className="mt-2 max-w-[720px] text-[13.5px] leading-relaxed text-tx2">
-          <span className="num">@envelop/mcp-lp</span> runs on your machine and signs: allocate idle balance,
+          <span className="num">@depilot/operator</span> runs on your machine and signs: allocate idle balance,
           recenter a position, move liquidity from one of your pools into another, claim fees and reinvest.
           You authorise its address with one transaction and revoke it with one. It can never withdraw funds,
           change the price oracle or authorise another operator — that boundary is in the contract, not in the

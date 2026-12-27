@@ -107,7 +107,8 @@ export function agentsGraphSchema() {
       {
         "@type": "WebAPI",
         "@id": `${AGENTS_URL}#mcp-http`,
-        name: "envelop-lp-insight — hosted MCP server",
+        name: "depilot — hosted MCP server",
+        alternateName: "envelop-lp-insight",
         description:
           "Model Context Protocol server for Depilot Uniswap v4 LP managers: position history and realised fees, authorised operators, which of a manager's pools pays best, and whether moving a position is worth it. Streamable HTTP, no install; it holds no key and cannot sign a transaction. Reads are free and need no API key; creating a manager, the Watcher and the cloud Executor are paid in USDC over x402.",
         url: MCP_HTTP_URL,
@@ -129,8 +130,8 @@ export function agentsGraphSchema() {
       {
         "@type": "SoftwareApplication",
         "@id": `${AGENTS_URL}#mcp-local`,
-        name: "@envelop/mcp-lp",
-        alternateName: "envelop-mcp-lp",
+        name: "@depilot/operator",
+        alternateName: ["depilot-operator", "@envelop/mcp-lp", "envelop-mcp-lp"],
         applicationCategory: "DeveloperApplication",
         operatingSystem: "Node.js 20+ (macOS, Linux, Windows)",
         description:
@@ -143,7 +144,8 @@ export function agentsGraphSchema() {
       {
         "@type": "CreativeWork",
         "@id": `${AGENTS_URL}#skill`,
-        name: "envelop-mcp-lp agent skill",
+        name: "depilot agent skill",
+        alternateName: "envelop-mcp-lp",
         description:
           "Documentation an agent loads: what a Manager NFT is, how Stable differs from Volatile, what the fees are, and which steps only the NFT holder can do in the browser. It connects nothing and cannot move funds.",
         url: SKILL_ZIP_URL,

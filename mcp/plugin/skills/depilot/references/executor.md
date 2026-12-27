@@ -1,13 +1,13 @@
 # The cloud executor — when nothing of the user's can hold an operator key
 
 the Depilot relayer can run a manager on a strategy **as its operator**, for owners who cannot run the
-local `envelop-mcp-lp` server: claude.ai chat, a phone, any agent that only has the hosted URL. It is the
+local `depilot-operator` server: claude.ai chat, a phone, any agent that only has the hosted URL. It is the
 same engine as the local `run` executor (strategy rules; what the rules leave to judgement goes to a
 model; anything uncertain is held), running on Envelop's server with Envelop's key.
 
 It is an operator like any other: allocate, recenter, move, claim, reinvest — **never withdraw**. The
 owner ends it with one transaction (`setOperator(<executor>, false)`) or a signed stop. All tools below are
-on the **hosted** server (`envelop-lp-insight`), written `insight/<name>` in this skill.
+on the **hosted** server (`depilot`), written `insight/<name>` in this skill.
 
 ## The owner's path
 

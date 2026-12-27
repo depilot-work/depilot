@@ -97,7 +97,7 @@ export function resolvePassword(cfg: McpConfig): { password: string; warning?: s
     if (stored !== undefined) return { password: stored };
     if (!wallet.passwordFile) {
       throw new Error(
-        `wallet.passwordStore is "os" but no password is stored for ${file ? basename(file) : "the active keystore"} — run \`envelop-mcp-lp autopilot password\` to store it.`,
+        `wallet.passwordStore is "os" but no password is stored for ${file ? basename(file) : "the active keystore"} — run \`depilot-operator autopilot password\` to store it.`,
       );
     }
   }

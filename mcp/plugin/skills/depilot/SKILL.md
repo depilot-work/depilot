@@ -1,18 +1,17 @@
 ---
-name: envelop-mcp-lp
-description: Use for Depilot (depilot.work, formerly unisafe) — Uniswap v4 liquidity and stablecoin yield through LP managers — both explaining the product to a newcomer (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through two MCP servers — envelop-mcp-lp (local, holds the operator key; allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and envelop-lp-insight (hosted, no key; which managers a wallet owns, position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it, Think Tank strategies, the Watcher, the cloud executor) — or installing either. Trigger on "Depilot", "unisafe", "manager NFT", "recenter", "allocate", "claim fees", "reinvest", "position history", "which pool pays best", "Think Tank strategy", "think-tank/", "cloud executor", or any envelop-mcp-lp / envelop-lp-insight tool call.
-compatibility: "Signing needs the local envelop-mcp-lp server (Node 20+; Claude Code, Cowork desktop). Where only remote MCP works (claude.ai chat, phones), the hosted envelop-lp-insight server reads everything and its cloud executor signs as the manager's operator."
+name: depilot
+description: Use for Depilot (depilot.work, formerly unisafe) — Uniswap v4 liquidity and stablecoin yield through LP managers — both explaining the product to a newcomer (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through two MCP servers — depilot-operator (local, holds the operator key; allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and depilot (hosted, no key; which managers a wallet owns, position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it, Think Tank strategies, the Watcher, the cloud executor) — or installing either. Trigger on "Depilot", "unisafe", "manager NFT", "recenter", "allocate", "claim fees", "reinvest", "position history", "which pool pays best", "Think Tank strategy", "think-tank/", "cloud executor", or any depilot-operator / depilot tool call (was envelop-mcp-lp / envelop-lp-insight).
+compatibility: "Signing needs the local depilot-operator server (Node 20+; Claude Code, Cowork desktop). Where only remote MCP works (claude.ai chat, phones), the hosted depilot server reads everything and its cloud executor signs as the manager's operator."
 metadata:
-  version: 4.13.0
+  version: 5.0.0
   audience: agents operating live on-chain LP positions
-  server: envelop-mcp-lp (@envelop/mcp-lp)
-  package: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
-  registry: https://gitlab.com/api/v4/projects/83757781/packages/npm/
-  source: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp/plugin/skills/envelop-mcp-lp
+  server: depilot-operator (@depilot/operator)
+  package: https://www.npmjs.com/package/@depilot/operator
+  source: https://github.com/depilot-work/depilot/tree/master/mcp/plugin/skills/depilot
   marketplace: https://depilot.work/.claude-plugin/marketplace.json
 ---
 
-# Depilot LP managers, and operating one via envelop-mcp-lp
+# Depilot LP managers, and operating one via depilot-operator
 
 When there are tools, you are the **operator** of someone's live liquidity: every `execute_*` call spends
 real gas and moves real funds inside a manager. Read this before the first tool call of a session.
@@ -41,9 +40,9 @@ what it is, or because they have a manager and no idea what an operator is. Read
   holds is the manager owner's own, the contract treats it as the owner: the oracle checks do not apply,
   and the server skips its own oracle pre-checks too.)
 
-**No envelop-mcp-lp tools in this session?** That's not a dead end. It usually means the local server
+**No depilot-operator tools in this session?** That's not a dead end. It usually means the local server
 isn't connected (or can't run at all — some clients cannot launch a local process; see
-[references/setup.md](references/setup.md)). The **hosted** server (`envelop-lp-insight`, plain HTTP, no
+[references/setup.md](references/setup.md)). The **hosted** server (`depilot`, plain HTTP, no
 key) may still be there, and it works from any client, a phone included: history, realised fees,
 operators, pool ranking. And it has the **cloud executor**: the Depilot relayer, allowed by the owner as the
 manager's operator, runs it on a strategy for prepaid USDC — the way to have operations signed where no local
@@ -75,10 +74,11 @@ withdraw funds, change the price oracle, or add operators, and the owner can rev
 per operation (a swap can cost up to the oracle's `maxDeviationBps`) — never a withdrawal. Act carefully,
 but don't treat a read as dangerous.
 
-There are **two servers**, and they split along the key. This one (`envelop-mcp-lp`, local) holds the
+There are **two servers**, and they split along the key. This one (`depilot-operator`, local) holds the
 key and does nothing else: it builds calldata, checks it against the policy, simulates it and signs.
 History, realised fees, operator lists and pool ranking live on the **hosted** server
-(`envelop-lp-insight`, `https://depilot.work/mcp`), which holds no key and cannot sign. It also
+(`depilot`, `https://depilot.work/mcp`), which holds no key and cannot sign. A setup made before the
+rename may list them as `envelop-mcp-lp` and `envelop-lp-insight`: the same servers, the same tools. It also
 serves Think Tank strategies, the Watcher, and unsigned transactions and typed data for a manager's
 **owner** to sign with their own wallet (create a manager, deposit, withdraw idle, set an operator), and
 a paid way to have a manager created without gas of your own (`quote_create_manager` → `create_manager`,

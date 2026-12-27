@@ -259,7 +259,7 @@ export function strategyDir(ref: string, bundledDir: string | null = bundledStra
   if (THINK_TANK_REF.test(ref) && !existsSync(ref)) {
     const dir = join(userDir, ref);
     if (!existsSync(join(dir, "strategy.json"))) {
-      throw new StrategyError(`strategy ${ref} is not installed — run \`envelop-mcp-lp strategy add ${ref}\` first`);
+      throw new StrategyError(`strategy ${ref} is not installed — run \`depilot-operator strategy add ${ref}\` first`);
     }
     return dir;
   }

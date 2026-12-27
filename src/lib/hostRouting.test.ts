@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { APP_HOST, DEPILOT_MARKETPLACE_PATH, LEGACY_HOST, MARKETPLACE_PATH, SITE_HOST, appTargetFor, decideHost, normalizeHost } from "./hostRouting";
+import { APP_HOST, DEPILOT_MARKETPLACE_PATH, LEGACY_HOST, LEGACY_SKILLS_INDEX_PATH, MARKETPLACE_PATH, SKILLS_INDEX_PATH, SITE_HOST, appTargetFor, decideHost, normalizeHost } from "./hostRouting";
 
 describe("decideHost", () => {
   it("sends the old host's site pages to depilot.work with a 301", () => {
@@ -75,5 +75,13 @@ describe("the Claude Code catalog", () => {
     expect(decideHost(SITE_HOST, MARKETPLACE_PATH, "")).toEqual({ kind: "rewrite", pathname: DEPILOT_MARKETPLACE_PATH, noindex: false });
     expect(decideHost(APP_HOST, MARKETPLACE_PATH, "")).toEqual({ kind: "rewrite", pathname: DEPILOT_MARKETPLACE_PATH, noindex: true });
     expect(decideHost(LEGACY_HOST, MARKETPLACE_PATH, "")).toEqual({ kind: "next", noindex: false });
+  });
+});
+
+describe("the agent-skills index", () => {
+  it("lists the old skill id only on the old host", () => {
+    expect(decideHost(LEGACY_HOST, SKILLS_INDEX_PATH, "")).toEqual({ kind: "rewrite", pathname: LEGACY_SKILLS_INDEX_PATH, noindex: false });
+    expect(decideHost(SITE_HOST, SKILLS_INDEX_PATH, "")).toEqual({ kind: "next", noindex: false });
+    expect(decideHost(APP_HOST, SKILLS_INDEX_PATH, "")).toEqual({ kind: "next", noindex: true });
   });
 });

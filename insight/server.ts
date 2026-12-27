@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { z } from "zod";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Address, Hex } from "viem";
 import { isAddress, loadConfig, makeClients, maxLagBlocks } from "./config.js";
@@ -14,7 +14,7 @@ import { makeTopPools, TOP_POOLS_MAX_LIMIT } from "./service/topPools.js";
 import { listOwnedManagers } from "./service/owners.js";
 import { indexedToBlock } from "./sources/graphHistory.js";
 import { NoSourceAnswered } from "./sources/types.js";
-import { SCHEME, SKILL_FILES, SKILL_TITLES, instructions, readSkillFile, skillDir } from "./skill.js";
+import { LEGACY_SCHEME, SCHEME, SKILL_FILES, SKILL_TITLES, instructions, legacySkillFile, readSkillFile, skillDir } from "./skill.js";
 import { makeUsage } from "./usage.js";
 import { handleAgentRest, registerAgentTools, type AgentDeps } from "./agent/tools.js";
 import { AgentInputError } from "./agent/errors.js";
@@ -114,6 +114,17 @@ function buildMcpServer(directory = false) {
         }),
       );
     }
+    // The same files under the pre-rebrand scheme, readable but not listed (task_322).
+    server.registerResource(
+      "skill-legacy",
+      new ResourceTemplate(`${LEGACY_SCHEME}{+path}`, { list: undefined }),
+      { title: "depilot skill under its old envelop-lp-insight:// address", mimeType: "text/markdown" },
+      async (uri) => {
+        const rel = legacySkillFile(uri.href, LEGACY_SCHEME);
+        if (!rel) throw new Error(`no skill file at ${uri.href}`);
+        return { contents: [{ uri: uri.href, mimeType: "text/markdown", text: readSkillFile(rel) }] };
+      },
+    );
   }
 
   server.registerTool(
@@ -220,7 +231,7 @@ function buildMcpServer(directory = false) {
         "is worth it, returns the numbers for a move: destination pool, ticks, and how much liquidity. " +
         "A pool sharing no currency with the position is suggested only when the manager (v2.2) can " +
         "bridge to it through another of its own pools; the answer then names that bridge. " +
-        "It returns NUMBERS, never calldata — pass them to the local envelop-mcp-lp server's " +
+        "It returns NUMBERS, never calldata — pass them to the local depilot-operator server's " +
         "propose_move, which re-derives each one against chain state and puts it through the policy and " +
         "the price-oracle guard before anything is signed. The full ranking and the caveats come back " +
         "with every answer so the suggestion can be disagreed with.",

@@ -76,7 +76,7 @@ const zFrom = zAddr.describe("The address that will send the transaction — the
 export const setOperatorShape = {
   chainId: zChain,
   manager: zAddr.describe("Manager NFT contract address"),
-  operator: zAddr.describe("The operator address to allow or revoke (for an agent: the operator wallet of the local envelop-mcp-lp server)"),
+  operator: zAddr.describe("The operator address to allow or revoke (for an agent: the operator wallet of the local depilot-operator server)"),
   allowed: z.boolean().describe("true adds the operator, false revokes it"),
   from: zFrom,
 };
@@ -262,7 +262,7 @@ export async function prepareDeposit(a: Args<typeof depositShape>, deps: Prepare
     `Deposit ${a.amount} base units of ${native ? "the native coin" : token} into manager ${manager}. It lands as idle balance; an operator (or the owner in the app) allocates it into positions. No approval is needed.`,
     sim,
     warnings,
-    [signNote, "Then: an operator allocates it (local envelop-mcp-lp propose_allocate), or the owner does in the app."],
+    [signNote, "Then: an operator allocates it (local depilot-operator propose_allocate), or the owner does in the app."],
   );
 }
 

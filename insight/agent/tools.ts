@@ -196,7 +196,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
       description:
         OWNER_TX +
         "Owner only. An operator may rebalance (allocate, recenter, move, claim, reinvest) inside the manager's pools and can never " +
-        "withdraw. To hand a manager to an operator agent, allow the address of the local envelop-mcp-lp server's operator wallet.",
+        "withdraw. To hand a manager to an operator agent, allow the address of the local depilot-operator server's operator wallet.",
       inputSchema: setOperatorShape,
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },

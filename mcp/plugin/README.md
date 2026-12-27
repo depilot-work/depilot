@@ -1,6 +1,6 @@
-# unisafe — Uniswap v4 liquidity for your agent
+# Depilot — Uniswap v4 liquidity for your agent
 
-[unisafe](https://unisafe.envelop.is) managers are non-custodial smart-contract wallets, each a single NFT,
+[Depilot](https://depilot.work) (formerly unisafe) managers are non-custodial smart-contract wallets, each a single NFT,
 that provide liquidity to Uniswap v4 pools and earn trading fees. **Stable** keeps one fixed range per
 stablecoin pool; **Volatile** lets you choose ranges and recenter. This plugin lets an agent explain them,
 read them and operate them.
@@ -9,9 +9,9 @@ read them and operate them.
 
 | Part | What it does | Where it works |
 |---|---|---|
-| Skill `envelop-mcp-lp` | The product, the roles, fees, deep links; how to operate safely; every tool and error | everywhere |
-| Hosted server `envelop-lp-insight` (`https://unisafe.envelop.is/mcp`, no key) | Which managers a wallet owns, position history and realised fees, operators, which pool pays best, Think Tank strategies, the Watcher, unsigned owner transactions, a manager created for USDC — and the **cloud executor**, which runs a manager on a strategy as its operator for prepaid USDC | everywhere, including claude.ai chat |
-| Local server `envelop-mcp-lp` (`npx @envelop/mcp-lp`, Node 20+) | Signs as **your** operator: allocate, recenter, move liquidity, claim fees, reinvest; the autopilot | Claude Code, Cowork on desktop |
+| Skill `depilot` | The product, the roles, fees, deep links; how to operate safely; every tool and error | everywhere |
+| Hosted server `depilot` (`https://depilot.work/mcp`, no key) | Which managers a wallet owns, position history and realised fees, operators, which pool pays best, Think Tank strategies, the Watcher, unsigned owner transactions, a manager created for USDC — and the **cloud executor**, which runs a manager on a strategy as its operator for prepaid USDC | everywhere, including claude.ai chat |
+| Local server `depilot-operator` (`npx @depilot/operator`, Node 20+) | Signs as **your** operator: allocate, recenter, move liquidity, claim fees, reinvest; the autopilot | Claude Code, Cowork on desktop |
 | Skill `setup-autopilot` | Walks you through running the local autopilot on your managers | where the local server runs |
 
 ## Safety
@@ -25,11 +25,14 @@ and every owner action is a wallet signature.
 ## Install
 
 ```
-/plugin marketplace add https://unisafe.envelop.is/.claude-plugin/marketplace.json
+/plugin marketplace add https://depilot.work/.claude-plugin/marketplace.json
 /plugin install depilot@depilot
 ```
 
 In claude.ai: Customize → Plugins → Add, with the same marketplace URL; then connect the
-`envelop-lp-insight` connector it lists.
+`depilot` connector it lists.
 
-[Privacy](https://unisafe.envelop.is/privacy) · [For agents](https://unisafe.envelop.is/agents) · License: MIT
+Before 1.13 the servers were named `envelop-mcp-lp` and `envelop-lp-insight`, and the skill `envelop-mcp-lp`.
+Permission rules written for the old tool names need writing again for the new ones.
+
+[Privacy](https://depilot.work/privacy) · [For agents](https://depilot.work/agents) · License: MIT

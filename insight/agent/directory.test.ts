@@ -81,7 +81,7 @@ describe("the directory variant (task_284, task_285)", () => {
           "Or: list_managers(owner) once indexed.",
           "To run it: prepare_create_manager with strategy \"think-tank/x--usdc-cbbtc-500-base\".",
           "Then: prepare_deposit to fund it, prepare_set_operator (executor_terms → executor_prepare), watch_prepare to follow.",
-          "Then: an operator allocates it (local envelop-mcp-lp propose_allocate), or the owner does in the app.",
+          "Then: an operator allocates it (local depilot-operator propose_allocate), or the owner does in the app.",
         ],
         all,
       ),

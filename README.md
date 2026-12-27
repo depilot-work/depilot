@@ -1,12 +1,28 @@
-# stablelp-ui
+# Depilot
 
-[![mcptry](https://mcptry.com/badge/is.envelop.unisafe/insight)](https://mcptry.com/servers/is.envelop.unisafe/insight)
+[![mcptry](https://mcptry.com/badge/work.depilot/mcp)](https://mcptry.com/servers/work.depilot/mcp)
 
-Frontend dApp for **StableLPManager** — an NFT-owned Uniswap V4 stable-LP manager
-(contracts: `envelop/protocol-v2/uniswap-smart-wallet`).
+[Depilot](https://depilot.work) (formerly unisafe) is a self-custodial manager for Uniswap v4 liquidity on Ethereum, Base, Arbitrum and
+Unichain. Each owner gets a smart-contract wallet that is itself one NFT and holds stablecoin or volatile LP positions. The owner can
+authorise an operator, such as an AI agent, to allocate, recenter, claim fees and reinvest. An operator cannot withdraw, and the owner can
+revoke it in one transaction. Market risk, slippage and impermanent loss remain.
 
-Create and manage managers: deposit stables → allocate to V4 pools → monitor the live
-portfolio (via `UniLens`) → withdraw / reinvest / claim fees, with operator delegation.
+## For AI agents
+
+- **Hosted MCP server:** `https://depilot.work/mcp` (streamable HTTP, no API key), in the MCP Registry as `work.depilot/mcp`. Pool ranking by
+  fee APR, LP position history and collected fees, move suggestions, strategies. Reads are free; creating a manager, the Watcher and the
+  cloud executor are paid in USDC via x402. Source: [`insight/`](insight/).
+- **Local operator MCP server:** [`@depilot/operator`](https://www.npmjs.com/package/@depilot/operator) on npm, holds the operator key on your
+  machine. Source and docs: [`mcp/`](mcp/).
+- **Docs for agents:** https://depilot.work/agents · [llms.txt](https://depilot.work/llms.txt)
+
+```bash
+claude mcp add --transport http depilot https://depilot.work/mcp
+```
+
+The app is at https://app.depilot.work. Contracts: https://github.com/depilot-work/contracts.
+
+## The app (this repository)
 
 Stack: Next.js 16 (App Router, Turbopack) · React 19 · TypeScript · wagmi v2 · viem v2 · TanStack Query · Tailwind.
 Full design and roadmap: [`docs/PLAN.md`](docs/PLAN.md).

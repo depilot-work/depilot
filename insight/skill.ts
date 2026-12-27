@@ -5,6 +5,7 @@ import {
   SKILL_NAME,
   SKILL_TITLES,
   findSkillDir,
+  legacySkillFile,
   readSkillFileFrom,
   skillVersionOf,
 } from "../mcp/skillres.js";
@@ -20,13 +21,15 @@ import {
  * what a manager is, which fee number people actually ask about, or which steps only the owner can take
  * in the browser.
  *
- * One skill, two servers. The files are `mcp/plugin/skills/envelop-mcp-lp/` and nothing here is a copy:
+ * One skill, two servers. The files are `mcp/plugin/skills/depilot/` and nothing here is a copy:
  * the image carries that directory next to the bundle, a source checkout reaches it through the
  * repository, and `check:skill` fails if this server's wiring drifts from the local one's.
  */
 
-export { SKILL_FILES, SKILL_NAME, SKILL_TITLES };
-export const SCHEME = "envelop-lp-insight://skill/";
+export { SKILL_FILES, SKILL_NAME, SKILL_TITLES, legacySkillFile };
+export const SCHEME = "depilot://skill/";
+// The scheme before the rebrand (task_322), still answered; see mcp/skillres.ts.
+export const LEGACY_SCHEME = "envelop-lp-insight://skill/";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const skillDir: string | null = findSkillDir([
@@ -52,7 +55,7 @@ export function instructions(serverVersion: string, opts: { directory?: boolean 
   const middle = fullMiddle();
   return (
     `depilot ${serverVersion} — the hosted entry point for Depilot Uniswap v4 LP managers. ` +
-    `Holds no keys and cannot sign: what signs operator actions is the user's own local \`envelop-mcp-lp\` server.\n\n` +
+    `Holds no keys and cannot sign: what signs operator actions is the user's own local \`depilot-operator\` server (formerly envelop-mcp-lp).\n\n` +
     `Reads: which managers a wallet owns (list_managers), what a position has earned since it opened ` +
     `(get_position_history), a manager's operators (list_operators), which of its pools pays best and whether moving ` +
     `is worth it (rank_pools, suggest_move), the best-paying pools of a chain with no manager needed (top_pools), prices and gas (get_prices), Think Tank strategies (list_strategies, ` +
@@ -102,7 +105,7 @@ function fullMiddle(): string {
     `then get_operation(quoteId). the Depilot relayer, a separate service with its own key, sends that one transaction; this ` +
     `server passes it the quote and the payment. relayer_status shows its address, balance and capacity per chain.\n\n` +
     `Operator actions (allocate, recenter, move, claim, reinvest) are never called from here. Two ways to have them done: ` +
-    `the local \`envelop-mcp-lp\` server (it holds the user's own operator key), or Depilot's CLOUD EXECUTOR — for anyone who ` +
+    `the local \`depilot-operator\` server (it holds the user's own operator key), or Depilot's CLOUD EXECUTOR — for anyone who ` +
     `cannot run a local server: the relayer runs the manager on a strategy as its operator, paid from prepaid credit. ` +
     `executor_terms → prepare_set_operator(relayer address, owner signs) → executor_prepare → the owner signs the Mandate → ` +
     `executor_subscribe → executor_topup (x402, same two ways) → executor_status; executor_cancel stops it. It can never withdraw. The owner can always act in the app at https://app.depilot.work. ` +

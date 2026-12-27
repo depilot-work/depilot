@@ -2,7 +2,7 @@
 
 There are two, and they are connected differently:
 
-| | `envelop-mcp-lp` | `envelop-lp-insight` |
+| | `depilot-operator` | `depilot` |
 |---|---|---|
 | What | The operator: builds, checks, simulates and **signs** | Reads only: history, realised fees, operators, pool ranking |
 | Holds | The operator key and your RPC URL | Nothing of yours |
@@ -36,7 +36,7 @@ is talking to you from:
   keystore and RPC env do not exist, so it boots unconfigured. Don't upload an operator key into a
   sandbox to make it work; run the server where the key already lives.
 
-## When no envelop-mcp-lp tool exists at all
+## When no depilot-operator tool exists at all
 
 The server isn't connected yet — that's an install step for the **human**, not something you can fix with
 a tool call. Hand them the shortest route for their client, and stay useful meanwhile: everything in
@@ -51,32 +51,31 @@ installed, so the product half is the whole job (see the constraints above).
 ```
 
 Claude Code does **not** auto-update a third-party marketplace by default — only Anthropic's own. Turn it
-on once: `/plugin` → **Marketplaces** → `envelop` → **Enable auto-update**. Without that, update by hand —
+on once: `/plugin` → **Marketplaces** → `depilot` (`envelop` on an older install) → **Enable auto-update**. Without that, update by hand —
 in your shell `claude plugin marketplace update depilot` then `claude plugin update depilot@depilot`, or in
 a session `/plugin marketplace update depilot` then **Update now** on the plugin in `/plugin` → Installed —
 and finish with `/reload-plugins` (no restart needed). Either way a new plugin arrives only when its
 `version` moves, i.e. on a package release.
 
-The local server inside the plugin is different: it is started as `npx -y @envelop/mcp-lp` with no version,
+The local server inside the plugin is different: it is started as `npx -y @depilot/operator` with no version,
 and `npx` checks the registry on **every start** and fetches a newer release when there is one — so the
-server is current after each reconnect even when the plugin is not. The cost of that check: if the GitLab
+server is current after each reconnect even when the plugin is not. The cost of that check: if the npm
 registry is unreachable, the local server does not start at all, even with the package in the npx cache
 (`npm error code ECONNREFUSED` / `ENOTFOUND` in the client's MCP log). That is an outage upstream, not a
 broken install — say so, and suggest retrying later.
 
-(`https://gitlab.com/envelop/protocol-v2/stablelp-ui.git` works as the marketplace too — same catalog, same
-plugin.) It carries the local server's command and the hosted server's URL, so nothing else is needed; if
+(`https://github.com/depilot-work/depilot.git` works as the marketplace too — same plugin.) It carries the local server's command and the hosted server's URL, so nothing else is needed; if
 they had already added a server by hand, one of the two registrations should go or every tool appears
 twice.
 
 **The hosted server by hand** — on any client that speaks Streamable HTTP, no registry and no install:
 
 ```bash
-claude mcp add --transport http envelop-lp-insight https://depilot.work/mcp
+claude mcp add --transport http depilot https://depilot.work/mcp
 ```
 
 ```toml
-[mcp_servers.envelop-lp-insight]          # Codex, ~/.codex/config.toml
+[mcp_servers.depilot]          # Codex, ~/.codex/config.toml
 url = "https://depilot.work/mcp"
 ```
 
@@ -84,32 +83,26 @@ Clients with a "remote MCP server" or "custom connector" field (claude.ai, Claud
 take that URL directly; there is nothing to authenticate.
 
 **Registering the local server by hand** — still supported, and the only route on clients with no plugin system.
-It ships as **`@envelop/mcp-lp`** in the stablelp-ui project's **GitLab npm Package Registry** — it is
-**not** on npmjs.org, so a bare `npx -y @envelop/mcp-lp` 404s. The `@envelop` scope has to be pointed at
-that registry once. The project is public: no token, no `npm login`.
+It ships as **`@depilot/operator`** on npmjs.org (until 1.12 it was `@envelop/mcp-lp` in a GitLab registry;
+that name still gets the same releases there, nothing to change for an existing setup).
 
 ```bash
-npm config set @envelop:registry https://gitlab.com/api/v4/projects/83757781/packages/npm/
-claude mcp add envelop-mcp-lp -- npx -y @envelop/mcp-lp   # per project scope; run it where you work
-claude mcp list                                            # ✔ Connected
+claude mcp add depilot-operator -- npx -y @depilot/operator   # per project scope; run it where you work
+claude mcp list                                               # ✔ Connected
 ```
 
-Codex (`~/.codex/config.toml`) — same registry line first, then:
+Codex (`~/.codex/config.toml`):
 
 ```toml
-[mcp_servers.envelop-mcp-lp]
+[mcp_servers.depilot-operator]
 command = "npx"
-args = ["-y", "@envelop/mcp-lp"]
+args = ["-y", "@depilot/operator"]
 ```
 
-Use the **`@envelop:`-scoped** form above. Don't suggest `npx --registry=<gitlab url>` as a shortcut: it
-points every package at GitLab and the install dies fetching a transitive dep's tarball (`404 … is not in
-this registry`).
-
-- Package page — https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/packages
-- Source + full README — https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp
-- Released on a `mcp-v<version>` tag by CI; `npm view @envelop/mcp-lp version` (with the scope configured)
-  tells you the latest published version.
+- Package page — https://www.npmjs.com/package/@depilot/operator (published from GitHub with provenance)
+- Source + full README — https://github.com/depilot-work/depilot/tree/master/mcp
+- Released on a `mcp-v<version>` tag by CI; `npm view @depilot/operator version` tells you the latest
+  published version.
 
 The published binary is a single self-contained file with zero runtime dependencies — only Node ≥ 20.9 is
 required, nothing is cloned or compiled.
@@ -122,24 +115,24 @@ If the human wants this skill in another agent (Codex, Cursor, Copilot, Gemini C
 npx skills add https://depilot.work   # add --agent codex, -g for user scope
 ```
 
-To update it later: `npx skills update envelop-mcp-lp`. The command takes the bare site URL — the CLI finds
+To update it later: `npx skills update depilot`. The command takes the bare site URL — the CLI finds
 the skill through the site's `/.well-known/agent-skills/index.json`; a direct zip URL is refused by current
 `skills` versions.
 
-On claude.ai or Claude Desktop it is a manual upload: download https://depilot.work/skills/envelop-mcp-lp-latest.zip
+On claude.ai or Claude Desktop it is a manual upload: download https://depilot.work/skills/depilot-latest.zip
 and add it under Skills. The
-folder inside is named `envelop-mcp-lp` because the uploader requires the directory name to match — don't
+folder inside is named `depilot` because the uploader requires the directory name to match — don't
 suggest renaming it. `-latest.zip` is always the current version (older versions stay under `/.well-known/agent-skills/` for
 the discovery index); the npm tarball carries the skill of its own release, which can be older. Claude Code users should take the plugin instead (above) — with auto-update enabled for the
-`envelop` marketplace it is the only route that keeps the skill current without anyone re-running a command.
+`depilot` marketplace (`envelop` for installs made before the rename) it is the only route that keeps the skill current without anyone re-running a command.
 
 If you have a server but no installed copy of this skill, it is also served **as MCP resources** by both
 servers — the same files under two schemes:
 
 | Connected to | Entry point | A reference such as `references/product.md` |
 |---|---|---|
-| `envelop-mcp-lp` (local) | `envelop-mcp-lp://skill/SKILL.md` | `envelop-mcp-lp://skill/references/product.md` |
-| `envelop-lp-insight` (hosted) | `envelop-lp-insight://skill/SKILL.md` | `envelop-lp-insight://skill/references/product.md` |
+| `depilot-operator` (local) | `depilot-operator://skill/SKILL.md` | `depilot-operator://skill/references/product.md` |
+| `depilot` (hosted) | `depilot://skill/SKILL.md` | `depilot://skill/references/product.md` |
 
 Each server's `instructions` string points at its own copy. The hosted one matters most: a phone or a
 claude.ai session has no plugin, no zip and no local process, so those resources are the only manual it

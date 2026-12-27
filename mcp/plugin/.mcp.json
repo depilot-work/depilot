@@ -1,13 +1,13 @@
 {
   "mcpServers": {
-    "envelop-mcp-lp": {
+    "depilot-operator": {
       "command": "npx",
       "args": [
         "-y",
         "@depilot/operator"
       ]
     },
-    "envelop-lp-insight": {
+    "depilot": {
       "type": "http",
       "url": "https://depilot.work/mcp"
     }

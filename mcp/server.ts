@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { getAddress, type Account, type Address, type Hex } from "viem";
@@ -34,7 +34,7 @@ import {
   type ConfigDraft,
 } from "./setup.js";
 import { ok, fail, redactUrls } from "./json.js";
-import { instructions, readSkillFile, SCHEME, SKILL_FILES, SKILL_TITLES, skillDir } from "./skillres.js";
+import { instructions, LEGACY_SCHEME, legacySkillFile, readSkillFile, SCHEME, SKILL_FILES, SKILL_TITLES, skillDir } from "./skillres.js";
 import pkg from "./package.json";
 
 // Single source of truth for the version, kept in step with the web app's package.json by convention.
@@ -76,7 +76,7 @@ const zAllocLeg = z.object({
   preSwap: zPreSwap,
 });
 
-const log = (msg: string) => console.error(`[envelop-mcp-lp] ${msg}`);
+const log = (msg: string) => console.error(`[depilot-operator] ${msg}`);
 
 async function main() {
   const argv = process.argv.slice(2);
@@ -116,10 +116,21 @@ async function main() {
         }),
       );
     }
+    // The same files under the pre-rebrand scheme, readable but not listed (see skillres.ts).
+    server.registerResource(
+      "skill-legacy",
+      new ResourceTemplate(`${LEGACY_SCHEME}{+path}`, { list: undefined }),
+      { title: "depilot skill under its old envelop-mcp-lp:// address", mimeType: "text/markdown" },
+      async (uri) => {
+        const rel = legacySkillFile(uri.href, LEGACY_SCHEME);
+        if (!rel) throw new Error(`no skill file at ${uri.href}`);
+        return { contents: [{ uri: uri.href, mimeType: "text/markdown", text: readSkillFile(rel) }] };
+      },
+    );
   } else {
     // Not fatal: the tools are what this process is for. But a silent miss would leave `instructions`
     // pointing at URIs that answer "resource not found", which is worse than saying so on stderr.
-    log("WARNING: skills/envelop-mcp-lp not found next to this file — skill resources unavailable");
+    log("WARNING: skills/depilot not found next to this file — skill resources unavailable");
   }
 
   // Uniform handler wrapper: turn PolicyError/SimulateError into structured `isError` payloads the agent
@@ -787,9 +798,9 @@ function resolveRpcUrlSafe(cfg: McpConfig, chainId: number): string | undefined 
 main().catch((err) => {
   // A refusal or a usage line is the answer, not a crash: no stack for those (task_230).
   if (err instanceof Error && (err.name === "StrategyError" || err.message.startsWith("usage:"))) {
-    console.error(`[envelop-mcp-lp] ${err.message}`);
+    console.error(`[depilot-operator] ${err.message}`);
     process.exit(1);
   }
-  console.error("[envelop-mcp-lp] fatal:", err);
+  console.error("[depilot-operator] fatal:", err);
   process.exit(1);
 });

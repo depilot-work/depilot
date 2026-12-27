@@ -77,7 +77,7 @@ describe("strategy bindings", () => {
 describe("agentCommand", () => {
   it("installs think-tank/<slug> for the manager, in propose mode, with the bound salts when there are any", () => {
     expect(agentCommand({ slug: "eth-usdc", manager: M, salts: [] })).toBe(
-      `npx -y --@envelop:registry=https://gitlab.com/api/v4/projects/83757781/packages/npm/ @envelop/mcp-lp strategy add think-tank/eth-usdc --manager ${M} --mode propose`,
+      `npx -y @depilot/operator strategy add think-tank/eth-usdc --manager ${M} --mode propose`,
     );
     expect(agentCommand({ slug: "eth-usdc", manager: M, salts: [s("aa"), s("bb")] })).toContain(`--salts ${s("aa")},${s("bb")} --mode propose`);
   });

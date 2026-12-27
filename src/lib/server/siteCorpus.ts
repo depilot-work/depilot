@@ -36,7 +36,7 @@ const site: Section[] = [
     url: "/agents",
     text:
       `Three ways in. 1) Give any MCP client the hosted read server ${MCP_HTTP_URL}: no install, no keys; it reads positions, earned fees, operators and which pool pays best, and cannot sign. ` +
-      `2) Install the skill, the manual for agents: ${SKILL_INSTALL}. 3) The local operator server (envelop-mcp-lp) holds an operator key on your own machine and can allocate, recenter, move, claim and reinvest — never withdraw, never add operators, never change the oracle; one owner transaction revokes it. Setup on /agents.`,
+      `2) Install the skill, the manual for agents: ${SKILL_INSTALL}. 3) The local operator server (depilot-operator) holds an operator key on your own machine and can allocate, recenter, move, claim and reinvest — never withdraw, never add operators, never change the oracle; one owner transaction revokes it. Setup on /agents.`,
   },
   {
     id: "site_start",

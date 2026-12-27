@@ -11,7 +11,7 @@ import { AgentInputError } from "./errors.js";
  * check the local server's `strategy add` and the Watcher make (watch/strategies.ts `hashStrategy`).
  *
  * Reads only. What to do with a strategy is the agent's: create a manager for it (`prepare_create_manager`
- * with `strategy`), install it in the local `envelop-mcp-lp` server, or have the Watcher follow it.
+ * with `strategy`), install it in the local `depilot-operator` server, or have the Watcher follow it.
  */
 
 export type StrategyDeps = { fetchImpl?: typeof fetch; now?: number; publicBase: string };
@@ -138,7 +138,7 @@ export async function getStrategy(id: string, deps: StrategyDeps) {
         : "This strategy cannot be created from its template here; the reason is in `template`.",
       `watch_strategy("${s.id}") says whether the Watcher can follow it, and how.`,
       rules.ok
-        ? `An operator runs it with the local server: \`npx @envelop/mcp-lp strategy add ${s.id} --manager 0x…\` installs these same files, checked against the same sha256.`
+        ? `An operator runs it with the local server: \`npx @depilot/operator strategy add ${s.id} --manager 0x…\` installs these same files, checked against the same sha256.`
         : "No verified rules: an operator agent cannot run it.",
     ],
   };

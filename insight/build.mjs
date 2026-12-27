@@ -50,7 +50,7 @@ await build({
 // The image serves the skill as MCP resources from a directory copied next to the bundle. A file missing
 // here would still build and still start, and only answer "resource not found" to the one client that
 // has nowhere else to read the manual from.
-const skillRoot = join(here, "..", "mcp", "plugin", "skills", "envelop-mcp-lp");
+const skillRoot = join(here, "..", "mcp", "plugin", "skills", "depilot");
 const missingSkillFiles = [
   "SKILL.md",
   "references/product.md",
@@ -60,7 +60,7 @@ const missingSkillFiles = [
   "references/wallet.md",
 ].filter((rel) => !existsSync(join(skillRoot, rel)));
 if (missingSkillFiles.length) {
-  console.error(`\nRefusing to ship — mcp/plugin/skills/envelop-mcp-lp is incomplete:\n  ${missingSkillFiles.join("\n  ")}`);
+  console.error(`\nRefusing to ship — mcp/plugin/skills/depilot is incomplete:\n  ${missingSkillFiles.join("\n  ")}`);
   process.exit(1);
 }
 

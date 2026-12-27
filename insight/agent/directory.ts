@@ -95,7 +95,7 @@ export function directoryNext(next: unknown[], allTools: ReadonlySet<string>): u
     for (const name of allTools) {
       if (!DIRECTORY_TOOLS.has(name) && new RegExp(`\\b${name}\\b`).test(text)) return true;
     }
-    return /\b(npx|x402|relayer|executor|Watcher|watch_\w+|propose_\w+|prepare_\w+|envelop-mcp-lp|unsigned|calldata|typed data|signature|sign|signs|signed|signing)\b/i.test(text);
+    return /\b(npx|x402|relayer|executor|Watcher|watch_\w+|propose_\w+|prepare_\w+|envelop-mcp-lp|depilot-operator|unsigned|calldata|typed data|signature|sign|signs|signed|signing)\b/i.test(text);
   };
   const out: unknown[] = [];
   for (const item of next) {

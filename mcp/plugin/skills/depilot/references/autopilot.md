@@ -1,13 +1,13 @@
 # Autopilot: strategies, the executor, and a session as the brain
 
-`envelop-mcp-lp` 1.6 can run a manager on its own; 1.7 also runs the Depilot Think Tank's strategies. Nothing here is required — every layer is optional
+`depilot-operator` 1.6 can run a manager on its own; 1.7 also runs the Depilot Think Tank's strategies. Nothing here is required — every layer is optional
 and the ones below it work without it:
 
 | Layer | What you get | What it takes |
 |---|---|---|
 | **L1** MCP only | The tools in [tools.md](tools.md); you decide every operation | This server |
 | **L2** + skill + strategy | The engine's view and candidates (`get_brief`, `list_candidates`); a strategy says what is worth doing | A strategy per manager (default by type) |
-| **L3** + executor | `envelop-mcp-lp run` decides and acts by the strategy's rules every few minutes | `autopilot.json` + `autopilot install` |
+| **L3** + executor | `depilot-operator run` decides and acts by the strategy's rules every few minutes | `autopilot.json` + `autopilot install` |
 | **L4** + notifications | Sends, failures, held decisions, a daily summary in Telegram — or an open session as the brain | `notify.telegram` / `brain.kind: "session"` |
 
 ## The pieces
@@ -47,10 +47,10 @@ a 30-day paper run, each for one pool on one chain, with an agent strategy in th
 one by the id on its page (`think-tank/<slug>`):
 
 ```bash
-npx @envelop/mcp-lp strategy add think-tank/<slug>                       # install, print the entry to add
-npx @envelop/mcp-lp strategy add think-tank/<slug> --manager 0x… \
+npx @depilot/operator strategy add think-tank/<slug>                       # install, print the entry to add
+npx @depilot/operator strategy add think-tank/<slug> --manager 0x… \
     [--salts 0x…,0x…] [--mode propose]                                    # …and write it into autopilot.json
-npx @envelop/mcp-lp strategy list                                         # what is installed, with its hash
+npx @depilot/operator strategy list                                         # what is installed, with its hash
 ```
 
 `add` reads the shelf, refuses a strategy the factory stopped or let expire, downloads `strategy.json`
@@ -103,12 +103,12 @@ still runs the whole manager. Strategies that recenter need this key set as the 
 ## Running it
 
 ```bash
-npx @envelop/mcp-lp run --once            # one pass, prints what it decided
-npx @envelop/mcp-lp autopilot install     # timer every 10 min: systemd (Linux), launchd (macOS), Task Scheduler (Windows)
-npx @envelop/mcp-lp autopilot status      # last pass, budget, frozen managers, last journal lines
-npx @envelop/mcp-lp autopilot password    # store the keystore password in the OS store, then set wallet.passwordStore: "os"
-npx @envelop/mcp-lp autopilot unfreeze <chainId> <manager>
-npx @envelop/mcp-lp autopilot reset-nonce <chainId>   # forget this key's recorded nonces there: the next send takes the node's
+npx @depilot/operator run --once            # one pass, prints what it decided
+npx @depilot/operator autopilot install     # timer every 10 min: systemd (Linux), launchd (macOS), Task Scheduler (Windows)
+npx @depilot/operator autopilot status      # last pass, budget, frozen managers, last journal lines
+npx @depilot/operator autopilot password    # store the keystore password in the OS store, then set wallet.passwordStore: "os"
+npx @depilot/operator autopilot unfreeze <chainId> <manager>
+npx @depilot/operator autopilot reset-nonce <chainId>   # forget this key's recorded nonces there: the next send takes the node's
 ```
 
 `install` copies the package out of the npx cache and points the unit at that copy; `--rpc-env`

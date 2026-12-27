@@ -26,6 +26,9 @@ export type HostDecision =
 // The Claude Code catalog (task_316): the old host keeps `envelop`, the new hosts serve `depilot`.
 export const MARKETPLACE_PATH = "/.claude-plugin/marketplace.json";
 export const DEPILOT_MARKETPLACE_PATH = "/.claude-plugin/marketplace.depilot.json";
+// The agent-skills index (task_322): the old host also lists the skill under its old id, envelop-mcp-lp.
+export const SKILLS_INDEX_PATH = "/.well-known/agent-skills/index.json";
+export const LEGACY_SKILLS_INDEX_PATH = "/.well-known/agent-skills/index.legacy.json";
 
 // Wallet pages. On the site host they move to the app host; on the app host they are served.
 const APP_PREFIXES = ["/app", "/manager/", "/pool/"];
@@ -60,6 +63,7 @@ export function decideHost(host: string, pathname: string, search: string): Host
     }
   }
   if (host === LEGACY_HOST) {
+    if (pathname === SKILLS_INDEX_PATH) return { kind: "rewrite", pathname: LEGACY_SKILLS_INDEX_PATH, noindex: false };
     if (pathname === "/" || matches(pathname, SITE_PAGES)) {
       return { kind: "redirect", location: `https://${SITE_HOST}${pathname}${search}`, status: 301 };
     }

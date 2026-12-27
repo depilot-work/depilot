@@ -22,7 +22,7 @@ COPY abi ./abi
 # The skill reader and the skill itself: the bundle imports the reader, the build refuses to ship
 # without the files, and the runner stage takes them from here so both stages see the same tree.
 COPY mcp/skillres.ts ./mcp/skillres.ts
-COPY mcp/plugin/skills/envelop-mcp-lp ./mcp/plugin/skills/envelop-mcp-lp
+COPY mcp/plugin/skills/depilot ./mcp/plugin/skills/depilot
 # The cloud executor (task_273) runs mcp's engine inside relayer.mjs: its sources, its version (a strategy's
 # `requires` is checked against it) and the bundled strategies (envelop/*). Only viem and zod are imported,
 # and both resolve from the root install.
@@ -55,7 +55,7 @@ COPY --from=builder /repo/insight/dist/relayer.mjs ./relayer.mjs
 COPY --from=builder /repo/mcp/strategies ./strategies
 # The agent skill, served as MCP resources (insight/skill.ts looks for ./skill first). Same files the
 # local server ships; not a copy in the repository, only in the image.
-COPY --from=builder /repo/mcp/plugin/skills/envelop-mcp-lp ./skill
+COPY --from=builder /repo/mcp/plugin/skills/depilot ./skill
 
 # /data is the monitor's state directory. Created here, owned by the runtime user, so a fresh named
 # volume mounted over it inherits that ownership — a volume Docker creates for a path missing from the

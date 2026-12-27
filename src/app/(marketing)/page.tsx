@@ -38,7 +38,7 @@ const HERO_PRODUCTS = [
 // so the two can never drift apart.
 const CLAUDE_CODE_INSTALL = `/plugin marketplace add ${PLUGIN_MARKETPLACE_URL}
 /plugin install depilot@depilot`;
-const HOSTED_INSTALL = `claude mcp add --transport http envelop-lp-insight ${MCP_HTTP_URL}`;
+const HOSTED_INSTALL = `claude mcp add --transport http depilot ${MCP_HTTP_URL}`;
 
 export default function HomePage() {
   return (

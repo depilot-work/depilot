@@ -13,8 +13,20 @@ import { fileURLToPath } from "node:url";
 // skills as invocable. The only thing that points an agent here is the server's `instructions` string
 // (the Blockscout pattern), which is why the scheme below is a vendor scheme rather than `skill://`.
 
-export const SKILL_NAME = "envelop-mcp-lp";
-export const SCHEME = `${SKILL_NAME}://skill/`;
+export const SKILL_NAME = "depilot";
+export const SCHEME = "depilot-operator://skill/";
+// The names before the rebrand (task_322). An installed skill or a client that remembers the old URIs still
+// reads them: both servers answer the old scheme through a resource template, which resources/list does not
+// enumerate, so an agent sees each file once.
+export const LEGACY_SKILL_NAME = "envelop-mcp-lp";
+export const LEGACY_SCHEME = "envelop-mcp-lp://skill/";
+
+/** `references/tools.md` out of `<legacy scheme>references/tools.md`, or null when it is not a served file. */
+export function legacySkillFile(href: string, legacyScheme: string): string | null {
+  if (!href.startsWith(legacyScheme)) return null;
+  const rel = href.slice(legacyScheme.length);
+  return (SKILL_FILES as readonly string[]).includes(rel) ? rel : null;
+}
 
 // SKILL.md first: it is the entry point, and everything else is reached from its links.
 export const SKILL_FILES = [
@@ -29,14 +41,14 @@ export const SKILL_FILES = [
 ] as const;
 
 export const SKILL_TITLES: Record<string, string> = {
-  "SKILL.md": "envelop-mcp-lp skill — entry point (read this first)",
+  "SKILL.md": "depilot skill — entry point (read this first)",
   "references/product.md": "What a manager is: lifecycle, roles, fees, deep links",
   "references/setup.md": "Install and connect the server; where it can run; first run",
   "references/tools.md": "Every tool: parameters, defaults, result shapes",
   "references/errors.md": "Every policy reason and revert errorName, with the fix",
   "references/wallet.md": "Operator keystores: create, adopt, hot-swap, rotate",
   "references/autopilot.md": "Autopilot: strategies, the run executor, a session as the brain",
-  "references/executor.md": "The cloud executor: Envelop runs a manager as its operator for prepaid USDC",
+  "references/executor.md": "The cloud executor: Depilot runs a manager as its operator for prepaid USDC",
 };
 
 /** The first candidate directory that actually holds a SKILL.md, or null. */

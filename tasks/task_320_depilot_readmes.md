@@ -1,6 +1,6 @@
 # task_320 — README репозитория и README пакета оператора под Depilot
 
-heal: ok — только тексты `README.md` и `mcp/README.md`. Смарт-контракты, `/mcp/directory`, репозиторий `unisafe-plugin`, `mcp/plugin-directory/`,
+heal: no (done in task_322, 2026-12-27) — только тексты `README.md` и `mcp/README.md`. Смарт-контракты, `/mcp/directory`, репозиторий `unisafe-plugin`, `mcp/plugin-directory/`,
 деньги, ключи, `package.json` и номера версий не затрагиваются. Новый выпуск пакета в эту задачу не входит.
 
 Источник: агент продвижения (growth daily 2026-12-27 16:00), `qa-workspace/growth/proposals/2026-12-27-depilot-readmes-glama.md`.

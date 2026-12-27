@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 // holds a key — a visitor needs none of it, and it would teach the chat to answer as an operator.
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-export const SKILL_PRODUCT = "mcp/plugin/skills/envelop-mcp-lp/references/product.md";
+export const SKILL_PRODUCT = "mcp/plugin/skills/depilot/references/product.md";
 const DOC_URL = "https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/blob/master/" + SKILL_PRODUCT;
 
 /** GitLab's heading anchor: lower case, punctuation out, spaces to dashes. */

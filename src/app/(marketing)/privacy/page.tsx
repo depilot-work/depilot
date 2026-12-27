@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 const ITEMS: [string, string][] = [
   [
     "Your keys",
-    "Never. The site, the hosted MCP server and the Watcher hold no key of yours and cannot sign for you. The local envelop-mcp-lp server keeps its operator key in an encrypted keystore on your own machine; it never sends it anywhere. the relayer and cloud executor sign with Envelop's own key, as an operator you allowed — never with yours.",
+    "Never. The site, the hosted MCP server and the Watcher hold no key of yours and cannot sign for you. The local depilot-operator server keeps its operator key in an encrypted keystore on your own machine; it never sends it anywhere. the relayer and cloud executor sign with Envelop's own key, as an operator you allowed — never with yours.",
   ],
   [
     "On-chain data",

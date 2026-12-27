@@ -19,9 +19,9 @@ import { StrategySourceSchema, userStrategiesDir } from "./strategy.js";
 
 // The executor's command line (task_203). Same package, same bundle as the MCP server:
 //
-//   envelop-mcp-lp run [--once | --loop] [--summary] [--autopilot <file>] [--config <mcp.json>] [--rpc-env <file>]
-//   envelop-mcp-lp autopilot install [--interval <min>] | uninstall | status | password | unfreeze <chainId> <manager> | reset-nonce <chainId>
-//   envelop-mcp-lp strategy add think-tank/<slug> [--manager <0x…> [--salts <0x…,0x…>] [--mode propose|live]] | list
+//   depilot-operator run [--once | --loop] [--summary] [--autopilot <file>] [--config <mcp.json>] [--rpc-env <file>]
+//   depilot-operator autopilot install [--interval <min>] | uninstall | status | password | unfreeze <chainId> <manager> | reset-nonce <chainId>
+//   depilot-operator strategy add think-tank/<slug> [--manager <0x…> [--salts <0x…,0x…>] [--mode propose|live]] | list
 //
 // `run --once` is what a timer starts; `--loop` is for a terminal or a container. The MCP config says
 // what the key may do, autopilot.json what the autopilot wants to do (engine.config.ts).
@@ -120,6 +120,7 @@ async function runCommand(argv: string[], version: string) {
 export type InstallPlan = { files: { path: string; content: string }[]; commands: string[][]; notes: string[] };
 
 const LABEL = "is.envelop.mcp-lp.autopilot";
+// Timer, task and log names keep the pre-rebrand id (task_322): uninstall and status find installed ones by it.
 const UNIT = "envelop-mcp-lp-autopilot";
 
 /** systemd --user service + timer (Linux). */
@@ -280,7 +281,7 @@ function installPlan(argv: string[]): InstallPlan {
   if (process.platform === "win32") {
     return windowsTask({ node, bundle, runArgs, intervalMin, xmlPath: join(stableHome(), "..", "autopilot-task.xml"), user: `${process.env.USERDOMAIN ?? ""}\\${userInfo().username}` });
   }
-  throw new Error(`No scheduler support for ${process.platform}; run \`envelop-mcp-lp run --loop\` under your own supervisor.`);
+  throw new Error(`No scheduler support for ${process.platform}; run \`depilot-operator run --loop\` under your own supervisor.`);
 }
 
 function applyPlan(plan: InstallPlan, dry: boolean) {
@@ -398,12 +399,12 @@ async function autopilotCommand(argv: string[]) {
       return;
     }
     default:
-      throw new Error("usage: envelop-mcp-lp autopilot install [--interval 10] [--rpc-env f] [--dry] | uninstall | status | password | unfreeze <chainId> <manager> | reset-nonce <chainId>");
+      throw new Error("usage: depilot-operator autopilot install [--interval 10] [--rpc-env f] [--dry] | uninstall | status | password | unfreeze <chainId> <manager> | reset-nonce <chainId>");
   }
 }
 
 const STRATEGY_USAGE =
-  "usage: envelop-mcp-lp strategy add think-tank/<slug> [--manager <0x…> [--salts <0x…,0x…>] [--mode propose|live]] [--autopilot <file>] | list";
+  "usage: depilot-operator strategy add think-tank/<slug> [--manager <0x…> [--salts <0x…,0x…>] [--mode propose|live]] [--autopilot <file>] | list";
 
 /**
  * `strategy add` (task_230): install an Envelop Think Tank strategy, checked against the shelf's hash;

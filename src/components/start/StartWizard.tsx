@@ -296,7 +296,7 @@ function Feed({
 const NEXT_STEP: Record<Who, string> = {
   self: "Create a vault for it, then place the liquidity as the playbook says. Turn on the Depilot Watcher for Telegram signals if you like (2 USDC per 30 days).",
   local_agent:
-    "Create a vault for it and place the first liquidity. The vault page then shows one command that hands the strategy to your own agent (envelop-mcp-lp). It may rebalance, never withdraw.",
+    "Create a vault for it and place the first liquidity. The vault page then shows one command that hands the strategy to your own agent (depilot-operator). It may rebalance, never withdraw.",
   envelop_watch:
     "Create a vault for it and place the first liquidity. Then turn on the Depilot Watcher on the vault page: Depilot watches and messages you in Telegram when the strategy calls for a step — you sign it. 2 USDC per 30 days.",
 };

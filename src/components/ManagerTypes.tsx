@@ -2,7 +2,7 @@ import Link from "next/link";
 
 // The two products, side by side, directly under the hero. The landing used to describe only the
 // Stable manager, so a visitor who came for ETH/USDC never learned Volatile exists. Everything here
-// is checked against mcp/plugin/skills/envelop-mcp-lp/references/product.md: Stable freezes one range
+// is checked against mcp/plugin/skills/depilot/references/product.md: Stable freezes one range
 // per pool and compounds with reinvest, Volatile picks a range per allocation, holds several per pool
 // and repositions with recenter. Hookless pools on both — OpenVolatileLPManager (ORACLE_TYPE 3002) is
 // not supported by this frontend (src/lib/product.ts), so hooked pools must not be advertised.

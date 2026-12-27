@@ -15,7 +15,7 @@ import { checkDiscovery, openapi, wellKnownX402 } from "./x402-discovery.mjs";
 //       branded URL. Copied rather than committed twice: one canonical file in git cannot drift from
 //       itself, and mcp/skill.check.ts re-runs this script to prove the copy still matches.
 //
-//   public/skills/envelop-mcp-lp-<version>.zip  the only way to get a skill into claude.ai / Claude
+//   public/skills/depilot-<version>.zip  the only way to get a skill into claude.ai / Claude
 //       Desktop is a manual upload, which demands a zip whose SINGLE top-level entry is a directory named
 //       exactly like the frontmatter `name`.
 //
@@ -32,7 +32,11 @@ import { checkDiscovery, openapi, wellKnownX402 } from "./x402-discovery.mjs";
 // frontend has no archive library — the STORE writer below is ~40 lines.
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const SKILL = "envelop-mcp-lp";
+const SKILL = "depilot";
+// The skill's id before the rebrand (task_322). Installs made under it keep updating: the old host's discovery
+// index (served by a rewrite in src/lib/hostRouting.ts) lists it next to `depilot`, and its claude.ai zip keeps
+// its URL. Same files; only the frontmatter `name` and the zip's directory differ, because both must match.
+const LEGACY_SKILL = "envelop-mcp-lp";
 const src = join(root, "mcp", "plugin", "skills", SKILL);
 
 // Sorted, and listed rather than globbed: the zip's byte layout must not depend on readdir order, and a
@@ -170,6 +174,23 @@ writeFileSync(join(out, "skills", `${SKILL}-${version}.zip`), archive);
 writeFileSync(join(out, "skills", `${SKILL}-latest.zip`), archive);
 writeFileSync(join(out, "skills", `${SKILL}-${version}.zip.sha256`), `${sha256}  ${SKILL}-${version}.zip\n`);
 
+// The file contents under the old id: SKILL.md with `name: envelop-mcp-lp`, everything else byte-for-byte.
+const legacyData = (rel) => {
+  const data = readFileSync(join(src, rel));
+  if (rel !== "SKILL.md") return data;
+  return Buffer.from(data.toString("utf8").replace(new RegExp(`^name:[ \\t]*${SKILL}[ \\t]*$`, "m"), `name: ${LEGACY_SKILL}`), "utf8");
+};
+if (!legacyData("SKILL.md").toString("utf8").includes(`\nname: ${LEGACY_SKILL}\n`)) die("could not rename the legacy SKILL.md");
+// Only the -latest alias: links to it are out there; versioned legacy zips would be a second record to keep.
+writeFileSync(
+  join(out, "skills", `${LEGACY_SKILL}-latest.zip`),
+  zip([
+    { name: `${LEGACY_SKILL}/`, data: Buffer.alloc(0), dir: true },
+    { name: `${LEGACY_SKILL}/references/`, data: Buffer.alloc(0), dir: true },
+    ...FILES.map((rel) => ({ name: `${LEGACY_SKILL}/${rel}`, data: legacyData(rel) })),
+  ]),
+);
+
 mkdirSync(join(out, ".claude-plugin"), { recursive: true });
 copyFileSync(join(root, ".claude-plugin", "marketplace.json"), join(out, ".claude-plugin", "marketplace.json"));
 // The same catalog under the name `depilot` (task_316). Claude Code identifies a marketplace by its name and
@@ -206,6 +227,31 @@ const index = {
   ],
 };
 writeFileSync(join(wellKnown, "index.json"), JSON.stringify(index, null, 2) + "\n");
+
+// The old host's index: `depilot` plus the old id, so `npx skills update envelop-mcp-lp` (source: the old
+// host) still finds its skill, and `npx skills add https://unisafe.envelop.is` offers the new one.
+const legacyArchive = zip([
+  { name: "references/", data: Buffer.alloc(0), dir: true },
+  ...FILES.map((rel) => ({ name: rel, data: legacyData(rel) })),
+]);
+const legacyName = `${LEGACY_SKILL}-${version}.zip`;
+writeFileSync(join(wellKnown, legacyName), legacyArchive);
+const legacyIndex = {
+  ...index,
+  skills: [
+    ...index.skills,
+    {
+      name: LEGACY_SKILL,
+      type: "archive",
+      description:
+        "The depilot skill under its old name, same files. Install depilot instead; this entry keeps " +
+        "existing envelop-mcp-lp installs updating.",
+      url: legacyName,
+      digest: `sha256:${createHash("sha256").update(legacyArchive).digest("hex")}`,
+    },
+  ],
+};
+writeFileSync(join(wellKnown, "index.legacy.json"), JSON.stringify(legacyIndex, null, 2) + "\n");
 
 // The hosted MCP server's card (task_172): the same server.json the official MCP Registry is published
 // from (insight/server.json), at the two well-known paths clients and crawlers probe for one. Generated, not

@@ -37,7 +37,7 @@ import { WatchPanel } from "@/components/strategies/WatchPanel";
 // taken under it with one Bind signature, so the Watcher can follow them without placing anew.
 //
 // task_231: "Run it with an agent" — the one command that installs the strategy for the user's own
-// envelop-mcp-lp agent (1.7+) and binds it to this manager's positions in the strategy's pool.
+// depilot-operator agent (1.7+) and binds it to this manager's positions in the strategy's pool.
 export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; manager: Address }) {
   const s = useManagerStrategy(chainId, manager);
   const pathname = usePathname();
@@ -215,7 +215,7 @@ function AgentHandOff({
       </summary>
       <div className="mt-2 space-y-2 text-[12px] leading-relaxed text-tx2">
         <p>
-          Your own envelop-mcp-lp agent (1.7 or later) can follow this strategy for you. Run this where the agent
+          Your own depilot-operator agent (1.7 or later) can follow this strategy for you. Run this where the agent
           lives — it installs the strategy, checked against the factory&apos;s hash, and binds it to{" "}
           {salts.length ? `the ${salts.length === 1 ? "position" : `${salts.length} positions`} you placed by it` : "this manager's positions in the strategy's pool"}
           :
