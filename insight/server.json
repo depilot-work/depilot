@@ -1,18 +1,19 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "name": "is.envelop.unisafe/insight",
-  "title": "unisafe LP insight",
+  "name": "work.depilot/mcp",
+  "title": "Depilot",
   "description": "Uniswap v4 liquidity & stablecoin yield for agents: manager pool APR ranking, strategies, x402.",
-  "version": "0.10.2",
-  "websiteUrl": "https://unisafe.envelop.is/agents",
+  "version": "0.10.3",
+  "websiteUrl": "https://depilot.work/agents",
   "repository": {
-    "url": "https://github.com/dao-envelop/uniswap-v4-lp-mcp",
-    "source": "github"
+    "url": "https://github.com/depilot-work/depilot",
+    "source": "github",
+    "subfolder": "insight"
   },
   "remotes": [
     {
       "type": "streamable-http",
-      "url": "https://unisafe.envelop.is/mcp"
+      "url": "https://depilot.work/mcp"
     }
   ]
 }

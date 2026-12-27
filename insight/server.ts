@@ -53,7 +53,7 @@ const prices = makePrices({ clientFor: (chainId) => clients.get(chainId) as unkn
 // not reset the week the duty report compares against.
 // The agent entry point (task_249): Think Tank strategies, the Watcher (a proxy to the lp-monitor process
 // over the docker network) and unsigned owner transactions. Still no key here.
-const publicBase = (process.env.INSIGHT_PUBLIC_URL?.trim() || "https://unisafe.envelop.is").replace(/\/$/, "");
+const publicBase = (process.env.INSIGHT_PUBLIC_URL?.trim() || "https://depilot.work").replace(/\/$/, "");
 const agent: AgentDeps = {
   prepare: {
     clientFor: (chainId) => clients.get(chainId) as unknown as SimClient | undefined,
@@ -88,7 +88,7 @@ const zOwner = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Wallet address 
 const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
 
 // Keep equal to insight/package.json and server.json (the registry job checks those two, not this).
-const VERSION = "0.10.2";
+const VERSION = "0.10.3";
 
 function buildMcpServer(directory = false) {
   const server = new McpServer(

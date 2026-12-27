@@ -7,8 +7,9 @@
 # turn red for having nothing to do. Changing anything in server.json therefore means bumping the
 # insight version (insight/package.json), which this script checks the two agree on.
 #
-# Namespace `is.envelop.unisafe/*` is proven by HTTP: the registry fetches
-# https://unisafe.envelop.is/.well-known/mcp-registry-auth (public ed25519 key, served from
+# Namespace `work.depilot/*` (since the Depilot rebrand, task_311; `is.envelop.unisafe/insight` stays in the
+# registry at 0.10.2 as the old name) is proven by HTTP: the registry fetches
+# https://depilot.work/.well-known/mcp-registry-auth (public ed25519 key, served from
 # public/.well-known/) and checks a signature made with the private half, held only in the masked CI
 # variable MCP_REGISTRY_KEY (hex). No variable ⇒ skip with a note, not a failure: the job must not
 # block deploys on a key that is not in place yet.
@@ -19,7 +20,7 @@ PUBLISHER_VERSION=v1.8.1
 # registry_<ver>_checksums.txt. Bump the two together.
 PUBLISHER_SHA256=a06c9096dcb9727c13555b6be26c7effa707b01f06a4c561ba7a3635443cf2cc
 REGISTRY=https://registry.modelcontextprotocol.io
-DOMAIN=unisafe.envelop.is
+DOMAIN=depilot.work
 SERVER_JSON=insight/server.json
 
 if [ -z "${MCP_REGISTRY_KEY:-}" ]; then

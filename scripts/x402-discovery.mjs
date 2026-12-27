@@ -11,7 +11,7 @@
 // Generated at build by gen-agent-dist.mjs, never committed, so the three files cannot drift apart.
 // Honesty rules (qa-workspace growth/README.md): what a route does and what it costs — no yield, no TVL.
 
-const ORIGIN = "https://unisafe.envelop.is";
+const ORIGIN = "https://depilot.work";
 const ADDRESS = { type: "string", pattern: "^0x[0-9a-fA-F]{40}$" };
 const RELAYER_CHAINS = [8453, 42161, 130];
 const PAYMENT_NETWORKS = "USDC on Base (eip155:8453) or Arbitrum (eip155:42161)";
@@ -36,7 +36,7 @@ export function openapi(version) {
         "Base, Arbitrum and Unichain. Payments are x402 v2 in USDC (" + PAYMENT_NETWORKS + "), settled through the " +
         "Coinbase CDP facilitator only after the request is accepted. The same actions, and the free read tools, are " +
         "on the MCP server at " + ORIGIN + "/mcp (streamable HTTP, no API key). Docs: " + ORIGIN + "/agents",
-      contact: { name: "Envelop", email: "tech@niftsy.io", url: ORIGIN + "/agents" },
+      contact: { name: "Depilot", email: "tech@depilot.work", url: ORIGIN + "/agents" },
     },
     servers: [{ url: ORIGIN }],
     externalDocs: { url: ORIGIN + "/agents", description: "Agent documentation" },

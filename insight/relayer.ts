@@ -38,7 +38,7 @@ const DATA_DIR = dirname(STATE_FILE);
 const LOCK_FILE = join(DATA_DIR, "rotating");
 const PORT = num("RELAYER_PORT", 8790);
 const STATUS_SEC = Math.min(120, Math.max(60, num("RELAYER_STATUS_SEC", 90)));
-const PUBLIC_BASE = (env.INSIGHT_PUBLIC_URL?.trim() || "https://unisafe.envelop.is").replace(/\/$/, "");
+const PUBLIC_BASE = (env.INSIGHT_PUBLIC_URL?.trim() || "https://depilot.work").replace(/\/$/, "");
 const INSIGHT_URL = (env.INSIGHT_URL?.trim() || "http://lp_insight_prod:8787").replace(/\/$/, "");
 
 const maxFeeCeiling = (chainId: RelayerChainId): bigint => {

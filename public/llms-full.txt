@@ -124,6 +124,6 @@ A: A service that follows a Manager's strategy for you and messages you in Teleg
 - Envelop (team): https://envelop.is
 - Claude Code plugin marketplace: https://depilot.work/.claude-plugin/marketplace.json
 - Hosted MCP server (read and strategy, no install, no keys): https://depilot.work/mcp
-- The same server in the official MCP Registry, as is.envelop.unisafe/insight: https://registry.modelcontextprotocol.io/v0.1/servers/is.envelop.unisafe%2Finsight/versions/latest
+- The same server in the official MCP Registry, as work.depilot/mcp (before the rename: is.envelop.unisafe/insight): https://registry.modelcontextprotocol.io/v0.1/servers/work.depilot%2Fmcp/versions/latest
 - Agent skill zip (claude.ai / Claude Desktop upload): https://depilot.work/skills/envelop-mcp-lp-latest.zip
 - Skill and MCP server docs: https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp

@@ -1,4 +1,5 @@
-Contact: mailto:tech@niftsy.io
+Contact: mailto:security@depilot.work
 Expires: 2027-12-31T00:00:00.000Z
 Preferred-Languages: en, ru
+Canonical: https://depilot.work/.well-known/security.txt
 Canonical: https://unisafe.envelop.is/.well-known/security.txt

@@ -13,7 +13,7 @@ describe("x402 discovery documents", () => {
   it("advertise only the top-up for probing — create needs a live quote first", () => {
     expect(doc.version).toBe(1);
     expect(doc.resources).toHaveLength(1);
-    expect(doc.resources[0]).toMatch(/^https:\/\/unisafe\.envelop\.is\/v2\/agent\/executor\/\d+\/0x[0-9a-f]{40}\/topup\?amount=2$/);
+    expect(doc.resources[0]).toMatch(/^https:\/\/depilot\.work\/v2\/agent\/executor\/\d+\/0x[0-9a-f]{40}\/topup\?amount=2$/);
   });
 
   it("mark the paid operations with x-payment-info and the free ones with security: []", () => {
@@ -25,6 +25,6 @@ describe("x402 discovery documents", () => {
   it("catch a URL that is not a paid route and a price without bounds", () => {
     const bad = openapi("0.0.0");
     bad.paths["/v2/agent/executor/{chainId}/{manager}/topup"].post["x-payment-info"].price.max = "1";
-    expect(checkDiscovery(bad, { version: 1, resources: ["https://unisafe.envelop.is/v2/relayer"] })).toHaveLength(2);
+    expect(checkDiscovery(bad, { version: 1, resources: ["https://depilot.work/v2/relayer"] })).toHaveLength(2);
   });
 });

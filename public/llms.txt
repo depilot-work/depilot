@@ -44,7 +44,7 @@ The split is deliberate: the half that reasons has no key, and the half that has
 - [Envelop](https://envelop.is): the team behind Depilot.
 - [Full description](https://depilot.work/llms-full.txt): extended overview and FAQ.
 - [Hosted MCP server](https://depilot.work/mcp): read and strategy tools over HTTP — history, operators, pool APR ranking with or without a manager, move suggestions. No install, no keys.
-- [MCP Registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/is.envelop.unisafe%2Finsight/versions/latest): the hosted server in the official MCP Registry as `is.envelop.unisafe/insight`.
+- [MCP Registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/work.depilot%2Fmcp/versions/latest): the hosted server in the official MCP Registry as `work.depilot/mcp` (before the rename: `is.envelop.unisafe/insight`).
 - [Plugin marketplace](https://depilot.work/.claude-plugin/marketplace.json): Claude Code catalog for the Depilot plugin.
 - [Agent skill zip](https://depilot.work/skills/envelop-mcp-lp-latest.zip): the skill folder, for agents that install from a file.
 - [Skill and server docs](https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp): setup, tools and the safety model.
