@@ -1,10 +1,10 @@
 {
-  "name": "@envelop/mcp-lp",
-  "version": "1.10.1",
+  "name": "@depilot/operator",
+  "version": "1.11.0",
   "type": "module",
-  "description": "MCP server that lets an LLM agent operate Envelop Uniswap v4 LP managers (StableLPManager / VolatileLPManager) as an on-chain operator: read positions, propose and execute allocate / recenter / claimFees / reinvest.",
+  "description": "Depilot operator MCP server (formerly @envelop/mcp-lp): lets an LLM agent operate Depilot Uniswap v4 LP managers (StableLPManager / VolatileLPManager) as an on-chain operator \u2014 read positions, propose and execute allocate / recenter / claimFees / reinvest.",
   "license": "MIT",
-  "homepage": "https://gitlab.com/envelop/protocol-v2/stablelp-ui/-/tree/master/mcp",
+  "homepage": "https://depilot.work/agents",
   "repository": {
     "type": "git",
     "url": "git+https://gitlab.com/envelop/protocol-v2/stablelp-ui.git",
@@ -15,11 +15,12 @@
     "uniswap",
     "uniswap-v4",
     "liquidity",
-    "envelop",
     "defi",
-    "agent"
+    "agent",
+    "depilot"
   ],
   "bin": {
+    "depilot-operator": "./dist/server.mjs",
     "envelop-mcp-lp": "./dist/server.mjs"
   },
   "engines": {

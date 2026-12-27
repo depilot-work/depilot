@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.11.0 — Depilot
+
+- The package is **`@depilot/operator`** on npmjs (task_314). It is the same server, now named Depilot,
+  formerly unisafe by Envelop. The same build is still published to the GitLab registry as `@envelop/mcp-lp`.
+  Both packages ship two bins, `depilot-operator` and `envelop-mcp-lp`, so existing configs keep working.
+- The server announces itself as `depilot-operator`. Config paths, the keychain service, autopilot unit names
+  and the skill (`envelop-mcp-lp`, scheme `envelop-mcp-lp://skill/`) are unchanged.
+
 - Skill 4.12.1: the description names "Uniswap v4 liquidity and stablecoin yield" up front, the phrases catalogs
   (skills.sh, MCP Registry copies) match whole; the rest is shortened to stay under 1024 characters (task_305).
 - Skill 4.12.0: impermanent loss by segment and the manager against holding — `insight/get_manager_ledger`

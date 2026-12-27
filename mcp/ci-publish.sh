@@ -68,5 +68,10 @@ trap 'rm -f "$npmrc"' EXIT
   echo "//$CI_SERVER_HOST/api/v4/projects/$CI_PROJECT_ID/packages/npm/:_authToken=$CI_JOB_TOKEN"
 } > "$npmrc"
 
-echo "publishing $have to $registry"
+# The package is @depilot/operator on npmjs (task_314). The GitLab registry only takes the root
+# namespace's scope, so the same build goes out here under its old name, @envelop/mcp-lp, for every
+# install that still runs `npx --@envelop:registry=... @envelop/mcp-lp`. Both bins are in it. The CI
+# checkout is thrown away after the job, so package.json is renamed in place.
+npm pkg set name=@envelop/mcp-lp
+echo "publishing $have as @envelop/mcp-lp to $registry"
 npm publish --userconfig "$npmrc"

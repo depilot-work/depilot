@@ -99,7 +99,7 @@ export function skillVersion(): string | null {
 export function instructions(serverVersion: string): string {
   const v = skillVersion();
   return (
-    `envelop-mcp-lp ${serverVersion} — operator access to Envelop unisafe Uniswap v4 LP managers ` +
+    `depilot-operator ${serverVersion} (formerly envelop-mcp-lp) — operator access to Depilot Uniswap v4 LP managers ` +
     `(StableLPManager / VolatileLPManager). Every execute_* call spends real gas and moves real funds.\n\n` +
     `Operating rules, the propose→execute loop, raw-base-unit amounts, the policy reason vocabulary and ` +
     `the product explanation live in the \`${SKILL_NAME}\` skill${v ? ` (version ${v})` : ""}. If a copy ` +

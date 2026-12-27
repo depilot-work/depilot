@@ -98,7 +98,7 @@ async function main() {
     configError = redactUrls((e as Error).message);
   }
 
-  const server = new McpServer({ name: "envelop-mcp-lp", version: VERSION }, { instructions: instructions(VERSION) });
+  const server = new McpServer({ name: "depilot-operator", version: VERSION }, { instructions: instructions(VERSION) });
 
   // ---------------------------------------------------------------------------------------------
   // THE SKILL, AS RESOURCES — registered in EVERY mode, unconfigured included: a server with no config
