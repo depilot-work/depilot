@@ -50,3 +50,9 @@ services:
       - traefik.http.routers.unisafe.tls=true
       - traefik.http.routers.unisafe.tls.certresolver=leresolver
       - traefik.http.services.unisafe.loadbalancer.server.port=3000
+      # Depilot hosts (task_309): own router, so a failed certificate for a new name can never touch the old host's certificate.
+      - traefik.http.routers.depilot.rule=Host(`depilot.work`) || Host(`www.depilot.work`) || Host(`app.depilot.work`)
+      - traefik.http.routers.depilot.entrypoints=websecure
+      - traefik.http.routers.depilot.tls=true
+      - traefik.http.routers.depilot.tls.certresolver=leresolver
+      - traefik.http.routers.depilot.service=unisafe
