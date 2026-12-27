@@ -177,7 +177,7 @@ export function pick(s: Step, keep: (e: Pick<Entry, "kind">) => boolean): Step {
   return { next: s.next, fired: s.fired.filter(keep), reminders: s.reminders.filter(keep), resolved: s.resolved.filter(keep) };
 }
 
-export function render(s: Step, now: number, title = "unisafe · позиции"): string[] {
+export function render(s: Step, now: number, title = "depilot · позиции"): string[] {
   const lines: string[] = [];
   if (s.fired.length) {
     lines.push(`🔴 ${title}: ${s.fired.length} новых`);

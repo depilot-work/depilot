@@ -180,11 +180,11 @@ export class Executor {
   async managerType(chainId: number, manager: Address): Promise<ManagerType> {
     const code = await this.client(chainId).getCode({ address: manager });
     const impl = code ? implFromProxyCode(code) : null;
-    if (!impl) throw new AuthError(`${manager} is not an unisafe manager on chain ${chainId}`, 404);
+    if (!impl) throw new AuthError(`${manager} is not a Depilot manager on chain ${chainId}`, 404);
     const k = knownImpls(chainId);
     if (k.stable.some((a) => a.toLowerCase() === impl.toLowerCase())) return "stable";
     if (k.volatile.some((a) => a.toLowerCase() === impl.toLowerCase())) return "volatile";
-    throw new AuthError(`${manager} is not an unisafe manager on chain ${chainId} (unknown implementation)`, 404);
+    throw new AuthError(`${manager} is not a Depilot manager on chain ${chainId} (unknown implementation)`, 404);
   }
 
   async isOperator(chainId: number, manager: Address): Promise<boolean> {
@@ -329,7 +329,7 @@ export class Executor {
     if (!this.d.gate) return { status: 503, body: { error: "the executor takes no payments right now (not configured)" } };
     const amount = String(Math.round(amountUsdc * 1e6));
     const resource = this.topupResource(chainId, manager, amountUsdc);
-    const description = `unisafe cloud executor: ${amountUsdc} USDC credit for manager ${manager} on chain ${chainId}`;
+    const description = `Depilot cloud executor: ${amountUsdc} USDC credit for manager ${manager} on chain ${chainId}`;
     // The 402 comes before the mandate check (task_302): x402 catalogs (x402scan, paidbybots, CDP Bazaar) list a route
     // only if an unpaid probe gets the challenge. A challenge moves no money; a signed payment for a manager with no
     // active mandate is refused below before charge(), so nothing is ever settled for it.

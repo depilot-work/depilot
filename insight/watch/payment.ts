@@ -160,7 +160,7 @@ export function x402Gate(cfg: X402Config): X402Gate {
   const inFlight = new Set<string>();
   const verify = cfg.verifyTypedData ?? (async (_n: string, args: Parameters<typeof verifyTypedData>[0]) => verifyTypedData(args));
   const defaultAmount = String(Math.round(cfg.priceUsdc * 1e6));
-  const DEFAULT_DESCRIPTION = "Envelop Watcher: one period of one watch";
+  const DEFAULT_DESCRIPTION = "Depilot Watcher: one period of one watch";
 
   const requirements = async (amount: string) => {
     ready ??= server.initialize().catch((e) => {

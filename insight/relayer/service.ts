@@ -385,7 +385,7 @@ export class Relayer {
     return `${this.d.publicBase.replace(/\/$/, "")}/v2/agent/create/${q.id}`;
   }
   private descriptionOf(q: Quote) {
-    return `Envelop relayer: create a ${q.product} manager on ${CHAIN_BY_ID[q.chainId]?.name ?? q.chainId} for ${q.owner} (${q.pools} pool${q.pools === 1 ? "" : "s"})`;
+    return `Depilot relayer: create a ${q.product} manager on ${CHAIN_BY_ID[q.chainId]?.name ?? q.chainId} for ${q.owner} (${q.pools} pool${q.pools === 1 ? "" : "s"})`;
   }
 
   /** `paymentHeader` is the PAYMENT-SIGNATURE (base64 PaymentPayload); absent → the 402 for this quote. */
@@ -584,12 +584,12 @@ export class Relayer {
       ...(op.gasUsed ? { gasUsed: op.gasUsed } : {}),
       payment: { amountUsdc: usdOf(op.payment.amount), network: op.payment.network, ref: op.payment.ref },
       ...(op.error ? { error: op.error } : {}),
-      ...(op.refund ? { refund: "The payment is refunded by hand: write to the Envelop team with this quoteId." } : {}),
+      ...(op.refund ? { refund: "The payment is refunded by hand: write to the Depilot team with this quoteId." } : {}),
       createdAt: op.createdAt,
       updatedAt: op.updatedAt,
       next:
         op.status === "done"
-          ? ["prepare_deposit to fund it", "prepare_set_operator to allow an operator agent — your own, or Envelop's cloud executor (executor_terms → executor_prepare) when nothing local can sign", "watch_prepare to have the Watcher follow a strategy"]
+          ? ["prepare_deposit to fund it", "prepare_set_operator to allow an operator agent — your own, or Depilot's cloud executor (executor_terms → executor_prepare) when nothing local can sign", "watch_prepare to have the Watcher follow a strategy"]
           : op.status === "failed"
             ? []
             : ["get_operation(quoteId) until status is done"],

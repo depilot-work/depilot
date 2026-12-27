@@ -21,7 +21,7 @@ describe("the skill, served by the hosted server", () => {
     expect(text).toContain("references/");
     expect(text).toMatch(/cannot sign/);
     expect(text).toContain("envelop-mcp-lp");
-    expect(text).toContain("https://unisafe.envelop.is");
+    expect(text).toContain("https://app.depilot.work");
     expect(text).toMatch(/version \d+\.\d+\.\d+/);
   });
 });

@@ -91,12 +91,12 @@ const sendLog = join(dirname(STATE_FILE), "monitor.sendlog");
 // Position states go to MONITOR_POSITIONS_TG_CHAT; unset — log only (see POSITION_KINDS).
 const streams: { title: string; send: Sender; keep: (e: Pick<Entry, "kind">) => boolean }[] = [
   {
-    title: "unisafe · монитор",
+    title: "depilot · монитор",
     send: telegramSender({ token: env.TG_TOKEN, chat: env.TG_CHAT, sendLog, html: true }),
     keep: (e) => !POSITION_KINDS.has(e.kind),
   },
   {
-    title: "unisafe · позиции (к сведению)",
+    title: "depilot · позиции (к сведению)",
     send: telegramSender({ token: env.TG_TOKEN, chat: env.MONITOR_POSITIONS_TG_CHAT, sendLog, html: true }),
     keep: (e) => POSITION_KINDS.has(e.kind),
   },

@@ -131,7 +131,7 @@ function chainName(chainId: number): string {
 
 function requireChain(chainId: number) {
   if (!isChainDeployed(chainId)) {
-    throw new AgentInputError(`chainId ${chainId}: unisafe is not deployed there (Base 8453, Arbitrum 42161, Unichain 130, Ethereum 1)`);
+    throw new AgentInputError(`chainId ${chainId}: Depilot is not deployed there (Base 8453, Arbitrum 42161, Unichain 130, Ethereum 1)`);
   }
 }
 
@@ -410,7 +410,7 @@ export async function prepareCreateManager(a: Args<typeof createManagerShape>, d
         "The new manager's address is the `proxy` of the factory's EnvelopV2Deployment event in the receipt" +
           (simulatedManager ? ` (the simulation returned ${simulatedManager}; a create sent later may land elsewhere)` : "") +
           ". Or: list_managers(owner) once indexed.",
-        "Then: prepare_deposit to fund it, prepare_set_operator to allow an operator agent (your own, or Envelop's cloud executor — executor_terms → executor_prepare), watch_prepare to have the Watcher follow a strategy.",
+        "Then: prepare_deposit to fund it, prepare_set_operator to allow an operator agent (your own, or Depilot's cloud executor — executor_terms → executor_prepare), watch_prepare to have the Watcher follow a strategy.",
       ],
     ),
     implementation,

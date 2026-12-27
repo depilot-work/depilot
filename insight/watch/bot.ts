@@ -65,7 +65,7 @@ export function handleUpdate(state: WatchState, u: TgUpdate, now: number, titles
       changed: false,
     };
   }
-  return { replies: [{ chat, text: "I am the unisafe Watcher. Connect me with the link from the app. /status lists your watches, /stop stops messages here." }], changed: false };
+  return { replies: [{ chat, text: "I am the Depilot Watcher. Connect me with the link from the app. /status lists your watches, /stop stops messages here." }], changed: false };
 }
 
 /** One `getUpdates` call; `timeout` makes it a long poll. */

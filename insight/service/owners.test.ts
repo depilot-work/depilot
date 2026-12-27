@@ -37,7 +37,7 @@ describe("listOwnedManagers", () => {
     ]);
     expect(r.managers[0]).toMatchObject({
       createdBlock: 26245805,
-      url: "https://unisafe.envelop.is/manager/1/0x66607df8a51965c7c2fc7dda8bef1b8b95c85991",
+      url: "https://app.depilot.work/manager/1/0x66607df8a51965c7c2fc7dda8bef1b8b95c85991",
     });
   });
 

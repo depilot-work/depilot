@@ -1,6 +1,6 @@
 {
   "name": "@envelop/lp-insight",
-  "version": "0.10.3",
+  "version": "0.10.4",
   "type": "module",
   "description": "Read and strategy service for Envelop Uniswap v4 LP managers: position history, realised yield, operators, pool ranking, Think Tank strategies, the Watcher, unsigned owner transactions. Creating a manager for USDC through a separate relayer. Serves MCP over HTTP and plain REST. Holds no keys and signs nothing.",
   "license": "MIT",

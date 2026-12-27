@@ -518,7 +518,7 @@ export class Watcher {
         const when = s.archived.at ? ` on ${s.archived.at.slice(0, 10)}` : "";
         await this.notify(
           w,
-          `Watcher: Envelop Think Tank archived “${esc(s.title)}”${when}${s.archived.detail ? ` (${esc(s.archived.detail)})` : ""}. ` +
+          `Watcher: Depilot Think Tank archived “${esc(s.title)}”${when}${s.archived.detail ? ` (${esc(s.archived.detail)})` : ""}. ` +
             `It is no longer offered, but your watch of ${short(w.manager)} keeps following its rules until ${new Date(w.until * 1000).toISOString().slice(0, 10)}. ` +
             `You decide whether to keep the playbook.`,
         );

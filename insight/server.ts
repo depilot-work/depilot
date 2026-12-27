@@ -88,11 +88,11 @@ const zOwner = z.string().regex(/^0x[0-9a-fA-F]{40}$/).describe("Wallet address 
 const zSalt = z.string().regex(/^0x[0-9a-fA-F]{64}$/).describe("Position key");
 
 // Keep equal to insight/package.json and server.json (the registry job checks those two, not this).
-const VERSION = "0.10.3";
+const VERSION = "0.10.4";
 
 function buildMcpServer(directory = false) {
   const server = new McpServer(
-    { name: "envelop-lp-insight", version: VERSION },
+    { name: "depilot", version: VERSION },
     { instructions: instructions(VERSION, { directory }) },
   );
   // /mcp/directory: the read-only listing for the Anthropic and OpenAI directories (task_284). The filter
@@ -122,7 +122,7 @@ function buildMcpServer(directory = false) {
       title: "Position history",
       description:
         "Every position of a manager, or one position by salt: when it opened, its pool, the fees " +
-        "collected since it opened (current uncollected fees are not included: add them for the total) and its events. Answered from the index, falling back to the Envelop history API and then " +
+        "collected since it opened (current uncollected fees are not included: add them for the total) and its events. Answered from the index, falling back to the Depilot history API and then " +
         "to a log scan; the answer says which one served it and how current that source is.",
       inputSchema: { chainId: zChainId, manager: zManager, salt: zSalt.optional() },
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
@@ -138,7 +138,7 @@ function buildMcpServer(directory = false) {
     {
       title: "Managers a wallet owns",
       description:
-        "Every unisafe Uniswap v4 LP manager (Stable for stablecoin pairs, Volatile for any other pair) the wallet currently owns, on every chain the Envelop " +
+        "Every Depilot Uniswap v4 LP manager (Stable for stablecoin pairs, Volatile for any other pair) the wallet currently owns, on every chain the Envelop " +
         "oracle indexes, with the app link for each — the way in when you know the owner and not the " +
         "managers. Other Envelop wNFTs the wallet holds are left out. An empty list means it owns none; when " +
         "the oracle cannot answer this is an error, not an empty list.",

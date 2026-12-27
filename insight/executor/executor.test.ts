@@ -237,7 +237,7 @@ describe("Executor", () => {
     expect(p.typedData.message.strategySha256).toMatch(/^0x[0-9a-f]{64}$/);
     expect(p.operator).toEqual({ address: relayerKey.address, authorized: true });
     await expect(ex.prepare({ chainId: CHAIN, manager: MANAGER, strategy: "envelop/follow-price" })).rejects.toThrow(/volatile|managerTypes|stable/i);
-    await expect(ex.prepare({ chainId: CHAIN, manager: OTHER, strategy: "envelop/compound" })).rejects.toThrow(/not an unisafe manager/);
+    await expect(ex.prepare({ chainId: CHAIN, manager: OTHER, strategy: "envelop/compound" })).rejects.toThrow(/not a Depilot manager/);
   });
 
   it("subscribes on the owner's fresh signature only", async () => {

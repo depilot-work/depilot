@@ -27,7 +27,7 @@ export type OwnedManagers = {
   }[];
 };
 
-const APP = "https://unisafe.envelop.is";
+const APP = "https://app.depilot.work";
 
 export async function listOwnedManagers(
   owner: Address,

@@ -51,7 +51,7 @@ export function instructions(serverVersion: string, opts: { directory?: boolean 
   const v = skillVersionOf(skillDir);
   const middle = fullMiddle();
   return (
-    `envelop-lp-insight ${serverVersion} — the hosted entry point for Envelop unisafe Uniswap v4 LP managers. ` +
+    `depilot ${serverVersion} — the hosted entry point for Depilot Uniswap v4 LP managers. ` +
     `Holds no keys and cannot sign: what signs operator actions is the user's own local \`envelop-mcp-lp\` server.\n\n` +
     `Reads: which managers a wallet owns (list_managers), what a position has earned since it opened ` +
     `(get_position_history), a manager's operators (list_operators), which of its pools pays best and whether moving ` +
@@ -76,14 +76,14 @@ export function instructions(serverVersion: string, opts: { directory?: boolean 
  */
 function directoryInstructions(serverVersion: string): string {
   return (
-    `envelop-lp-insight ${serverVersion} (directory listing) — read-only data about Envelop unisafe Uniswap v4 LP ` +
+    `depilot ${serverVersion} (directory listing) — read-only data about Depilot Uniswap v4 LP ` +
     `managers: NFT-owned smart wallets that hold an owner's liquidity positions on Ethereum, Base, Arbitrum and ` +
     `Unichain.\n\n` +
     `Reads: the managers a wallet owns, a manager's operators, position history and collected fees, and Think ` +
     `Tank strategies.\n\n` +
     `Limits: read-only. This server holds no keys, signs nothing, builds no transactions and takes no payments. ` +
-    `Changes to a manager are made by its owner in the app at https://unisafe.envelop.is. History results carry ` +
-    `\`source\` and \`indexed_to_block\`. Product documentation: https://unisafe.envelop.is/agents#directory.`
+    `Changes to a manager are made by its owner in the app at https://app.depilot.work. History results carry ` +
+    `\`source\` and \`indexed_to_block\`. Product documentation: https://depilot.work/agents#directory.`
   );
 }
 
@@ -99,13 +99,13 @@ function fullMiddle(): string {
     `_meta["x402/payment"] or, for clients without it, plain HTTP 402 at the payUrl the error returns.\n\n` +
     `A manager without gas of your own, on Base, Arbitrum or Unichain: quote_create_manager (free; the price — the gas cost with headroom, plus 50 %, ` +
     `at least $0.10 in USDC — the owner it goes to, expiry ≈2 min) → create_manager(quoteId), paid by x402 the same two ways; ` +
-    `then get_operation(quoteId). Envelop's relayer, a separate service with its own key, sends that one transaction; this ` +
+    `then get_operation(quoteId). the Depilot relayer, a separate service with its own key, sends that one transaction; this ` +
     `server passes it the quote and the payment. relayer_status shows its address, balance and capacity per chain.\n\n` +
     `Operator actions (allocate, recenter, move, claim, reinvest) are never called from here. Two ways to have them done: ` +
-    `the local \`envelop-mcp-lp\` server (it holds the user's own operator key), or Envelop's CLOUD EXECUTOR — for anyone who ` +
+    `the local \`envelop-mcp-lp\` server (it holds the user's own operator key), or Depilot's CLOUD EXECUTOR — for anyone who ` +
     `cannot run a local server: the relayer runs the manager on a strategy as its operator, paid from prepaid credit. ` +
     `executor_terms → prepare_set_operator(relayer address, owner signs) → executor_prepare → the owner signs the Mandate → ` +
-    `executor_subscribe → executor_topup (x402, same two ways) → executor_status; executor_cancel stops it. It can never withdraw. The owner can always act in the app at https://unisafe.envelop.is. ` +
+    `executor_subscribe → executor_topup (x402, same two ways) → executor_status; executor_cancel stops it. It can never withdraw. The owner can always act in the app at https://app.depilot.work. ` +
     `A suggestion from here is numbers, never operator calldata.\n\n`
   );
 }

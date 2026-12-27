@@ -68,7 +68,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
     {
       title: "Think Tank strategies",
       description:
-        "The liquidity strategies for stablecoin and volatile Uniswap v4 pools that the Envelop Think Tank factory has released (the shelf on unisafe's landing and /strategies): id, title, chain, " +
+        "The liquidity strategies for stablecoin and volatile Uniswap v4 pools that the Depilot Think Tank factory has released (the shelf on Depilot's landing and /strategies): id, title, chain, " +
         "product (stable/volatile), pools, the paper run's live numbers and the backtest, and `blocked` — null when it may be started now, " +
         "otherwise why not. `fresh` says how old the shelf is. Free, read-only. Next: get_strategy(id) for one in full.",
       inputSchema: {},
@@ -239,7 +239,7 @@ export function registerAgentTools(server: McpServer, deps: AgentDeps) {
       description:
         OWNER_TX +
         "LPManagerFactory.createManagerNondeterministic on Base, Arbitrum, Unichain or Ethereum; `from` pays its gas. To create " +
-        "without gas of your own on Base, Arbitrum or Unichain, use quote_create_manager → create_manager instead (Envelop's relayer, " +
+        "without gas of your own on Base, Arbitrum or Unichain, use quote_create_manager → create_manager instead (the Depilot relayer, " +
         "paid in USDC; mainnet has no relayer). Anyone may send it; the manager NFT goes to `owner`. Either `strategy` (a Think Tank id: its " +
         "template fixes product and pools) or `product` + `pools`. The pool set is fixed forever; the chain's price oracle is wired in. " +
         "The new address is the `proxy` of the factory's EnvelopV2Deployment event in the receipt.",

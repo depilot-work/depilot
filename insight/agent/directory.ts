@@ -34,7 +34,7 @@ export const DIRECTORY_FACES: Readonly<Record<string, Face>> = {
   list_managers: {
     title: "List the LP managers a wallet owns",
     description:
-      "Lists every unisafe LP manager (Stable and Volatile) a wallet owns on the chains the Envelop index covers, with an " +
+      "Lists every Depilot LP manager (Stable and Volatile) a wallet owns on the chains the Depilot index covers, with an " +
       "app link for each. Other Envelop wNFTs held by the wallet are left out. An empty list means the wallet owns none; " +
       "an index failure is returned as an error rather than an empty list.",
   },
@@ -49,7 +49,7 @@ export const DIRECTORY_FACES: Readonly<Record<string, Face>> = {
     title: "Read a manager's position history",
     description:
       "Returns every position of a manager, or one position by salt: when it opened, its pool, the fees collected since it " +
-      "opened (uncollected fees are not included) and its events. Data comes from the Envelop index, then the Envelop " +
+      "opened (uncollected fees are not included) and its events. Data comes from the Depilot index, then the Depilot " +
       "history API, then a log scan; the result names the source and how current it is.",
   },
 
@@ -58,7 +58,7 @@ export const DIRECTORY_FACES: Readonly<Record<string, Face>> = {
   list_strategies: {
     title: "List Think Tank strategies",
     description:
-      "Lists the strategies released by the Envelop Think Tank (the shelf shown on unisafe's landing page and " +
+      "Lists the strategies released by the Depilot Think Tank (the shelf shown on Depilot's landing page and " +
       "/strategies): id, title, chain, product (stable or volatile), pools, the paper run's live figures and the " +
       "backtest, and `blocked` — null when a strategy can be started now, otherwise the reason. `fresh` gives the " +
       "shelf's age.",
