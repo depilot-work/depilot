@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { telegramSender } from "./telegram.js";
+import { pruneSendLog, telegramSender } from "./telegram.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -45,5 +45,17 @@ describe("telegramSender", () => {
     expect(bodies[1].parse_mode).toBeUndefined();
     expect(bodies[1].text).toBe("• 0xabc… <Z> & co");
     expect(readFileSync(sendLog, "utf8")).toMatch(/ 400 - • 0xabc… <Z> & co\n\S+ 200 msg=7 chat=1 • 0xabc… <Z> & co\n$/);
+  });
+
+  it("trims send-log lines older than the kept days and leaves the rest", () => {
+    const file = join(mkdtempSync(join(tmpdir(), "tg-")), "sendlog");
+    const now = Date.parse("2026-12-28T00:00:00Z");
+    writeFileSync(file, "2026-09-01T00:00:00.000Z 200 msg=1 chat=5 old\n2026-10-15T00:00:00.000Z 200 msg=2 chat=5 recent\nnot-a-time keep\n");
+    pruneSendLog(file, now, 90);
+    expect(readFileSync(file, "utf8")).toBe("2026-10-15T00:00:00.000Z 200 msg=2 chat=5 recent\nnot-a-time keep\n");
+  });
+
+  it("does nothing when the log does not exist", () => {
+    expect(() => pruneSendLog(join(mkdtempSync(join(tmpdir(), "tg-")), "none"))).not.toThrow();
   });
 });

@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 
 /**
  * Outgoing Telegram only — a bot library is built around receiving updates, and this process never
@@ -11,6 +11,32 @@ import { appendFileSync } from "node:fs";
  * the caller should try it again next cycle.
  */
 export type Sender = (text: string) => Promise<boolean>;
+
+/**
+ * How long a send-log keeps a line (task_323). The Watcher's log carries subscribers' Telegram chat ids,
+ * and the privacy page promises they go after this many days — so the log is trimmed, not left to grow.
+ */
+export const SEND_LOG_KEEP_DAYS = 90;
+
+/** Drop lines older than `keepDays` (each line starts with an ISO time). tmp + rename; never throws. */
+export function pruneSendLog(file: string, nowMs = Date.now(), keepDays = SEND_LOG_KEEP_DAYS) {
+  try {
+    const cutoff = nowMs - keepDays * 86_400_000;
+    const lines = readFileSync(file, "utf8").split("\n").filter(Boolean);
+    const kept = lines.filter((l) => {
+      const t = Date.parse(l.slice(0, l.indexOf(" ")));
+      return Number.isNaN(t) || t >= cutoff;
+    });
+    if (kept.length === lines.length) return;
+    writeFileSync(`${file}.tmp`, kept.length ? `${kept.join("\n")}\n` : "");
+    renameSync(`${file}.tmp`, file);
+  } catch {
+    // No log yet, or a read-only volume: nothing to trim, and the alert must not depend on it.
+  }
+}
+
+/** Last trim per file, so a busy sender reads its log at most once a day. */
+const prunedAt = new Map<string, number>();
 
 /** Telegram HTML → the text a reader sees: tags dropped, the three escapes undone. */
 export const plain = (html: string) => html.replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
@@ -28,6 +54,11 @@ export function telegramSender(opts: { token?: string; chat?: string; sendLog?: 
   // delivered at 10:06 and 10:21, reported as missing).
   const trace = (code: number | string, text: string, ref = "-") => {
     if (!opts.sendLog) return;
+    const now = Date.now();
+    if (now - (prunedAt.get(opts.sendLog) ?? 0) > 86_400_000) {
+      prunedAt.set(opts.sendLog, now);
+      pruneSendLog(opts.sendLog, now);
+    }
     try {
       appendFileSync(opts.sendLog, `${new Date().toISOString()} ${code} ${ref} ${(opts.html ? plain(text) : text).split("\n")[0].slice(0, 100)}\n`);
     } catch {
