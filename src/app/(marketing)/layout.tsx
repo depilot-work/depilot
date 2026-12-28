@@ -1,13 +1,14 @@
 import { SiteShell } from "@/components/SiteShell";
-import { AppPrefetch } from "@/components/AppPrefetch";
+import { APP_URL } from "@config/app";
 
-// Landing and /agents: server-rendered shell without the wallet providers (task_178). Same root layout
-// as the app, so "Open the app" is still a client-side navigation. Their links to /app do not prefetch
-// on their own; AppPrefetch warms it once the page has painted.
+// Landing and /agents: server-rendered shell without the wallet providers (task_178). The wallet app lives
+// on its own origin (task_309), so a router prefetch of /app here only hit the 308 to APP_URL and was
+// blocked by CORS (task_324). Instead the browser opens the connection to the app host early; React hoists
+// the <link> into <head>.
 export default function MarketingLayout({ children }: { children: React.ReactNode }) {
   return (
     <SiteShell>
-      <AppPrefetch />
+      <link rel="preconnect" href={APP_URL} />
       {children}
     </SiteShell>
   );

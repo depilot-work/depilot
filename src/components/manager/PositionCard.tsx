@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Address } from "viem";
+import { SITE_URL } from "@config/app";
 import { usePool } from "@/hooks/usePool";
 import { usePositionHistory } from "@/hooks/usePositionHistory";
 import { TokenGlyphStack } from "@/components/ui/TokenGlyph";
@@ -261,7 +262,7 @@ export function PositionCard({
         </span>
         {strategy && (
           <Link
-            href={`/strategies/${strategy.slug}`}
+            href={`${SITE_URL}/strategies/${strategy.slug}`}
             onClick={(e) => e.stopPropagation()}
             title={strategy.title}
             data-testid="position-strategy"

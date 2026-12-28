@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { APP_NAME, GITHUB_URL, OPERATOR_NAME, OPERATOR_URL } from "@config/app";
+import { APP_NAME, APP_URL, GITHUB_URL, OPERATOR_NAME, OPERATOR_URL, SITE_URL } from "@config/app";
 import { GithubIcon } from "@/components/ui/Icon";
 import { RelayerFooter } from "@/components/footer/RelayerFooter";
 import { TreasuryFooter } from "@/components/footer/TreasuryFooter";
@@ -7,6 +7,8 @@ import { TreasuryFooter } from "@/components/footer/TreasuryFooter";
 // Site footer (server-rendered on every page) — crawlable internal + external links, and since task_250
 // the protocol's public addresses: each network's Treasury (static) and the relayer (fetched after paint,
 // see RelayerFooter — so no page here becomes dynamic because of the footer).
+// The same footer renders on depilot.work and app.depilot.work (task_324), so links to the site's pages
+// and anchors carry SITE_URL and "App" carries APP_URL; "Home" stays "/", each host's own home.
 export function Footer() {
   return (
     <footer className="mt-16 border-t border-line">
@@ -19,34 +21,34 @@ export function Footer() {
           <Link href="/" className="hover:text-tx">
             Home
           </Link>
-          <Link href="/#managers" className="hover:text-tx">
+          <Link href={`${SITE_URL}/#managers`} className="hover:text-tx">
             Stable &amp; Volatile
           </Link>
-          <Link href="/#how-it-works" className="hover:text-tx">
+          <Link href={`${SITE_URL}/#how-it-works`} className="hover:text-tx">
             How it works
           </Link>
-          <Link href="/#chains" className="hover:text-tx">
+          <Link href={`${SITE_URL}/#chains`} className="hover:text-tx">
             Networks
           </Link>
-          <Link href="/#fees" className="hover:text-tx">
+          <Link href={`${SITE_URL}/#fees`} className="hover:text-tx">
             Fees &amp; security
           </Link>
-          <Link href="/strategies" className="hover:text-tx">
+          <Link href={`${SITE_URL}/strategies`} className="hover:text-tx">
             Strategies
           </Link>
-          <Link href="/agents" className="hover:text-tx">
+          <Link href={`${SITE_URL}/agents`} className="hover:text-tx">
             AI agents
           </Link>
-          <Link href="/#faq" className="hover:text-tx">
+          <Link href={`${SITE_URL}/#faq`} className="hover:text-tx">
             FAQ
           </Link>
-          <Link href="/app" prefetch={false} className="hover:text-tx">
+          <Link href={APP_URL} prefetch={false} className="hover:text-tx">
             App
           </Link>
-          <Link href="/privacy" className="hover:text-tx">
+          <Link href={`${SITE_URL}/privacy`} className="hover:text-tx">
             Privacy
           </Link>
-          <Link href="/terms" className="hover:text-tx">
+          <Link href={`${SITE_URL}/terms`} className="hover:text-tx">
             Terms
           </Link>
         </nav>

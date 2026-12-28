@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { Address } from "viem";
+import { SITE_URL } from "@config/app";
 import { useManagerStrategy } from "@/hooks/useManagerStrategy";
 import { useStrategyBindings } from "@/hooks/useStrategyBindings";
 import { signError, useBindStrategy } from "@/hooks/useBindStrategy";
@@ -101,7 +102,7 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
       <div className="relative">
         <Notice tone="warn" title="The strategy does not apply here">
           {s.reason}{" "}
-          <Link href={`/strategies/${s.slug}`} className="text-accent underline underline-offset-2">
+          <Link href={`${SITE_URL}/strategies/${s.slug}`} className="text-accent underline underline-offset-2">
             Open the strategy
           </Link>
           {error && <span className="mt-1 block text-danger">{error}</span>}
@@ -119,7 +120,7 @@ export function ManagerStrategyBanner({ chainId, manager }: { chainId: number; m
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
           <div className="text-[10.5px] font-bold uppercase tracking-[.1em] text-accent">Strategy · Depilot Think Tank</div>
-          <Link href={`/strategies/${t.slug}`} className="mt-0.5 block text-[14px] font-semibold leading-snug text-tx hover:underline">
+          <Link href={`${SITE_URL}/strategies/${t.slug}`} className="mt-0.5 block text-[14px] font-semibold leading-snug text-tx hover:underline">
             {t.title}
           </Link>
         </div>
@@ -238,7 +239,7 @@ function AgentHandOff({
           ) : (
             "This strategy only watches and reports, so no operator is needed. "
           )}
-          <Link href="/agents" className="text-accent underline underline-offset-2">
+          <Link href={`${SITE_URL}/agents`} className="text-accent underline underline-offset-2">
             Setting up the agent
           </Link>
         </p>

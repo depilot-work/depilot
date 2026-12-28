@@ -14,6 +14,7 @@ import { useManagerFilters } from "@/hooks/useManagerFilters";
 import { byChain, chainsOf, DUST_USD } from "@/lib/managerFilter";
 import { Notice } from "@/components/ui/Notice";
 import { CHAIN_BY_ID } from "@config/chains";
+import { SITE_URL } from "@config/app";
 import { friendlyError } from "@/lib/errors";
 import { useStrategyTemplate } from "@/hooks/useStrategyTemplate";
 import { useStrategyManagers } from "@/hooks/useStrategyManagers";
@@ -117,7 +118,7 @@ export function ManagersHub() {
       {slug && tplQuery.data && !tplQuery.data.ok && (
         <Notice tone="warn" title="This strategy can't be started here">
           {tplQuery.data.reason}{" "}
-          <Link href={`/strategies/${slug}`} className="text-accent underline underline-offset-2">
+          <Link href={`${SITE_URL}/strategies/${slug}`} className="text-accent underline underline-offset-2">
             Back to the strategy
           </Link>
         </Notice>
