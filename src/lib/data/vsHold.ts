@@ -9,7 +9,9 @@ import type { PositionView } from "@/lib/types";
 // A loss of the market itself (the deposited tokens got cheaper) is in neither side's favour, so it
 // cancels out; what is left is what the pools, the swaps and the fees did.
 
-export type VsHold = { holdingsUsd: number; hodlUsd: number; deltaUsd: number; pct: number };
+// `pct` is undefined when the net deposit is zero or negative — more withdrawn than put in (task_325):
+// there is nothing to divide by, but the dollar amounts still hold and the Result tile needs them.
+export type VsHold = { holdingsUsd: number; hodlUsd: number; deltaUsd: number; pct: number | undefined };
 
 export function vsHold(args: {
   flows: Map<string, { deposited: bigint; withdrawn: bigint }>;
@@ -36,11 +38,13 @@ export function vsHold(args: {
     ...positions.flatMap((p) => [p.key.currency0.toLowerCase(), p.key.currency1.toLowerCase()]),
   ]);
   let hodlUsd = 0;
+  let counted = false;
   for (const [currency, f] of flows) {
     if (!seen.has(currency.toLowerCase())) continue;
     const v = usd(f.deposited - f.withdrawn, currency as Address);
     if (v === undefined) return undefined; // a deposit we cannot price makes the comparison meaningless
     hodlUsd += v;
+    counted = true;
   }
 
   let holdingsUsd = 0;
@@ -59,6 +63,7 @@ export function vsHold(args: {
     const v = usd(idleBalances?.[i] ?? 0n, t);
     holdingsUsd += v ?? NaN;
   });
-  if (!Number.isFinite(holdingsUsd) || hodlUsd <= 0) return undefined;
-  return { holdingsUsd, hodlUsd, deltaUsd: holdingsUsd - hodlUsd, pct: holdingsUsd / hodlUsd - 1 };
+  // No deposit the holdings side can see is no comparison at all; an unpriced holding is none either.
+  if (!counted || !Number.isFinite(holdingsUsd)) return undefined;
+  return { holdingsUsd, hodlUsd, deltaUsd: holdingsUsd - hodlUsd, pct: hodlUsd > 0 ? holdingsUsd / hodlUsd - 1 : undefined };
 }

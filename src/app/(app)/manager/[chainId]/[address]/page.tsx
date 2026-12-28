@@ -248,7 +248,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 product — two pool APRs and the on-chain one drawn inside the NFT — and nothing on
                 screen said which answered which question; the tooltip did, but a tooltip has to be
                 aimed at. Left is what has been earned, right is what the pools pay. */}
-            <div className={`grid gap-2.5 ${hold ? "max-w-[690px] grid-cols-2 sm:grid-cols-3" : "max-w-[460px] grid-cols-2"}`}>
+            <div className={`grid gap-2.5 ${hold?.pct !== undefined ? "max-w-[690px] grid-cols-2 sm:grid-cols-3" : "max-w-[460px] grid-cols-2"}`}>
               <HeroStat
                 label="Earned"
                 value={`${earned.data?.lowerBound ? "≥ " : ""}${earnedNet !== undefined ? fmtUsd(earnedNet) : "—"}`}
@@ -271,7 +271,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
                 sub={avgApr ? `over ${avgApr.windowDays === 1 ? "24h" : `${avgApr.windowDays}d`}` : undefined}
                 hint={POSITION_HINTS.avgApr}
               />
-              {hold && (
+              {hold && hold.pct !== undefined && (
                 <HeroStat
                   label="vs holding"
                   value={`${hold.deltaUsd >= 0 ? "+" : "−"}${fmtUsd(Math.abs(hold.deltaUsd))}`}

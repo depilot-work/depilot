@@ -10,6 +10,8 @@ import type { ManagerResult as Result } from "@/lib/data/managerResult";
 // Whole cents, never "$2.22k": the rows are meant to be added up by whoever reads them, and a rounded
 // thousand does not add up to anything.
 const usd = (n: number) => `$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+// No "+" for a positive amount, "−" for a negative one: more withdrawn than deposited (task_325).
+const plain = (n: number) => `${n < 0 ? "−" : ""}${usd(n)}`;
 const signed = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${usd(n)}`;
 const tone = (n: number) => (n < 0 ? "text-warn" : n > 0 ? "text-accent" : "text-tx2");
 
@@ -42,7 +44,7 @@ export function ManagerResult({ result }: { result: Result }) {
       )}
       {result.state === "ready" && (
         <div className="max-w-[560px] text-[12.5px]">
-          <Row testId="result-invested" label="Deposited, at the price of each deposit" value={usd(result.rows.invested)} hint={POSITION_HINTS.resultInvested} />
+          <Row testId="result-invested" label="Deposited, at the price of each deposit" value={plain(result.rows.invested)} hint={POSITION_HINTS.resultInvested} />
           {/* Not the hero's "Total value managed": that one leaves unclaimed fees out, and they are the owner's money too. */}
           <Row testId="result-now" label="Worth now, unclaimed fees included" value={usd(result.rows.now)} hint={POSITION_HINTS.resultNow} />
           <div className="my-1 border-t border-line" />
