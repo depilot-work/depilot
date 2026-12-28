@@ -19,7 +19,7 @@ export function useDeposit(manager: Address | undefined, chainId?: number) {
   const send = useSendTransaction();
 
   const hash = erc20.data ?? send.data;
-  const { isConfirming, isConfirmed, reverted, receiptError } = useReceipt(hash, chainId);
+  const { receipt, isConfirming, isConfirmed, reverted, receiptError } = useReceipt(hash, chainId);
 
   function deposit(currency: Address, amount: bigint) {
     if (!manager || amount <= 0n) return;
@@ -46,6 +46,8 @@ export function useDeposit(manager: Address | undefined, chainId?: number) {
     isConfirmed,
     reverted,
     receiptError,
+    /** The block the deposit was mined in (task_326). */
+    blockNumber: receipt?.data?.blockNumber,
     error: erc20.error ?? send.error,
     reset: () => {
       erc20.reset();

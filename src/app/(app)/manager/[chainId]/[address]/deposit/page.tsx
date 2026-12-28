@@ -26,13 +26,13 @@ export default function DepositPage(props: { params: Promise<{ chainId: string; 
   const base = `/manager/${chainId}/${manager}`;
   const { address: owner } = useAccount();
   const toast = useToast();
-  const refreshManager = useRefreshManager(manager);
+  const refreshManager = useRefreshManager(manager, chainId);
 
   const { data: info } = useManagerInfo(manager, chainId);
   const stables = info?.managedStables;
   const { get: meta } = useTokenMetas(stables, chainId);
   const { get: balanceOf, isLoading: balLoading, refetch } = useManagedBalances(owner, stables, chainId);
-  const { deposit, hash, isPending, isConfirming, isConfirmed, error, reverted, receiptError, reset } = useDeposit(
+  const { deposit, hash, isPending, isConfirming, isConfirmed, error, reverted, receiptError, blockNumber, reset } = useDeposit(
     manager,
     chainId,
   );
@@ -54,7 +54,7 @@ export default function DepositPage(props: { params: Promise<{ chainId: string; 
     toast("Deposit confirmed");
     setAmount("");
     refetch();
-    refreshManager();
+    refreshManager(blockNumber);
     reset();
   });
 

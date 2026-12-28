@@ -116,6 +116,9 @@ export function useTxStatus(chainId?: number) {
       /** Sent, but the receipt could not be read. Neither confirmed nor reverted: a step machine must
        *  stop on it too, or it waits forever. */
       receiptError,
+      /** The block the transaction was mined in, once its receipt is read — what the manager's ledger
+       *  has to reach before it describes the state after it (task_326). */
+      blockNumber: receipt.data?.blockNumber,
       /** A failed simulation first: it is newer than anything the last write left behind. */
       error: pre.error ?? error,
       reset: () => {

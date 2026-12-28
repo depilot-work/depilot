@@ -107,8 +107,10 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   // Everything the manager holds against simply holding what was put in (task_289) — the honest
   // answer to "did I lose money?", where a position's IL alone can mislead after a recenter.
   const ledger = useManagerLedger(chainId, manager);
+  // A ledger behind this tab's last transaction (task_326) has the deposits from before it, against
+  // balances from after: no comparison until it catches up.
   const hold =
-    ledger.data && ledger.data.status !== "unavailable" && ledger.data.status !== "scanning" && info
+    !ledger.behind && ledger.data && ledger.data.status !== "unavailable" && ledger.data.status !== "scanning" && info
       ? vsHold({
           flows: ledger.data.flows,
           positions,
@@ -124,7 +126,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
     ledger.data && info && positions ? managerIlUsd({ ledger: ledger.data, positions, pools: info.pools, get, price: priceGet }) : undefined;
   const result = managerResult({
     ledger: ledger.data,
-    loading: ledger.isPending || !info || !positions || earned.isPending || pricesLoading,
+    loading: ledger.isPending || ledger.behind || !info || !positions || earned.isPending || pricesLoading,
     hold,
     todayUnpriced: unpriced,
     feesUsd: earnedNet,

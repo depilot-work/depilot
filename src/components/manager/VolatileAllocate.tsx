@@ -51,7 +51,7 @@ export function VolatileAllocate({
 }) {
   const router = useRouter();
   const toast = useToast();
-  const refreshManager = useRefreshManager(manager);
+  const refreshManager = useRefreshManager(manager, chainId);
   const { mode } = useMode();
   const advanced = mode === "advanced";
   const { address: account } = useAccount();
@@ -159,11 +159,11 @@ export function VolatileAllocate({
   const pendingBind = useRef<StrategyBinding[]>([]);
 
   // Sends the `allocate` analytics event on confirmation, then leaves for the manager page (task_162).
-  const tx = useVolatileAllocateFlow(manager, chainId, () => {
+  const tx = useVolatileAllocateFlow(manager, chainId, (blockNumber) => {
     const add = pendingBind.current.map((b) => ({ ...b, at: Date.now() }));
     pendingBind.current = [];
     if (add.length) updateBindings((list) => withBindings(list, add));
-    refreshManager();
+    refreshManager(blockNumber);
     router.push(base);
   });
   const { allocate, isPending, isSimulating, isConfirming, hash, error, reverted, reset } = tx;

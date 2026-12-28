@@ -167,3 +167,36 @@ describe("useWithdrawFlow — a retry starts clean", () => {
     expect(idleReset).toHaveBeenCalledTimes(1);
   });
 });
+
+// task_326: funds that leave the manager make its balances and its ledger stale; every landed step
+// refreshes the manager with the block it was mined in, so "Result" waits for the ledger to reach it.
+const refreshManager = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/useRefreshManager", () => ({ useRefreshManager: () => refreshManager }));
+
+describe("useWithdrawFlow — refreshes the manager after funds move (task_326)", () => {
+  it("passes the block of each confirmed step, idle withdrawal included", async () => {
+    refreshManager.mockClear();
+    const IDLE_TX = `0x${"cc".repeat(32)}` as const;
+    const POS_TX = `0x${"dd".repeat(32)}` as const;
+    const { result, rerender } = renderHook(() => useWithdrawFlow(MANAGER, 42161, RECIP));
+    const idlePlan = vi.fn().mockResolvedValue({ items: [{ stable: TOKEN, amount: 1n }], recipient: RECIP });
+    const posPlan = vi.fn().mockResolvedValue({ params });
+    act(() =>
+      result.current.startSteps(
+        [
+          { kind: "idle", plan: idlePlan },
+          { kind: "positions", plan: posPlan },
+        ],
+        { kind: "all" },
+      ),
+    );
+    await waitFor(() => expect(withdrawIdleBatch).toHaveBeenCalled());
+    state.idle = Object.assign({ ...idle0, hash: IDLE_TX, isConfirmed: true }, { blockNumber: 77n });
+    rerender();
+    await waitFor(() => expect(refreshManager).toHaveBeenCalledWith(77n));
+    await waitFor(() => expect(withdraw).toHaveBeenCalled());
+    state.pos = Object.assign({ ...idle0, hash: POS_TX, isConfirmed: true }, { blockNumber: 78n });
+    rerender();
+    await waitFor(() => expect(refreshManager).toHaveBeenCalledWith(78n));
+  });
+});

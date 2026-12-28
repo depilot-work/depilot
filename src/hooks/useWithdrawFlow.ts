@@ -6,6 +6,7 @@ import { usePublicClient } from "wagmi";
 import { useWithdraw } from "@/hooks/useWithdraw";
 import { useWithdrawIdle } from "@/hooks/useWithdrawIdle";
 import { useOnConfirmed } from "@/hooks/useOnConfirmed";
+import { useRefreshManager } from "@/hooks/useRefreshManager";
 import { useToast } from "@/components/ui/Toast";
 import { track } from "@/lib/analytics";
 import { decodeTransferFlows, flowsToList, type Flow, type TransferFilter } from "@/lib/tx/transfers";
@@ -35,6 +36,7 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
   const client = usePublicClient({ chainId: chainId as SupportedChainId });
   const idleHook = useWithdrawIdle(manager, chainId);
   const posHook = useWithdraw(manager, chainId);
+  const refreshManager = useRefreshManager(manager, chainId);
 
   const [steps, setSteps] = useState<WithdrawSeqStep[] | null>(null);
   const [stepIdx, setStepIdx] = useState(0);
@@ -122,13 +124,17 @@ export function useWithdrawFlow(manager: Address, chainId: number, recipient: st
       void buildResult(hs); // decode the executed txs → post-tx breakdown
     }
   }
+  // Funds left the manager: its balances and its ledger are stale from here (task_297, task_326) —
+  // after every step that landed, not only at the end, since a sequence can stop halfway.
   useOnConfirmed(idleHook.isConfirmed, () => {
+    refreshManager(idleHook.blockNumber);
     if (steps && steps[stepIdx]?.kind === "idle") {
       if (idleHook.hash) hashesRef.current.push(idleHook.hash);
       advance();
     }
   });
   useOnConfirmed(posHook.isConfirmed, () => {
+    refreshManager(posHook.blockNumber);
     if (steps && steps[stepIdx]?.kind === "positions") {
       if (posHook.hash) hashesRef.current.push(posHook.hash);
       advance();

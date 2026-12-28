@@ -17,8 +17,19 @@ export type ManagerLedger = {
   unpriced: string[];
   /** Of those, the ones no source has a price for (the rest are still being priced). */
   noPrice: string[];
+  /** The last block the ledger has read (task_326); absent from an insight that does not send it. */
+  cursor?: bigint;
   reason?: string;
 };
+
+/**
+ * The ledger has not reached `block` — the last transaction this tab confirmed on the manager — so its
+ * deposits predate the balances on screen (task_326). Without a cursor or a block there is nothing to
+ * compare, and the ledger is taken as it comes, as before.
+ */
+export function ledgerBehind(ledger: ManagerLedger | undefined, block: bigint | undefined): boolean {
+  return block !== undefined && ledger?.cursor !== undefined && ledger.cursor < block;
+}
 
 export type LedgerFlow = { block: bigint; kind: "deposit" | "withdraw"; currency: string; amount: bigint; valueUsd?: number };
 
@@ -57,7 +68,7 @@ type WireSegment = {
 /** @internal exported for tests. */
 export function parseLedger(json: unknown): ManagerLedger {
   if (!json || typeof json !== "object") return UNAVAILABLE("not an object");
-  const b = json as { status?: string; positions?: unknown; flows?: unknown; flowList?: unknown; flowsUsd?: unknown; unpriced?: unknown; noPrice?: unknown; error?: string };
+  const b = json as { status?: string; positions?: unknown; flows?: unknown; flowList?: unknown; flowsUsd?: unknown; unpriced?: unknown; noPrice?: unknown; cursor?: unknown; error?: string };
   if (b.status !== "complete" && b.status !== "incomplete" && b.status !== "scanning") return UNAVAILABLE(b.error ?? "no status");
   const positions = new Map<string, { segments: Segment[]; verified: boolean }>();
   for (const p of Array.isArray(b.positions) ? (b.positions as { salt: string; verified: boolean; segments: WireSegment[] }[]) : []) {
@@ -116,13 +127,26 @@ export function parseLedger(json: unknown): ManagerLedger {
   const flowsUsd = u && finite(u.deposited) && finite(u.withdrawn) ? { deposited: u.deposited, withdrawn: u.withdrawn } : undefined;
   // An older insight sends no prices at all: every currency with a flow is then "not priced yet".
   const unpriced = b.flowsUsd === undefined && b.unpriced === undefined ? [...new Set(flowList.map((f) => f.currency))] : lowerList(b.unpriced);
-  return { status: b.status, positions, flows, flowList, flowsUsd, unpriced, noPrice: lowerList(b.noPrice) };
+  let cursor: bigint | undefined;
+  try {
+    cursor = typeof b.cursor === "string" || typeof b.cursor === "number" ? BigInt(b.cursor) : undefined;
+  } catch {
+    cursor = undefined;
+  }
+  return { status: b.status, positions, flows, flowList, flowsUsd, unpriced, noPrice: lowerList(b.noPrice), ...(cursor !== undefined ? { cursor } : {}) };
 }
 
-/** Never throws: an unreachable ledger is "unavailable", and the card falls back to what it can say. */
-export async function fetchManagerLedger(chainId: number, manager: Address): Promise<ManagerLedger> {
+/**
+ * Never throws: an unreachable ledger is "unavailable", and the card falls back to what it can say.
+ * `fresh`: past the browser's HTTP cache (the route allows 30s) — while waiting for the ledger to reach a
+ * transaction, a cached answer is the very one it is waiting to replace (task_326).
+ */
+export async function fetchManagerLedger(chainId: number, manager: Address, opts?: { fresh?: boolean }): Promise<ManagerLedger> {
   try {
-    const res = await fetch(`/api/managers/${chainId}/${manager}/ledger`, { headers: { accept: "application/json" } });
+    const res = await fetch(`/api/managers/${chainId}/${manager}/ledger`, {
+      headers: { accept: "application/json" },
+      ...(opts?.fresh ? { cache: "no-store" as const } : {}),
+    });
     if (!res.ok) return UNAVAILABLE(`ledger route ${res.status}`);
     return parseLedger(await res.json());
   } catch (e) {

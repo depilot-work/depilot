@@ -28,7 +28,7 @@ export function useAllocateFlow(
 ) {
   const router = useRouter();
   const toast = useToast();
-  const refreshManager = useRefreshManager(manager);
+  const refreshManager = useRefreshManager(manager, chainId);
   // The MANAGER's chain, not whichever the wallet is on: the receipt lives where the tx was sent.
   const client = usePublicClient({ chainId: chainId as SupportedChainId });
   // The whole status, not a hand-picked few: picking dropped `reverted`, so a mined revert here could
@@ -78,7 +78,7 @@ export function useAllocateFlow(
       mode: tracking.mode,
     });
     toast("Allocation submitted");
-    refreshManager();
+    refreshManager(status.blockNumber);
     void buildAllocResult(hash!);
   });
 

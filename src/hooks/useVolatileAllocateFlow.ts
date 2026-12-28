@@ -13,7 +13,8 @@ import type { VolatileAllocLeg } from "@/lib/planner/volatileAllocate";
 //
 // The figures are taken when the batch is sent, not when it confirms: by then the rows have been
 // re-derived from fresh prices and may describe a different plan.
-export function useVolatileAllocateFlow(manager: Address | undefined, chainId: number, onConfirmed: () => void) {
+/** `onConfirmed` gets the block the batch was mined in (task_326). */
+export function useVolatileAllocateFlow(manager: Address | undefined, chainId: number, onConfirmed: (blockNumber?: bigint) => void) {
   const tx = useVolatileAllocate(manager, chainId);
   const sent = useRef<{ positions: number; usdTotal: number } | null>(null);
 
@@ -26,7 +27,7 @@ export function useVolatileAllocateFlow(manager: Address | undefined, chainId: n
     const s = sent.current;
     sent.current = null;
     if (s) track("allocate", { chain_id: chainId, positions: s.positions, usd_total: s.usdTotal, mode: "volatile" });
-    onConfirmed();
+    onConfirmed(tx.blockNumber);
   });
 
   return { ...tx, allocate };
