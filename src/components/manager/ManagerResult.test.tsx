@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { RESULT_COLLAPSED_KEY } from "@/lib/resultCollapsed";
 import { ManagerResult } from "./ManagerResult";
 
 // The rows of manager 42161/0x5bad…8918 on 2026-12-23 (task_300).
@@ -33,5 +34,32 @@ describe("ManagerResult", () => {
   it("draws nothing for a manager nobody deposited to", () => {
     const { container } = render(<ManagerResult result={{ state: "empty" }} />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  describe("folding (task_325)", () => {
+    afterEach(() => window.localStorage.removeItem(RESULT_COLLAPSED_KEY));
+
+    it("folds to the title and the total by the arrow, and remembers it", () => {
+      const { unmount } = render(<ManagerResult result={{ state: "ready", rows }} />);
+      const toggle = screen.getByTestId("manager-result-toggle");
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(screen.getByTestId("result-invested")).not.toBeVisible();
+      expect(screen.getByTestId("result-total-folded")).toHaveTextContent("−$794.85");
+      expect(window.localStorage.getItem(RESULT_COLLAPSED_KEY)).toBe("1");
+      unmount();
+      render(<ManagerResult result={{ state: "ready", rows }} />);
+      expect(screen.getByTestId("manager-result-toggle")).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("opens again by the same arrow", () => {
+      window.localStorage.setItem(RESULT_COLLAPSED_KEY, "1");
+      render(<ManagerResult result={{ state: "ready", rows }} />);
+      fireEvent.click(screen.getByTestId("manager-result-toggle"));
+      expect(screen.getByTestId("result-invested")).toBeVisible();
+      expect(screen.queryByTestId("result-total-folded")).toBeNull();
+      expect(window.localStorage.getItem(RESULT_COLLAPSED_KEY)).toBeNull();
+    });
   });
 });

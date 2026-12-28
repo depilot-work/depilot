@@ -1,8 +1,11 @@
 "use client";
 
+import { useId } from "react";
+import { ChevronRight } from "@/components/ui/Icon";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { POSITION_HINTS } from "@/components/manager/positionHints";
 import type { ManagerResult as Result } from "@/lib/data/managerResult";
+import { useResultCollapsed } from "@/lib/resultCollapsed";
 
 // The manager's result against what was put in, and what it is made of (task_300). Every row or one
 // line saying why not — see `managerResult`.
@@ -29,13 +32,34 @@ function Row({ label, value, hint, level = 0, strong, testId }: { label: string;
 }
 
 export function ManagerResult({ result }: { result: Result }) {
+  const [collapsed, toggle] = useResultCollapsed();
+  const bodyId = useId();
   if (result.state === "empty") return null;
   return (
-    <section className="card p-4" data-testid="manager-result" data-state={result.state}>
-      <div className="mb-2 flex items-center gap-1.5">
+    <section className="card p-4" data-testid="manager-result" data-state={result.state} data-collapsed={collapsed || undefined}>
+      <div className={`flex items-center gap-1.5 ${collapsed ? "" : "mb-2"}`}>
         <h2 className="font-display text-[15px] font-semibold">Result</h2>
         <InfoHint label="Result" text={POSITION_HINTS.result} />
+        {/* Folded, the card still answers the one question it is for. */}
+        {collapsed && result.state === "ready" && (
+          <span className={`num ml-2 text-[13px] font-semibold tabular-nums ${tone(result.rows.result)}`} data-testid="result-total-folded">
+            {signed(result.rows.result)}
+          </span>
+        )}
+        <button
+          type="button"
+          aria-expanded={!collapsed}
+          aria-controls={bodyId}
+          aria-label={collapsed ? "Show the result" : "Hide the result"}
+          title={collapsed ? "Show" : "Hide"}
+          onClick={toggle}
+          data-testid="manager-result-toggle"
+          className="ml-auto inline-flex h-8 w-8 flex-none items-center justify-center rounded-[8px] border border-line2 text-tx3 transition hover:bg-s2 hover:text-tx focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          <ChevronRight size={16} aria-hidden className={`transition-transform motion-reduce:transition-none ${collapsed ? "rotate-90" : "-rotate-90"}`} />
+        </button>
       </div>
+      <div id={bodyId} hidden={collapsed}>
       {result.state === "loading" && <div className="text-[12px] text-tx3">Loading…</div>}
       {result.state === "unavailable" && (
         <div className="text-[12px] text-tx3" data-testid="manager-result-reason">
@@ -64,6 +88,7 @@ export function ManagerResult({ result }: { result: Result }) {
           </div>
         </div>
       )}
+      </div>
     </section>
   );
 }

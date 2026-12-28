@@ -39,3 +39,8 @@
   * `managerResult` на таком `hold` → `ready`, `result = now − invested`, строки сходятся до цента.
 * `npm run lint && npm run typecheck && npm run coverage` зелёные, снимки `visual` не меняются.
 * После выката: `0xcd30…` показывает `−$0.46`; `0x2281…` — итог ≈ +$33.11 или другую причину, если не читаются комиссии или IL.
+
+## Addendum (owner, 2026-12-28): fold the card
+The card takes much room on the manager page. An arrow in its header (as on position cards) folds it to
+the title and the total; the choice is kept in localStorage (`stablelp.resultCollapsed`, one for all
+managers) and the card opens by default. Done by the session on top of the healer's fix (466162a).
