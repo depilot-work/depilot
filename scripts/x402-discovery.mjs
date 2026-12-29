@@ -44,7 +44,7 @@ export function openapi(version) {
       "/v2/agent/quote": {
         post: {
           operationId: "quoteCreateManager",
-          summary: "Quote creating a manager through Envelop's relayer (free)",
+          summary: "Quote creating a manager through the Depilot relayer (free)",
           description:
             "Returns a quoteId, the USDC price (gas × markup, at least 0.10 USDC) and payUrl. The quote is valid " +
             "for 120 seconds. Ethereum mainnet is not relayed.",
@@ -80,7 +80,7 @@ export function openapi(version) {
           operationId: "createManager",
           summary: "Create a Depilot Uniswap v4 LP manager, paid by x402",
           description:
-            "Envelop's relayer sends the creation transaction and pays its gas; the manager NFT goes to the quoted " +
+            "The Depilot relayer sends the creation transaction and pays its gas; the manager NFT goes to the quoted " +
             "owner. Price = the quote's (dynamic). Needs a quote from /v2/agent/quote no older than 120 seconds; an " +
             "unknown quote answers 404. Poll /v2/agent/op/{quoteId} for the manager's address.",
           "x-payment-info": { protocols: ["x402"], price: { mode: "dynamic", currency: "USD", min: "0.10", max: "5.00" } },

@@ -38,3 +38,13 @@ describe("x402 discovery branding", () => {
     expect(JSON.stringify(wellKnownX402())).not.toMatch(/unisafe/i);
   });
 });
+
+// task_327: the relayer is named as in llms.txt — "the Depilot relayer", not "Envelop's relayer".
+describe("x402 discovery relayer name", () => {
+  it("names the relayer Depilot in the quote and create operations", () => {
+    const spec = openapi("0.0.0");
+    expect(JSON.stringify(spec)).not.toMatch(/Envelop's relayer/i);
+    expect(spec.paths["/v2/agent/quote"].post.summary).toBe("Quote creating a manager through the Depilot relayer (free)");
+    expect(spec.paths["/v2/agent/create/{quoteId}"].post.description).toMatch(/^The Depilot relayer sends the creation transaction/);
+  });
+});

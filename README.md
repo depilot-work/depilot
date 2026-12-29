@@ -20,6 +20,19 @@ revoke it in one transaction. Market risk, slippage and impermanent loss remain.
 claude mcp add --transport http depilot https://depilot.work/mcp
 ```
 
+### Uniswap v4 pool APR for agents
+
+The `top_pools` tool ranks a chain's hookless Uniswap v4 pools by fee APR over the last 24 hours, for stablecoin or volatile pairs, on Ethereum,
+Base, Arbitrum and Unichain. It is free and needs no API key, wallet or manager. The APR is past swap fees annualised: not a forecast, and not the
+return of a position.
+
+```bash
+curl -s https://depilot.work/mcp \
+  -H 'content-type: application/json' \
+  -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"top_pools","arguments":{"chainId":8453,"kind":"stable","limit":5}}}'
+```
+
 The app is at https://app.depilot.work. Contracts: https://github.com/depilot-work/contracts.
 
 ## The app (this repository)
