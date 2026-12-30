@@ -56,7 +56,7 @@ const TOOLS = [
   ["list_strategies · get_strategy", "The Depilot Think Tank's tested strategies and the playbook for each."],
   ["watch_*", "The Depilot Watcher: its terms, a subscription for a Manager, its signals and audits."],
   ["prepare_*", "Unsigned owner transactions — create, deposit, withdraw, authorise an operator — for your wallet to sign."],
-  ["quote_create_manager · create_manager", "A Manager created for you by the Depilot relayer, paid ~$0.10 in USDC through x402 (Base, Arbitrum, Unichain)."],
+  ["quote_create_manager · create_manager", "A Manager created for you on Base, Arbitrum or Unichain by the Depilot relayer, paid ~$0.10 in USDC through x402 on Base or Arbitrum."],
   ["executor_*", "The Depilot cloud executor: your Manager run on a strategy by our relayer as its operator, paid per operation from prepaid USDC credit."],
 ];
 
@@ -260,7 +260,7 @@ export default function AgentsPage() {
           <CommandCard label="Claude Code — update the plugin by hand (in your shell; then /reload-plugins in an open session)" value={PLUGIN_UPDATE} />
           <div className="rounded-[13px] border border-line bg-s1 px-4 py-3.5 text-[12.5px] leading-relaxed text-tx2 sm:col-span-2">
             Claude Code does not auto-update third-party marketplaces by default. To get new releases
-            automatically, open <span className="num">/plugin</span> → Marketplaces → envelop → Enable
+            automatically, open <span className="num">/plugin</span> → Marketplaces → depilot → Enable
             auto-update. The local server itself is fetched fresh by <span className="num">npx</span> on every
             start.
           </div>
