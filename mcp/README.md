@@ -306,8 +306,8 @@ Two of them are deliberately pinned together; the other two float.
 |---|---|---|---|---|
 | **package** | `mcp/package.json` | the server binary (`dist/server.mjs`) | git tag `mcp-v<version>` → GitLab CI publishes `@envelop/mcp-lp` (the old name) to the GitLab registry; the GitHub mirror's `publish-operator` workflow publishes `@depilot/operator` to npmjs (trusted publishing, provenance) | `1.13.0` |
 | **plugin** | `mcp/plugin/.claude-plugin/plugin.json` + the entry in `/.claude-plugin/marketplace.json` | the Claude Code plugin as a unit (skill + both server registrations) | a commit to `master` that changes the number in the catalog | `1.13.0` |
-| **skill** | `metadata.version` in `SKILL.md` | the manual itself | a deploy of the site (it names the hosted zip) | `5.0.0` |
-| **site** | root `package.json` + `APP_VERSION` in `config/app.ts` | the web app | a deploy of the site | `0.6.0` |
+| **skill** | `metadata.version` in `SKILL.md` | the manual itself | a deploy of the site (it names the hosted zip) | `5.1.0` |
+| **site** | root `package.json` + `APP_VERSION` in `config/app.ts` | the web app | a deploy of the site | `0.6.1` |
 
 **package == plugin, always.** `npm run check:skill` fails if they differ, and it also fails if the
 marketplace entry disagrees with `plugin.json`. The reason is mechanical: the plugin ships `.mcp.json`,

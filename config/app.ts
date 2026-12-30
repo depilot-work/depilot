@@ -1,7 +1,7 @@
 // App branding (Depilot, formerly unisafe by Envelop; renamed 2026-12, task_310). Single source of truth for name, tagline, version, and SEO copy.
 export const APP_NAME = "Depilot";
 export const APP_TAGLINE = "Keep your stable safe & earn with Uniswap";
-export const APP_VERSION = "0.6.0"; // keep in sync with package.json
+export const APP_VERSION = "0.6.1"; // keep in sync with package.json
 export const ENVELOP_URL = "https://envelop.is";
 // Who operates Depilot (the owner's decision, 2026-12-27): named in the footer, Terms and Privacy.
 export const OPERATOR_NAME = "iber.dev";

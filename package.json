@@ -1,6 +1,6 @@
 {
   "name": "stablelp-ui",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "private": true,
   "description": "Frontend for StableLPManager — NFT-owned Uniswap V4 stable-LP manager",
   "scripts": {
