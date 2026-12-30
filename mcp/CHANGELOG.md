@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Skill 5.1.0: the result against what was put in — `insight/get_manager_ledger` (insight 0.11.0) prices every
+  deposit and withdrawal at its block (Chainlink from logs, a stablecoin at $1, or through a manager pool) and
+  returns `flowsUsd`, `unpriced` and `noPrice`. An owner who deposited $2,240 of ETH and holds $1,420 asked why
+  the app showed −$94 of impermanent loss: IL compares the position with holding the same coins, and the rest of
+  the −$800 was the market. The skill now splits the answer into the market, fees, IL and the rest, the same
+  way as the Result card on the manager page (task_300).
+
 ## 1.13.0 — skill `depilot`, servers `depilot-operator` and `depilot`
 
 - The skill is now **`depilot`** (5.0.0; it was `envelop-mcp-lp`). In the plugin the servers are registered as

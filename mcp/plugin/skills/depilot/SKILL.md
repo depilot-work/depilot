@@ -3,7 +3,7 @@ name: depilot
 description: Use for Depilot (depilot.work, formerly unisafe) — Uniswap v4 liquidity and stablecoin yield through LP managers — both explaining the product to a newcomer (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through two MCP servers — depilot-operator (local, holds the operator key; allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and depilot (hosted, no key; which managers a wallet owns, position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it, Think Tank strategies, the Watcher, the cloud executor) — or installing either. Trigger on "Depilot", "unisafe", "manager NFT", "recenter", "allocate", "claim fees", "reinvest", "position history", "which pool pays best", "Think Tank strategy", "think-tank/", "cloud executor", or any depilot-operator / depilot tool call (was envelop-mcp-lp / envelop-lp-insight).
 compatibility: "Signing needs the local depilot-operator server (Node 20+; Claude Code, Cowork desktop). Where only remote MCP works (claude.ai chat, phones), the hosted depilot server reads everything and its cloud executor signs as the manager's operator."
 metadata:
-  version: 5.0.0
+  version: 5.1.0
   audience: agents operating live on-chain LP positions
   server: depilot-operator (@depilot/operator)
   package: https://www.npmjs.com/package/@depilot/operator
@@ -188,6 +188,18 @@ not happen (a real case: −73% on a position that was ahead of holding).
 - **The manager against holding** answers "did I lose money": everything it holds now (positions,
   uncollected fees after the protocol fee, idle balances) against `flows` (deposited − withdrawn per
   currency) at today's prices. A market that fell is in neither number's favour.
+- **The result against what was put in** — the dollars an owner asks about when they say "I deposited
+  $2,240 and it is worth $1,420 now": holdings now − (`flowsUsd.deposited` − `flowsUsd.withdrawn`), the
+  deposits valued at the price of each one's block (`flowList[].valueUsd`, `priceSource` chainlink,
+  stable or pool). Split it into the **market** (net deposits at today's prices − the same at their own
+  prices: what the coins did by themselves) and **the manager against holding** above; inside the latter
+  come fees earned, the positions' impermanent loss, and the rest (coins swapped into the other side of
+  the pair and what they did since). Do not call that whole loss impermanent loss: IL is only the
+  position against holding the same coins of the pair. Gas is not in any of these numbers.
+- `flowsUsd` is present only when every flow is priced. Otherwise `unpriced` names the currencies without
+  a price yet; those also in `noPrice` have no source at all (no Chainlink feed, not a stablecoin, no pool
+  to a priced token) — say the result cannot be given in dollars, and answer in coins instead. The rest
+  are still being priced: try again in a few minutes.
 - `status: complete` is checked against the contract; `incomplete` withholds the positions that do not add
   up; `scanning` means the ledger has not reached this manager yet — say so rather than guess.
 
