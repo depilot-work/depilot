@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { AgentInputError } from "./errors.js";
 import { createManagerShape } from "./prepare.js";
+import { SAMPLE_QUOTE_ID } from "../relayer/sample.js";
 import { fromGet, isObj, MCP_PAYMENT_META_KEY, paidResult, paymentFromMeta, request, type Raw, type ToolResult } from "./watch.js";
 
 /**
@@ -32,6 +33,8 @@ export type RelayerApiDeps = {
 
 const LABEL = "The relayer";
 const zQuoteId = z.string().regex(/^q_[0-9a-f]{24}$/).describe("quoteId from quote_create_manager");
+/** create_manager's input carries the sample quote as its example (task_333): a checker calling it gets the real 402. */
+const zPaidQuoteId = zQuoteId.meta({ examples: [SAMPLE_QUOTE_ID] });
 
 export const quoteToolShape = {
   chainId: z.number().int().positive().describe("Where the manager is created: 8453 Base, 42161 Arbitrum, 130 Unichain (Ethereum mainnet: prepare_create_manager, your own gas)"),
@@ -171,7 +174,7 @@ export function registerRelayerTools(server: McpServer, deps: RelayerApiDeps) {
         "pays its HTTP 402 with an x402 wallet. If gas rose since the quote a new PaymentRequired comes back and nothing is charged. " +
         "One quote creates one manager; calling again returns the operation. Returns the operation: status (sent/done/failed), the " +
         "manager address (from the factory's EnvelopV2Deployment event) once mined, the transaction.",
-      inputSchema: { quoteId: zQuoteId },
+      inputSchema: { quoteId: zPaidQuoteId },
       // Destructive: it spends the payer's USDC (an x402 signature is still needed to pay).
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },

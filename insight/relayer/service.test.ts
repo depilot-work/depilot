@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { getAddress, keccak256, toHex, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { fakeChain, fakeGate, OWNER, paymentHeader, pools, type FakeChain } from "./fixtures.js";
-import { managerFromReceipt, Relayer, type Limits } from "./service.js";
+import { managerFromReceipt, Relayer, SAMPLE_QUOTE_ID, type Limits } from "./service.js";
 import { emptyState, type RelayerState } from "./store.js";
 
 const account = privateKeyToAccount("0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d");
@@ -152,7 +152,7 @@ describe("relayer create (task_249)", () => {
     const q = await quoted(s);
     s.tick(121);
     expect((await s.r.create(q.quoteId, paymentHeader(PAYER, nonce(1)))).status).toBe(410);
-    expect((await s.r.create("q_000000000000000000000000")).status).toBe(404);
+    expect((await s.r.create("q_000000000000000000000001")).status).toBe(404);
     const s2 = setup();
     const q2 = await quoted(s2);
     s2.chain.balance = 0n;
@@ -286,5 +286,21 @@ describe("relayer create while the chain is busy (task_269)", () => {
     s.gate.settle = settle;
     expect((await s.r.create(b.quoteId, paymentHeader(PAYER, nonce(2)))).status).toBe(201);
     expect(s.chain.sent).toHaveLength(1);
+  });
+});
+
+describe("sample quote for directory checks (task_333)", () => {
+  it("without payment → the real 402 at the minimum; with a payment → refused, nothing charged or sent; op says sample", async () => {
+    const s = setup();
+    const first = await s.r.create(SAMPLE_QUOTE_ID);
+    expect(first.status).toBe(402);
+    expect(s.gate.demands).toEqual([{ amount: "100000", error: undefined }]);
+
+    const paid = await s.r.create(SAMPLE_QUOTE_ID, paymentHeader(PAYER, nonce(77)));
+    expect(paid.status).toBe(400);
+    expect(JSON.stringify(paid.body)).toMatch(/sample quote.*nothing was charged/);
+    expect(s.gate.charges).toHaveLength(0);
+    expect(s.chain.sent).toHaveLength(0);
+    expect(s.r.op(SAMPLE_QUOTE_ID).body).toMatchObject({ status: "sample" });
   });
 });

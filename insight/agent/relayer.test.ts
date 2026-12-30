@@ -67,6 +67,16 @@ describe("relayer MCP tools (task_249)", () => {
     expect(names).toEqual(["create_manager", "get_operation", "quote_create_manager", "relayer_status"]);
   });
 
+  it("create_manager's quoteId carries the sample quote as its schema example (task_333)", async () => {
+    const c = await mcp();
+    const tool = (await c.listTools()).tools.find((t) => t.name === "create_manager")!;
+    const quoteId = (tool.inputSchema.properties as Record<string, { examples?: string[]; pattern?: string }>).quoteId;
+    expect(quoteId.examples).toEqual(["q_000000000000000000000000"]);
+    expect(quoteId.pattern).toBe("^q_[0-9a-f]{24}$");
+    const get = (await c.listTools()).tools.find((t) => t.name === "get_operation")!;
+    expect((get.inputSchema.properties as Record<string, { examples?: string[] }>).quoteId.examples).toBeUndefined();
+  });
+
   it("quote → create without payment (PaymentRequired + payUrl) → with _meta payment → done, receipt in _meta", async () => {
     const c = await mcp();
     const q = await c.callTool({ name: "quote_create_manager", arguments: createArgs });

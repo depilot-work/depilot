@@ -16,6 +16,9 @@ import { isRelayerChain, MAX_FEE_CEILING_WEI, RELAYER_CHAINS, TYPICAL_GAS, type 
 import { costOf, errText, estimateCost, ethUsd, GasTooHigh, priceUsdcAtomic, usdOf, type RelayerClient, type Receipt } from "./price.js";
 import { signCreate } from "./sign.js";
 import { prune, type Operation, type Quote, type RelayerState } from "./store.js";
+
+import { SAMPLE_QUOTE_ID } from "./sample.js";
+export { SAMPLE_QUOTE_ID };
 import { NonceWorker, type SendOutcome } from "./worker.js";
 
 /**
@@ -390,6 +393,7 @@ export class Relayer {
 
   /** `paymentHeader` is the PAYMENT-SIGNATURE (base64 PaymentPayload); absent → the 402 for this quote. */
   async create(quoteId: string, paymentHeader?: string): Promise<Answer> {
+    if (quoteId === SAMPLE_QUOTE_ID) return this.createSample(paymentHeader);
     const existing = this.state.ops[quoteId];
     if (existing) return { status: existing.status === "failed" ? 502 : existing.status === "done" ? 200 : 202, body: this.opView(existing) };
     const q = this.state.quotes[quoteId];
@@ -401,6 +405,23 @@ export class Relayer {
     } finally {
       this.locks.delete(quoteId);
     }
+  }
+
+  /**
+   * The sample quote (task_333): what a directory's checker gets from the schema's `examples`. Without a payment it
+   * answers the real 402 at the minimum price, to the real payTo; a payment for it is refused before anything is
+   * verified or settled, because there is nothing to create.
+   */
+  private async createSample(paymentHeader?: string): Promise<Answer> {
+    if (paymentHeader) return { status: 400, body: { error: `${SAMPLE_QUOTE_ID} is the sample quote for directory checks; a payment for it is refused and nothing was charged. Ask quote_create_manager for a real quote.` } };
+    if (!this.d.gate) return { status: 503, body: { error: "the relayer takes no payments right now (not configured); nothing was charged" } };
+    const amount = BigInt(Math.round(this.limits.minUsdc * 1e6)).toString();
+    return asAnswer(
+      await this.d.gate.demand(`${this.d.publicBase.replace(/\/$/, "")}/v2/agent/create/${SAMPLE_QUOTE_ID}`, {
+        amount,
+        description: "Depilot relayer: sample quote for directory checks — a payment for it is refused; ask quote_create_manager for a real quote",
+      }),
+    );
   }
 
   private async createLocked(q: Quote, paymentHeader?: string): Promise<Answer> {
@@ -597,6 +618,7 @@ export class Relayer {
   }
 
   op(quoteId: string): Answer {
+    if (quoteId === SAMPLE_QUOTE_ID) return { status: 200, body: { quoteId, status: "sample", note: "the sample quote for directory checks: it never creates a manager; ask quote_create_manager for a real quote" } };
     const op = this.state.ops[quoteId];
     if (op) return { status: 200, body: this.opView(op) };
     const q = this.state.quotes[quoteId];
