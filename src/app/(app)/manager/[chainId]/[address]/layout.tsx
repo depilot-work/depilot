@@ -3,6 +3,7 @@ import { getManagerMeta } from "@/lib/server/managerMeta";
 import { Suspense } from "react";
 import type { Address } from "viem";
 import { ChainMismatchNotice } from "@/components/ChainMismatchNotice";
+import { FollowManagerChain } from "@/components/FollowManagerChain";
 import { ManagerStrategyBanner } from "@/components/strategies/ManagerStrategyBanner";
 import { BackLink } from "@/components/BackLink";
 import { Notice } from "@/components/ui/Notice";
@@ -69,6 +70,7 @@ export default async function ManagerInstanceLayout(props: {
 
   return (
     <div className="space-y-4">
+      <FollowManagerChain chainId={id} />
       <ChainMismatchNotice chainId={id} />
       {/* ?strategy=<slug> (task_227) — reads the search params, so it sits in its own Suspense boundary. */}
       <Suspense fallback={null}>
