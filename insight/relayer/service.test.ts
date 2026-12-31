@@ -290,15 +290,15 @@ describe("relayer create while the chain is busy (task_269)", () => {
 });
 
 describe("sample quote for directory checks (task_333)", () => {
-  it("without payment → the real 402 at the minimum; with a payment → refused, nothing charged or sent; op says sample", async () => {
+  it("without payment → the real 402 at the minimum; with a payment → the 402 again with the refusal, nothing charged or sent; op says sample", async () => {
     const s = setup();
     const first = await s.r.create(SAMPLE_QUOTE_ID);
     expect(first.status).toBe(402);
     expect(s.gate.demands).toEqual([{ amount: "100000", error: undefined }]);
 
     const paid = await s.r.create(SAMPLE_QUOTE_ID, paymentHeader(PAYER, nonce(77)));
-    expect(paid.status).toBe(400);
-    expect(JSON.stringify(paid.body)).toMatch(/sample quote.*nothing was charged/);
+    expect(paid.status).toBe(402);
+    expect(s.gate.demands[1]).toMatchObject({ amount: "100000", error: expect.stringMatching(/sample quote.*nothing was charged/) });
     expect(s.gate.charges).toHaveLength(0);
     expect(s.chain.sent).toHaveLength(0);
     expect(s.r.op(SAMPLE_QUOTE_ID).body).toMatchObject({ status: "sample" });

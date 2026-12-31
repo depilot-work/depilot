@@ -409,18 +409,22 @@ export class Relayer {
 
   /**
    * The sample quote (task_333): what a directory's checker gets from the schema's `examples`. Without a payment it
-   * answers the real 402 at the minimum price, to the real payTo; a payment for it is refused before anything is
-   * verified or settled, because there is nothing to create.
+   * answers the real 402 at the minimum price, to the real payTo. With a payment it answers the same 402 with the
+   * refusal as `error`, the way an invalid payment is answered: the payment is never verified or settled, because
+   * there is nothing to create.
    */
   private async createSample(paymentHeader?: string): Promise<Answer> {
-    if (paymentHeader) return { status: 400, body: { error: `${SAMPLE_QUOTE_ID} is the sample quote for directory checks; a payment for it is refused and nothing was charged. Ask quote_create_manager for a real quote.` } };
     if (!this.d.gate) return { status: 503, body: { error: "the relayer takes no payments right now (not configured); nothing was charged" } };
     const amount = BigInt(Math.round(this.limits.minUsdc * 1e6)).toString();
+    const refusal = paymentHeader
+      ? `${SAMPLE_QUOTE_ID} is the sample quote for directory checks; a payment for it is refused and nothing was charged. Ask quote_create_manager for a real quote.`
+      : undefined;
     return asAnswer(
-      await this.d.gate.demand(`${this.d.publicBase.replace(/\/$/, "")}/v2/agent/create/${SAMPLE_QUOTE_ID}`, {
-        amount,
-        description: "Depilot relayer: sample quote for directory checks — a payment for it is refused; ask quote_create_manager for a real quote",
-      }),
+      await this.d.gate.demand(
+        `${this.d.publicBase.replace(/\/$/, "")}/v2/agent/create/${SAMPLE_QUOTE_ID}`,
+        { amount, description: "Depilot relayer: sample quote for directory checks — a payment for it is refused; ask quote_create_manager for a real quote" },
+        refusal,
+      ),
     );
   }
 
