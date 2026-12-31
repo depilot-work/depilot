@@ -65,6 +65,6 @@
   "comment_build": "viem and ox are peers, NOT devDependencies, so `npm ci` here never installs a second copy beside the repo root's (.npmrc omit=peer). Two viem copies mean two identities of every type and a duplicated secp256k1 build; the reused ../src/lib/planner modules resolve viem from the root, so the bundle must too. They are marked optional so consumers of the published bundle install nothing.",
   "comment_versions": "devDependency versions are pinned exactly: the bundle inlines them, so the build has to be reproducible. ox in particular must stay on a version whose SYNC keystore api honours r/p (see wallet.ts).",
   "overrides": {
-    "ws": "8.23.1"
+    "ws": "8.23.4"
   }
 }
