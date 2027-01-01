@@ -13,6 +13,7 @@ import {
 import { FAQ_ITEMS, type Faq } from "@/content/landing";
 
 const CLAUDE_DIRECTORY_URL = "https://claude.ai/directory/connectors/unisafe";
+const PAIDMCP_URL = "https://paidmcp.dev/mcp/depilot";
 const MCP_SOURCE_URL = "https://github.com/dao-envelop/uniswap-v4-lp-mcp";
 const REPO_URL = "https://gitlab.com/envelop/protocol-v2/stablelp-ui";
 
@@ -40,8 +41,9 @@ export function organizationSchema() {
     url: SITE_URL,
     description: APP_DESCRIPTION,
     logo: `${SITE_URL}/icon.svg`,
-    // Directory and source listings (task_303): the Claude connector, the MCP repo named in insight/server.json, this repo.
-    sameAs: [OPERATOR_URL, CLAUDE_DIRECTORY_URL, MCP_SOURCE_URL, REPO_URL],
+    // Directory and source listings (task_303): the Claude connector, the PaidMCP card (task_335), the MCP repo
+    // named in insight/server.json, this repo.
+    sameAs: [OPERATOR_URL, CLAUDE_DIRECTORY_URL, PAIDMCP_URL, MCP_SOURCE_URL, REPO_URL],
   };
 }
 

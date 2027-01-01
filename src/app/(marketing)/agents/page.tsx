@@ -66,6 +66,9 @@ const DIRECTORY_URL = `${MCP_HTTP_URL}/directory`;
 const CLAUDE_DIRECTORY_URL = "https://claude.ai/directory/connectors/unisafe";
 // The Glama listing of the full server; awesome-remote-mcp-servers merges only when the site links back to it.
 const GLAMA_URL = "https://glama.ai/mcp/connectors/work.depilot/mcp";
+// PaidMCP listing of the hosted /mcp (paid create_manager over x402); the badge SVG is theirs, no JS, no cookies.
+const PAIDMCP_URL = "https://paidmcp.dev/mcp/depilot";
+const PAIDMCP_BADGE_URL = "https://paidmcp.dev/badge/depilot.svg?size=standard";
 const DIRECTORY_TOOL_LINES = [
   ["list_managers", "The LP managers a wallet owns, on every chain the Depilot index covers."],
   ["list_operators", "The addresses allowed to rebalance a manager; they can never withdraw."],
@@ -170,8 +173,25 @@ export default function AgentsPage() {
           <a href={GLAMA_URL} className="text-accent underline underline-offset-2">
             glama.ai/mcp/connectors/work.depilot/mcp
           </a>
+          . Paid tools and their prices are listed on PaidMCP:{" "}
+          <a href={PAIDMCP_URL} className="text-accent underline underline-offset-2">
+            paidmcp.dev/mcp/depilot
+          </a>
           .
         </p>
+        <a href={PAIDMCP_URL} className="mt-2 inline-block" aria-label="Depilot on PaidMCP">
+          {/* eslint-disable-next-line @next/next/no-img-element -- third-party SVG badge; fixed size, no CLS */}
+          <img
+            src={PAIDMCP_BADGE_URL}
+            alt="Listed on PaidMCP"
+            width={239}
+            height={40}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            className="block h-10 w-auto max-w-full"
+          />
+        </a>
       </section>
 
       {/* 1b — the read-only directory listing */}
