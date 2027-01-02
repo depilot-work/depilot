@@ -13,6 +13,7 @@ import { isVolatileCapable } from "@/lib/contracts";
 import { poolsEncodable } from "@/lib/create/initData";
 import {
   addSelected,
+  mixesNativeAndWrapped,
   patchRange,
   poolIssue,
   removeSelected,
@@ -36,6 +37,7 @@ import { Notice } from "@/components/ui/Notice";
 import { InfoHint } from "@/components/ui/InfoHint";
 import { CopyButton } from "@/components/CopyButton";
 import { chainShort } from "@config/chainMeta";
+import { WETH_BY_CHAIN } from "@config/tokens";
 import { CHAIN_BY_ID } from "@config/chains";
 import { friendlyError } from "@/lib/errors";
 import { TxFeedback } from "@/components/ui/TxFeedback";
@@ -191,6 +193,8 @@ export function CreateManagerModal({
   // is reported here so step 3 can explain itself; the encoder refuses it either way.
   const encodable = poolsEncodable(product, pools);
   const firstIssue = selected.map((s) => poolIssue(s, product)).find(Boolean);
+  // task_338: a Volatile manager with both native-ETH and WETH pools strands one unit on every move.
+  const mixesEthWeth = !isStable && mixesNativeAndWrapped(selected, WETH_BY_CHAIN[chainId]);
 
   const { predictedAddress, create, hash, isPending, isConfirming, isConfirmed, createdAddress, error, reverted, receiptError, oracle } =
     useCreateManager({ product, owner, chainId, name, pools });
@@ -521,6 +525,13 @@ export function CreateManagerModal({
               onPatch={(k, field, v) => setSelected((l) => patchRange(l, k, field, v))}
               onRemove={(k) => setSelected((l) => removeSelected(l, k))}
             />
+            {mixesEthWeth && (
+              <Notice tone="warn">
+                These pools mix native ETH and WETH. On Uniswap v4 they are different tokens: money in a WETH
+                pool reaches an ETH pool only through a swap, which pays a pool fee, and an operator cannot wrap
+                or unwrap. Pick pools of one kind unless you need both.
+              </Notice>
+            )}
 
             <TxFeedback status={{ error, reverted, receiptError, hash }} what="creating the manager" chainId={chainId} />
             <div className="flex justify-between pt-1">
@@ -581,6 +592,13 @@ export function CreateManagerModal({
               <Notice tone="warn">
                 {firstIssue ?? "One of the selected pools cannot be encoded."} Go back to <b>Pools</b> — the
                 row is marked.
+              </Notice>
+            )}
+            {mixesEthWeth && (
+              <Notice tone="warn">
+                These pools mix native ETH and WETH. On Uniswap v4 they are different tokens: money in a WETH
+                pool reaches an ETH pool only through a swap, which pays a pool fee, and an operator cannot wrap
+                or unwrap. Pick pools of one kind unless you need both.
               </Notice>
             )}
             {tpl && <OperatorNote t={tpl} />}

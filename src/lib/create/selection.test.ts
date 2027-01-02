@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Address } from "viem";
 import {
   addSelected,
+  mixesNativeAndWrapped,
   patchRange,
   poolIssue,
   removeSelected,
@@ -138,5 +139,22 @@ describe("poolIssue", () => {
     expect(poolIssue({ ...base, tickLower: 100, tickUpper: 100 }, "stable")).toMatch(/lower tick must be below/i);
     expect(poolIssue({ ...base, tickLower: 105, tickUpper: 200 }, "stable")).toMatch(/multiples of 10/);
     expect(poolIssue({ ...base, tickLower: -100, tickUpper: 200 }, "stable")).toBeUndefined();
+  });
+});
+
+describe("mixesNativeAndWrapped (task_338)", () => {
+  const ETH = "0x0000000000000000000000000000000000000000" as Address;
+  const WETH = "0x4200000000000000000000000000000000000006" as Address;
+  const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as Address;
+  it("flags a set with both native ETH and WETH pools", () => {
+    expect(mixesNativeAndWrapped([{ currency0: ETH, currency1: USDC }, { currency0: USDC, currency1: WETH }], WETH)).toBe(true);
+  });
+  it("is quiet for one kind only, or where WETH is unknown", () => {
+    expect(mixesNativeAndWrapped([{ currency0: ETH, currency1: USDC }], WETH)).toBe(false);
+    expect(mixesNativeAndWrapped([{ currency0: USDC, currency1: WETH }], WETH)).toBe(false);
+    expect(mixesNativeAndWrapped([{ currency0: ETH, currency1: USDC }, { currency0: USDC, currency1: WETH }], undefined)).toBe(false);
+  });
+  it("compares the WETH address case-insensitively", () => {
+    expect(mixesNativeAndWrapped([{ currency0: ETH, currency1: USDC }, { currency0: USDC, currency1: WETH.toUpperCase().replace("0X", "0x") as Address }], WETH)).toBe(true);
   });
 });

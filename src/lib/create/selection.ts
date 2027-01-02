@@ -91,3 +91,18 @@ export function patchRange(
 ): SelectedPool[] {
   return list.map((s) => (selectionKey(s) === key ? { ...s, [field]: value, autoRange: false } : s));
 }
+
+/**
+ * Whether the selection holds pools in native ETH AND pools in the chain's WETH (task_338).
+ *
+ * For Uniswap v4 the two are different currencies. A manager with both keeps them apart: capital that
+ * reaches a WETH pool cannot enter an ETH pool (or back) except through a swap, because an operator
+ * cannot wrap or unwrap — so a move between the two pays a pool fee, and idle in the "other" unit waits
+ * for a swap. Not an error, but the one choice at creation that quietly costs later.
+ */
+export function mixesNativeAndWrapped(pools: readonly { currency0: Address; currency1: Address }[], weth: Address | undefined): boolean {
+  if (!weth) return false;
+  const w = weth.toLowerCase();
+  const has = (pred: (c: string) => boolean) => pools.some((p) => pred(p.currency0.toLowerCase()) || pred(p.currency1.toLowerCase()));
+  return has((c) => c === ZERO.toLowerCase()) && has((c) => c === w);
+}
