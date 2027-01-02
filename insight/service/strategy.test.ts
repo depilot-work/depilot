@@ -416,6 +416,19 @@ describe("suggestMove", () => {
         expect(s.holdReason).toMatch(/connects the two/);
       });
 
+      it("names the bridge for the side a sharing pool does not trade (task_336)", async () => {
+        // Position C0/C1 → F0/C0, which shares C0 and pays best. C1 is not traded there; the source
+        // pool itself sells it for C0 after the pull — the WETH/USDC → ETH/USDC case.
+        const shared = { currency0: F0, currency1: C0, fee: 3000, tickSpacing: 60, hooks: HOOKS };
+        const statsShared = async (_c: number, poolId: string) =>
+          poolId === poolIdOf(shared)
+            ? stats({ fee: 3000, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 500 }] })
+            : stats({ fee: 500, tvlUsd: 1_000_000, days: [{ feesUsd: 0 }, { feesUsd: 10 }] });
+        const s = await suggestMove(42161, MANAGER, SALT, { lens: lensBridging([key(500), shared], true), stats: statsShared });
+        expect(s.move?.toPoolId).toBe(poolIdOf(shared));
+        expect(s.move?.bridge).toEqual({ poolId: poolIdOf(key(500)), sell: C1, buy: C0 });
+      });
+
       it("holds on an older manager even with a connecting pool", async () => {
         const s = await suggestMove(42161, MANAGER, SALT, { lens: lensBridging([key(500), foreign, connector], false), stats: stats3 });
         expect(s.move?.toPoolId).not.toBe(poolIdOf(foreign));

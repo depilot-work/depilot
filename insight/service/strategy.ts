@@ -313,8 +313,9 @@ export type MoveSuggestion = {
     feeAprPct: number;
     gainPct: number;
     /**
-     * Present when the destination shares no currency with the position: the pool `propose_move` is
-     * expected to bridge through (v2.2 managers only), and what it would sell and buy there. The local
+     * Present when the move bridges (v2.2 managers only): the destination shares no currency with the
+     * position, or shares one and a pool connects the other side (task_336) — the pool `propose_move`
+     * is expected to bridge through, and what it would sell and buy there. The local
      * server picks and sizes the bridge itself; this says the move is reachable and how.
      */
     bridge?: { poolId: Hex; sell: Address; buy: Address };
@@ -338,14 +339,14 @@ const BASE_CAVEATS = [
   "Fee APR is the last 24 hours annualised (the Uniswap gateway's figure; the subgraph's last complete day for a pool the gateway does not list), not a forecast — a pool that paid well yesterday may not today.",
   "Fees already earned are realised by the move, not carried: the destination starts from zero.",
   "The comparison ignores impermanent loss and any price divergence between the two pools.",
-  "Only the currency the two pools share re-deploys. If they share one, the other side lands on the manager as an idle balance and stops earning until it is allocated or swapped.",
+  "Only the currency the two pools share re-deploys directly. If they share one, the other side is bridged on a v2.2 manager when one of its pools connects it (see `bridge`); otherwise it lands on the manager as an idle balance and stops earning until it is allocated or swapped.",
   "The destination range is a symmetric default around the live tick; a narrower range earns more while it stays in range and nothing once it leaves.",
   "Moving costs gas and briefly crosses the spread on any pre-swap the destination needs.",
 ];
 
 /** Added when the suggestion needs a bridge: what that costs and what it needs. */
 const BRIDGE_CAVEATS = [
-  "This destination shares no currency with the position, so the move bridges: one side of the position is swapped in another of the manager's pools, the other side stays on the manager as idle. The bridge pays that pool's fee and price impact.",
+  "The move bridges: a side of the position the destination does not trade is swapped, in one of the manager's own pools, into one it does; a side no pool connects stays on the manager as idle. The bridge converts at that pool's price and pays its fee and price impact (it is how a manager's ETH and WETH pools reach each other: an operator cannot wrap).",
   "An operator's bridge swap is checked by the price oracle on the bridge pool, which needs fresh USD feeds for both of its currencies.",
 ];
 
@@ -391,13 +392,16 @@ export async function suggestMove(
   const current =ranking.ranked.find((p) => p.poolId.toLowerCase() === currentPoolId.toLowerCase());
   // Asked only when some better-paying pool shares nothing with the position: the answer is one more
   // pair of eth_getCode reads, and a failed read means "cannot bridge" — it can only under-suggest.
-  const needsAsk = ranking.ranked.some((p) => !sharesCurrency(position.key, p.key));
+  // task_336: also when a pool shares only one currency — a v2.2 manager bridges the other side instead
+  // of leaving it idle (WETH/USDC → ETH/USDC), which the suggestion should say.
+  const needsAsk = ranking.ranked.some(
+    (p) => !sharesCurrency(position.key, p.key) || bridgeRoutes(position.key, p.key, config.pools).length > 0,
+  );
   const canBridge =
     needsAsk && deps.lens.moveSupport
       ? await deps.lens.moveSupport(chainId, manager).then((s) => s.bridge, () => false)
       : false;
-  const bridgeTo = (p: RankedPool) =>
-    canBridge && !sharesCurrency(position.key, p.key) ? bridgeFor(position, p.key, config.pools) : undefined;
+  const bridgeTo = (p: RankedPool) => (canBridge ? bridgeFor(position, p.key, config.pools) : undefined);
   // The ranking keeps every pool; the candidates are the ones this position can actually reach. The
   // current pool shares both currencies with itself, so the "already in the best pool" branch below
   // still fires when it should.

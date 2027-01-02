@@ -655,9 +655,23 @@ describe("proposeMove refuses what cannot be funded", () => {
       expect(res.spendByToken[USDC.toLowerCase()]).toBe("1000000");
     });
 
-    it("keeps the three-argument form for a destination that shares a currency", async () => {
+    it("bridges the side a sharing destination does not trade, through the source pool (task_336)", async () => {
+      // USDC/USDT → USDT/X shares USDT. The USDC side used to be left idle; the source pool itself sells
+      // it for USDT after the pull — the WETH/USDC → ETH/USDC case of a manager mixing ETH and WETH.
       let sent: { args: readonly unknown[] } | undefined;
       const writer = moveWriter({ pools: [SOURCE, SHARED, BRIDGE], bridge: true, simulate: (a) => (sent = a) });
+      const r = (await writer.proposeMove({ manager: MANAGER, salt: SALT, toPoolId: poolIdOf(SHARED) as Hex, autoBalance: true })) as {
+        plan: { bridge?: { poolId: Hex; sell: Address; buy: Address } };
+      };
+      expect(sent?.args).toHaveLength(4);
+      expect(r.plan.bridge?.poolId).toBe(poolIdOf(SOURCE));
+      expect(r.plan.bridge?.sell.toLowerCase()).toBe(USDC.toLowerCase());
+      expect(r.plan.bridge?.buy.toLowerCase()).toBe(USDT.toLowerCase());
+    });
+
+    it("keeps the three-argument form for a sharing destination on a manager without the overload", async () => {
+      let sent: { args: readonly unknown[] } | undefined;
+      const writer = moveWriter({ pools: [SOURCE, SHARED, BRIDGE], bridge: false, simulate: (a) => (sent = a) });
       await writer.proposeMove({ manager: MANAGER, salt: SALT, toPoolId: poolIdOf(SHARED) as Hex, autoBalance: true });
       expect(sent?.args).toHaveLength(3);
     });
@@ -728,6 +742,9 @@ describe("proposeMove centres an operator's range on the oracle reference", () =
     const reader = {
       async managerOwner() {
         return opts.owner;
+      },
+      async moveSupport() {
+        return { move: true, bridge: false };
       },
       async oracleReference() {
         return {

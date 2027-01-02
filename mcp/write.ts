@@ -26,7 +26,7 @@ import {
 } from "@/lib/planner/volatileAllocate";
 import { maxPreSwapIn, preSwapLimit, swapOverOracleBudget } from "@/lib/planner/spotGuard";
 import { marginalPriceMoveBps } from "@/lib/planner/priceBand";
-import { MoveRefused, moveCall, needsBridge, planMove } from "@/lib/planner/move";
+import { MoveRefused, leavesUnsharedSide, moveCall, needsBridge, planMove } from "@/lib/planner/move";
 import { DEFAULT_STABLE_FLOOR_BPS } from "@/lib/planner/constants";
 import { sharesCurrency } from "@/lib/planner/currency";
 import { rangeOffReference, spotOffsetBps, sqrtPriceTick } from "@/lib/oracleReference";
@@ -721,8 +721,12 @@ export class Writer {
     // manager can bridge: the v2.2 overload swaps in a third configured pool between the pull and the
     // add (task_058). Whether it can is a property of the code behind this clone, read only when needed.
     const share = (v: bigint) => (input.liquidity !== undefined && pos.liquidity > 0n ? (v * input.liquidity) / pos.liquidity : v);
-    const bridging = needsBridge(pos.key, { amount0: share(pos.amount0), amount1: share(pos.amount1) }, target.key);
-    const canBridge = bridging ? (await this.reader.moveSupport(input.manager)).bridge : false;
+    const held = { amount0: share(pos.amount0), amount1: share(pos.amount1) };
+    const bridging = needsBridge(pos.key, held, target.key);
+    // task_336: also read it when the move is possible without a bridge but would leave the side the
+    // destination does not trade idle (WETH/USDC → ETH/USDC leaves the WETH): a v2.2 manager carries it.
+    const canBridge =
+      bridging || leavesUnsharedSide(pos.key, held, target.key) ? (await this.reader.moveSupport(input.manager)).bridge : false;
     if (bridging && !canBridge && !sharesCurrency(pos.key, target.key)) {
       throw new PolicyError(
         "move_no_shared_currency",

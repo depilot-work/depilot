@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Skill 5.2.0: `propose_move` between pools that share **one** currency now bridges the other side on a v2.2 manager
+  instead of leaving it idle: it is swapped, in one of the manager's own pools (the source pool included),
+  into a currency the destination trades, and the plan shows it under `bridge`. A manager whose pools mix
+  native ETH and WETH used to strand a third of the capital on WETH/USDC → ETH/USDC, since an operator
+  cannot wrap. `insight/suggest_move` names that bridge too. Older managers, or no connecting pool: the
+  side stays `idle`, as before (task_336).
 - Skill 5.1.0: the result against what was put in — `insight/get_manager_ledger` (insight 0.11.0) prices every
   deposit and withdrawal at its block (Chainlink from logs, a stablecoin at $1, or through a manager pool) and
   returns `flowsUsd`, `unpriced` and `noPrice`. An owner who deposited $2,240 of ETH and holds $1,420 asked why

@@ -190,6 +190,10 @@ code — the server reads it, you do not pass anything:
 - **older managers** cannot: refused with `move_no_shared_currency` (or `move_nothing_carried`). It takes
   two operations there.
 
+When the destination shares **one** currency, a v2.2 manager bridges the other side the same way instead of
+leaving it idle, through any of its pools that connects it — the source pool included (WETH/USDC → ETH/USDC
+sells the WETH for USDC in WETH/USDC). No connecting pool, or an older manager: that side stays `idle`.
+
 Omit the ticks and the position keeps its current **width**, re-centred on the destination pool's price.
 That needs the destination's live price; without one (no StateView on the chain) the call is refused with
 `move_destination_price_unavailable` rather than sized against the source pool's price, which prices the

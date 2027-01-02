@@ -58,6 +58,8 @@ function world(opts: { owner: Address; ref?: Ref; caps?: Record<string, string> 
   const ref = opts.ref ?? { tick: REF };
   const reader = {
     managerOwner: vi.fn(async () => opts.owner),
+    // v2.1 code: no bridge overload (task_336 reads it for a move that would leave a side idle).
+    moveSupport: async () => ({ move: true, bridge: false }),
     oracleReference: vi.fn(async () => ({
       oracle: ORACLE,
       tick: ref.tick,

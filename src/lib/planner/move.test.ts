@@ -7,6 +7,7 @@ import {
   bridgeRoutes,
   carriesInto,
   freedForDestination,
+  leavesUnsharedSide,
   moveCall,
   moveDestinations,
   planMove,
@@ -598,5 +599,68 @@ describe("bridgeRoutes and moveDestinations with a bridge", () => {
   it("drops it again when the position holds none of the currency the bridge sells", () => {
     const held = { amount0: 0n, amount1: 5n }; // all A; only E bridges to U/T
     expect(moveDestinations(pools, pk(E, A), poolIdOf, held, { bridge: true }).some((p) => poolIdOf(p.key) === poolIdOf(pk(U, T)))).toBe(false);
+  });
+});
+
+// task_336. A manager whose pools mix native ETH and WETH: a move between them shares USDC and used to
+// strand the other side — the live case left 29% of the capital idle in WETH, which no ETH pool can use
+// and an operator cannot wrap. On a v2.2 manager the planner now bridges that side into USDC, in the
+// source pool itself, and the destination's balancing swap buys the ETH.
+describe("planMove bridges the side the destination does not trade (task_336)", () => {
+  const ETH = ZERO;
+  const USD = "0x3000000000000000000000000000000000000000" as Address;
+  const WETH = "0x4200000000000000000000000000000000000006" as Address;
+  const pk = (c0: Address, c1: Address, fee: number, tickSpacing: number): PoolKey => ({ currency0: c0, currency1: c1, fee, tickSpacing, hooks: ZERO });
+  // Currencies sort by address: ETH (0x0) < USD (0x30…) < WETH (0x42…).
+  const WETH_USD = pk(USD, WETH, 3000, 60);
+  const ETH_USD = pk(ETH, USD, 500, 10);
+  const DEEP = 10n ** 18n;
+  const priced = (key: PoolKey, liquidity = DEEP) => ({ key, sqrtPriceX96: AT_PARITY, liquidity });
+  const pos: MoveSource = { salt: SALT, key: WETH_USD, liquidity: 1_000_000n, amount0: 1_000_000n, amount1: 1_000_000n, sqrtPriceX96: AT_PARITY };
+  const dest = { key: ETH_USD, tickLower: -600, tickUpper: 600, sqrtPriceX96: AT_PARITY, liquidity: DEEP };
+  const shade = (v: bigint) => (v * BigInt(10_000 - COMPOSITION_DRIFT_BPS)) / 10_000n;
+
+  it("without the bridge overload the WETH side stays idle, as before", () => {
+    const plan = planMove(pos, dest, { autoBalance: true });
+    expect(plan.bridge).toBeUndefined();
+    expect(plan.idle1).toBe(1_000_000n);
+    expect(moveCall(plan)).toHaveLength(3);
+  });
+
+  it("on a v2.2 manager sells the WETH for USD in the source pool and carries it", () => {
+    const plan = planMove(pos, dest, { autoBalance: true, bridge: { pools: [priced(WETH_USD), priced(ETH_USD)] } });
+    expect(plan.bridge).toBeDefined();
+    expect(plan.bridge!.poolId).toBe(poolIdOf(WETH_USD));
+    // WETH is the source pool's currency1: selling it is oneForZero.
+    expect(plan.bridge!.zeroForOne).toBe(false);
+    expect(plan.bridge!.amountIn).toBe(shade(1_000_000n));
+    expect(plan.idle0).toBe(0n);
+    expect(plan.idle1).toBe(1_000_000n - plan.bridge!.amountIn);
+    expect(moveCall(plan)).toHaveLength(4);
+    // Both the freed USD and what the bridge bought reach the destination; the balancing swap sells
+    // USD for ETH, never buying back the WETH the bridge sold.
+    expect(plan.add.zeroForOne).toBe(false);
+    expect(plan.add.amount1Desired + plan.add.swapAmountIn).toBeGreaterThan(shade(1_000_000n));
+    expect(plan.add.amount1Desired + plan.add.swapAmountIn).toBeLessThanOrEqual(1_000_000n + plan.bridge!.minOut);
+  });
+
+  it("sizes a bridge in the source pool against the depth left after the pull", () => {
+    // The source pool holds little more than the position itself: after the pull it is thin.
+    const full = planMove(pos, dest, { autoBalance: true, bridge: { pools: [priced(WETH_USD, 10n ** 18n)] } });
+    const thin = planMove(pos, dest, { autoBalance: true, bridge: { pools: [priced(WETH_USD, 1_000_000n + 50_000_000n)] } });
+    expect(full.bridgeClamped).toBe(false);
+    expect(thin.bridgeClamped).toBe(true);
+    expect(thin.bridge!.amountIn).toBeLessThan(full.bridge!.amountIn);
+  });
+
+  it("leaves the side idle when no pool connects it", () => {
+    const plan = planMove(pos, dest, { autoBalance: true, bridge: { pools: [priced(ETH_USD)] } });
+    expect(plan.bridge).toBeUndefined();
+    expect(plan.idle1).toBe(1_000_000n);
+  });
+
+  it("leavesUnsharedSide tells when a bridge is worth reading for", () => {
+    expect(leavesUnsharedSide(WETH_USD, { amount0: 1n, amount1: 1n }, ETH_USD)).toBe(true);
+    expect(leavesUnsharedSide(WETH_USD, { amount0: 1n, amount1: 0n }, ETH_USD)).toBe(false);
   });
 });

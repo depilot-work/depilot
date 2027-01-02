@@ -37,7 +37,8 @@ export type MoveParams = {
   liquidity: bigint;
   add: VolatileAllocLeg;
   /**
-   * Present only when the move needs one: the destination shares nothing with what the position frees.
+   * Present when the move needs one (the destination shares nothing with what the position frees) or
+   * when it carries the side the destination does not trade instead of leaving it idle (task_336).
    * Its presence is what selects the four-argument `moveLiquidity` overload (see `moveCall`).
    */
   bridge?: BridgeSwap;
@@ -244,8 +245,11 @@ function planBridge(
   freed1: bigint,
   routes: readonly BridgeRoute[],
   slippageBps: number,
+  /** The liquidity this move pulls. A bridge in the SOURCE pool runs after the pull, against less depth. */
+  pulled: bigint,
 ): PlannedBridge | undefined {
   const srcPrice = position.sqrtPriceX96 ? (Number(position.sqrtPriceX96) / 2 ** 96) ** 2 : undefined;
+  const sourceId = poolIdOf(position.key).toLowerCase();
   let best: PlannedBridge | undefined;
   let bestValue = 0;
   for (const route of routes) {
@@ -253,7 +257,15 @@ function planBridge(
     const freed = sellSlot === 0 ? freed0 : freed1;
     const wanted = shade(freed);
     if (wanted <= 0n) continue;
-    const { key, sqrtPriceX96, liquidity } = route.pool;
+    const { key, sqrtPriceX96 } = route.pool;
+    // The source pool is a legitimate bridge (task_336: sell the WETH a WETH/USDC position frees for
+    // USDC in that same pool, then enter ETH/USDC). But the swap runs after the pull, so the depth it
+    // meets is the pool's minus what this move took out. Subtracting it even when the position is out
+    // of range (where it is not part of the active liquidity) only makes the clamp more conservative.
+    let liquidity = route.pool.liquidity;
+    if (liquidity !== undefined && poolIdOf(key).toLowerCase() === sourceId) {
+      liquidity = liquidity > pulled ? liquidity - pulled : 0n;
+    }
     const zeroForOne = slotOf(key, route.sell) === 0;
     const limit = preSwapLimit({ liquidity, sqrtPriceX96: sqrtPriceX96!, zeroForOne, priceLimitBps: slippageBps });
     const { swapAmountIn: amountIn, clamped } = clampPreSwap(wanted, limit);
@@ -296,8 +308,9 @@ export function planMove(
     autoBalance?: boolean;
     /**
      * Given only for a manager with the four-argument `moveLiquidity` (v2.2, see moveSupport.ts): the
-     * pools a bridge may run in — the manager's own set. Used only when the destination would otherwise
-     * receive nothing; absent, such a move is refused as before.
+     * pools a bridge may run in — the manager's own set. Used when the destination would otherwise
+     * receive nothing, and to carry a side the destination does not trade instead of leaving it idle
+     * (task_336); absent, the first is refused and the second stays idle, as before.
      */
     bridge?: { pools: readonly BridgePool[] };
   } = {},
@@ -331,7 +344,7 @@ export function planMove(
     // Nothing the destination trades: no shared currency at all, or the position sits entirely in the
     // one it does not share (task_132). A v2.2 manager can still get there through a bridge.
     if (opts.bridge) {
-      bridge = planBridge(position, freed0, freed1, bridgeRoutes(position.key, destination.key, opts.bridge.pools), slippageBps);
+      bridge = planBridge(position, freed0, freed1, bridgeRoutes(position.key, destination.key, opts.bridge.pools), slippageBps, liquidity);
     }
     if (!bridge) {
       const why = opts.bridge
@@ -356,6 +369,24 @@ export function planMove(
     const sellSlot = slotOf(position.key, bridge.route.sell);
     if (sellSlot === 0) carried.idle0 -= bridge.swap.amountIn;
     else carried.idle1 -= bridge.swap.amountIn;
+  } else if (opts.bridge && (carried.idle0 > 0n || carried.idle1 > 0n)) {
+    // task_336. The destination shares one currency with the position, so that side re-deploys — and
+    // the other side used to be dropped on the manager as idle. On a manager whose pools mix native ETH
+    // and WETH that is a third of the capital stranded: WETH/USDC → ETH/USDC carries the USDC and leaves
+    // the WETH, which no ETH pool can use and an operator cannot wrap. A v2.2 manager can convert it in
+    // the same transaction: bridge the unshared side into a currency the destination trades (here WETH
+    // → USDC, in the source pool itself), and let the destination's balancing swap do the rest. Where no
+    // route exists the side stays idle, as before — the move is still valid, only partial.
+    const b = planBridge(position, freed0, freed1, bridgeRoutes(position.key, destination.key, opts.bridge.pools), slippageBps, liquidity);
+    if (b) {
+      bridge = b;
+      const buySlot = slotOf(destination.key, b.route.buy)!;
+      if (buySlot === 0) carried.amount0 += b.swap.minOut;
+      else carried.amount1 += b.swap.minOut;
+      const sellSlot = slotOf(position.key, b.route.sell);
+      if (sellSlot === 0) carried.idle0 -= b.swap.amountIn;
+      else carried.idle1 -= b.swap.amountIn;
+    }
   }
 
   let preSwap: PreSwapRequest | undefined = opts.preSwap;
@@ -512,6 +543,16 @@ export function moveDestinations(
   return (pools ?? []).filter(
     (p) => poolId(p.key).toLowerCase() !== from && !!p.sqrtPriceX96 && (direct(p) || bridged(p)),
   );
+}
+
+/**
+ * Whether a move of `held` into `dest` would leave a side idle that a bridge could carry instead
+ * (task_336): the position holds a currency the destination does not trade. The bridge overload is
+ * worth reading for then, even when the shared side makes the move possible without it.
+ */
+export function leavesUnsharedSide(source: PoolKey, held: { amount0: bigint; amount1: bigint }, dest: PoolKey): boolean {
+  const c = freedForDestination(source, held.amount0, held.amount1, dest);
+  return c.idle0 > 0n || c.idle1 > 0n;
 }
 
 /** Whether reaching `dest` from `source` takes a bridge, given what the position holds now. */

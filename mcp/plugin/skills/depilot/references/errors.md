@@ -171,10 +171,13 @@ the oracle does not measure them.
 | `move_nothing_to_move` | `liquidity` is zero or more than the position holds. | Read `list_positions` and pass at most the position's liquidity (or omit it). |
 | `move_destination_price_unavailable` | The destination's live price could not be read (this chain has no StateView configured), and the add cannot be sized without it. | Say the chain is missing a price source. Do not fall back to the source pool's price — it prices the pair being left behind. |
 
-A move between pools that share **one** currency does work, but only that side re-deploys. The other
-lands on the manager as an idle balance and stops earning until it is allocated or swapped. The plan
-reports it under `idle`; that is worth telling the human rather than leaving in the JSON. A bridged move
-(`bridge` in the plan) is the same: one side of the position is bridged, the other stays idle.
+A move between pools that share **one** currency re-deploys that side directly. On a v2.2 manager the
+other side is bridged — swapped in one of the manager's own pools into a currency the destination trades
+(`bridge` in the plan) — so a WETH/USDC → ETH/USDC move sells the freed WETH for USDC and carries all of
+it. With no connecting pool, or on an older manager, that side lands on the manager as an idle balance
+and stops earning until it is allocated or swapped. The plan reports it under `idle`; that is worth
+telling the human rather than leaving in the JSON. A bridge converts at the pool's price and pays its
+fee — it is not a 1:1 wrap — and an operator cannot wrap or unwrap ETH at all.
 
 A bridged move's bridge swap is an operator swap in the **bridge** pool, so an operator also needs live
 feeds for both of that pool's currencies — `operator_no_oracle_feed` / `operator_oracle_stale` then name
