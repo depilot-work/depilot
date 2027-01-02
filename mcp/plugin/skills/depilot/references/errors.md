@@ -177,7 +177,16 @@ other side is bridged — swapped in one of the manager's own pools into a curre
 it. With no connecting pool, or on an older manager, that side lands on the manager as an idle balance
 and stops earning until it is allocated or swapped. The plan reports it under `idle`; that is worth
 telling the human rather than leaving in the JSON. A bridge converts at the pool's price and pays its
-fee — it is not a 1:1 wrap — and an operator cannot wrap or unwrap ETH at all.
+fee — it is not a 1:1 wrap — and an operator cannot wrap or unwrap ETH at all. The bridge also sells
+idle the manager already holds of that currency, so idle WETH left by an earlier move goes with the next
+one.
+
+Idle WETH (or native ETH) with no position to move, on a manager whose pools mix the two: `propose_allocate`
+with two legs. Leg 1 in the WETH/USDC pool: `preSwap` WETH → USDC for the whole balance, and a small add
+(a leg that mints nothing reverts `ZeroLiquidity`). Leg 2 in the ETH/USDC pool: `preSwap` USDC → ETH and
+the add, funded by the USDC leg 1 bought — deltas settle once at the end. The simulation is the judge; an
+operator's swaps are checked by the oracle in each pool, and neither may sell more than the manager holds
+(`OperatorSwapExceedsHoldings`) or buy back what the other sold (`OperatorSwapRoundTrip`).
 
 A bridged move's bridge swap is an operator swap in the **bridge** pool, so an operator also needs live
 feeds for both of that pool's currencies — `operator_no_oracle_feed` / `operator_oracle_stale` then name

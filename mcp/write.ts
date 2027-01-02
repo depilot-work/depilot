@@ -28,7 +28,7 @@ import { maxPreSwapIn, preSwapLimit, swapOverOracleBudget } from "@/lib/planner/
 import { marginalPriceMoveBps } from "@/lib/planner/priceBand";
 import { MoveRefused, leavesUnsharedSide, moveCall, needsBridge, planMove } from "@/lib/planner/move";
 import { DEFAULT_STABLE_FLOOR_BPS } from "@/lib/planner/constants";
-import { sharesCurrency } from "@/lib/planner/currency";
+import { sharesCurrency, slotOf } from "@/lib/planner/currency";
 import { rangeOffReference, spotOffsetBps, sqrtPriceTick } from "@/lib/oracleReference";
 import {
   defaultRecenterRange,
@@ -725,8 +725,16 @@ export class Writer {
     const bridging = needsBridge(pos.key, held, target.key);
     // task_336: also read it when the move is possible without a bridge but would leave the side the
     // destination does not trade idle (WETH/USDC → ETH/USDC leaves the WETH): a v2.2 manager carries it.
+    // task_337: and when the manager already holds idle of a currency the destination does not trade —
+    // the bridge sells it with the freed side, clearing a balance an earlier move stranded.
+    const idle = (cfg.managed ?? []).map((m) => ({ currency: m.currency, amount: m.idle }));
+    const strandedIdle = idle.some(
+      (i) => i.amount > 0n && slotOf(target.key, i.currency) === undefined && slotOf(pos.key, i.currency) !== undefined,
+    );
     const canBridge =
-      bridging || leavesUnsharedSide(pos.key, held, target.key) ? (await this.reader.moveSupport(input.manager)).bridge : false;
+      bridging || strandedIdle || leavesUnsharedSide(pos.key, held, target.key)
+        ? (await this.reader.moveSupport(input.manager)).bridge
+        : false;
     if (bridging && !canBridge && !sharesCurrency(pos.key, target.key)) {
       throw new PolicyError(
         "move_no_shared_currency",
@@ -788,7 +796,7 @@ export class Writer {
           preSwap: input.preSwap,
           // The manager's own pools, as the lens priced them: the only pools the contract accepts a
           // bridge in (`UnknownPool` otherwise).
-          bridge: canBridge ? { pools: cfg.pools } : undefined,
+          bridge: canBridge ? { pools: cfg.pools, idle } : undefined,
         },
       );
     } catch (e) {

@@ -3,7 +3,7 @@ name: depilot
 description: Use for Depilot (depilot.work, formerly unisafe) — Uniswap v4 liquidity and stablecoin yield through LP managers — both explaining the product to a newcomer (what a Manager NFT is, Stable vs Volatile, fees, custody, how to start, what an operator may do) and operating one through two MCP servers — depilot-operator (local, holds the operator key; allocate idle balance, recenter or move a position, claim or reinvest fees, diagnose a failed operator swap, manage the operator wallet) and depilot (hosted, no key; which managers a wallet owns, position history and realised fees, operators, which of a manager's pools pays best, whether a move is worth it, Think Tank strategies, the Watcher, the cloud executor) — or installing either. Trigger on "Depilot", "unisafe", "manager NFT", "recenter", "allocate", "claim fees", "reinvest", "position history", "which pool pays best", "Think Tank strategy", "think-tank/", "cloud executor", or any depilot-operator / depilot tool call (was envelop-mcp-lp / envelop-lp-insight).
 compatibility: "Signing needs the local depilot-operator server (Node 20+; Claude Code, Cowork desktop). Where only remote MCP works (claude.ai chat, phones), the hosted depilot server reads everything and its cloud executor signs as the manager's operator."
 metadata:
-  version: 5.2.0
+  version: 5.3.0
   audience: agents operating live on-chain LP positions
   server: depilot-operator (@depilot/operator)
   package: https://www.npmjs.com/package/@depilot/operator
@@ -146,8 +146,13 @@ propose_<op>(chainId, …)  →  show the human the decoded plan  →  execute_<
   position frees. Sharing one currency works and moves that side. On a manager created from v2.2 the other side
   is swapped into a currency the destination trades, in one of the manager's own pools, inside the same
   transaction (`bridge` in the plan) — that is how a manager's ETH and WETH pools reach each other, since
-  an operator cannot wrap or unwrap. With no such pool, or on an older manager, it lands on the manager
-  as idle (`idle` in the plan) and stops earning until it is allocated or swapped. A destination that shares
+  an operator cannot wrap or unwrap. Idle the manager already holds of that currency is bridged along
+  with it, so a move also clears a balance an earlier move stranded. With no such pool, or on an older
+  manager, it lands on the manager as idle (`idle` in the plan) and stops earning until it is allocated
+  or swapped. Idle in a currency no destination trades, with no position to move, is put to work by an
+  `allocate` of two legs: the first, in a pool that trades it, pre-swaps it into a currency the target
+  pool trades (its own add must mint something, so top up a position there with a little); the second,
+  in the target pool, spends what the first bought. Settlement is net at the end of the transaction. A destination that shares
   **no** currency is reachable only on a manager created from v2.2: the plan then **bridges** through
   another of its pools (`bridge` in the plan); older managers refuse it (`move_no_shared_currency`). Omit ticks to keep the current width
   re-centred on the destination price. To decide *whether* to move, ask the hosted server first:

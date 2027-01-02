@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Skill 5.3.0: the bridge of `propose_move` also sells idle the manager already holds of the currency it bridges, so a
+  move clears a WETH (or ETH) balance an earlier move stranded; the app's Move dialog does the same. The
+  skill explains how an operator puts idle in a currency no pool trades to work with a two-leg allocate
+  (task_337).
 - Skill 5.2.0: `propose_move` between pools that share **one** currency now bridges the other side on a v2.2 manager
   instead of leaving it idle: it is swapped, in one of the manager's own pools (the source pool included),
   into a currency the destination trades, and the plan shows it under `bridge`. A manager whose pools mix

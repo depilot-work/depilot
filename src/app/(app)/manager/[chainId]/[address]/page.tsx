@@ -93,6 +93,11 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
   // implementation's code, not inferred from the deployment list: clones keep the implementation they
   // were made from, and that list moves on every release.
   const moveSupport = useMoveSupport(manager, chainId, isVol);
+  // task_337: a move bridges idle of a currency its destination does not trade together with the freed side.
+  const moveIdle = useMemo(
+    () => info?.managedStables.map((currency, i) => ({ currency, amount: info.idleBalances[i] ?? 0n })),
+    [info],
+  );
   const supportsMove = moveSupport?.move;
   // Position-value-weighted mean fee APR for the hero tile: the gateway's 24h figure per pool, the
   // Graph's only in reserve (task_189). Undefined only where no source knows the pools (testnets).
@@ -399,6 +404,7 @@ export default function ManagerPage(props: { params: Promise<{ chainId: string; 
         chainId={chainId}
         pools={info?.pools}
         bridge={!!moveSupport?.bridge}
+        idle={moveIdle}
         get={get}
         isOwner={isOwner}
         onMoved={refetch}

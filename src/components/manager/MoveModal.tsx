@@ -41,6 +41,7 @@ export function MoveModal({
   chainId,
   pools,
   bridge = false,
+  idle: managerIdle,
   get,
   isOwner,
   onMoved,
@@ -54,6 +55,11 @@ export function MoveModal({
   pools: readonly ManagerPool[] | undefined;
   /** This manager's code has the bridge overload of `moveLiquidity` (v2.2; see useMoveSupport). */
   bridge?: boolean;
+  /**
+   * The manager's idle balances (task_337): a currency the destination does not trade is bridged with
+   * what the position frees of it, so the move also clears a balance an earlier move left behind.
+   */
+  idle?: readonly { currency: Address; amount: bigint }[];
   get: (a: Address) => { symbol: string; decimals: number };
   isOwner: boolean;
   onMoved: () => void;
@@ -141,7 +147,7 @@ export function MoveModal({
           // Measured from the reference, so the budget counts where the pool already sits (R9).
           spotReferenceTick: isOwner ? undefined : ref.tickExact,
         },
-        { slippageBps: slippageBps, autoBalance: true, bridge: bridge ? { pools: pools ?? [] } : undefined },
+        { slippageBps: slippageBps, autoBalance: true, bridge: bridge ? { pools: pools ?? [], idle: managerIdle } : undefined },
       );
       return { plan };
     } catch (e) {
@@ -152,7 +158,7 @@ export function MoveModal({
       if (e instanceof MoveRefused) return { refusal: e.reason };
       return { failure: e instanceof Error ? e.message : String(e) };
     }
-  }, [position, destination, lower, upper, slippageBps, pools, isOwner, ref.maxSpotDeviationBps, ref.tickExact, bridge]);
+  }, [position, destination, lower, upper, slippageBps, pools, isOwner, ref.maxSpotDeviationBps, ref.tickExact, bridge, managerIdle]);
 
   const { plan, refusal, failure } = planned;
 

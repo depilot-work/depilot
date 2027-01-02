@@ -659,6 +659,23 @@ describe("planMove bridges the side the destination does not trade (task_336)", 
     expect(plan.idle1).toBe(1_000_000n);
   });
 
+  it("sells WETH already idle on the manager together with the freed WETH (task_337)", () => {
+    const idle = [{ currency: WETH, amount: 300_000n }, { currency: USD, amount: 999n }];
+    const plan = planMove(pos, dest, { autoBalance: true, bridge: { pools: [priced(WETH_USD), priced(ETH_USD)], idle } });
+    expect(plan.bridge!.amountIn).toBe(shade(1_000_000n) + 300_000n);
+    // The freed WETH is bridged except the shading margin; the idle part was never in idle1.
+    expect(plan.idle1).toBe(1_000_000n - shade(1_000_000n));
+    // USD is traded by the destination: its idle is not the bridge's business.
+    expect(plan.bridge!.zeroForOne).toBe(false);
+  });
+
+  it("clears idle WETH even when the position frees no WETH at all", () => {
+    const usdOnly: MoveSource = { ...pos, amount1: 0n };
+    const plan = planMove(usdOnly, dest, { autoBalance: true, bridge: { pools: [priced(WETH_USD)], idle: [{ currency: WETH, amount: 500_000n }] } });
+    expect(plan.bridge!.amountIn).toBe(500_000n);
+    expect(plan.idle1).toBe(0n);
+  });
+
   it("leavesUnsharedSide tells when a bridge is worth reading for", () => {
     expect(leavesUnsharedSide(WETH_USD, { amount0: 1n, amount1: 1n }, ETH_USD)).toBe(true);
     expect(leavesUnsharedSide(WETH_USD, { amount0: 1n, amount1: 0n }, ETH_USD)).toBe(false);

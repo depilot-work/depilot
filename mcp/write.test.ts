@@ -553,6 +553,8 @@ describe("proposeMove refuses what cannot be funded", () => {
     /** Feeds the oracle lacks, per pool: lets a test break the bridge pool's pricing alone. */
     missingFor?: (key: ReturnType<typeof poolKey>) => Address[];
     simulate?: (args: { functionName: string; args: readonly unknown[] }) => void;
+    /** Idle balances of managed currencies (`managerConfig().managed`). */
+    idle?: { currency: Address; idle: bigint }[];
   }) {
     const reader = {
       async managerOwner() {
@@ -586,7 +588,11 @@ describe("proposeMove refuses what cannot be funded", () => {
       },
       async managerConfig() {
         // The real config carries the owner; a harness without it hid any read of cfg.owner (M10).
-        return { owner: opts.owner ?? SIGNER, pools: opts.pools.map((key) => ({ key, sqrtPriceX96: 1n << 96n, liquidity: 10n ** 12n })) };
+        return {
+          owner: opts.owner ?? SIGNER,
+          managed: opts.idle ?? [],
+          pools: opts.pools.map((key) => ({ key, sqrtPriceX96: 1n << 96n, liquidity: 10n ** 12n })),
+        };
       },
       async poolPrice() {
         return opts.hasSource === false
@@ -667,6 +673,16 @@ describe("proposeMove refuses what cannot be funded", () => {
       expect(r.plan.bridge?.poolId).toBe(poolIdOf(SOURCE));
       expect(r.plan.bridge?.sell.toLowerCase()).toBe(USDC.toLowerCase());
       expect(r.plan.bridge?.buy.toLowerCase()).toBe(USDT.toLowerCase());
+    });
+
+    it("bridges idle of the unshared currency with the freed side (task_337)", async () => {
+      let sent: { args: readonly unknown[] } | undefined;
+      const writer = moveWriter({ pools: [SOURCE, SHARED, BRIDGE], bridge: true, idle: [{ currency: USDC, idle: 400_000n }], simulate: (a) => (sent = a) });
+      const r = (await writer.proposeMove({ manager: MANAGER, salt: SALT, toPoolId: poolIdOf(SHARED) as Hex, autoBalance: true })) as {
+        plan: { bridge?: { amountIn: bigint } };
+      };
+      expect(sent?.args).toHaveLength(4);
+      expect(r.plan.bridge!.amountIn).toBeGreaterThan(1_000_000n);
     });
 
     it("keeps the three-argument form for a sharing destination on a manager without the overload", async () => {
