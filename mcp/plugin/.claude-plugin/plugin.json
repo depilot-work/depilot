@@ -1,7 +1,7 @@
 {
   "name": "depilot",
   "displayName": "Depilot",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "description": "Operate Depilot Uniswap v4 LP managers from your agent (formerly unisafe by Envelop): the skill, the hosted server (history, operators, pool ranking, move suggestions, Think Tank, the cloud executor that runs a manager for you — no keys on your side) and the local MCP operator server that signs (allocate, recenter, move liquidity, claim fees, reinvest).",
   "author": {
     "name": "iber.dev",

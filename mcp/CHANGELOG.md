@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.14.0 — move bridges the side the destination does not trade
 
 - Skill 5.3.0: the bridge of `propose_move` also sells idle the manager already holds of the currency it bridges, so a
   move clears a WETH (or ETH) balance an earlier move stranded; the app's Move dialog does the same. The
